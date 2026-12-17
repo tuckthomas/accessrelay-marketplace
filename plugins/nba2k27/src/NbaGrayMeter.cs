@@ -7,11 +7,17 @@ internal sealed partial class NbaMeterDetector
     private Measurement? _grayCandidate;
     private bool _grayNeedsClear;
 
-    private Measurement? FindGrayMeter(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+    private Measurement? FindGrayMeter(ReadOnlySpan<byte> pixels, int width, int height, int stride, VisionCrop initial)
     {
         var prior = _grayCandidate;
-        var area = prior is { } nearby ? Expand(nearby.Bounds, 1) : settings.Viewport;
+        var area = prior is { } nearby ? Expand(nearby.Bounds, 1) : initial;
         var found = SearchGray(pixels, width, height, stride, area);
+        if (found is { } local && prior is null && initial != settings.Viewport)
+        {
+            var wide = SearchGray(pixels, width, height, stride, settings.Viewport);
+            if (wide is { } other && !SameCap(local, other)) Ambiguous = true;
+            if (Ambiguous) found = null;
+        }
         if (found is null && !Ambiguous && prior.HasValue)
             found = SearchGray(pixels, width, height, stride, settings.Viewport);
         _grayCandidate = found;
@@ -95,7 +101,7 @@ internal sealed partial class NbaMeterDetector
     private Measurement? FitGray(ReadOnlySpan<byte> pixels, int width, int height, int stride,
         double xEnd, double yEnd, double fillHeight, double meanWidth, int step)
     {
-        double known = _grayCandidate?.Height ?? (_sessionMeasuredFill ? _sessionHeight : 0);
+        double known = _grayCandidate?.Height ?? Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
         double estimated = meanWidth * 18;
         ReadOnlySpan<double> heights = [known, known * 1.05, known * .95, estimated, estimated * .9, estimated * 1.12, estimated * .8];
         Measurement? best = null;
@@ -103,7 +109,7 @@ internal sealed partial class NbaMeterDetector
         foreach (double h in heights)
         {
             if (h < height * .035 || h > height * .38 || fillHeight > h * 1.05 || fillHeight < h * .055 || yEnd < h) continue;
-            double bar = h / 8.4;
+            double bar = Rails is { } saved && Math.Abs(h / saved.HeightPx - 1) <= .08 ? saved.ThicknessPx : h / 8.4;
             for (int side = -1; side <= 1; side += 2)
             {
                 // The bottom of the curved strip is slightly past the tip on the horizontal axis.
@@ -140,7 +146,9 @@ internal sealed partial class NbaMeterDetector
             double slope = side * (.76 * (1 - 2 * t) - .07), dx = bar / Math.Sqrt(1 + slope * slope), dy = -slope * dx;
             var a = Pixel(pixels, width, height, stride, x - .38 * dx, y - .38 * dy);
             var b = Pixel(pixels, width, height, stride, x + .38 * dx, y + .38 * dy);
-            if (a.Chroma >= 25 || b.Chroma >= 25 || a.Luma is < 62 or > 168 || Math.Abs(a.Luma - b.Luma) > 15) continue;
+            if (a.Luma is < 62 or > 168 || Math.Abs(a.Luma - b.Luma) > 15 ||
+                a.Chroma >= 25 && !TintReduced(pixels,width,height,stride,x,y,dx,dy,-.38,a.Chroma) ||
+                b.Chroma >= 25 && !TintReduced(pixels,width,height,stride,x,y,dx,dy,.38,b.Chroma)) continue;
             double shade = (a.Luma + b.Luma) * .5;
             if (OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, 1.15) ||
                 OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, .78))

@@ -1,6 +1,12 @@
 # NBA 2K27 implementation
 
-NBA 2K27 version 2.1.14 uses Studio beta.52 or later. When the bright fill first becomes measurable on a tracked meter, the predictor starts a fresh timing estimate from that edge. Meter tracking follows the measured rails as the colored tip changes size and can acquire a gray meter from its rising fill. Choose **Shot activation** in Shot meter to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
+NBA 2K27 version 2.1.18 checks the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
+
+Choose **Shot activation** in Shot meter to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
+
+While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector checks for competing meters and widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
+
+The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape guides the fit and never counts as a successful calibration trial.
 
 The [Windows shot meter replay](../../docs/nba2k27-meter-color-replay.md) measures full-frame
 delivery and compares P4 upstroke timing with CPU and GPU color conversion.

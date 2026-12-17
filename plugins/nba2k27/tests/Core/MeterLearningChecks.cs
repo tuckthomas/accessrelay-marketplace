@@ -11,6 +11,8 @@ internal static class MeterLearningChecks
     {
         CheckWeakFrames();
         CheckGrayAcquisition();
+        CheckSearchAndMotion();
+        CheckSampling();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
         try
         {
@@ -54,7 +56,27 @@ internal static class MeterLearningChecks
                     }
                 }
             }
-            var saved = store.Load(Width, Height);
+            var saved = store.Load(Width, Height, out var rails);
+            if (rails is not { HeightPx: > 130 and < 148, ThicknessPx: > 14 and < 20 })
+                throw new Exception($"Verified rail dimensions did not survive reopening: {rails}.");
+            var otherCamera = new NbaMeterTimingStore(directory, profile.Id,
+                config.TuningContextKey(profile with { CameraView = "2K Low" }, settings));
+            otherCamera.Load(Width, Height, out var otherRails);
+            store.Load(Width / 2, Height / 2, out var scaledRails);
+            if (otherRails.HasValue || scaledRails.HasValue) throw new Exception("Rail dimensions crossed camera or capture size.");
+            var reopened = new NbaMeterDetector(config);
+            reopened.RestoreRails(rails);
+            Render(pixels, .35, capHalfWidth: 5);
+            if (reopened.Detect(pixels, Width, Height, Width * 4) is not { MeasuredFill: true, Progress: > .30 and < .4 })
+                throw new Exception("A small first cap overruled measured rails after reopening.");
+            reopened.ResetSession();
+            if (reopened.Rails.HasValue || reopened.RailsChanged) throw new Exception("Session reset retained the last rail scale.");
+            otherCamera.Save(Width, Height, [], new NbaMeterRails(double.NaN, 17));
+            otherCamera.Load(Width, Height, out otherRails);
+            if (otherRails.HasValue) throw new Exception("Invalid rail geometry was persisted.");
+            otherCamera.Save(Width, Height, [], rails);
+            if (otherCamera.Load(Width, Height, out otherRails).Length != 0 || otherRails != rails)
+                throw new Exception("Geometry-only persistence invented sweep evidence.");
             if (saved.Length != 2 || saved.Any(sweep => sweep.Levels[0] * Target <= .15 || sweep.Levels[^1] != 1))
                 throw new Exception("Cold-cache learning lost the two late-acquired sweeps or fabricated a missing crossing.");
 
@@ -87,6 +109,92 @@ internal static class MeterLearningChecks
             Console.WriteLine($"SUCCESS two ambiguous openings and first fills above 15% learned from BGRA with an empty cache; a matching shot forecast {earliest:F1} ms ahead after reopening.");
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void CheckSampling()
+    {
+        // Padded 2 x 2 image, with deliberately different pixel values on each row.
+        byte[] grid = [0,0,0,255, 40,40,40,255, 255,255,255,255, 80,80,80,255, 120,120,120,255, 255,255,255,255];
+        if (NbaMeterDetector.BilinearLuma(grid, 2, 2, 12, .25, .5) != 50 ||
+            NbaMeterDetector.BilinearLuma(grid, 2, 2, 12, 2, 2) != 120)
+            throw new Exception("Subpixel sampling crossed a row boundary or ignored fractional coordinates.");
+        var pixels = new byte[Width * Height * 4];
+        Render(pixels, .42);
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] != pixels[i + 1]) continue;
+            // A warm court, with the same tint attenuated on the gray and white surfaces.
+            bool court = pixels[i] == 38;
+            int gray = court ? 145 : pixels[i], tint = court ? 50 : 18;
+            pixels[i] = (byte)(gray - tint); pixels[i + 1] = (byte)gray; pixels[i + 2] = (byte)(gray + tint);
+        }
+        var result = new NbaMeterDetector(new()).Detect(pixels, Width, Height, Width * 4);
+        if (result is not { MeasuredFill: true, Progress: > .38 and < .46, FillTopFromCap: { } edge } || edge == Math.Round(edge))
+            throw new Exception($"The tinted rail fixture did not yield a subpixel leading edge: {result}");
+        for (int i = 0; i < pixels.Length; i += 4)
+            if (pixels[i + 1] == 145) { pixels[i] = 127; pixels[i + 2] = 163; }
+        if (new NbaMeterDetector(new()).Detect(pixels, Width, Height, Width * 4) is { MeasuredFill: true })
+            throw new Exception("Uniform tint without background attenuation passed as a neutral rail.");
+
+        Render(pixels, .38);
+        for (int y = 130; y <= 160; y++)
+        for (int x = 230; x <= 260; x++)
+        {
+            int at = 4 * (y * Width + x);
+            if (pixels[at+1] != 210 || Math.Abs(x - 245) <= 1 && Math.Abs(y - 145) <= 1) continue;
+            pixels[at] = 107; pixels[at+1] = 135; pixels[at+2] = 104;
+        }
+        var muted = new NbaMeterDetector(new());
+        muted.RestoreRails(new(139, 17));
+        if (muted.Detect(pixels, Width, Height, Width * 4) is not { MeasuredFill: true, Progress: > .33 and < .43 })
+            throw new Exception("A strong cap seed lost its diluted perimeter.");
+    }
+
+    private static void CheckSearchAndMotion()
+    {
+        var pixels = new byte[Width * Height * 4];
+        var detector = new NbaMeterDetector(new());
+        long time = Stopwatch.Frequency;
+        NbaMeterDetector.Measurement? Read(int ms) =>
+            detector.Detect(pixels, Width, Height, Width * 4, time + Stopwatch.Frequency * ms / 1000);
+
+        // A single gold line is not a confirmed indicator. Two hits can only
+        // narrow acquisition, even if another meter is outside the suggested crop.
+        for (int y = 336; y <= 338; y++)
+        for (int x = 210; x < 280; x++)
+        {
+            int index = 4 * (y * Width + x);
+            pixels[index] = 15; pixels[index + 1] = 145; pixels[index + 2] = 175;
+        }
+        detector.ObserveIndicator(pixels, Width, Height, Width * 4, time);
+        if (detector.AcquisitionArea.HasValue) throw new Exception("One idle sample narrowed acquisition.");
+        detector.ObserveIndicator(pixels, Width, Height, Width * 4, time + Stopwatch.Frequency / 20);
+        if (detector.AcquisitionArea is not { Width: .20, Height: .28 } || Read(60) is not null)
+            throw new Exception("The idle hint was lost or acquired a meter without rails.");
+        detector.Reset();
+        Render(pixels, .3, twoMeters: true);
+        if (Read(80) is not null || !detector.Ambiguous) throw new Exception("The crop hid a competing meter.");
+        detector.Reset();
+        Render(pixels, .25, shift: 280);
+        if (Read(100) is not null || Read(116) is not null || Read(132) is not { MeasuredFill: true })
+            throw new Exception("A stale search hint prevented wider acquisition.");
+        detector.ResetSession();
+        if (detector.AcquisitionArea.HasValue) throw new Exception("Search hint survived a source change.");
+        Render(pixels, .24);
+        if (Read(150) is null) throw new Exception("Missing first moving frame.");
+        Render(pixels, .31, shift: 12);
+        if (Read(166) is null) throw new Exception("Missing second moving frame.");
+        Render(pixels, .4, capVisible: false, shift: 42);
+        if (Read(206) is not { MeasuredFill: true, TargetX: > 283 and < 291 } || !detector.HasRailIdentity)
+            throw new Exception("A 40 ms interval lost the capless meter moving 30 pixels.");
+        detector.ResetSession();
+        Render(pixels, .78);
+        Read(250);
+        Render(pixels, .86);
+        Read(266);
+        Render(pixels, .94, capVisible: false, shift: 2);
+        if (Read(316) is not { MeasuredFill: true, Progress: > .9 } || !detector.HasRailIdentity)
+            throw new Exception("A long interval discarded fine tracking around a stationary cap.");
     }
 
     private static void CheckWeakFrames()

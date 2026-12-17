@@ -95,7 +95,7 @@ internal static class MeterDiagnosticChecks
                     filename = image.GetString()!;
                     using (var gzip = new GZipStream(File.OpenRead(Path.Combine(directory, filename)), CompressionMode.Decompress)) gzip.ReadExactly(pixels);
                     long began = Stopwatch.GetTimestamp();
-                    found = detector.Detect(pixels, w, h, stride); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                    found = detector.Detect(pixels, w, h, stride, ticks); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
                 }
                 var simulated = original with { Armed = true, SessionGeneration = before.SessionGeneration, ShotToken = before.ShotToken,
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,

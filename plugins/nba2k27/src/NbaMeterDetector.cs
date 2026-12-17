@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
@@ -5,12 +8,14 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 internal interface INbaMeterDetector
 {
     NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride);
+    NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks)
+        => Detect(pixels, width, height, stride);
     bool Ambiguous { get; }
     bool HasRailIdentity => false;
     void Reset();
 }
 
-/// <summary>CPU-only curved-meter geometry. Acquisition never consults a player, tag, court or neural model.</summary>
+/// <summary>CPU-only curved-meter geometry. A location hint cannot qualify a shot.</summary>
 internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INbaMeterDetector
 {
     internal readonly record struct Measurement(VisionCrop Bounds, double Progress, double Score, double Height, double TargetX, double TargetY,
@@ -23,28 +28,80 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     private int[] _queue = [];
     private Measurement? _previous;
     private double _velocityX, _velocityY, _sessionHeight;
+    private long _lastMeasurementTicks;
     private bool _sessionMeasuredFill;
     private int _emptyOutlineStreak, _sessionShiftCount;
     private readonly record struct Cap(double X, double Y, double Width, int Area, int Left, int Top, int Right, int Bottom);
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
     private int _caplessFrames;
-    public void Reset() { HasRailIdentity = _grayNeedsClear = false; _caplessFrames = 0; _grayCandidate = _previous = null; _velocityX = _velocityY = 0; _emptyOutlineStreak = 0; Ambiguous = false; }
-    public void ResetSession() { Reset(); _sessionHeight = 0; _sessionShiftCount = 0; }
+    public void Reset()
+    {
+        HasRailIdentity = _grayNeedsClear = Ambiguous = false;
+        _localMisses = _railSamples = _caplessFrames = _emptyOutlineStreak = 0;
+        _grayCandidate = _previous = null;
+        _lastMeasurementTicks = 0;
+        _velocityX = _velocityY = 0;
+    }
+    public void ResetSession()
+    {
+        Reset();
+        ClearSearchHint();
+        RestoreRails(null);
+        _sessionHeight = 0;
+        _sessionMeasuredFill = false;
+        _sessionShiftCount = 0;
+    }
 
     public Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+        => Detect(pixels, width, height, stride, 0);
+
+    public Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks)
     {
         Ambiguous = false;
         HasRailIdentity = false;
-        var search = _previous is { } last ? Expand(ShiftPredicted(last.Bounds, _velocityX, _velocityY), .6) : settings.Viewport;
+        var viewport = settings.Viewport;
+        if (AcquisitionArea.HasValue && (captureTicks < _lastIndicatorSeen ||
+            captureTicks - _lastIndicatorSeen > Stopwatch.Frequency * .15))
+            ClearSearchHint();
+        double dt = _lastMeasurementTicks > 0 && captureTicks > _lastMeasurementTicks
+            ? (captureTicks - _lastMeasurementTicks) * 1000d / Stopwatch.Frequency : 0;
+        // Velocities are normalized picture distances per millisecond. Never
+        // extrapolate across a broken capture clock or beyond identity expiry.
+        if (dt is < 1 or > 70) { _velocityX = _velocityY = 0; dt = 0; }
+        double dx = Math.Clamp(_velocityX * dt, -.06, .06);
+        double dy = Math.Clamp(_velocityY * dt, -.06, .06);
+        var search = _previous is { } last ? ClipToViewport(Expand(ShiftPredicted(last.Bounds, dx, dy), .6))
+            : AcquisitionArea ?? viewport;
+        bool hinted = _previous is null && search != viewport;
+        VisionCrop grayArea = search;
         var result = Search(pixels, width, height, stride, search);
+        if (hinted && !Ambiguous)
+        {
+            // Check the configured viewport before locking a hinted candidate. A
+            // second plausible meter must not disappear just because we cropped.
+            if (result is { } local)
+            {
+                var wide = Search(pixels, width, height, stride, viewport);
+                if (wide is { } other && !SameCap(local, other) && other.Score >= local.Score - .06)
+                    Ambiguous = true;
+                if (Ambiguous) return null;
+            }
+            else if (++_localMisses % 3 == 0)
+            {
+                // Inspect the whole viewport for colored meters. Widen gray
+                // search in stages, including a full retry on persistent misses.
+                grayArea = _localMisses % 9 == 0 ? viewport : ClipToViewport(Expand(search, .4));
+                result = Search(pixels, width, height, stride, viewport);
+            }
+        }
         bool followingGray = _grayCandidate.HasValue && !Ambiguous && result is not { MeasuredFill: true };
         if (followingGray)
-            result = FindGrayMeter(pixels, width, height, stride);
+            result = FindGrayMeter(pixels, width, height, stride, viewport);
         if (!Ambiguous && result is not { MeasuredFill: true } &&
             _previous is { MeasuredFill: true } prior && _caplessFrames < 3)
         {
-            var recovered = TrackRibbon(pixels, width, height, stride, prior, result);
+            var recovered = TrackRibbon(pixels, width, height, stride, prior, result, dx * width, dy * height, dt);
             if (HasRailIdentity)
             {
                 _caplessFrames++;
@@ -53,15 +110,21 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             }
         }
         if (!HasRailIdentity && !Ambiguous && result is null && _previous is not null)
+        {
             result = Search(pixels, width, height, stride, settings.Viewport);
+            // The predictor rejects an unrelated gray meter beyond its identity
+            // limits. A new colorless candidate must also pass the global check.
+            grayArea = ClipToViewport(Expand(search, .8));
+        }
         if (!followingGray && !HasRailIdentity && !Ambiguous && result is null)
-            result = FindGrayMeter(pixels, width, height, stride);
+            result = FindGrayMeter(pixels, width, height, stride, grayArea);
         else if (!followingGray && !HasRailIdentity)
             _grayCandidate = null;
         if (!HasRailIdentity && result is { MeasuredFill: true }) _caplessFrames = 0;
         // The predictor bounds how long identity may survive a missing detection.
         if (result is { } found)
         {
+            _localMisses = 0;
             if (found.Progress <= .03 && found.Score < .75)
                 _emptyOutlineStreak++;
             else
@@ -77,18 +140,21 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             }
             else
             {
-                if (_previous is { } previous)
+                if (_previous is { } previous && dt > 0)
                 {
-                    double dx = Math.Clamp(found.Bounds.Left - previous.Bounds.Left, -.06, .06);
-                    double dy = Math.Clamp(found.Bounds.Top - previous.Bounds.Top, -.06, .06);
-                    _velocityX = _velocityX * .4 + dx * .6;
-                    _velocityY = _velocityY * .4 + dy * .6;
+                    // A clipped or resized bounding box can move while the cap stays put.
+                    double vx = Math.Clamp((found.TargetX - previous.TargetX) / width, -.06, .06) / dt;
+                    double vy = Math.Clamp((found.TargetY - previous.TargetY) / height, -.06, .06) / dt;
+                    double weight = _velocityX == 0 && _velocityY == 0 ? 1 : .6;
+                    _velocityX += (vx - _velocityX) * weight;
+                    _velocityY += (vy - _velocityY) * weight;
                 }
                 else
                 {
                     _velocityX = _velocityY = 0;
                 }
                 _previous = found;
+                _lastMeasurementTicks = captureTicks;
                 if (found.Progress >= .25 && found.Score >= .80)
                 {
                     if (_sessionHeight <= 0 || found.MeasuredFill != _sessionMeasuredFill)
@@ -107,60 +173,95 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 }
             }
         }
-        else
-        {
-            _velocityX *= .5;
-            _velocityY *= .5;
-        }
         return result;
     }
-    private Measurement? TrackRibbon(ReadOnlySpan<byte> pixels, int width, int height, int stride, Measurement prior, Measurement? tip)
+    private Measurement? TrackRibbon(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+        Measurement prior, Measurement? tip, double dx, double dy, double elapsedMs)
     {
         // The search is bounded by the last real cap and samples native-resolution pixels.
         // Check both the rails and their outer boundaries so a flat gray patch cannot hold identity.
-        double dx = Math.Clamp(_velocityX * width, -prior.Thickness, prior.Thickness);
-        double dy = Math.Clamp(_velocityY * height, -prior.Thickness, prior.Thickness);
         if (tip is { } current && Math.Abs(current.TargetX - prior.TargetX) < width * .04 &&
             Math.Abs(current.TargetY - prior.TargetY) < height * .04)
         {
             dx = current.TargetX - prior.TargetX;
             dy = current.TargetY - prior.TargetY;
+            elapsedMs = 0;
         }
         double bestReading = 0;
         Measurement? result = null;
-        double step = Math.Max(1, prior.Thickness * .18);
-        foreach (double y in (ReadOnlySpan<double>)[0, -step, step])
-        foreach (double x in (ReadOnlySpan<double>)[0, -step, step])
+        // Leave the fine search spacing intact for a stationary cap. Only fast
+        // extrapolation needs the wider neighborhood after a long frame gap.
+        double predictedBar = prior.Height / 8.4;
+        foreach (double bar in (ReadOnlySpan<double>)[prior.Thickness, predictedBar])
         {
-            var reading = ReadRibbon(pixels, width, height, stride, prior.TargetX + dx + x, prior.TargetY + dy + y,
-                Math.Sign(prior.Bow), prior.Thickness, prior.Height, verifyOutline: true, out double score);
-            if (score > 0) HasRailIdentity = true;
-            if (reading is not { } m || score <= bestReading) continue;
-            bestReading = score;
-            result = StabilizeHeight(m, prior.Height, height);
+            double step = Math.Max(1, bar * .18);
+            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) > bar * .5)
+                step *= Math.Clamp(elapsedMs / 20, 1, 2);
+            foreach (double y in (ReadOnlySpan<double>)[0, -step, step])
+            foreach (double x in (ReadOnlySpan<double>)[0, -step, step])
+            {
+                var reading = ReadRibbon(pixels, width, height, stride, prior.TargetX + dx + x, prior.TargetY + dy + y,
+                    Math.Sign(prior.Bow), bar, prior.Height, verifyOutline: true, out double score);
+                if (score > 0) HasRailIdentity = true;
+                if (reading is not { } m || score <= bestReading) continue;
+                bestReading = score;
+                result = StabilizeHeight(m, prior.Height, height);
+            }
+            // A bright near-full strip may obscure the inner edges. Retry once
+            // with the gray-meter aspect ratio only if both rails went missing.
+            if (HasRailIdentity || prior.Progress < .7 || Math.Abs(predictedBar / prior.Thickness - 1) is < .08 or > .22) break;
         }
         return result;
     }
 
     private Measurement? Search(ReadOnlySpan<byte> pixels, int width, int height, int stride, VisionCrop search)
     {
-        int step = Math.Max(1, height / 720);
-        int left = (int)(search.Left * width), top = (int)(search.Top * height);
-        int columns = Math.Max(1, (int)(search.Width * width) / step), rows = Math.Max(1, (int)(search.Height * height) / step);
+        // Use native pixels for a small tracked patch. Larger scans seed cap
+        // components at reduced resolution and refine each cap at native scale.
+        int step = search.Width * width * search.Height * height <= 48000 ? 1 : Math.Max(1, height / 720);
+        int left = Math.Min(width - 1, (int)(search.Left * width)), top = Math.Min(height - 1, (int)(search.Top * height));
+        int columns = Math.Max(1, Math.Min(width - left, (int)(search.Width * width)) / step);
+        int rows = Math.Max(1, Math.Min(height - top, (int)(search.Height * height)) / step);
         int count = checked(columns * rows);
         if (_mask.Length < count) { _mask = new bool[count]; _queue = new int[count]; }
         double targetHue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
-        for (int y = 0; y < rows; y++) for (int x = 0; x < columns; x++)
+        bool green = targetHue - settings.ColorToleranceDegrees >= 60 && targetHue + settings.ColorToleranceDegrees <= 180;
+        int lanes = Vector<uint>.Count;
+        bool vectorize = green && BitConverter.IsLittleEndian && Vector.IsHardwareAccelerated
+            && width - left >= lanes && lanes % step == 0;
+        var channel = new Vector<uint>(255);
+        _mask.AsSpan(0, count).Clear();
+        for (int y = 0; y < rows; y++)
         {
-            int i = (top + y * step) * stride + (left + x * step) * 4;
-            int b = pixels[i], g = pixels[i+1], r = pixels[i+2], hi = Math.Max(r, Math.Max(g,b)), lo = Math.Min(r, Math.Min(g,b));
-            double difference = Math.Abs(Hue(r,g,b)-targetHue); difference = Math.Min(difference,360-difference);
-            _mask[y*columns+x] = hi >= 100 && hi-lo >= 40 && difference <= settings.ColorToleranceDegrees;
+            var row = pixels.Slice((top + y * step) * stride + left * 4, (width - left) * 4);
+            int x = 0;
+            if (vectorize)
+            {
+                // Skip blocks which cannot contain a qualifying green seed. Every
+                // surviving pixel still goes through the configured hue test.
+                var packed = MemoryMarshal.Cast<byte, uint>(row);
+                int batch = lanes / step;
+                for (; x <= columns - batch; x += batch)
+                {
+                    var v = new Vector<uint>(packed.Slice(x * step));
+                    var b = v & channel;
+                    var g = (v >> 8) & channel;
+                    var r = (v >> 16) & channel;
+                    var minimum = Vector.Max(new Vector<uint>(100), Vector.Min(r, b) + new Vector<uint>(40));
+                    if (Vector.EqualsAll(Vector.GreaterThanOrEqual(g, Vector.Max(minimum, Vector.Max(r, b))), Vector<uint>.Zero)) continue;
+                    for (int j = 0; j < batch; j++)
+                        _mask[y * columns + x + j] = MatchesCap(row, (x + j) * step * 4, targetHue);
+                }
+            }
+            for (; x < columns; x++)
+                _mask[y * columns + x] = MatchesCap(row, x * step * 4, targetHue);
         }
         var caps = new List<Cap>(16);
         for (int start = 0; start < count; start++)
         {
-            if (!_mask[start]) continue;
+            int next = _mask.AsSpan(start, count - start).IndexOf(true);
+            if (next < 0) break;
+            start += next;
             var (minX, maxX, minY, maxY, tail, sumX, sumY) = ReadComponent(start, columns, rows);
             double w=(maxX-minX+1)*step,h=(maxY-minY+1)*step;
             if(tail<2 || tail>Math.Max(400,height*height*.0003) || w>height*.045 || h>height*.035 || Math.Max(w,h)<height*.003)continue;
@@ -172,53 +273,18 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         bool hasReliablePrior = _previous is { } priorState && priorState.Progress >= .15;
         foreach(var cap in caps.OrderByDescending(c=>c.Area).Take(24))
         {
-            Measurement? candidate=null;
-            double baseWidth = hasReliablePrior && _previous is { } priorCap && Math.Abs(cap.X - priorCap.TargetX) < width * .08 && Math.Abs(cap.Y - priorCap.TargetY) < height * .08
-                ? Math.Max(cap.Width, priorCap.Thickness * .85) : cap.Width;
-            double bestCoarse = double.NegativeInfinity, bestR = 10.5, bestBow = .22, bestEnd = -.04; int bestSide = 1;
-            for(double ratio=7.5;ratio<=13.6;ratio+=1.5)for(int side=-1;side<=1;side+=2)for(double bow=.18;bow<=.261;bow+=.08)for(double end=-.20;end<=.081;end+=.14)
+            // The top feedback strip often contains several strong green text
+            // components. A confirmed on-court hint still permits a measured
+            // ribbon there, but a weak outline cannot lock onto the banner.
+            bool banner = AcquisitionArea is { } play && cap.Y < height * Math.Min(.10, play.Top);
+            var candidate = ReadCurvedFill(pixels, width, height, stride, cap, targetHue);
+            if (candidate is null && green && !banner && cap.Area < 32)
             {
-                double h=baseWidth*ratio;if(h<height*.035||h>height*.38||cap.Y+h>=height)continue;
-                double score=Score(pixels,width,height,stride,cap.X,cap.Y,h,side*bow*h,side*end*h,baseWidth);
-                if(hasReliablePrior && _previous is { } prior) score-=Math.Min(.18,Math.Abs(h/prior.Height-1)*.35);
-                else if(_sessionHeight>0 && h/_sessionHeight is > .80 and < 1.20) score-=Math.Min(.12,Math.Abs(h/_sessionHeight-1)*.30);
-                if(score>bestCoarse){bestCoarse=score;bestR=ratio;bestSide=side;bestBow=bow;bestEnd=end;}
+                var border = cap with { Left = Math.Max(0, cap.Left - 1), Right = Math.Min(width - 1, cap.Right + 1),
+                    Top = Math.Max(0, cap.Top - 1), Bottom = Math.Min(height - 1, cap.Bottom + 1) };
+                candidate = ReadCurvedFill(pixels, width, height, stride, border, targetHue, recoverMutedEdge: true);
             }
-            bool nearPrevious = hasReliablePrior && _previous is { } trackedCap && Math.Abs(cap.X-trackedCap.TargetX)<width*.04 && Math.Abs(cap.Y-trackedCap.TargetY)<height*.04;
-            if(bestCoarse >= .38 || nearPrevious)
-            {
-                double rMin=Math.Max(7,bestR-1), rMax=Math.Min(14,bestR+1);
-                double bMin=Math.Max(.16,bestBow-.04), bMax=Math.Min(.28,bestBow+.04);
-                double eMin=Math.Max(-.24,bestEnd-.08), eMax=Math.Min(.08,bestEnd+.08);
-                for(double ratio=rMin;ratio<=rMax+.01;ratio+=.5)for(double bow=bMin;bow<=bMax+.005;bow+=.04)for(double end=eMin;end<=eMax+.005;end+=.08)
-                {
-                    double h=baseWidth*ratio;if(h<height*.035||h>height*.38||cap.Y+h>=height)continue;
-                    double score=Score(pixels,width,height,stride,cap.X,cap.Y,h,bestSide*bow*h,bestSide*end*h,baseWidth);
-                    if(hasReliablePrior && _previous is { } prior) score-=Math.Min(.18,Math.Abs(h/prior.Height-1)*.35);
-                    else if(_sessionHeight>0 && h/_sessionHeight is > .80 and < 1.20) score-=Math.Min(.12,Math.Abs(h/_sessionHeight-1)*.30);
-                    if(candidate is null||score>candidate.Value.Score)
-                    {
-                        double l=Math.Max(0,cap.X+Math.Min(0,bestSide*(bow+end)*h)-baseWidth-Math.Abs(end*h)),r=Math.Min(width,cap.X+Math.Max(0,bestSide*(bow+end)*h)+baseWidth+Math.Abs(end*h));
-                        double topY=Math.Max(0,cap.Y-baseWidth),bottom=Math.Min(height,cap.Y+h+baseWidth);
-                        var bounds=new VisionCrop(l/width,topY/height,(r-l)/width,(bottom-topY)/height);
-                        candidate=new(bounds,0,score,h,cap.X,cap.Y,bestSide*bow*h,bestSide*end*h,baseWidth);
-                    }
-                }
-            }
-            // Validate the previous full ribbon against this frame. A fragmented cap
-            // must not force a shorter meter when the original ribbon is still visible.
-            if (hasReliablePrior && _previous is { } tracked && Math.Abs(cap.X-tracked.TargetX)<width*.04 && Math.Abs(cap.Y-tracked.TargetY)<height*.04)
-            {
-                double score=Score(pixels,width,height,stride,cap.X,cap.Y,tracked.Height,tracked.Bow,tracked.End,tracked.Thickness);
-                if(score>=.55 && (candidate is null || score>=candidate.Value.Score-.015))
-                {
-                    double dx=(cap.X-tracked.TargetX)/width,dy=(cap.Y-tracked.TargetY)/height;
-                    double l=Math.Clamp(tracked.Bounds.Left+dx,0,1),t=Math.Clamp(tracked.Bounds.Top+dy,0,1);
-                    candidate=tracked with { TargetX=cap.X,TargetY=cap.Y,Score=score, MeasuredFill=false, FillTopFromCap=null,
-                        Bounds=new(l,t,Math.Min(tracked.Bounds.Width,1-l),Math.Min(tracked.Bounds.Height,1-t)) };
-                }
-            }
-            if (ReadCurvedFill(pixels, width, height, stride, cap, targetHue) is { } filled) candidate = filled;
+            if (candidate is null && !banner) candidate = FitOutline(pixels, width, height, stride, cap, hasReliablePrior);
             if(candidate is not { } value || value.Score<.55)continue;
             bool sameMeter = best is { } current && SameCap(value,current);
             if(best is null || value.Score>best.Value.Score){if(!sameMeter)second=best?.Score??0;best=value;}else if(!sameMeter)second=Math.Max(second,value.Score);
@@ -236,6 +302,65 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             selected = StabilizeHeight(selected, referenceHeight, height);
         return selected.MeasuredFill ? selected : selected with { Progress = Progress(pixels,width,height,stride,selected) };
     }
+    private bool MatchesCap(ReadOnlySpan<byte> pixels, int i, double targetHue)
+    {
+        int b = pixels[i], g = pixels[i+1], r = pixels[i+2], high = Math.Max(r, Math.Max(g,b));
+        if (high < 100 || high - Math.Min(r, Math.Min(g,b)) < 40) return false;
+        double difference = Math.Abs(Hue(r,g,b) - targetHue);
+        return Math.Min(difference, 360 - difference) <= settings.ColorToleranceDegrees;
+    }
+
+    private Measurement? FitOutline(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap, bool hasReliablePrior)
+    {
+        Measurement? candidate=null;
+        double baseWidth = hasReliablePrior && _previous is { } priorCap && Math.Abs(cap.X - priorCap.TargetX) < width * .08 && Math.Abs(cap.Y - priorCap.TargetY) < height * .08
+            ? Math.Max(cap.Width, priorCap.Thickness * .85) : cap.Width;
+        double bestCoarse = double.NegativeInfinity, bestR = 10.5, bestBow = .22, bestEnd = -.04; int bestSide = 1;
+        for(double ratio=7.5;ratio<=13.6;ratio+=1.5)for(int side=-1;side<=1;side+=2)for(double bow=.18;bow<=.261;bow+=.08)for(double end=-.20;end<=.081;end+=.14)
+        {
+            double h=baseWidth*ratio;if(h<height*.035||h>height*.38||cap.Y+h>=height)continue;
+            double score=Score(pixels,width,height,stride,cap.X,cap.Y,h,side*bow*h,side*end*h,baseWidth);
+            if(hasReliablePrior && _previous is { } prior) score-=Math.Min(.18,Math.Abs(h/prior.Height-1)*.35);
+            else if(_sessionHeight>0 && h/_sessionHeight is > .80 and < 1.20) score-=Math.Min(.12,Math.Abs(h/_sessionHeight-1)*.30);
+            if(score>bestCoarse){bestCoarse=score;bestR=ratio;bestSide=side;bestBow=bow;bestEnd=end;}
+        }
+        bool nearPrevious = hasReliablePrior && _previous is { } trackedCap && Math.Abs(cap.X-trackedCap.TargetX)<width*.04 && Math.Abs(cap.Y-trackedCap.TargetY)<height*.04;
+        if(bestCoarse >= .38 || nearPrevious)
+        {
+            double rMin=Math.Max(7,bestR-1), rMax=Math.Min(14,bestR+1);
+            double bMin=Math.Max(.16,bestBow-.04), bMax=Math.Min(.28,bestBow+.04);
+            double eMin=Math.Max(-.24,bestEnd-.08), eMax=Math.Min(.08,bestEnd+.08);
+            for(double ratio=rMin;ratio<=rMax+.01;ratio+=.5)for(double bow=bMin;bow<=bMax+.005;bow+=.04)for(double end=eMin;end<=eMax+.005;end+=.08)
+            {
+                double h=baseWidth*ratio;if(h<height*.035||h>height*.38||cap.Y+h>=height)continue;
+                double score=Score(pixels,width,height,stride,cap.X,cap.Y,h,bestSide*bow*h,bestSide*end*h,baseWidth);
+                if(hasReliablePrior && _previous is { } prior) score-=Math.Min(.18,Math.Abs(h/prior.Height-1)*.35);
+                else if(_sessionHeight>0 && h/_sessionHeight is > .80 and < 1.20) score-=Math.Min(.12,Math.Abs(h/_sessionHeight-1)*.30);
+                if(candidate is null||score>candidate.Value.Score)
+                {
+                    double l=Math.Max(0,cap.X+Math.Min(0,bestSide*(bow+end)*h)-baseWidth-Math.Abs(end*h)),r=Math.Min(width,cap.X+Math.Max(0,bestSide*(bow+end)*h)+baseWidth+Math.Abs(end*h));
+                    double topY=Math.Max(0,cap.Y-baseWidth),bottom=Math.Min(height,cap.Y+h+baseWidth);
+                    var bounds=new VisionCrop(l/width,topY/height,(r-l)/width,(bottom-topY)/height);
+                    candidate=new(bounds,0,score,h,cap.X,cap.Y,bestSide*bow*h,bestSide*end*h,baseWidth);
+                }
+            }
+        }
+        // Validate the previous full ribbon against this frame. A fragmented cap
+        // must not force a shorter meter when the original ribbon is still visible.
+        if (hasReliablePrior && _previous is { } tracked && Math.Abs(cap.X-tracked.TargetX)<width*.04 && Math.Abs(cap.Y-tracked.TargetY)<height*.04)
+        {
+            double score=Score(pixels,width,height,stride,cap.X,cap.Y,tracked.Height,tracked.Bow,tracked.End,tracked.Thickness);
+            if(score>=.55 && (candidate is null || score>=candidate.Value.Score-.015))
+            {
+                double dx=(cap.X-tracked.TargetX)/width,dy=(cap.Y-tracked.TargetY)/height;
+                double l=Math.Clamp(tracked.Bounds.Left+dx,0,1),t=Math.Clamp(tracked.Bounds.Top+dy,0,1);
+                candidate=tracked with { TargetX=cap.X,TargetY=cap.Y,Score=score, MeasuredFill=false, FillTopFromCap=null,
+                    Bounds=new(l,t,Math.Min(tracked.Bounds.Width,1-l),Math.Min(tracked.Bounds.Height,1-t)) };
+            }
+        }
+        return candidate;
+    }
+
     // The queued indices remain available to the caller until the next component.
     private (int MinX, int MaxX, int MinY, int MaxY, int Count, double SumX, double SumY) ReadComponent(int start, int columns, int rows)
     {
@@ -371,7 +496,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     }
     private static (double Luma,int Chroma) Pixel(ReadOnlySpan<byte> p,int width,int height,int stride,double x,double y)
     {
-        int i=Math.Clamp((int)Math.Round(y),0,height-1)*stride+Math.Clamp((int)Math.Round(x),0,width-1)*4;
+        int i=PixelOffset(width,height,stride,x,y);
         int b=p[i],g=p[i+1],r=p[i+2];return((r*77+g*150+b*29)/256d,Math.Max(r,Math.Max(g,b))-Math.Min(r,Math.Min(g,b)));
     }
     private static double Hue(int r,int g,int b)

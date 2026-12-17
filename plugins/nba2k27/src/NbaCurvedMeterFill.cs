@@ -6,14 +6,19 @@ internal sealed partial class NbaMeterDetector
 {
     private static double CurvedProgress(double height, double leadingEdge) =>
         Math.Clamp((.96 * height - leadingEdge) / (.90 * height), 0, 1);
-    // The tilted target cap fixes the orientation and scale of the curved meter.
+    // The tilted target cap locates the curved meter and fixes its orientation.
     // Measure the bottom-connected bright strip against its own gray rails.
-    private Measurement? ReadCurvedFill(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap, double hue)
+    private Measurement? ReadCurvedFill(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap, double hue,
+        bool recoverMutedEdge = false)
     {
+        int background = recoverMutedEdge ? CapBackground(pixels, width, height, stride, cap) : 0;
         bool CapPixel(byte b, byte g, byte r)
         {
             int high = Math.Max(r, Math.Max(g,b)), low = Math.Min(r, Math.Min(g,b));
-            if (high < 100 || high-low < 40) return false;
+            if (high < 100) return false;
+            // Only refine an existing strong seed. A muted boundary still needs
+            // both the configured hue and more green than the local background.
+            if (high - low < 40 && (!recoverMutedEdge || high - low < 18 || 2*g-r-b < Math.Max(30, background + 24))) return false;
             double difference = Math.Abs(Hue(r,g,b)-hue);
             return Math.Min(difference,360-difference) <= settings.ColorToleranceDegrees;
         }
@@ -42,21 +47,32 @@ internal sealed partial class NbaMeterDetector
             min=Math.Min(min,along); max=Math.Max(max,along);
         }
         double bar=max-min+1, side=Math.Sign(tilt), cx=cap.Left+sx, cy=cap.Top+sy;
-        double knownHeight = _sessionMeasuredFill ? _sessionHeight : 0;
+        double knownHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
+        double knownBar = Rails?.ThicknessPx ?? bar;
         if (_previous is { MeasuredFill: true } prior && Math.Abs(cx-prior.TargetX)<width*.04 &&
-            Math.Abs(cy-prior.TargetY)<height*.04 && bar/prior.Thickness is >.8 and <1.25 &&
+            Math.Abs(cy-prior.TargetY)<height*.04 &&
             Math.Sign(prior.Bow) == side)
         {
-            bar=.75*prior.Thickness+.25*bar;
+            knownBar = Rails is { } saved && Math.Abs(prior.Height / saved.HeightPx - 1) <= .08
+                ? saved.ThicknessPx : prior.Thickness;
             knownHeight = prior.Height;
         }
+        // Prefer the verified scale, even when the cap has shrunk. A stale hint
+        // cannot rule out a genuine camera change or make a weak rail fit pass.
+        if (knownHeight > 0)
+        {
+            foreach (double scale in (ReadOnlySpan<double>)[1, .96, 1.04, .92, 1.08])
+            {
+                double h = knownHeight * scale;
+                if (cy + 1.24 * h >= height || h < height * .035 || h > height * .38) continue;
+                if (ReadRibbon(pixels, width, height, stride, cx, cy, side, knownBar, h,
+                    verifyOutline: scale != 1 || bar / knownBar is < .75 or > 1.3, out _) is { } measured)
+                    return measured;
+            }
+        }
+        // Bootstrap only when no measured shape fits the pixels.
         double nominal=bar*8.2;
         if (nominal<height*.035 || nominal>height*.38 || cy+nominal*1.24>=height) return null;
-        // The colored portion of the tip can shrink while the two rails stay the same length.
-        // Locate the fill again at the current tip, using the measured length as the first fit.
-        if (knownHeight / nominal is > .80 and < 1.25 && cy + 1.24 * knownHeight < height &&
-            ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, knownHeight, false, out _) is { } measured)
-            return measured;
         return ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, nominal, verifyOutline: false, out _);
     }
 
@@ -77,7 +93,9 @@ internal sealed partial class NbaMeterDetector
             foreach(double offset in (ReadOnlySpan<double>)[-.45,-.33,.33,.45])
             {
                 var sample=Pixel(pixels,width,height,stride,x+dx*offset,cy+row+dy*offset);
-                if(sample.Chroma<25)histogram[(int)Math.Round(sample.Luma)]++;
+                if(sample.Chroma<25 || sample.Luma is >= 62 and <= 168 &&
+                    TintReduced(pixels,width,height,stride,x,cy+row,dx,dy,offset,sample.Chroma))
+                    histogram[(int)Math.Round(sample.Luma)]++;
             }
         }
         int shade=0,bestCount=0;
@@ -99,8 +117,12 @@ internal sealed partial class NbaMeterDetector
             for(int i=0;i<offsets.Length;i++)
             {
                 var v=Pixel(pixels,width,height,stride,x+dx*offsets[i],cy+row+dy*offsets[i]);
-                rail[i]=Math.Abs(v.Luma-shade)<10 && v.Chroma<25;
-                if(i is >=3 and <=7 && v.Chroma<25 && v.Luma>=Math.Max(136,shade+37))bright++;
+                bool gray = Math.Abs(v.Luma-shade)<10;
+                bool lit = i is >=3 and <=7 && v.Luma>=Math.Max(136,shade+37);
+                bool neutral = v.Chroma<25 || (gray || lit) &&
+                    TintReduced(pixels,width,height,stride,x,cy+row,dx,dy,offsets[i],v.Chroma);
+                rail[i]=gray && neutral;
+                if(lit && neutral)bright++;
             }
             if(t is >=.16 and <=.88)
             {
@@ -129,13 +151,35 @@ internal sealed partial class NbaMeterDetector
             railScore = (confidence + (double)silhouetteRows/bodyRows) / 2;
         }
         if(bestLit==0 || confidence<.72 || bestLit<(bestEnd-bestStart+1)*.8)return null;
-        double measuredHeight=bestEnd/.96, progress=CurvedProgress(measuredHeight,bestStart);
+        double leadingEdge = bestStart;
+        if (bestStart > first)
+        {
+            // Only interpolate the already verified, bottom-connected leading edge.
+            // The center and two neighbors must give a rising luminance crossing.
+            double threshold = Math.Max(136, shade + 37);
+            double before = EdgeLuma(pixels, width, height, stride, bestStart - 1);
+            double after = EdgeLuma(pixels, width, height, stride, bestStart);
+            // Existing reference sweeps use the first bright row. Center the
+            // fractional correction on that row to keep the same timing origin.
+            if (before < threshold && after >= threshold && after - before >= 8)
+                leadingEdge = bestStart - .5 + (threshold - before) / (after - before);
+        }
+        double measuredHeight=bestEnd/.96, progress=CurvedProgress(measuredHeight,leadingEdge);
         double left=Math.Max(0,cx-(side<0?.27:.10)*measuredHeight-bar);
         double right=Math.Min(width,cx+(side>0?.27:.10)*measuredHeight+bar);
         double top=Math.Max(0,cy-bar),bottom=Math.Min(height,cy+measuredHeight+bar);
         return new Measurement(new VisionCrop(left/width,top/height,(right-left)/width,(bottom-top)/height),
             progress,confidence,measuredHeight,cx,cy,side*.19*measuredHeight,-side*.07*measuredHeight,bar)
-            { MeasuredFill = true, FillTopFromCap = bestStart };
+            { MeasuredFill = true, FillTopFromCap = leadingEdge };
+
+        double EdgeLuma(ReadOnlySpan<byte> data, int w, int h, int pitch, int row)
+        {
+            var (x,dx,dy) = CrossSection(row / nominal);
+            double y = cy + row;
+            return (BilinearLuma(data,w,h,pitch,x,y) +
+                BilinearLuma(data,w,h,pitch,x-.1*dx,y-.1*dy) +
+                BilinearLuma(data,w,h,pitch,x+.1*dx,y+.1*dy)) / 3;
+        }
 
         (double X,double Dx,double Dy) CrossSection(double t)
         {

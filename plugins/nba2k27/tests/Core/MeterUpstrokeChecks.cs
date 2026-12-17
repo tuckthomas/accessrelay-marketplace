@@ -96,7 +96,8 @@ internal static class MeterUpstrokeChecks
                 if (before.ShotToken == 0 || !(signal.HasDecision)) continue;
                 bool accepted = arbiter.Submit(new(before.SessionGeneration, before.ShotToken, sequence, capture, decision,
                     signal.TimeToTargetMs ?? 0, signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)
-                    { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction, TrackingFailure = signal.Message }, decision);
+                    { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction,
+                        TrackingFailure = signal.InvalidateAttempt ? signal.Message : null }, decision);
                 if (accepted && signal.TimeToTargetMs.HasValue) lead ??= signal.TimeToTargetMs;
             }
             if (shot.Truncated)

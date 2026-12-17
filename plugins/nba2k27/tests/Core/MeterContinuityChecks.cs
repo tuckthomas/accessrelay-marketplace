@@ -12,6 +12,7 @@ internal static class MeterContinuityChecks
         FailedForecastCannotRevive();
         AnchoredCompletionIsExplicit();
         HostRejectsHiddenFailures();
+        FirstEstimateNeedsFullLead();
         ForecastTimeIsNotShifted();
         CurvedForecastRequiresEnoughEvidence();
         WeakEarlyFalseLockRecoversCleanly();
@@ -109,7 +110,8 @@ internal static class MeterContinuityChecks
                     !held.ContinueCommittedAction && held.Samples == 4, "Rail-only evidence refreshed timing.");
             }
             var next = f.At(110, recover ? .53 : null, height: 640, rails: !recover, measured: recover);
-            Check(recover ? next.TimeToTargetMs.HasValue : next.InvalidateAttempt, "Rail-only grace failed to recover or expire.");
+            Check(recover ? next.TimeToTargetMs.HasValue : next.ContinueCommittedAction && next.TimeToTargetMs is null,
+                "Rail-only grace failed to recover or expire.");
         }
     }
 
@@ -130,7 +132,9 @@ internal static class MeterContinuityChecks
                 // A flat fill eventually has no positive fit velocity.
                 _ => Enumerable.Range(4, 8).Select(i => f.At(i * 20, .5)).Last()
             };
-            Check(observation.InvalidateAttempt && observation.TimeToTargetMs is null && !observation.ContinueCommittedAction,
+            Check(observation.TimeToTargetMs is null && (failure == "missing"
+                ? observation.ContinueCommittedAction && !observation.InvalidateAttempt
+                : observation.InvalidateAttempt && !observation.ContinueCommittedAction),
                 $"Saved forecast hid {failure} tracking failure.");
             Check(f.At(f.Time + 20, .7).InvalidateAttempt, $"{failure} failure revived without neutral or a new physical hold.");
             f.HostStart = Fixture.Ticks(f.Time + 10);
@@ -154,7 +158,13 @@ internal static class MeterContinuityChecks
         using var premature = new Fixture();
         premature.Ready(); premature.At(80, .6); premature.At(100, .7); premature.At(120, .8);
         premature.Anchor = Fixture.Ticks(150);
-        Check(premature.At(140, null).InvalidateAttempt, "A pre-anchor captured frame was allowed to continue a stroke.");
+        Check(premature.At(140, null).ContinueCommittedAction, "A visual dropout aborted motion before its anchor.");
+        using var race = new Fixture();
+        race.Ready();
+        Check(race.At(80, null).ContinueCommittedAction, "Missing frame bypassed the host's current stroke state.");
+        race.Anchor = Fixture.Ticks(130);
+        Check(race.At(100, null).ContinueCommittedAction && race.At(120, null).ContinueCommittedAction,
+            "A frame captured before motion permanently cancelled an executing ramp.");
         using var unforecasted = new Fixture(minimumConfidence: .99);
         unforecasted.At(0, .15); unforecasted.At(40, .18); unforecasted.At(80, .55); unforecasted.At(120, .58);
         var capped = unforecasted.At(160, 1);
@@ -212,6 +222,21 @@ internal static class MeterContinuityChecks
         var before = unstarted.Status;
         Check(!unstarted.Submit(new(before.SessionGeneration, before.ShotToken, 1, 100, 100, 0, .99, 0, true)
             { ContinueCommittedAction = true }, 100), "A completion observation started a new stroke.");
+    }
+
+    private static void FirstEstimateNeedsFullLead()
+    {
+        foreach (bool measured in new[] { false, true })
+        {
+            using var f = new Fixture();
+            for (int ms = 0; ms <= 60; ms += 20)
+            {
+                var s = f.At(ms, .2 + .005 * ms, measured: measured, lead: 120);
+                Check(!s.HasDecision, "A late first estimate reached the controller.");
+            }
+            var recovered = f.At(80, .6, measured: measured, lead: 70);
+            Check(recovered.TimeToTargetMs is > 79 and < 81, "An infeasible estimate poisoned subsequent forecasts.");
+        }
     }
 
     private static void ForecastTimeIsNotShifted()
@@ -450,7 +475,7 @@ internal static class MeterContinuityChecks
         }
         internal static long Ticks(int ms) => Stopwatch.Frequency * 2 + (long)(ms * Stopwatch.Frequency / 1000d);
         internal VisionSignalObservation At(int ms, double? progress, double x = 20, double height = 160, bool ambiguous = false, int? inputMs = null,
-            long shotToken = 1, bool armed = true, long? holdStart = null, bool rails = false, bool measured = false)
+            long shotToken = 1, bool armed = true, long? holdStart = null, bool rails = false, bool measured = false, double? lead = null)
         {
             Time = ms; _detector.Next = progress is { } p ? new(new(.1, .1, .2, .6), p, .95, height, x, 20) { MeasuredFill = measured } : null;
             _detector.HasRailIdentity = rails;
@@ -458,7 +483,7 @@ internal static class MeterContinuityChecks
             long effectiveHoldStart = holdStart ?? HostStart;
             return _predictor.Observe(_pixels, 100, 100, 400, ++_sequence, 1, Ticks(ms),
                 new(new ControllerState { RightY = short.MinValue }, Ticks(inputMs ?? ms), 1, shotToken, effectiveHoldStart, armed)
-                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor });
+                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor, MinimumStrokeLeadMs = lead });
         }
         internal void Ready()
         {
