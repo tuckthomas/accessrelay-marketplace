@@ -1,6 +1,7 @@
 import { React, useEffect, useRef, useState, ProfilePicker, GameplayPreview, ControllerTrainer, Select, SelectOption, Input, Slider, Checkbox, Badge, Button, Card, DiscardDialog, EmptyState, Field, Icon, Modal, Notice, Tabs, Toggle, hasUnsavedChanges, useUnsavedChanges, type VisionWorkspaceProps } from './host.js';
 import type { PointerEvent as Pointer } from 'react';
 import { MeterAssistance, meterArguments, meterDefaults } from './MeterAssistance.js';
+import { suggestedCopyName } from './ShotProfile.js';
 
 type Box = { left: number; top: number; width: number; height: number };
 type Run = (action: string, args?: any, done?: (result: any) => void) => Promise<any>;
@@ -212,14 +213,15 @@ function NumberField({ label, value, min, max, onChange, disabled = false }: { l
 function Metric({ label, value, unit }: { label: string; value: any; unit?: string }) { return <div className="vision-metric"><span>{label}</span><strong>{value}{unit && <small> {unit}</small>}</strong></div>; }
 
 function ProfileEditor({ profile, isSaved, fingerprint, run, busy, error, close }: { profile: any; isSaved: boolean; fingerprint: string; run: Run; busy: boolean; error: string; close: () => void }) {
-  const [p, setP] = useState(profile), [operation, setOperation] = useState('edit'), [copyName, setCopyName] = useState(profile.name + ' copy');
+  const defaultCopyName = suggestedCopyName(profile.name);
+  const [p, setP] = useState(profile), [operation, setOperation] = useState('edit'), [copyName, setCopyName] = useState(defaultCopyName);
   const [feet, setFeet] = useState(String(Math.floor(profile.heightInches / 12))), [inches, setInches] = useState(String(profile.heightInches % 12));
   const [pending, setPending] = useState<(() => void) | null>(null);
   const changed = JSON.stringify(p) !== JSON.stringify(profile) || feet !== String(Math.floor(profile.heightInches / 12)) || inches !== String(profile.heightInches % 12)
-    || (operation === 'copy' && copyName !== profile.name + ' copy');
+    || (operation === 'copy' && copyName !== defaultCopyName);
   useUnsavedChanges(changed);
   const leave = (action: () => void) => { if (busy) return; if (changed) setPending(() => action); else action(); };
-  const reset = () => { setP(profile); setFeet(String(Math.floor(profile.heightInches / 12))); setInches(String(profile.heightInches % 12)); setCopyName(profile.name + ' copy'); };
+  const reset = () => { setP(profile); setFeet(String(Math.floor(profile.heightInches / 12))); setInches(String(profile.heightInches % 12)); setCopyName(defaultCopyName); };
   const edit = (key: string, value: any) => setP((old: any) => ({ ...old, [key]: value }));
   return <><Modal open title={operation === 'delete' ? 'Delete this shot profile?' : operation === 'copy' ? 'Duplicate shot profile' : isSaved ? 'Edit shot profile' : 'Create a shot profile'} onClose={() => leave(close)} wide={operation === 'edit'}
     description={operation === 'delete' ? 'The saved setup will be removed. Recorded clips remain on disk.' : 'Match the player and custom jump shot you use in NBA 2K27.'}

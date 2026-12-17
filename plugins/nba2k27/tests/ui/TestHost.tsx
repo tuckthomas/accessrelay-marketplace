@@ -2,10 +2,10 @@ import type { ComponentProps } from 'react';
 import { VisionPage as HostVisionPage } from '@studio/pages/VisionPage';
 import { GameAddonPage as HostGameAddonPage } from '@studio/pages/GameAddonPage';
 import { ControllerPage as HostControllerPage } from '@studio/pages/ControllerPage';
-import { GamePluginProvider, gameUiHost } from '@studio/game-plugins/registry';
+import { GamePluginProvider, loadGameUiHost } from '@studio/game-plugins/registry';
 // Test the same emitted module that is installed, with the real host shared controls.
 import { createPlugin } from '../../dist/ui/index.js';
-const initial = { nba2k27: createPlugin(gameUiHost) };
+const initial = { nba2k27: createPlugin(await loadGameUiHost()) };
 export function VisionPage(props: ComponentProps<typeof HostVisionPage>) {
   return <GamePluginProvider initial={initial}><HostVisionPage {...props} /></GamePluginProvider>;
 }

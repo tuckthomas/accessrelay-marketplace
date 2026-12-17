@@ -2,6 +2,7 @@ import { React, useEffect, useRef, useState, Button, Card, Field, Input, Notice,
   ProfilePicker, GameplayPreview, Icon, Checkbox, useUnsavedChanges, type VisionWorkspaceProps } from './host.js';
 import { adjustMeterCalibration, successfulMeterResult } from './MeterCalibration.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
+import { suggestedCopyName } from './ShotProfile.js';
 
 export const meterDefaults = { version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold', style: 'curved', viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800, strokeDurationMs: 56, anchorFraction: .85,
@@ -44,9 +45,9 @@ const initialTiming = (s: any) => {
     ...(uncalibrated && zeroDelays ? { estimatedVideoDelayMs: 60, estimatedInputDelayMs: 15 } : {}),
     ...(legacyLateTarget && (s.correctionMs ?? 0) < 0 ? { correctionMs: 0 } : {}) };
 };
-type PracticeTrial = { active: boolean; before: string; pauseStarted: boolean; pausePromise: Promise<string> | null };
-type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean; trial: PracticeTrial };
-const practiceTrial = (before = ''): PracticeTrial => ({ active: false, before, pauseStarted: false, pausePromise: null });
+type PracticeTrial = { active: boolean; before: string; autoReceipt: string; pauseStarted: boolean; pausePromise: Promise<string> | null };
+type AssistanceStart = { epoch: number; automatic: boolean; cancelled: boolean; armAttempted: boolean; trial: PracticeTrial };
+const practiceTrial = (before = ''): PracticeTrial => ({ active: false, before, autoReceipt: '', pauseStarted: false, pausePromise: null });
 const emptySettings = {};
 
 export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile }: VisionWorkspaceProps & { editProfile: (profile?: any) => void }) {
@@ -56,7 +57,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [feedback, setFeedback] = useState({ timing: '', tempo: '', shotType: '' }), [skipped, setSkipped] = useState('');
   const [savedResult, setSavedResult] = useState('');
   const [autoSubmitPractice, setAutoSubmitPractice] = useState(false);
-  const autoAppliedReceipt = useRef('');
+  const feedbackEpoch = useRef(0);
   const [resultMessage, setResultMessage] = useState('');
   const [adjustmentFailed, setAdjustmentFailed] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -114,6 +115,21 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const awaitingFeedback = !accepted && matching && !used && signature !== skipped;
   const ocr = s.ocrFeedback;
   const ocrMatches = !!ocr && !!receipt && ocr.receiptId === receipt.id && ocr.runId === receipt.runId;
+  // A result belongs to the trial this page started. Never adopt an old receipt
+  // when opening the page, switching profiles or enabling automatic practice.
+  useEffect(() => () => { cancelFeedback(); cancelStart(); }, [profile?.id, source]);
+  useEffect(() => {
+    const owner = trial.current;
+    if (!owner.active || owner.pauseStarted || !matching || signature === owner.before) return;
+    if (autoSubmitPractice && awaitingFeedback) owner.autoReceipt = signature;
+    void pauseTrial(owner);
+  }, [signature, matching]);
+  const automaticReady = autoSubmitPractice && config.autoOcrTiming && !accepted && !!profile?.usesShotMeter && !!source
+    && connected && !inputMissing && session.running && !session.sourceStale && !s.stopping;
+  useEffect(() => {
+    const pending = trial.current.autoReceipt;
+    if (!automaticReady || (pending && (signature !== pending || s.lastAttempt?.outcome === 'cancelled'))) cancelAutomatic();
+  }, [automaticReady, signature, s.lastAttempt?.outcome]);
   useEffect(() => { setFeedback({ timing: '', tempo: '', shotType: '' }); }, [signature]);
   useEffect(() => {
     if (!awaitingFeedback || !ocrMatches || !config.autoOcrTiming || ocr.feedbackEligible === false || receipt?.eligibleForFeedback === false) return;
@@ -123,16 +139,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       tempo: config.inputMode === 'rhythm' ? (ocr.shotType === 'timing' ? 'none' : (ocr.tempo || 'none')) : 'none'
     };
     setFeedback(old => (old.timing || old.shotType ? old : nextFeedback));
-    if (autoSubmitPractice && autoAppliedReceipt.current !== signature && nextFeedback.timing && (config.inputMode !== 'rhythm' || (nextFeedback.shotType && nextFeedback.tempo))) {
-      autoAppliedReceipt.current = signature;
-      void (async () => {
-        await saveFeedbackWith(nextFeedback);
-        if (config.inputMode !== 'rhythm' || nextFeedback.shotType === 'rhythm') {
-          try { await run('armedSet', { armed: true }); trial.current.active = true; } catch { /* shown in UI */ }
-        }
-      })();
+    if (automaticReady && !dirty && trial.current.autoReceipt === signature && nextFeedback.timing
+        && (config.inputMode !== 'rhythm' || (nextFeedback.shotType && nextFeedback.tempo))) {
+      void saveFeedbackWith(nextFeedback, true);
     }
-  }, [awaitingFeedback, ocrMatches, signature, config.autoOcrTiming, autoSubmitPractice]);
+  }, [awaitingFeedback, ocrMatches, signature, config.autoOcrTiming, automaticReady, ocr?.timing, ocr?.tempo,
+    ocr?.shotType, ocr?.feedbackEligible, receipt?.eligibleForFeedback]);
 
   async function run(action: string, args?: any) {
     if (lifecycle.current.mounted) { setBusy(action); setError(''); }
@@ -149,6 +161,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     owner.pausePromise = (async () => {
       try { await commandRef.current('armedSet', { armed: false }); owner.active = false; return ''; }
       catch (e) {
+        owner.autoReceipt = '';
         let message = `Could not pause automatic reversal: ${e instanceof Error ? e.message : String(e)}`;
         try { await commandRef.current('stop'); owner.active = false; message += ' Preview stopped to disable assistance.'; }
         catch (stopError) { message += ` Preview could not be stopped: ${stopError instanceof Error ? stopError.message : String(stopError)}`; }
@@ -159,8 +172,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     try { return await owner.pausePromise; }
     finally { owner.pausePromise = null; if (lifecycle.current.mounted) setBusy(''); }
   }
-  function startOperation() {
-    const operation: AssistanceStart = { epoch: lifecycle.current.epoch, cancelled: false, armAttempted: false, trial: practiceTrial(signature) };
+  function startOperation(automatic: boolean) {
+    const operation: AssistanceStart = { epoch: lifecycle.current.epoch, automatic, cancelled: false, armAttempted: false, trial: practiceTrial(signature) };
     starting.current = operation; return operation;
   }
   const currentStart = (operation: AssistanceStart) => lifecycle.current.mounted && !operation.cancelled
@@ -171,21 +184,21 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     return errors;
   }
   function cancelStart() { if (starting.current) starting.current.cancelled = true; }
+  function cancelFeedback() { feedbackEpoch.current++; trial.current.autoReceipt = ''; }
+  function cancelAutomatic() {
+    if (trial.current.autoReceipt) cancelFeedback();
+    const pending = starting.current;
+    if (pending?.automatic && !pending.cancelled) { pending.cancelled = true; void cleanupStart(pending); }
+  }
   async function pauseAssistance() {
-    cancelStart();
+    cancelFeedback(); cancelStart(); rearmProfile.current = '';
     await pauseTrial(trial.current, true);
   }
   async function stopPreview() {
-    cancelStart();
+    cancelFeedback(); cancelStart(); rearmProfile.current = '';
     try { await run('stop'); trial.current.active = false; }
     catch { /* Keep ownership so navigation can retry disabling this trial. */ }
   }
-  // Pause only a practice trial explicitly started here after its new native receipt.
-  // Opening the page or receiving an old receipt never changes controller output.
-  useEffect(() => {
-    if (!trial.current.active || trial.current.pauseStarted || !matching || signature === trial.current.before) return;
-    void pauseTrial(trial.current);
-  }, [signature, matching]);
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   function changeActivation(value: string) {
@@ -199,17 +212,22 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     setAdjustmentFailed(false);
   }
   async function preview() {
-    try { await save({ ...config, calibrationTrial: !accepted }); await run('start', { loadModel: true }); } catch { /* shown beside actions */ }
+    const operation = startOperation(false);
+    try {
+      await save({ ...config, calibrationTrial: !accepted });
+      if (currentStart(operation)) await run('start', { loadModel: true });
+    } catch { /* shown beside actions */ }
+    finally { if (starting.current === operation) starting.current = null; }
   }
   async function connect() {
     try { const result = await run('connectOutput'); if (result?.connected === true) setConnectionConfirmed(true); } catch { /* shown beside actions */ }
   }
-  async function begin() {
-    setSavedResult('');
-    const operation = startOperation();
+  async function begin(automatic = false) {
+    if (!automatic) setSavedResult('');
+    const operation = startOperation(automatic);
     trial.current = operation.trial; operation.trial.active = !accepted;
     try {
-      if (prepare) {
+      if (!automatic && prepare) {
         const next = { ...config, calibrationTrial: !accepted };
         await run('signalConfigure', { ...meterArguments(next, timing), restart: !!session.running });
         if (!currentStart(operation)) return;
@@ -217,7 +235,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         if (savedResult) setResultMessage('Result saved. Timing settings applied for the next trial. Start the next practice trial when ready.');
         setAdjustmentFailed(false);
       }
-      if (!session.running || session.modelReady === false) {
+      if (!automatic && (!session.running || session.modelReady === false)) {
         if (session.running && !prepare) await run('stop');
         if (!currentStart(operation)) return;
         operation.armAttempted = true;
@@ -238,9 +256,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   async function switchProfile(id: string) {
     if (!id || id === profile?.id) return;
     const wasArmed = !!output.armed;
-    rearmProfile.current = wasArmed ? id : '';
+    cancelFeedback(); cancelStart(); rearmProfile.current = '';
+    const epoch = feedbackEpoch.current;
     try {
-      if (wasArmed) { cancelStart(); await pauseTrial(trial.current, true); }
+      if (wasArmed && await pauseTrial(trial.current, true)) return;
+      if (!lifecycle.current.mounted || feedbackEpoch.current !== epoch) return;
+      rearmProfile.current = wasArmed ? id : '';
       await run('profileSelect', { id, restart: !!session.running });
     } catch { rearmProfile.current = ''; }
   }
@@ -248,24 +269,34 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     const trimmed = copyName.trim();
     if (!profile || !trimmed) return;
     const wasArmed = !!output.armed;
+    cancelFeedback(); cancelStart(); rearmProfile.current = '';
+    const epoch = feedbackEpoch.current;
     try {
-      if (wasArmed) { cancelStart(); await pauseTrial(trial.current, true); }
+      if (wasArmed && await pauseTrial(trial.current, true)) return;
+      if (!lifecycle.current.mounted || feedbackEpoch.current !== epoch) return;
       const created = await run('profileDuplicate', { id: profile.id, name: trimmed, restart: !!session.running });
       rearmProfile.current = wasArmed && created?.id ? created.id : '';
       setCopying(false);
     } catch { rearmProfile.current = ''; }
   }
-  async function saveFeedbackWith(chosen = feedback) {
+  async function saveFeedbackWith(chosen = feedback, automatic = false) {
     if (savingFeedback.current) return;
+    const owner = trial.current, epoch = feedbackEpoch.current;
+    const current = () => lifecycle.current.mounted && owner === trial.current && feedbackEpoch.current === epoch
+      && (!automatic || owner.autoReceipt === signature);
     savingFeedback.current = true;
     setAdjustmentFailed(false);
     let resultSaved = false;
     try {
       cancelStart();
-      if (output.armed) await run('armedSet', { armed: false });
-      trial.current.active = false;
+      if (owner.pausePromise && await owner.pausePromise) return;
+      if (!current()) return;
+      if (output.armed && !owner.pauseStarted) await run('armedSet', { armed: false });
+      if (!current()) return;
+      owner.active = false;
       await run('signalFeedback', { receiptId: receipt.id, runId: receipt.runId,
         feedback: config.inputMode === 'rhythm' ? chosen : { timing: chosen.timing, tempo: 'none' } });
+      if (!current()) return;
       resultSaved = true;
       setSkipped(signature); setSavedResult(signature);
       const adjustment = adjustMeterCalibration(config, timing, chosen, calibration.tuningContextKey);
@@ -276,16 +307,24 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         setDirty(true); setConfig(adjustment.configuration); setTiming(adjustment.timing);
         appliedAdjustment.current = { correctionMs: adjustment.timing.correctionMs, strokeDurationMs: adjustment.configuration.strokeDurationMs };
         await run('signalConfigure', { ...meterArguments(adjustment.configuration, adjustment.timing), restart: true });
+        if (!current()) return;
         setDirty(false);
       }
-      setResultMessage(`Result saved. ${adjustment.message} Start the next practice trial when ready.`);
+      const completed = successes + Number(successfulMeterResult(chosen, config.inputMode)) >= 3;
+      if (automatic && !completed && (config.inputMode !== 'rhythm' || chosen.shotType === 'rhythm')) {
+        setResultMessage(`Result saved. ${adjustment.message}`);
+        await begin(true);
+        return;
+      }
+      setResultMessage(completed ? 'Three matching results saved. Save calibration to finish.'
+        : `Result saved. ${adjustment.message} Start the next practice trial when ready.`);
     } catch {
-      if (resultSaved) {
+      if (current() && resultSaved) {
         setAdjustmentFailed(true);
         setResultMessage('Result saved, but the next-trial adjustment could not be applied. Retry the adjustment before starting another trial.');
       }
       // Keep selections if saving failed; keep the proposed settings if applying failed.
-    } finally { savingFeedback.current = false; }
+    } finally { owner.autoReceipt = ''; savingFeedback.current = false; }
   }
   async function confirm() {
     try {
@@ -323,7 +362,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
         onSelect={id => { void switchProfile(id); }} onCreate={() => editProfile()} />
       <Button disabled={!profile || locked || working || dirty} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
-      <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(`${profile.name} copy`); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
+      <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
       <Field label="Shooting input"><Select value={config.inputMode} disabled={locked || working} onValueChange={v => edit('inputMode', v)}>
         <SelectOption value="rhythm">Rhythm · right stick</SelectOption><SelectOption value="button">Shoot button</SelectOption></Select></Field>
       {config.inputMode === 'rhythm' && <Field label="Shot trigger"><Select value={config.trigger ?? 'largeRight'} disabled={locked || working} onValueChange={v => edit('trigger', v)}>
@@ -396,8 +435,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               <span>Auto-adapt timing from shot feedback (OCR)</span></label>
             {s.ocrReaderStatus && <p role="status">{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number'
               ? ` Current timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</p>}
-            {!accepted && <label className="meter-ocr-toggle"><Checkbox checked={autoSubmitPractice} disabled={working || config.autoOcrTiming === false}
-              onChange={e => setAutoSubmitPractice(e.target.checked)} />
+            {!accepted && <label className="meter-ocr-toggle"><Checkbox checked={autoSubmitPractice} disabled={!autoSubmitPractice && (working || config.autoOcrTiming === false)}
+              onChange={e => { if (!e.target.checked) cancelAutomatic(); setAutoSubmitPractice(e.target.checked); }} />
               <span>Auto-save OCR practice results &amp; re-arm</span></label>}
             {ocr?.message && <p className="subtle" role="status">{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}{ocr.rawText ? ` (${ocr.rawText})` : ''}</p>}
             {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && <details className="meter-ocr-history"><summary>Shot feedback log ({s.ocrHistory.length})</summary>

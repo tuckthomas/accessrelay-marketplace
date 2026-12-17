@@ -1,7 +1,7 @@
 vi.mock('@studio/game-plugins/registry', async importOriginal => {
   const actual = await importOriginal<typeof import('@studio/game-plugins/registry')>();
   const { createPlugin } = await import('../../dist/ui/index.js');
-  const initial = { nba2k27: createPlugin(actual.gameUiHost) };
+  const initial = { nba2k27: createPlugin(await actual.loadGameUiHost()) };
   return { ...actual, GamePluginProvider: ({ children }: any) => <actual.GamePluginProvider initial={initial}>{children}</actual.GamePluginProvider> };
 });
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -45,18 +45,18 @@ describe('NBA workspace integration', () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Your workspace', exact: true });
     fireEvent.click(screen.getByRole('button', { name: 'Add-Ons', exact: true }));
-    expect(screen.getByRole('img', { name: 'NBA 2K27 cover art' })).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'NBA 2K27 cover art' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open NBA 2K27', exact: true }));
     await screen.findByRole('heading', { name: 'NBA 2K27', exact: true });
     expect(harness.command).toHaveBeenCalledWith('vision.pluginSelect', { id: 'nba2k27' });
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'gameAddon', visible: true }));
-    expect(screen.getByRole('heading', { name: 'Profile presets' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Profile presets' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Back to Add-Ons' })).toBeTruthy();
 
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: 'Model Training', exact: true }));
     await screen.findByRole('heading', { name: /^(AI )?Model Training$/, exact: true });
-    expect(screen.getByRole('button', { name: 'Record training clip' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Record training clip' })).toBeTruthy();
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.recordStart', 'controller.outputStart'].includes(method))).toBe(false);
   });
 
@@ -75,14 +75,16 @@ describe('NBA workspace integration', () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Your workspace', exact: true });
     fireEvent.click(screen.getByRole('button', { name: 'Live Gameplay', exact: true }));
+    await screen.findByRole('heading', { name: 'Live Gameplay', exact: true });
+    await screen.findByRole('combobox', { name: 'Capture source' });
     expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Profile presets' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add-Ons', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open NBA 2K27', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open NBA 2K27', exact: true }));
     await screen.findByRole('heading', { name: 'NBA 2K27', exact: true });
-    expect(screen.getByRole('button', { name: 'Detach', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Detach', exact: true })).toBeTruthy();
 
     fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }), { target: { value: '137' } });
@@ -94,10 +96,12 @@ describe('NBA workspace integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByRole('button', { name: 'Record training clip' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Live analysis' })).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Offline training jobs' })).toBeTruthy();
+    fireEvent.click(await screen.findByText('Assistant offline workflows'));
+    expect(await screen.findByRole('heading', { name: 'Offline training jobs' })).toBeTruthy();
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'training', visible: true }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    await screen.findByRole('heading', { name: 'Studio settings' });
     expect(screen.queryByRole('button', { name: 'Register dataset folder' })).toBeNull();
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.stop', 'vision.recordStart'].includes(method))).toBe(false);
   });

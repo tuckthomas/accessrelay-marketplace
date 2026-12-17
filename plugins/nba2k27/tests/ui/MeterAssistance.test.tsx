@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { selectValue } from '@studio/select-test-helper';
-import { gameUiHost } from '@studio/game-plugins/registry';
+import { loadGameUiHost } from '@studio/game-plugins/registry';
 import { createPlugin } from '../../dist/ui/index.js';
 
-const Workspace = createPlugin(gameUiHost).VisionWorkspace!;
+const Workspace = createPlugin(await loadGameUiHost()).VisionWorkspace!;
 afterEach(cleanup);
 function fixture(overrides: any = {}) {
   const profile = { id: 'shot-profile', name: 'Stretch Big', cameraView: '2K', meterReleaseType: 'Push', usesShotMeter: true };
@@ -14,7 +14,118 @@ function fixture(overrides: any = {}) {
     status: { session: { running: true, canArm: true }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }, ...overrides };
 }
 
+const autoSave = () => screen.getByRole('checkbox', { name: 'Auto-save OCR practice results & re-arm' });
+const practiceResult = (id = 1, timing = 'excellent') => ({
+  lastAction: { id, runId: 'run', configurationKey: 'current-setup', eligibleForFeedback: true },
+  ocrFeedback: { receiptId: id, runId: 'run', timing, tempo: 'excellent', shotType: 'rhythm', feedbackEligible: true }
+});
+
 describe('meter calibration workflow', () => {
+  it('keeps the suggested copy name within the native limit without splitting a character', () => {
+    const state = fixture();
+    state.selectedProfile.name = 'A'.repeat(74) + '\u{1F3C0}' + 'BCDE';
+    render(<Workspace mode="live" state={state} status={state.status} command={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect((screen.getByLabelText('New profile name') as HTMLInputElement).value).toBe('A'.repeat(74) + ' copy');
+  });
+  it('does not start a delayed preview after leaving the add-on', async () => {
+    let saved!: () => void;
+    const command = vi.fn((action: string) => action === 'signalConfigure'
+      ? new Promise<void>(resolve => { saved = resolve; }) : Promise.resolve());
+    const state = fixture();
+    const view = render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    view.unmount();
+    await act(async () => saved());
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalConfigure']);
+  });
+  it('waits for late OCR, applies the adjustment and cleans up a delayed re-arm on exit', async () => {
+    const state = fixture(), result = practiceResult(1, 'late');
+    let rearm!: () => void;
+    const command = vi.fn().mockResolvedValue(null);
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(autoSave());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
+    command.mockClear();
+    await act(async () => view.rerender(<Workspace mode="live" state={state}
+      status={{ ...state.status, lastAction: result.lastAction, output: { armed: true } }} command={command} />));
+    expect(command.mock.calls).toEqual([['armedSet', { armed: false }]]);
+    command.mockImplementation((action: string, args: any) => action === 'armedSet' && args.armed
+      ? new Promise<void>(resolve => { rearm = resolve; }) : Promise.resolve());
+    await act(async () => view.rerender(<Workspace mode="live" state={state}
+      status={{ ...state.status, ...result }} command={command} />));
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'signalFeedback', 'signalConfigure', 'armedSet']);
+    expect(command.mock.calls[2][1].correctionMs).toBe(-8);
+    view.unmount();
+    command.mockClear();
+    await act(async () => rearm());
+    expect(command).toHaveBeenCalledWith('armedSet', { armed: false });
+  });
+  it('aborts a live profile change if disarming fails', async () => {
+    const state = fixture();
+    const command = vi.fn(async (action: string) => { if (action === 'armedSet') throw Error('Cannot pause'); });
+    render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save copy' })));
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'stop']);
+    expect(screen.getByText(/Cannot pause/)).toBeTruthy();
+  });
+  it.each(['signalFeedback', 'signalConfigure'])('never re-arms after %s fails during auto-save', async failure => {
+    const state = fixture();
+    const command = vi.fn(async (action: string) => { if (action === failure) throw Error('Save rejected'); });
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(autoSave());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
+    command.mockClear();
+    await act(async () => view.rerender(<Workspace mode="live" state={state}
+      status={{ ...state.status, ...practiceResult(1, 'late') }} command={command} />));
+    expect(command.mock.calls.map(([name]) => name)).toContain(failure);
+    expect(command).not.toHaveBeenCalledWith('armedSet', { armed: true });
+    expect(screen.getByText(/Save rejected/)).toBeTruthy();
+  });
+  it.each(['leave', 'stop', 'disconnect', 'profile', 'cancel'])('abandons a pending OCR save on %s', async reason => {
+    let finishSave!: () => void;
+    const command = vi.fn((action: string) => action === 'signalFeedback'
+      ? new Promise<void>(resolve => { finishSave = resolve; }) : Promise.resolve());
+    const state = fixture(), result = { ...state.status, ...practiceResult(1, 'late') };
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(autoSave());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
+    await act(async () => view.rerender(<Workspace mode="live" state={state} status={result} command={command} />));
+    expect(finishSave).toBeTypeOf('function');
+    command.mockClear();
+    if (reason === 'leave') view.unmount();
+    if (reason === 'stop') fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }));
+    if (reason === 'cancel') fireEvent.click(autoSave());
+    if (reason === 'disconnect') view.rerender(<Workspace mode="live" state={state}
+      status={{ ...result, controllerConnection: { connected: false, inputConnected: false } }} command={command} />);
+    if (reason === 'profile') view.rerender(<Workspace mode="live" state={{ ...state,
+      selectedProfile: { ...state.selectedProfile, id: 'other' } }} status={result} command={command} />);
+    await act(async () => finishSave());
+    expect(command.mock.calls.map(([name]) => name)).not.toContain('signalConfigure');
+    expect(command).not.toHaveBeenCalledWith('armedSet', { armed: true });
+  });
+  it('does not activate output for an old OCR result when opting in', async () => {
+    const state = fixture(), command = vi.fn().mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, ...practiceResult() }} command={command} />);
+    await act(async () => fireEvent.click(autoSave()));
+    expect(command).not.toHaveBeenCalled();
+  });
+  it('pauses each new practice shot, saves it once and stops re-arming at three matches', async () => {
+    const state = fixture(), command = vi.fn().mockResolvedValue(null);
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(autoSave());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
+    for (let id = 1; id <= 3; id++) {
+      command.mockClear();
+      const next = { ...state, assistance: { ...state.assistance, successfulTrials: id - 1 } };
+      const status = { ...state.status, ...practiceResult(id), output: { armed: true } };
+      await act(async () => view.rerender(<Workspace mode="live" state={next} status={status} command={command} />));
+      await act(async () => view.rerender(<Workspace mode="live" state={next} status={{ ...status }} command={command} />));
+      expect(command.mock.calls.map(([name, args]) => name === 'armedSet' ? args.armed : name))
+        .toEqual(id === 3 ? [false, 'signalFeedback'] : [false, 'signalFeedback', true]);
+    }
+  });
   it('graphs the applied auto-green stroke offline and moves the release point when tuning changes', () => {
     const state = fixture(), command = vi.fn();
     const stroke = { durationMs: 54, fullUpHoldMs: 48, anchorFraction: .85, anchorTimeFraction: .85, smooth: false, automaticDown: true };

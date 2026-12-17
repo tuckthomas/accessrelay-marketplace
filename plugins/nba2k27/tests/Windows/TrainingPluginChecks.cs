@@ -69,9 +69,19 @@ internal static class TrainingPluginChecks
         Import(pack with { Id = "nba2k27-training", GameId = "nba2k27", TrainingAdapter = "nba2k27-training-v1" });
         Check(registry.Plugins.Count == 0, "An enabling manifest exposed bundled game code.");
         var repository = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "packages/nba2k27-training/1.1.0/pack.json"))) repository = repository.Parent;
-        if (repository is null) throw new InvalidOperationException("Build the actual training implementation package first.");
-        library.Import(Path.Combine(repository.FullName, "packages/nba2k27-training/1.1.0/pack.json"), CancellationToken.None);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "catalog.json"))) repository = repository.Parent;
+        if (repository is null) throw new InvalidOperationException("Run inside the Marketplace checkout.");
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(repository.FullName, "catalog.json")));
+        var listing = catalog.RootElement.GetProperty("entries").EnumerateArray().Single(entry =>
+            entry.GetProperty("id").GetString() == "nba2k27" && entry.GetProperty("kind").GetString() == "training-plugin");
+        string version = listing.GetProperty("version").GetString()!;
+        string relative = $"packages/nba2k27/{version}/pack.json";
+        Check(Version.TryParse(version, out _) && listing.GetProperty("manifestPath").GetString() == relative,
+            "The NBA listing does not identify its versioned implementation.");
+        var current = GamePackDefinition.Read(Path.Combine(repository.FullName, relative));
+        Check(current.Manifest.Id == "nba2k27" && current.Manifest.Version == version &&
+            current.ManifestSha256 == listing.GetProperty("manifestSha256").GetString(), "Catalog and package disagree.");
+        library.Import(current, CancellationToken.None);
         registry.Reload();
         Check(registry.Plugins.Count == 1 && registry.Plugins[0].Id == "nba2k27", "Installing training did not enable the NBA adapter.");
         var plugin = registry.Plugins[0]; registry.Reload(); Check(ReferenceEquals(plugin, registry.Plugins[0]), "Refresh replaced active profile state.");

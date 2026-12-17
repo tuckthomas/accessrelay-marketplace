@@ -1,11 +1,11 @@
 import { selectValue } from '@studio/select-test-helper';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { gameUiHost } from '@studio/game-plugins/registry';
+import { loadGameUiHost } from '@studio/game-plugins/registry';
 import { createPlugin } from '../../dist/ui/index.js';
 
 afterEach(cleanup);
-const Tuning = createPlugin(gameUiHost).ControllerTuning!;
+const Tuning = createPlugin(await loadGameUiHost()).ControllerTuning!;
 
 describe('NBA controller feedback integration', () => {
   // The current host uses Lua scripts rather than a Sequences tab. Test the

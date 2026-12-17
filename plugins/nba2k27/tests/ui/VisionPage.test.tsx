@@ -153,6 +153,14 @@ describe('vision workflows', () => {
     expect(command.mock.calls.some(([action]) => ['start', 'recordStart', 'connectOutput', 'armedSet'].includes(action))).toBe(false);
   });
 
+  it('suggests a valid name for a maximum length shot profile in the training editor', () => {
+    const full = { ...profile, name: 'A'.repeat(80) };
+    render(<VisionPage mode="training" state={fixture({ selectedProfile: full, profiles: [full] })} status={null} command={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate saved profile' }));
+    expect((screen.getByRole('textbox', { name: 'Copy name' }) as HTMLInputElement).value).toBe('A'.repeat(75) + ' copy');
+  });
+
   it('lets height be cleared and reentered and keeps release blending complementary in saved profile data', async () => {
     const command = vi.fn().mockResolvedValue(profile);
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
