@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from package_sources import implementation_files
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
@@ -48,7 +49,10 @@ for item in catalog['entries']:
             assert 1 <= len(choices) <= 16 and len({choice['id'] for choice in choices}) == len(choices)
             assert all(isinstance(choice['adjustmentMs'], int) and abs(choice['adjustmentMs']) <= 100 for choice in choices)
             assert any(choice['id'] == 'none' and choice['adjustmentMs'] == 0 for choice in choices)
-        assert trainer == json.loads((root / 'plugins/nba2k27/controller-trainer.json').read_text(encoding='utf-8'))
+        if not args.catalog_only:
+            game = manifest['gameId']
+            assert re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,59}', game)
+            assert trainer == json.loads((root / 'plugins' / game / 'controller-trainer.json').read_text(encoding='utf-8'))
     for asset in manifest['assets']:
         parts = Path(asset['path']).parts
         assert not Path(asset['path']).is_absolute() and '..' not in parts and ':' not in asset['path']
@@ -67,9 +71,17 @@ for item in catalog['entries']:
             assert declared[runtime[key]] == kind
         assert runtime['modelDirectory'] == 'capture-models'
         provenance = json.loads((path.parent / 'data/source.json').read_text())
+        assert provenance['contractVersion'] == runtime['contractVersion']
+        assert provenance['plugin'] == "plugins/" + manifest['gameId']
+        plugin = (root / provenance['plugin']).resolve()
+        assert plugin.parent == (root / 'plugins').resolve() and provenance['sources']
+        if not args.catalog_only:
+            expected = {file.relative_to(root).as_posix() for file in implementation_files(plugin)}
+            assert set(provenance['sources']) == expected, 'Package source inventory changed. Publish a new immutable version.'
+            assert json.loads((plugin / 'package.json').read_text(encoding='utf-8'))['version'] == manifest['version']
         for name, digest in provenance['sources'].items():
             source = (root / name).resolve()
-            assert source.is_relative_to(root / 'plugins')
+            assert source.is_relative_to(plugin), name
             assert re.fullmatch(r'[a-f0-9]{64}', digest), name
             if not args.catalog_only:
                 assert hashlib.sha256(source.read_bytes().replace(b'\r\n', b'\n')).hexdigest() == digest, name

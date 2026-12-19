@@ -1,5 +1,8 @@
 using EliteScriptStudio.Vision;
 
+if (args is ["--shot-feedback-replay", var library, var recording, var feedbackReport])
+{ ShotFeedbackReplayChecks.Run(library, recording, feedbackReport); return; }
+
 if (args is ["--meter-color-replay", var replay, var models, var replayRuntime, var report])
 {
     MeterColorReplay.Run(replay, models, replayRuntime, report);

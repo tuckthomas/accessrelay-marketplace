@@ -12,6 +12,13 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public string Id => "nba2k27";
     public string Name => "NBA 2K27";
+    public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings) => new NbaFeedbackSession(settings);
+    public bool UseSavedFeedback(VisionSettings settings) => !NbaFeedbackSession.IsTrial(settings);
+    public IReplayPractice ReplayPractice => NbaReplayPractice.Instance;
+    public string AcquisitionInstructions => "Return to gameplay and take one manual shot. Its full gameplay clip is saved when controller input or a raised-hands pose triggers capture.";
+    public string ReviewInstructions => "Review the detected player, meter, court and feedback areas.";
+    public string ReferenceInstructions => "Return to gameplay and take one manual shot. Waiting for fresh physical input to capture the meter reference.";
+    public string? ResolveLegacyControllerAction(string command) => command == "nbaFeedback" ? "feedback" : null;
     public string OutputContract => "temporal-release-v1";
     public string TrainingWorkflowFile => "Run-NbaTraining.py";
     public IReadOnlyList<string> CameraViews => Nba2K27ShotProfile.CameraViews;
@@ -70,6 +77,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
             return (profile.WithRecording(Nba2K27Tuning.Apply(recording, adjustment)), adjustment);
         }
         var variant = Choice<ShotVariant>(args, "variant");
+        if (profile.Timings.IsEmpty) profile = profile with { Timings = Nba2K27Tuning.Presets };
         return (profile.WithTiming(variant, Nba2K27Tuning.Apply(profile.GetTiming(variant), adjustment)), adjustment);
     }
 

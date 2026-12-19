@@ -4,7 +4,7 @@
   "id": "nba2k27",
   "version": "1.0.0",
   "name": "NBA 2K27",
-  "description": "Optional controller rhythm sequence. Existing player profiles and temporal vision use the built-in NBA adapter. No gameplay model weights are bundled.",
+  "description": "Optional controller rhythm sequence. Install the separate NBA 2K27 implementation for player profiles and temporal vision. No gameplay model weights are bundled.",
   "license": "0BSD; see repository LICENSE",
   "visionAdapter": "temporal-release-v1",
   "assets": [

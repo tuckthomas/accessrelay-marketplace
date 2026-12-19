@@ -69,13 +69,15 @@ function NbaLuaShotTrainer({ controller }: { controller?: VisionWorkspaceProps['
     return <Card title="Lua shot trainer"><p className="subtle">Controller scripting integration is unavailable in this host.</p></Card>;
   }
   const packs: any[] = controller.state?.trainerPacks || controller.state?.gamePacks || [];
-  const pack = packs.find(item => item.manifest?.controllerTrainer && (item.manifest?.gameId === 'nba2k27' || item.manifest?.id === 'nba2k27'));
+  const profile = controller.state?.activeProfile;
+  const current = profile?.gamePack;
+  const trainers = packs.filter(item => item.manifest?.controllerTrainer && (item.manifest?.gameId === 'nba2k27' || item.manifest?.id === 'nba2k27'));
+  // A newer package can coexist with recordings pinned to an earlier, verified trainer.
+  const pinned = trainers.find(item => current?.id === item.manifest.id && current?.version === item.manifest.version && current?.manifestSha256 === item.manifestSha256);
+  const pack = pinned || trainers[0];
   if (!pack) {
     return <Card title="Lua shot trainer"><p className="subtle">Reinstall or refresh the NBA 2K27 add-on to enable the Lua shot trainer.</p></Card>;
   }
-  const profile = controller.state?.activeProfile;
-  const current = profile?.gamePack;
-  const matches = current?.id === pack.manifest.id && current?.version === pack.manifest.version && current?.manifestSha256 === pack.manifestSha256;
   const setup = async () => {
     setBusy(true); setError(''); setMessage('');
     try {
@@ -88,12 +90,13 @@ function NbaLuaShotTrainer({ controller }: { controller?: VisionWorkspaceProps['
   return <div className="page-stack">
     {error && <Notice tone="danger">{error}</Notice>}
     {message && <Notice tone="success">{message}</Notice>}
-    {!matches ? <Card title="Lua shot trainer" description="Record Standing Still, Off-Dribble, and Fade-Away physical baselines into standalone Lua scripts and tune timing/tempo from feedback.">
+    {!pinned ? <Card title="Lua shot trainer" description="Record Standing Still, Off-Dribble, and Fade-Away physical baselines into standalone Lua scripts and tune timing/tempo from feedback.">
       <div className="stack">
         <p className="subtle">Active controller profile: <strong>{profile?.name || 'None'}</strong>. Creating a trainer profile keeps your existing controller profiles intact and lets you switch cleanly between Lua baseline playback and other setups.</p>
         <Button variant="primary" busy={busy} onClick={() => void setup()}>Create NBA 2K27 trainer profile</Button>
       </div>
-    </Card> : <ControllerTrainer key={pack.key + ':' + profile.id} state={controller.state} status={controller.status} command={controller.command} pack={pack} />}
+    </Card> : <ControllerTrainer key={pack.key + ':' + profile.id} state={controller.state} status={controller.status} command={controller.command} pack={pack}
+      actionName="shot" recordingHelp="Record one complete shot, then release the shot button or return the right stick to center. Only the selected shot input is recorded and replayed. Move and dribble manually. Other controls stay live during playback. Idle time before and after the shot is removed." />}
   </div>;
 }
 

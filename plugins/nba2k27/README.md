@@ -1,6 +1,22 @@
 # NBA 2K27 implementation
 
-NBA 2K27 version 2.1.18 checks the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
+## Install and update
+
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.19**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+
+Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting practice.
+
+For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
+
+Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
+
+## Engineering records
+
+The [meter implementation](docs/history/direct-meter-assistance.md), [player tracking and training log](docs/history/training-plugin-and-player-tracking.md), [synthetic export checks](docs/history/vision-experiments-synthetic-smoke.md), [original capture plan](docs/remote-play-vision-implementation-plan.md) and [validation notes](docs/remote-play-vision-validation.md) describe earlier builds. Use the current setup instructions above when installing the add-on.
+
+## Direct meter timing
+
+Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 
 Choose **Shot activation** in Shot meter to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
 

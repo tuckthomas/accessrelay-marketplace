@@ -4,21 +4,17 @@ This repository owns scripts, controller profiles and game/training implementati
 Studio's generic engine, plugin host and shared UI live in
 [accessrelay-studio](https://github.com/tuckthomas/accessrelay-studio).
 
-Open Marketplace in Studio to filter by type/game and install a package. Controller
-packages appear in Controller → Plugins. Training plugins become selectable in
-Model Training. Installation starts no recording, inference or output.
+In Studio, open **Add-Ons** to filter by game or package type, review the publisher and install or update a package. Use **Open** on the game card to access its tools. Standalone controller packs appear in **Controller → Plugins**. Installed training workflows appear in **Model Training**. Installation leaves recording, inference and output stopped.
 
-NBA 2K27 Model Training **1.1.1** is an actual implementation: C# runtime, React
-interface using Studio's shared components, player/meter/court/HUD rules, profiles,
-offline Python workflows and licensed pose/OCR capture models. Source and checks
-are in [plugins/nba2k27](plugins/nba2k27). No trained shot-release model is included.
-Existing NBA profiles and recordings remain compatible. The Rhythm Script is optional.
+## [NBA 2K27](plugins/nba2k27)
 
-Version 1.1.1 binds converted model inputs to reviewed intervals and keeps every
-history frame inside its interval. Original footage stays intact. Training can
-declare its temporal history, timing-loss scale and annotation uncertainty floor;
-initial timing bias uses training labels only. See
-[the first real-footage candidate report](docs/nba2k27-first-candidate.md).
+The current package is **2.1.19**. It owns the shot profiles, camera choices, meter and player tracking, shot feedback recognition, automatic timing corrections, Lua practice and training workflows. The package includes the licensed pose and OCR capture models. It includes no trained shot-release model.
+
+**NBA 2K27 shot profiles** save player height, three-point rating, base and upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). In **Add-Ons → NBA 2K27**, choose the profile for your current camera. A camera change invalidates the previous model and calibration association.
+
+Update the add-on when upgrading Studio. Existing profiles, clips, calibrated data and user Lua stay local. Keep any prior package version used by a linked controller profile. The trainer checks its exact manifest before editing it. See the [setup and calibration guide](plugins/nba2k27/README.md), [controller recording guide](plugins/nba2k27/docs/controller-shot-trainer.md) and [first real-footage candidate report](docs/nba2k27-first-candidate.md).
+
+## Package contracts
 
 Schema/API 1 uses sandboxed Lua/declarative tuning. Schema/API 2 loads .NET, UI and
 workflow code with the user's permissions; it is trusted code, not a sandbox.
@@ -26,12 +22,17 @@ Listings declare nativeCode: true. Review source before installing. Every asset
 has a checked path, size and SHA-256. Older enabling-only manifests remain in history;
 new Studio versions require an actual implementation package.
 
-To build with a sibling AccessRelayStudio-Source SDK checkout:
+## Build and verify
+
+Use a sibling `AccessRelayStudio-Source` checkout of [Studio main](https://github.com/tuckthomas/accessrelay-studio) for the shared SDK and controls. Run the following in this repository.
 
     pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
     pnpm install --frozen-lockfile
     dotnet build plugins/nba2k27/accessrelay.nba2k27.csproj -c Release
     pnpm --dir plugins/nba2k27 build
+    dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
+    pnpm --dir plugins/nba2k27 test
+    python -S -m unittest discover -s plugins/nba2k27/tests/python -p "test_*.py"
     python tools/validate.py
 
 Use ACCESSRELAY_SDK_ROOT for UI/tests and -p:HostSdkRoot=<path> for .NET with a

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
@@ -10,6 +11,18 @@ internal readonly record struct Nba2K27Adjustment(int DownHoldDeltaMs, int UpSwe
 
 internal static class Nba2K27Tuning
 {
+    // Only an explicit add-on action creates these legacy control presets.
+    internal static readonly ScriptTiming BaseTiming = new(0, 0, 512, 80, 48, 120, 64, 240, 0, -32767);
+    internal static readonly ImmutableDictionary<ShotVariant, ScriptTiming> Presets =
+        new Dictionary<ShotVariant, ScriptTiming>
+        {
+            [ShotVariant.Rhythm] = BaseTiming,
+            [ShotVariant.MissEarly] = BaseTiming with { DownHold = 300, UpSweep = 96 },
+            [ShotVariant.MissLate] = BaseTiming with { DownHold = 660, UpSweep = 96 },
+            [ShotVariant.Moving] = BaseTiming with { StartDelay = 32, DownHold = 430 },
+            [ShotVariant.Stepback] = BaseTiming with { DownHold = 464, UpSweep = 112 }
+        }.ToImmutableDictionary();
+
     public static Nba2K27Adjustment Suggest(Nba2K27TimingFeedback timing, Nba2K27TempoFeedback tempo) => new(
         timing switch
         {

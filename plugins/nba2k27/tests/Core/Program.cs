@@ -1,5 +1,10 @@
 using EliteScriptStudio.Core;
 
+if (args is ["--check-upgrade", var prior, var current, var fixture])
+{ PackageUpgradeVerification.Run(prior, current, fixture); return; }
+
+if (args is ["--lua-shot-calibration"]) { LuaShotCalibrationVerification.Run(); return; }
+if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
 if (args is ["--meter-forecast"]) { MeterForecastChecks.Run(); return; }
 if (args is ["--meter-continuity"]) { MeterContinuityChecks.Run(); return; }
 if (args is ["--meter-fixtures", var oldMeterSession, var armedMeterDiagnostic, var heldMeterReplay])
@@ -65,6 +70,8 @@ if (args is ["--game-plugin"])
 
 Nba2K27ShotProfileVerification.Run();
 FeedbackChecks.Run();
+ShotFeedbackVerification.Run();
+LuaShotCalibrationVerification.Run();
 MeterChecks.Calibration();
 MeterContinuityChecks.Run();
 MeterForecastChecks.Run();

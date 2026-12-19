@@ -363,7 +363,7 @@ describe('meter calibration workflow', () => {
     expect(command.mock.calls.some(([action]) => ['start', 'stop'].includes(action))).toBe(false);
     expect(state.settings.correctionMs).toBe(-96);
     expect(state.assistance.currentResults).toHaveLength(2);
-  });
+  }, 15_000); // Three complete practice trials, including the shared accessible selectors.
 
   it('keeps Excellent timing and tempo unchanged so matching successes can accumulate', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();

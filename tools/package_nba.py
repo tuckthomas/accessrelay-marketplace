@@ -2,6 +2,7 @@
 import argparse, hashlib, json, os, subprocess
 from pathlib import Path
 from typing import Any
+from package_sources import implementation_files
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/nba2k27'
@@ -60,7 +61,7 @@ for name, digest in expected.items():
     if not source.exists(): source = legacy_cache / name
     assert hashlib.sha256(source.read_bytes()).hexdigest() == digest, f'Capture model hash mismatch: {source}'
     add(source, 'capture-models/' + name, 'captureModel')
-sources = sorted([* (PLUGIN / 'src').glob('*.cs'), * (PLUGIN / 'ui').glob('*.ts'), * (PLUGIN / 'ui').glob('*.tsx'), * (PLUGIN / 'training').glob('*.py')])
+sources = implementation_files(PLUGIN)
 provenance = target / 'data/source.json'
 provenance.write_text(json.dumps(dict(plugin='plugins/nba2k27', contractVersion=8,
     sources={str(file.relative_to(ROOT)).replace('\\','/'): hashlib.sha256(file.read_bytes().replace(b'\r\n', b'\n')).hexdigest() for file in sources}), indent=2) + '\n', encoding='utf-8', newline='\n')
@@ -69,7 +70,7 @@ controller_trainer = json.loads((PLUGIN / 'controller-trainer.json').read_text(e
 manifest = dict(
     schemaVersion=2, apiVersion=2, id='nba2k27', version=version,
     name='NBA 2K27',
-    description='Unified NBA 2K27 add-on: live curved-meter assistance with RHYTHM/TIMING feedback, auto-OCR timing, animation model training, and Lua shot trainer.',
+    description='NBA 2K27 profiles, curved-meter assistance, RHYTHM/TIMING feedback recognition, automatic timing, animation training and Lua shot practice. Update this add-on with Studio to keep feedback and calibration available.',
     license='0BSD; capture models Apache-2.0', gameId='nba2k27',
     trainingAdapter='nba2k27-training-v1', visionAdapter='temporal-release-v1',
     runtime=dict(
@@ -94,6 +95,13 @@ catalog_entry: dict[str, Any] = dict(
 if cover_entry is not None:
     catalog_entry['coverPath'] = f"packages/{manifest['id']}/{version}/{cover_entry['path']}"
     catalog_entry['coverSha256'] = cover_entry['sha256']
-catalog['entries'] = [catalog_entry]
+# Publishing this implementation must not remove unrelated games or scripts.
+entries = catalog['entries']
+for index, existing in enumerate(entries):
+    if existing['id'] == catalog_entry['id']:
+        entries[index] = catalog_entry
+        break
+else:
+    entries.append(catalog_entry)
 catalog_file.write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8', newline='\n')
 print(f'SUCCESS {manifest["id"]}@{version}: {len(assets)} checked implementation assets, {total_bytes/1024**2:.1f} MiB.')

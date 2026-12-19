@@ -19,6 +19,10 @@ internal static class Nba2K27ShotProfileVerification
     {
         IVisionGamePlugin plugin = new Nba2K27VisionPlugin(directory);
         Equal("nba2k27", plugin.Id);
+        Check(plugin.ReplayPractice is NbaReplayPractice, "The installed game did not supply its practice policy.");
+        Equal("feedback", ((IGameControllerPlugin)plugin).ResolveLegacyControllerAction("nbaFeedback"));
+        Check(((IGameControllerPlugin)plugin).ResolveLegacyControllerAction("other") is null, "An unrecognized controller command was accepted.");
+        ShotFeedbackVerification.CheckPolicy(plugin);
         Expect<InvalidOperationException>(() => ((IGameControllerPlugin)plugin).ApplyControllerAction(
             StudioProfile.CreateDefault(), "feedback", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
         Check(plugin.SelectedProfile is null && plugin.Profiles.Count == 0, "A plugin starts without inventing a profile.");

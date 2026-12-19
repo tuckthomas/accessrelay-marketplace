@@ -13,7 +13,7 @@ internal static void Run()
     Equal(default, Nba2K27Tuning.Suggest(Nba2K27TimingFeedback.Excellent, Nba2K27TempoFeedback.None));
     Equal(default, Nba2K27Tuning.Suggest(Nba2K27TimingFeedback.None, Nba2K27TempoFeedback.Excellent));
 
-    var timing = new ScriptTiming(StartDelay: 20, DownHold: 80, UpSweep: 33);
+    var timing = Nba2K27Tuning.BaseTiming with { StartDelay = 20, DownHold = 80, UpSweep = 33 };
     Equal(timing with { DownHold = 64, UpSweep = 25 }, Nba2K27Tuning.Apply(timing, lateAndSlow));
     Equal(true, ReferenceEquals(timing, Nba2K27Tuning.Apply(timing, default)));
     Equal(timing with { DownHold = 1, UpSweep = ScriptTiming.MaxMs },

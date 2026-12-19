@@ -54,3 +54,37 @@ it('hosts the NBA 2K27 Lua shot trainer inside the dedicated Game Add-On page', 
   fireEvent.click(screen.getByRole('button', { name: 'Create NBA 2K27 trainer profile' }));
   expect(controllerCommand).toHaveBeenCalledWith('packCreateSetup', { key: 'nba2k27@2.1.0', values: {} });
 });
+
+it('keeps a saved controller profile on its exact trainer after installing an update', () => {
+  const trainer = (version: string, hash: string, label: string) => ({
+    key: 'nba2k27@' + version, manifestSha256: hash.repeat(64),
+    manifest: { id: 'nba2k27', version, gameId: 'nba2k27', controllerTrainer: {
+      shots: [{ id: 'standing-still', label, instructions: 'Stand still.' }], timingFeedback: [], tempoFeedback: []
+    } }
+  });
+  const pinned = trainer('2.1.18', 'b', 'Saved shot');
+  const controllerCommand = vi.fn();
+  const controllerState = {
+    activeProfile: { id: 'p1', name: 'Saved', gamePack: { id: 'nba2k27', version: '2.1.18', manifestSha256: pinned.manifestSha256 }, luaScripts: [], bindings: [] },
+    trainerPacks: [trainer('2.1.19', 'a', 'New shot'), pinned]
+  };
+  render(<GameAddonPage state={state} status={{}} command={vi.fn()}
+    controller={{ state: controllerState, status: { connected: true }, command: controllerCommand }}
+    addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Lua shot trainer' }));
+  expect(screen.getByRole('tablist', { name: 'Shot types' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Saved shot' })).toBeTruthy();
+  expect(screen.getByText(/Move and dribble manually/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Record baseline' }));
+  expect(controllerCommand).toHaveBeenCalledWith('trainerStart', { key: pinned.key, shotId: 'standing-still', shotInput: 'rightStick' });
+});
+
+it('explains unavailable practice on an older trainer and clears the notice after an upgrade', () => {
+  const page = (replayPracticeAvailable: boolean) => <GameAddonPage state={state} status={{}} command={vi.fn()}
+    gameDescriptors={[{ id: 'nba2k27', replayPracticeAvailable }]}
+    addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={vi.fn()} />;
+  const view = render(page(false));
+  expect(screen.getByText(/Check Add-Ons for an update/)).toBeTruthy();
+  view.rerender(page(true));
+  expect(screen.queryByText(/Check Add-Ons for an update/)).toBeNull();
+});
