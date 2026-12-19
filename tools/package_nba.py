@@ -70,7 +70,7 @@ controller_trainer = json.loads((PLUGIN / 'controller-trainer.json').read_text(e
 manifest = dict(
     schemaVersion=2, apiVersion=2, id='nba2k27', version=version,
     name='NBA 2K27',
-    description='NBA 2K27 profiles, curved-meter assistance, RHYTHM/TIMING feedback recognition, automatic timing, animation training and Lua shot practice. Update this add-on with Studio to keep feedback and calibration available.',
+    description='NBA 2K27 auto-green assistance.',
     license='0BSD; capture models Apache-2.0', gameId='nba2k27',
     trainingAdapter='nba2k27-training-v1', visionAdapter='temporal-release-v1',
     runtime=dict(

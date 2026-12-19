@@ -4,7 +4,7 @@
     {
       "id": "nba2k27",
       "name": "NBA 2K27",
-      "description": "NBA 2K27 profiles, curved-meter assistance, RHYTHM/TIMING feedback recognition, automatic timing, animation training and Lua shot practice. Update this add-on with Studio to keep feedback and calibration available.",
+      "description": "NBA 2K27 auto-green assistance.",
       "author": "AccessRelay",
       "version": "2.1.23",
       "kind": "training-plugin",
