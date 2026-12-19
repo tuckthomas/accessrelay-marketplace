@@ -15,6 +15,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
+    [JsonIgnore] internal NbaMeterEvidence MeterEvidence { get; } = new();
 
     public const int MaximumProfiles = 64;
     public const int MinimumHeightInches = 36;

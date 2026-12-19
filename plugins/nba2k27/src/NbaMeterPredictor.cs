@@ -5,9 +5,11 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 /// <summary>Causal meter progression; the protruding, input-driven tempo tick is never the clock.</summary>
 internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSettings configuration, VisionSettings settings,
-    INbaMeterDetector? detector = null) : IVisionLivePredictor
+    INbaMeterDetector? detector = null) : IVisionLivePredictor, IVisionCaptureGapTiming
 {
     private readonly INbaMeterDetector _detector = detector ?? new NbaMeterDetector(configuration);
+    private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
+    private long _landmark;
     private readonly NbaMeterSweepTiming _sweepTiming = new(configuration.TargetProgress);
     private readonly NbaMeterTimingStore? _timingStore = profile.MeterTimingDirectory is { } directory
         ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings)) : null;
@@ -15,7 +17,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private int _count, _width, _height;
     private long _holdStart, _hostHoldStart, _lastCapture, _lastDetection, _hostShotToken, _generation = -1;
     private double _bestUncertainty = double.PositiveInfinity, _bestConfidence;
-    private string? _attemptFailure, _timingLimit;
+    private string? _attemptFailure, _timingLimit, _firstShortForecast;
     private const double RailOnlyGraceMs = 40;
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
@@ -28,6 +30,25 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     public VisionControllerAction Action { get; } = configuration.Action(profile, settings);
     public bool CanArm => profile.UsesShotMeter && _width > 0 && _height > 0;
     public string Status => CanArm ? "Meter detection is ready." : "Waiting for a live frame.";
+    public double MaximumGapMs { get; private set; } = IdentityGraceMs;
+
+    private long? Backup(VisionSignalContext context) =>
+        Action.Kind == VisionActionKind.RightStickStroke && Action.HasAssignedTrigger &&
+        context.ShotToken > 0 && (_hostShotToken != context.ShotToken || _attemptFailure is null)
+            ? profile.MeterEvidence.Backup(context, Action.ConfigurationKey,
+                context.ShotToken == _hostShotToken ? _landmark : 0) : null;
+
+    public long? OnCaptureGap(VisionSignalContext context)
+    {
+        long? anchor = Backup(context);
+        // A gap breaks visual identity, not the learned scale or an already
+        // scheduled controller deadline. Never carry the old fill across it.
+        ClearAttempt();
+        _endpoint.Reset();
+        _held = false;
+        _holdStart = _hostHoldStart = 0;
+        return anchor;
+    }
 
     public VisionSignalObservation Observe(ReadOnlySpan<byte> bgra, int width, int height, int stride,
         long sequence, long generation, long captureTicks, VisionSignalContext context)
@@ -50,6 +71,13 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         bool freshInput = context.InputTimestamp > 0 && captureTicks - context.InputTimestamp < Stopwatch.Frequency / 10
             && context.InputTimestamp - captureTicks < Stopwatch.Frequency / 10;
         if (!freshInput) return Fail("Physical input timing is stale or unavailable. Return to neutral.");
+        if (_detector is NbaMeterDetector geometryReader)
+        {
+            if (!_endpoint.Active && _forecasted && _last is { } tracked && context.StrokeAnchorTimestamp > 0 &&
+                context.ShotToken == _hostShotToken)
+                _endpoint.Begin(context, tracked, _landmark);
+            _endpoint.Observe(geometryReader, bgra, width, height, stride, captureTicks, context);
+        }
         bool assigned = Action.HasAssignedTrigger;
         bool tap = context.Armed && Action.ContinueAfterTriggerRelease;
         // Finish measuring the same sweep if its target arrives after the host completed a tap.
@@ -183,7 +211,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 _curvedMeter = false;
                 _bestConfidence = 0;
                 _bestUncertainty = double.PositiveInfinity;
-                _timingLimit = null;
+                _timingLimit = _firstShortForecast = null;
             }
             else if (posJump || badScale || backward)
             {
@@ -206,8 +234,43 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // Only learn scale after the current shot passed identity and prior-fill checks.
         if (_detector is NbaMeterDetector geometryDetector && !_detector.HasRailIdentity)
             geometryDetector.ObserveRails(bgra, width, height, stride, meter);
+        // A gray meter requires confirmation on a second frame. Keep the
+        // first sample in the fit once it has passed that check.
+        if (!_forecasted && _count == 0 && _last is not { MeasuredFill: true } && meter.InferredCap &&
+            _detector is NbaMeterDetector { ConfirmedGrayOpening: { } opening } &&
+            opening.Ticks >= _holdStart && opening.Ticks < captureTicks &&
+            (captureTicks - opening.Ticks) * 1000d / Stopwatch.Frequency <= IdentityGraceMs &&
+            opening.Meter.Score >= settings.MinimumConfidence && opening.Meter.Progress > .03 &&
+            opening.Meter.Progress < meter.Progress)
+        {
+            double openingMs = opening.Ticks * 1000d / Stopwatch.Frequency;
+            _sweepTiming.BeginHold(useOpeningCrossing: true);
+            _sweepTiming.Observe(opening.Meter, false, openingMs, true);
+            _history[_count++] = (openingMs, opening.Meter.Progress);
+            _last = opening.Meter;
+            _lastDetection = opening.Ticks;
+        }
         _acquired = true;
+        // Align fallback to the same rising fill level when the gather or
+        // catch animation took a different amount of time on this shot.
+        double marker = configuration.TargetProgress * .40;
+        if (_landmark == 0 && meter.MeasuredFill && meter.Score >= settings.MinimumConfidence &&
+            _last is { MeasuredFill: true } before && before.Score >= settings.MinimumConfidence &&
+            before.Progress < marker && meter.Progress >= marker && _lastDetection >= _holdStart)
+            _landmark = _lastDetection + (long)Math.Round((captureTicks - _lastDetection) *
+                (marker - before.Progress) / (meter.Progress - before.Progress));
         var sweep = _sweepTiming.Observe(meter, false, sampleMs, true, canRestartRise: !_forecasted && context.StrokeAnchorTimestamp == 0);
+        // A tap owns down even if the user has already released the control. Once two
+        // measured edges confirm a missed target, return to neutral immediately so
+        // feedback can be attributed while the result is still on screen.
+        if (tap && Action.Kind == VisionActionKind.RightStickStroke && !_forecasted &&
+            context.StrokeAnchorTimestamp == 0 && _count >= 4 && _last is { MeasuredFill: true } prior &&
+            meter.MeasuredFill && prior.Score >= settings.MinimumConfidence && meter.Score >= settings.MinimumConfidence &&
+            prior.Progress >= configuration.TargetProgress && meter.Progress >= configuration.TargetProgress)
+        {
+            _timingLimit ??= _firstShortForecast;
+            return Fail("The meter passed the target before a full stroke could be scheduled.", meter);
+        }
         if (Math.Abs(meter.Bow) > 1e-6) _curvedMeter = true;
         _last = meter; _lastDetection = captureTicks;
         if (meter.Progress <= .03) return Observation("Meter acquired; waiting for the interior fill to advance.", meter);
@@ -265,8 +328,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             minimumLead += Stopwatch.GetElapsedTime(began).TotalMilliseconds;
             if (tau < minimumLead)
             {
+                _firstShortForecast ??= $"The first qualified forecast left {tau:F1} ms. A complete stroke required at least {minimumLead:F1} ms.";
                 if (meter.Progress >= configuration.TargetProgress * .8)
-                    _timingLimit ??= $"The first qualified forecast left {tau:F1} ms. A complete stroke required at least {minimumLead:F1} ms.";
+                    _timingLimit ??= _firstShortForecast;
                 return Observation(_timingLimit ?? "The meter is still filling. Waiting for a prediction with time for the full upstroke.",
                     meter, velocity, confidence, uncertainty);
             }
@@ -290,30 +354,46 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
 
         VisionSignalObservation Observation(string message, NbaMeterDetector.Measurement? found = null, double velocity = 0,
             double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false)
-            => new(sequence, captureTicks, found.HasValue, found?.Bounds, found?.Progress ?? 0, configuration.TargetProgress,
+        {
+            MaximumGapMs = IdentityGraceMs;
+            if (!_forecasted && !invalidate && context.StrokeAnchorTimestamp == 0 && Backup(context) is { } anchor)
+            {
+                // Wait for a missed frame even at 30 Hz. When the last good
+                // start is near, leave the host time to wake its stroke timer.
+                double toStart = (anchor - captureTicks) * 1000d / Stopwatch.Frequency
+                    - Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings);
+                if (toStart > 0) MaximumGapMs = Math.Clamp(toStart - 8, 35, IdentityGraceMs);
+            }
+            return new(sequence, captureTicks, found.HasValue, found?.Bounds, found?.Progress ?? 0, configuration.TargetProgress,
                 velocity, tau, confidence ?? found?.Score ?? 0, double.IsFinite(uncertainty) ? uncertainty : 1000, message, _count,
                 Stopwatch.GetElapsedTime(began).TotalMilliseconds, width, height, invalidate) { ForecastLimit = _timingLimit };
+        }
     }
     private bool CanRecoverWeakCandidate(NbaMeterDetector.Measurement candidate)
         => !_forecasted && _count <= 2 && candidate.Score < .78;
     private void ClearWeakCandidate()
     {
+        _landmark = 0;
         _sweepTiming.BeginHold();
+        _firstShortForecast = null;
         _count = 0; _acquired = false; _curvedMeter = false; _last = null; _lastDetection = 0;
         _bestConfidence = 0; _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();
     }
     private void ClearAttempt()
     {
+        MaximumGapMs = IdentityGraceMs;
+        _landmark = 0;
         _sweepTiming.BeginHold();
         _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = false;
         _last = null; _lastCapture = _lastDetection = 0;
-        _attemptFailure = _timingLimit = null; _bestConfidence = 0; _hostShotToken = 0;
+        _attemptFailure = _timingLimit = _firstShortForecast = null; _bestConfidence = 0; _hostShotToken = 0;
         _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();
     }
     public void Reset()
     {
+        _endpoint.Reset();
         var geometry = _detector as NbaMeterDetector;
         if (_sweepTiming.HasNewSweeps || geometry?.RailsChanged == true)
             _timingStore?.Save(_width, _height, _sweepTiming.Snapshot(), geometry?.Rails);

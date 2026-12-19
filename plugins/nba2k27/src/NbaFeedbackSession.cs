@@ -5,10 +5,12 @@ using EliteScriptStudio.Core;
 namespace EliteScriptStudio.Packs.Nba2K27;
 
 /// <summary>Each run has its own HUD search, duplicate detection and adaptive timing history.</summary>
-internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedbackSession
+internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEvidence? evidence = null) : IVisionFeedbackSession
 {
     private readonly ShotFeedbackBannerSequence _sequence = new();
     private readonly ShotFeedbackLearningGate _feedbackLearning = new();
+    private readonly NbaLiveTiming _distance = new(false), _coverage = new(true);
+    private NbaLiveTiming? _timing;
     private int _consecutiveOcrDir, _consecutiveOcrTempoDir, _excellentOcrStreak, _misses;
     private VisionCrop _primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(settings.TrainingCapture.FeedbackRegion);
 
@@ -44,6 +46,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedb
             result?.Timing ?? "none", result?.Tempo ?? "none", result?.RawText ?? "", context.CaptureTicks,
             context.ProcessingMs, result?.Distance, result?.Coverage, context.Disposition);
         var currentTiming = context.CurrentCorrectionMs;
+        var finish = evidence?.Match(latestReceipt);
+        var effectiveTiming = read.Timing;
         var current = context.Current;
         var assignedTrigger = context.AssignedTrigger;
         var active = context.Settings;
@@ -63,10 +67,37 @@ internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedb
             learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
         if (autoAdjust && learningBlocked is null && assignedTrigger)
         {
+            // Only the result banner identifies the layout. A distance grade and a
+            // coverage grade must never form a pair, even on the same controller profile.
+            var track = read.ShotType != "rhythm" ? null :
+                read.Coverage is not null || read.RawText.Contains("COVERAGE", StringComparison.Ordinal) ? _coverage :
+                read.Distance is not null || read.RawText.Contains("DISTANCE", StringComparison.Ordinal) ? _distance : null;
+            if (_timing != track || track?.ExpectedCorrection is { } expected && expected != currentTiming)
+            {
+                if (_timing is not null && _timing != track) evidence?.Forget();
+                _consecutiveOcrDir = _consecutiveOcrTempoDir = _excellentOcrStreak = 0;
+                _timing = track;
+                track?.Restart();
+            }
+            if (read is { ShotType: "rhythm", Timing: "excellent" } && evidence is not null)
+            {
+                if (finish?.Position == "top" && !strokeClamped) evidence.Remember(latestReceipt, finish);
+                else if (finish?.Position == "short") effectiveTiming = "slightlyEarly";
+                else if (finish?.Position == "reversed") effectiveTiming = "slightlyLate";
+                else
+                {
+                    _consecutiveOcrDir = _consecutiveOcrTempoDir = _excellentOcrStreak = 0;
+                    track?.Restart();
+                    effectiveTiming = "unresolved";
+                    return Plan(null, "2K reported Excellent. The final fill position was unclear, so timing was held.");
+                }
+            }
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(currentTiming, active.TempoCorrectionMs,
-                read, strokeClamped, ref _consecutiveOcrDir, ref _consecutiveOcrTempoDir, ref _excellentOcrStreak,
-                liveAssistance: true);
-            return Plan(step.Changed ? step.Timing.NextCorrectionMs : null, step.Message, step.SuggestedPracticeTempoMs);
+                read with { Timing = effectiveTiming }, strokeClamped, ref _consecutiveOcrDir, ref _consecutiveOcrTempoDir, ref _excellentOcrStreak,
+                liveAssistance: true, liveTiming: track);
+            string note = effectiveTiming == read.Timing ? "" : finish?.Position == "short"
+                ? "2K reported Excellent. The fill stopped short. " : "2K reported Excellent. The fill backed away from the top. ";
+            return Plan(step.Changed ? step.Timing.NextCorrectionMs : null, note + step.Message, step.SuggestedPracticeTempoMs);
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
             ? $"Attempt cancelled: {latestReceipt.CancellationReason}. Feedback is diagnostic only."
@@ -81,21 +112,25 @@ internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedb
         FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null) =>
             new(proposed, message, (applied, status) => BuildOcrEntry(context, read, latestReceipt,
                 expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
-                active.TempoCorrectionMs, active.TempoCorrectionMs, status, suggestedTempo));
+                active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, effectiveTiming, suggestedTempo));
     }
 
     private static object BuildOcrEntry(FeedbackContext context, OcrFeedbackRead read, VisionActionReceipt receipt,
         double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
-        double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message, double? suggestedPracticeTempoMs = null) => new
+        double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message,
+        NbaMeterFinish? finish, string effectiveTiming, double? suggestedPracticeTempoMs = null) => new
     {
         timestampUtc = DateTimeOffset.UtcNow,
         profileId = context.ProfileId?.ToString() ?? "",
         profileName = context.ProfileName ?? "",
         read.ReceiptId, read.RunId, receipt.ShotToken, read.CaptureTicks, read.ShotType, read.Timing, read.Tempo, read.Distance, read.Coverage, read.RawText,
+        effectiveTiming, meterFinish = finish?.Position, closestToTopPx = finish?.ClosestPx,
+        stoppedFromTopPx = finish?.StoppedPx, meterCapWidthPx = finish?.CapWidthPx, meterSamples = finish?.Samples, receipt.UsedCaptureGapTiming,
         receipt.Outcome, receipt.CancellationReason, receipt.ActualStartedTimestamp, receipt.ActualAnchorTimestamp,
         receipt.AnchorLatenessMs, receipt.EligibleForFeedback, receipt.StreamTelemetry,
         actionCorrectionMs = receipt.CorrectionMs, actionTempoCorrectionMs = receipt.TempoCorrectionMs,
-        feedbackEligible = read.Disposition is null && read.ShotType != "unrecognized" && receipt.EligibleForFeedback && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.State != "unstable",
+        feedbackEligible = read.Disposition is null && read.ShotType != "unrecognized" && effectiveTiming != "unresolved"
+            && receipt.EligibleForFeedback && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.CanAdapt == true,
         feedbackContext = string.Join(" / ", new[] { read.ShotType, read.Distance, read.Coverage }.OfType<string>()),
         read.Disposition,
         receipt.TriggerSample,

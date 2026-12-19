@@ -49,7 +49,7 @@ internal sealed partial class NbaMeterDetector
         double bar=max-min+1, side=Math.Sign(tilt), cx=cap.Left+sx, cy=cap.Top+sy;
         double knownHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
         double knownBar = Rails?.ThicknessPx ?? bar;
-        if (_previous is { MeasuredFill: true } prior && Math.Abs(cx-prior.TargetX)<width*.04 &&
+        if (_previous is { MeasuredFill: true, InferredCap: false } prior && Math.Abs(cx-prior.TargetX)<width*.04 &&
             Math.Abs(cy-prior.TargetY)<height*.04 &&
             Math.Sign(prior.Bow) == side)
         {
@@ -130,12 +130,8 @@ internal sealed partial class NbaMeterDetector
                 if((rail[1]||rail[2]||rail[3]) && (rail[7]||rail[8]||rail[9]))
                 {
                     body++;
-                    if (verifyOutline)
-                    {
-                        if (OutsideRails(pixels, width, height, stride, x, cy + row, dx, dy, shade, .78) ||
-                            OutsideRails(pixels, width, height, stride, x, cy + row, dx, dy, shade, 1.15))
-                            silhouetteRows++;
-                    }
+                    if (verifyOutline && HasRailOutline(pixels, width, height, stride, x, cy + row, dx, dy, shade))
+                        silhouetteRows++;
                 }
             }
             if(bright<2 || !(rail[0]||rail[1]||rail[2]||rail[8]||rail[9]||rail[10]))continue;
@@ -189,8 +185,29 @@ internal sealed partial class NbaMeterDetector
         }
     }
 
-    // On a neutral court the meter's soft drop shadow can have the same shade as the rails.
-    // Both sides must separate at the same distance from the predicted curve.
+    // On mid-gray courts the ground beyond the shadow can match the rail
+    // shade on both sides. The narrow bright rim and the dark band just
+    // outside it are still visible. Require that pair on both curved edges.
+    private static bool HasRailOutline(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+        double x, double y, double dx, double dy, double shade)
+    {
+        if (OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, .78) ||
+            OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, 1.15)) return true;
+        return HasRim(pixels, -dx, -dy) && HasRim(pixels, dx, dy);
+
+        bool HasRim(ReadOnlySpan<byte> data, double nx, double ny)
+        {
+            double brightest = shade;
+            for (double offset = .44; offset <= .90; offset += .055)
+            {
+                var pixel = Pixel(data, width, height, stride, x + offset * nx, y + offset * ny);
+                if (offset <= .70 && pixel.Chroma < 32 && pixel.Luma > brightest) brightest = pixel.Luma;
+                if (brightest > shade + 9 && brightest - pixel.Luma >= 23) return true;
+            }
+            return false;
+        }
+    }
+
     private static bool OutsideRails(ReadOnlySpan<byte> pixels, int width, int height, int stride,
         double x, double y, double dx, double dy, double shade, double radius)
     {

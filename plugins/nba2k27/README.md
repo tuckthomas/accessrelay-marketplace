@@ -2,7 +2,7 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.23**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.25**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -15,6 +15,20 @@ Open **Lua shot trainer** for [baseline recording and assignment](docs/controlle
 The [meter implementation](docs/history/direct-meter-assistance.md), [player tracking and training log](docs/history/training-plugin-and-player-tracking.md), [synthetic export checks](docs/history/vision-experiments-synthetic-smoke.md), [original capture plan](docs/remote-play-vision-implementation-plan.md) and [validation notes](docs/remote-play-vision-validation.md) describe earlier builds. Use the current setup instructions above when installing the add-on.
 
 ## Direct meter timing
+
+Version 2.1.25 requires Studio runtime contract 9. On a delay in the same video
+stream, assistance stays enabled. For an active assigned rhythm shot, Studio
+keeps an existing release deadline. If one is still needed, the add-on can use
+the last verified top finish from this session and setup. It aligns the timing
+to the measured rise when available and otherwise uses the original press.
+A fresh forecast can replace the backup before the stroke starts. The backup
+requires enough time for the stroke. It cannot start a shot, survive Stop All,
+or override a released hold, a controller disconnect or a setup change.
+
+For an Excellent rhythm grade, the add-on checks where the fill settled.
+A short stop counts as slightly early and a visible retreat from the tip counts
+as slightly late. A hidden or ambiguous finish leaves the correction unchanged
+and cannot supply a backup. Only a verified finish at the top can do that.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 
@@ -32,8 +46,8 @@ of the meter. If two meters appear before tracking starts, the add-on keeps look
 for a single meter. It can learn a sweep that first becomes visible partway up,
 using the fill positions it sees. The detector saves those measurements automatically.
 Assistance can use them on the first shot after
-a restart with the same profile, capture source, and resolution. Each new shot must
-show matching meter movement before Studio schedules the upstroke.
+a restart with the same profile, capture source, and resolution. A live forecast
+requires matching meter movement. Backup timing is kept only for the current session.
 
 The meter forecast compares linear, logarithmic and quadratic progression models
 using causal held-out frames. Uncertainty includes image resolution, forecast
@@ -41,10 +55,21 @@ horizon, validation error and disagreement between plausible models. It may with
 an early forecast when the evidence cannot support the configured timing budget;
 a small regression residual alone no longer qualifies a stroke.
 
-Live feedback uses your saved timing from the first shot. A repeated early or
-late result can move the timing correction for the next shot. Cancelled shots,
+The first shot uses Studio’s saved correction. During a session the add-on keeps
+separate timing evidence for rhythm shots with **Distance** and **Coverage** banners.
+It can identify a change only after 2K displays the new result. Two matching early
+or late grades at the same setting can adjust the next shot. With Distance feedback,
+two full Early or Late grades can move timing by 4 ms. Another matching pair at the new
+setting can move it by 8 ms. Coverage uses 8 ms and 16 ms respectively. Opposite
+grades narrow the adjustment. Cancelled attempts,
 unverified controller timing and unstable streams cannot change it. The add-on
-keeps the configured stick motion and does not infer missing tempo grades.
+preserves the configured stick motion.
+
+When a gray meter blends into the court, the detector checks for a bright rim
+and shadow along both curved edges. It waits for rising fill on the same meter
+before using the opening frame to estimate timing. A gray tip cannot recalibrate
+the next green meter. In tap mode,
+two confirmed readings past the target end an unscheduled hold.
 
 Enable the Xbox statistics overlay in the captured window. Studio reads labelled
 ping/latency, jitter, decode time and FPS in the background with Windows OCR. Adjust

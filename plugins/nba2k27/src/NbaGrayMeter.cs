@@ -5,9 +5,12 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 internal sealed partial class NbaMeterDetector
 {
     private Measurement? _grayCandidate;
+    private long _grayCandidateTicks;
     private bool _grayNeedsClear;
+    internal (long Ticks, Measurement Meter)? ConfirmedGrayOpening { get; private set; }
 
-    private Measurement? FindGrayMeter(ReadOnlySpan<byte> pixels, int width, int height, int stride, VisionCrop initial)
+    private Measurement? FindGrayMeter(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+        VisionCrop initial, long captureTicks)
     {
         var prior = _grayCandidate;
         var area = prior is { } nearby ? Expand(nearby.Bounds, 1) : initial;
@@ -20,7 +23,14 @@ internal sealed partial class NbaMeterDetector
         }
         if (found is null && !Ambiguous && prior.HasValue)
             found = SearchGray(pixels, width, height, stride, settings.Viewport);
+        if (found is { } gray)
+        {
+            double verifiedHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
+            found = AlignGrayFill(gray, verifiedHeight, height);
+        }
+        long priorTicks = _grayCandidateTicks;
         _grayCandidate = found;
+        _grayCandidateTicks = captureTicks;
         if (found is not { } current) { _grayNeedsClear = false; return null; }
         if (prior is not { } last || Math.Sign(current.Bow) != Math.Sign(last.Bow) ||
             Math.Abs(current.TargetX - last.TargetX) > last.Height * .55 ||
@@ -33,8 +43,34 @@ internal sealed partial class NbaMeterDetector
         bool continuing = _previous is { MeasuredFill: true } tracked && SameCap(tracked, last);
         if (_grayNeedsClear || !continuing && (last.Progress >= .65 || current.Progress - last.Progress < 1.5 / last.Height))
             return null;
+        // Release the opening measurement only once the next frame has
+        // confirmed both the same rails and a rising fill.
+        if (!continuing && priorTicks > 0 && priorTicks < captureTicks)
+            ConfirmedGrayOpening = (priorTicks, last);
         HasRailIdentity = true;
         return current;
+    }
+
+    // Gray detection starts at the foot of the lit strip. Keep both observed ends of
+    // that strip fixed when aligning the inferred tip with a verified rail length.
+    internal static Measurement AlignGrayFill(Measurement meter, double verifiedHeight, int pictureHeight)
+    {
+        meter = meter with { InferredCap = true };
+        if (verifiedHeight <= 0 || Math.Abs(meter.Height / verifiedHeight - 1) > .08 ||
+            meter.FillTopFromCap is not { } edge) return meter;
+        double shift = .96 * (meter.Height - verifiedHeight);
+        double tip = meter.TargetY + shift;
+        if (tip < 0 || tip >= pictureHeight) return meter;
+        double top = Math.Max(0, tip - meter.Thickness) / pictureHeight;
+        double bottom = meter.Bounds.Top + meter.Bounds.Height;
+        if (bottom <= top) return meter;
+        double scale = verifiedHeight / meter.Height;
+        return meter with
+        {
+            TargetY = tip, Height = verifiedHeight, Bow = meter.Bow * scale, End = meter.End * scale,
+            Bounds = meter.Bounds with { Top = top, Height = bottom - top },
+            FillTopFromCap = edge - shift, Progress = CurvedProgress(verifiedHeight, edge - shift)
+        };
     }
 
     private Measurement? SearchGray(ReadOnlySpan<byte> pixels, int width, int height, int stride, VisionCrop area)
@@ -104,10 +140,15 @@ internal sealed partial class NbaMeterDetector
         double known = _grayCandidate?.Height ?? Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
         double estimated = meanWidth * 18;
         ReadOnlySpan<double> heights = [known, known * 1.05, known * .95, estimated, estimated * .9, estimated * 1.12, estimated * .8];
+        ReadOnlySpan<double> refinements = [known * 1.025, known * .975];
         Measurement? best = null;
         double bestFit = double.NegativeInfinity;
-        foreach (double h in heights)
+        for (int i = 0; i < heights.Length + refinements.Length; i++)
         {
+            // Refine only a validated shape. A five-percent step can move the
+            // next search window by several pixels as the meter crosses a logo.
+            if (i == heights.Length && (known <= 0 || !best.HasValue)) break;
+            double h = i < heights.Length ? heights[i] : refinements[i - heights.Length];
             if (h < height * .035 || h > height * .38 || fillHeight > h * 1.05 || fillHeight < h * .055 || yEnd < h) continue;
             double bar = Rails is { } saved && Math.Abs(h / saved.HeightPx - 1) <= .08 ? saved.ThicknessPx : h / 8.4;
             for (int side = -1; side <= 1; side += 2)
@@ -150,8 +191,7 @@ internal sealed partial class NbaMeterDetector
                 a.Chroma >= 25 && !TintReduced(pixels,width,height,stride,x,y,dx,dy,-.38,a.Chroma) ||
                 b.Chroma >= 25 && !TintReduced(pixels,width,height,stride,x,y,dx,dy,.38,b.Chroma)) continue;
             double shade = (a.Luma + b.Luma) * .5;
-            if (OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, 1.15) ||
-                OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, .78))
+            if (HasRailOutline(pixels, width, height, stride, x, y, dx, dy, shade))
                 matched++;
         }
         return matched >= 3;

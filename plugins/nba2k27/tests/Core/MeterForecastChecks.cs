@@ -69,6 +69,46 @@ internal static class MeterForecastChecks
             throw new Exception($"Two edges bracketing the calibration mark did not leave time for a complete stroke: {qualified}.");
         if (Replay(.149) is not null)
             throw new Exception("A subpixel difference counted as independent evidence for the crossing.");
+
+        // A gray meter is only confirmed on its second frame. With sparse
+        // video, waiting for a fifth frame leaves too little lead for a stroke.
+        NbaMeterForecast.Estimate? GrayRise(double first, double lastScore = .96)
+        {
+            history.BeginHold(useOpeningCrossing: true);
+            var samples = new (int Time, double Fill)[] { (449, first), (480, .188), (533, .261), (567, .324) };
+            NbaMeterForecast.Estimate? forecast = null;
+            foreach (var (time, fill) in samples)
+            {
+                if (forecast is not null) throw new Exception("A gray rise qualified with fewer than four observations.");
+                var meter = new NbaMeterDetector.Measurement(new(.4, .4, .04, .15), fill,
+                    time == 567 ? lastScore : .96, 177, 800, 600) { MeasuredFill = true, InferredCap = true };
+                forecast = history.Observe(meter, false, time, true);
+            }
+            return forecast;
+        }
+        if (GrayRise(.126) is not { Tau: > 150 and < 195, Uncertainty: <= 12 })
+            throw new Exception("A confirmed gray rise did not qualify in time for a full stroke.");
+        if (GrayRise(.149) is not null || GrayRise(.126, .81) is not null)
+            throw new Exception("A weak gray edge or an unconfirmed opening qualified for early timing.");
+
+        // Later openings learned during a session must not hide a usable
+        // early rise from the original verified references.
+        foreach (double first in new[] { .21, .22 })
+        {
+            history.BeginHold();
+            int time = 0;
+            foreach (double fill in new[] { first, .28, .37, .48, .58, .69, .76 })
+            {
+                var meter = new NbaMeterDetector.Measurement(new(.4, .4, .04, .15), fill, .97, 177, 800, 600)
+                    { MeasuredFill = true, InferredCap = true };
+                history.Observe(meter, false, time, true);
+                time += 40;
+            }
+        }
+        if (history.CompletedSweeps != 2 || GrayRise(.126) is not { Tau: > 150 and < 195, Uncertainty: <= 12 })
+            throw new Exception("Late gray openings displaced verified timing for an earlier rise.");
+        if (GrayRise(.149) is not null || GrayRise(.126, .81) is not null)
+            throw new Exception("The verified timing bypassed weak opening evidence.");
     }
 
     private static void CheckEarlyPace()

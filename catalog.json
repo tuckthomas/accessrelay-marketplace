@@ -6,12 +6,12 @@
       "name": "NBA 2K27",
       "description": "NBA 2K27 auto-green assistance.",
       "author": "AccessRelay",
-      "version": "2.1.23",
+      "version": "2.1.25",
       "kind": "training-plugin",
       "gameId": "nba2k27",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27/2.1.23/pack.json",
-      "manifestSha256": "9b93d1998b1dac2855402d7527ce7b4ecdcb982f88123f4f23a10108d5f4c7ac",
+      "manifestPath": "packages/nba2k27/2.1.25/pack.json",
+      "manifestSha256": "9a1823b0602a6afd3edbb49f3130a2d14e92e12432bc138110bb729d0147b881",
       "tags": [
         "nba2k27",
         "vision",
@@ -20,7 +20,7 @@
         "lua"
       ],
       "nativeCode": true,
-      "coverPath": "packages/nba2k27/2.1.23/data/cover.jpg",
+      "coverPath": "packages/nba2k27/2.1.25/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     }
   ]

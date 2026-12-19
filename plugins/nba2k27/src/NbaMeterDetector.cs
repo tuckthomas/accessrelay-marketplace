@@ -22,6 +22,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         double Bow = 0, double End = 0, double Thickness = 0)
     {
         internal bool MeasuredFill { get; init; }
+        internal bool InferredCap { get; init; }
         internal double? FillTopFromCap { get; init; }
     }
     private bool[] _mask = [];
@@ -38,6 +39,8 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     public void Reset()
     {
         HasRailIdentity = _grayNeedsClear = Ambiguous = false;
+        ConfirmedGrayOpening = null;
+        _grayCandidateTicks = 0;
         _localMisses = _railSamples = _caplessFrames = _emptyOutlineStreak = 0;
         _grayCandidate = _previous = null;
         _lastMeasurementTicks = 0;
@@ -59,6 +62,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     public Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks)
     {
         Ambiguous = false;
+        ConfirmedGrayOpening = null;
         HasRailIdentity = false;
         var viewport = settings.Viewport;
         if (AcquisitionArea.HasValue && (captureTicks < _lastIndicatorSeen ||
@@ -97,7 +101,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         }
         bool followingGray = _grayCandidate.HasValue && !Ambiguous && result is not { MeasuredFill: true };
         if (followingGray)
-            result = FindGrayMeter(pixels, width, height, stride, viewport);
+            result = FindGrayMeter(pixels, width, height, stride, viewport, captureTicks);
         if (!Ambiguous && result is not { MeasuredFill: true } &&
             _previous is { MeasuredFill: true } prior && _caplessFrames < 3)
         {
@@ -117,7 +121,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             grayArea = ClipToViewport(Expand(search, .8));
         }
         if (!followingGray && !HasRailIdentity && !Ambiguous && result is null)
-            result = FindGrayMeter(pixels, width, height, stride, grayArea);
+            result = FindGrayMeter(pixels, width, height, stride, grayArea, captureTicks);
         else if (!followingGray && !HasRailIdentity)
             _grayCandidate = null;
         if (!HasRailIdentity && result is { MeasuredFill: true }) _caplessFrames = 0;
@@ -155,7 +159,9 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 }
                 _previous = found;
                 _lastMeasurementTicks = captureTicks;
-                if (found.Progress >= .25 && found.Score >= .80)
+                // A gray or temporarily hidden tip locates the meter from its foot. Its
+                // inferred length must never seed the next shot's colored-cap scale.
+                if (!HasRailIdentity && found.Progress >= .25 && found.Score >= .80)
                 {
                     if (_sessionHeight <= 0 || found.MeasuredFill != _sessionMeasuredFill)
                     { _sessionHeight = found.Height; _sessionMeasuredFill = found.MeasuredFill; _sessionShiftCount = 0; }
@@ -205,7 +211,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 if (score > 0) HasRailIdentity = true;
                 if (reading is not { } m || score <= bestReading) continue;
                 bestReading = score;
-                result = StabilizeHeight(m, prior.Height, height);
+                result = StabilizeHeight(m, prior.Height, height) with { InferredCap = prior.InferredCap };
             }
             // A bright near-full strip may obscure the inner edges. Retry once
             // with the gray-meter aspect ratio only if both rails went missing.
@@ -292,7 +298,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         if(best is { } found && second>found.Score-.06){Ambiguous=true;return null;}
         if(best is not { } selected)return null;
         double referenceHeight = 0;
-        if (_previous is { } previous && previous.MeasuredFill == selected.MeasuredFill
+        if (_previous is { InferredCap: false } previous && previous.MeasuredFill == selected.MeasuredFill
             && (hasReliablePrior || previous.MeasuredFill) && Math.Abs(selected.TargetX - previous.TargetX) < width * .08
             && Math.Abs(selected.TargetY - previous.TargetY) < height * .08 && selected.Height / previous.Height is > .75 and < 1.25)
             referenceHeight = previous.Height;

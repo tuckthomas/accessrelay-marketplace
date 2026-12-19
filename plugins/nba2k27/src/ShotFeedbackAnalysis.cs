@@ -150,7 +150,7 @@ internal static class ShotFeedbackAnalysis
 
     internal static AdaptiveFeedbackResult ComputeAdaptiveFeedback(double currentCorrectionMs, double currentTempoCorrectionMs,
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
-        bool liveAssistance = false)
+        bool liveAssistance = false, NbaLiveTiming? liveTiming = null)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
@@ -182,6 +182,9 @@ internal static class ShotFeedbackAnalysis
                 timingAdjusted = candidateStep.DeltaMs != 0;
             }
         }
+
+        if (liveAssistance && liveTiming is not null)
+            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;
@@ -333,7 +336,9 @@ internal static class ShotFeedbackAnalysis
 
     private static string? ParseCoverage(string text)
     {
-        if (text.Contains("WIDE OPEN", StringComparison.Ordinal)) return "Wide Open";
+        if (text.Contains("WIDE OPEN", StringComparison.Ordinal) || text.Contains("WIDEOPEN", StringComparison.Ordinal)) return "Wide Open";
+        if (text.Contains("SEMI OPEN", StringComparison.Ordinal) || text.Contains("SEMIOPEN", StringComparison.Ordinal)) return "Semi Open";
+        if (text.Contains("HEAVY CONTEST", StringComparison.Ordinal)) return "Heavy Contest";
         if (text.Contains("LIGHTLY CONTESTED", StringComparison.Ordinal)) return "Lightly Contested";
         if (text.Contains("SMOTHERED", StringComparison.Ordinal)) return "Smothered";
         if (text.Contains("TIGHT", StringComparison.Ordinal)) return "Tight";

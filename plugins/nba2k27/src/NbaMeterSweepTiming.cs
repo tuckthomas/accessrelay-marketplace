@@ -21,14 +21,19 @@ internal sealed class NbaMeterSweepTiming(double target)
 {
     internal const int Capacity = 5;
     private readonly Queue<NbaMeterSweep> _completed = new();
+    private readonly Queue<NbaMeterSweep> _graySweeps = new();
     private readonly double[] _levels = new double[NbaMeterSweep.StandardLevels.Length];
     private readonly double[] _crossings = new double[NbaMeterSweep.StandardLevels.Length];
     private readonly (double Time, double Progress)[] _samples = new (double, double)[12];
     private int _crossingCount, _nextLevel, _sampleCount, _readingCount;
-    private bool _finished, _canLearn = true, _useOpeningCrossing;
-    private double _highTime, _highProgress, _lastTime;
+    private bool _finished, _canLearn = true, _useOpeningCrossing, _gray;
+    private double _highTime, _highProgress, _lastTime, _openingHeight;
     private NbaMeterDetector.Measurement? _previous;
-    internal int CompletedSweeps => _completed.Count;
+    // Gray meters can bootstrap from verified sweeps. Their own observations
+    // stay local to this session and never replace a measured-cap reference.
+    private Queue<NbaMeterSweep> References => _gray && (_graySweeps.Count >= 2 || _completed.Count < 2)
+        ? _graySweeps : _completed;
+    internal int CompletedSweeps => References.Count;
     internal bool HasNewSweeps { get; private set; }
     internal bool Finished => _finished;
 
@@ -36,6 +41,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     {
         _crossingCount = _nextLevel = _sampleCount = _readingCount = 0;
         _finished = false;
+        _gray = false;
         _canLearn = learn;
         _useOpeningCrossing = useOpeningCrossing;
         _previous = null;
@@ -45,6 +51,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     {
         BeginHold();
         _completed.Clear();
+        _graySweeps.Clear();
         HasNewSweeps = false;
     }
 
@@ -72,6 +79,17 @@ internal sealed class NbaMeterSweepTiming(double target)
             && Math.Abs(meter.Bounds.Left - prior.Bounds.Left) <= .08 && Math.Abs(meter.Bounds.Top - prior.Bounds.Top) <= .08)
             BeginHold(learn: false);
         var standard = NbaMeterSweep.StandardLevels;
+        // Require continued contraction. A single step to a stable height
+        // already gives a usable edge and must not erase the opening samples.
+        if (canRestartRise && _canLearn && CompletedSweeps >= 2 && _sampleCount >= 2 && _previous is { } opening &&
+            meter.Progress < standard[1] * target && meter.Progress >= _highProgress &&
+            opening.Height < .98 * _openingHeight && meter.Height < .97 * _openingHeight &&
+            meter.Height <= opening.Height - .5 &&
+            time > _lastTime && time - _lastTime <= 70 && meter.Height / opening.Height is >= .8 and <= 1.25 &&
+            Math.Abs(meter.Bounds.Left - opening.Bounds.Left) <= .08 && Math.Abs(meter.Bounds.Top - opening.Bounds.Top) <= .08)
+            BeginHold(learn: false);
+        if (_readingCount == 0) _gray = meter.InferredCap;
+        else if (meter.InferredCap != _gray) _canLearn = false;
         _readingCount++;
         if (_previous is not { } previous)
         {
@@ -131,9 +149,10 @@ internal sealed class NbaMeterSweepTiming(double target)
                 var sweep = new NbaMeterSweep(_levels[.._crossingCount], times);
                 if (NbaMeterSweep.IsValid(sweep))
                 {
-                    _completed.Enqueue(sweep);
-                    if (_completed.Count > Capacity) _completed.Dequeue();
-                    HasNewSweeps = true;
+                    var completed = _gray ? _graySweeps : _completed;
+                    completed.Enqueue(sweep);
+                    if (completed.Count > Capacity) completed.Dequeue();
+                    if (!_gray) HasNewSweeps = true;
                 }
             }
             _finished = true;
@@ -145,8 +164,15 @@ internal sealed class NbaMeterSweepTiming(double target)
             Array.Copy(_samples, 1, _samples, 0, _samples.Length - 1);
             _sampleCount--;
         }
+        if (_sampleCount == 0) _openingHeight = meter.Height;
         _samples[_sampleCount++] = (time, meter.Progress);
-        if (_completed.Count < 2 || _sampleCount < 4 || time - _samples[0].Time < 48 ||
+        if (CompletedSweeps < 2) return null;
+        // The confirmed opening can straddle the first saved landmark.
+        // Its crossing requires observations on both sides of that mark.
+        if (_gray && _useOpeningCrossing && _sampleCount == 3 && _crossingCount > 0 &&
+            time - _crossings[0] >= 90)
+            return Match(meter, time);
+        if (_sampleCount < 4 || time - _samples[0].Time < 48 ||
             meter.Progress - _samples[0].Progress < .12 * target) return null;
         return MatchPace(meter, time) ?? Match(meter, time);
     }
@@ -161,7 +187,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         int references = 0;
         Span<double> remaining = stackalloc double[_sampleCount];
         Span<double> tolerance = stackalloc double[_sampleCount];
-        foreach (var sweep in _completed)
+        foreach (var sweep in References)
         {
             int first = 0;
             while (first < _sampleCount && _samples[first].Progress < sweep.Levels[0] * target) first++;
@@ -213,7 +239,7 @@ internal sealed class NbaMeterSweepTiming(double target)
             velocitySum += velocity / ((low + high) / 2);
             references++;
         }
-        if (references < 2 || references * 2 <= _completed.Count) return null;
+        if (references < 2 || references * 2 <= CompletedSweeps) return null;
         double radius = (latest - earliest) / 2;
         if (radius > 8.5) return null;
         return new((earliest + latest) / 2 - time, velocitySum / references, radius, radius, "pace-aligned meter sweeps");
@@ -221,11 +247,27 @@ internal sealed class NbaMeterSweepTiming(double target)
 
     private NbaMeterForecast.Estimate? Match(NbaMeterDetector.Measurement meter, double time)
     {
+        var references = References;
+        var local = Match(meter, time, references);
+        // Recent gray sweeps can all start later than the current opening.
+        // In that case the verified cap sweeps may still cover the rise. Fit
+        // them independently and never replace a precise or conflicting fit.
+        if (!_gray || _sampleCount > 4 || references == _completed || _completed.Count < 2 ||
+            local is { Uncertainty: <= 8.5 }) return local;
+        var verified = Match(meter, time, _completed);
+        if (local is null) return verified;
+        return verified is not null && verified.Uncertainty < local.Uncertainty &&
+            Math.Abs(verified.Tau - local.Tau) <= 12 ? verified : local;
+    }
+
+    private NbaMeterForecast.Estimate? Match(NbaMeterDetector.Measurement meter, double time,
+        Queue<NbaMeterSweep> references)
+    {
         Span<(double Deadline, double Error, double Velocity)> candidates = stackalloc (double, double, double)[Capacity];
         Span<double> offsets = stackalloc double[_sampleCount + 1];
         Span<double> scratch = stackalloc double[_sampleCount + 1];
         int count = 0;
-        foreach (var sweep in _completed)
+        foreach (var sweep in references)
         {
             // Align every visible sample with this reference. A noisy threshold crossing is
             // one measurement, so it cannot by itself delay the decision by several frames.
@@ -234,7 +276,7 @@ internal sealed class NbaMeterSweepTiming(double target)
             int usable = 0;
             // After an outline handoff the first measured edge can be below the reference.
             // Its crossing with the next edge supplies the start time of the reference curve.
-            if (_useOpeningCrossing && _sampleCount == 4 && _crossingCount > 0 &&
+            if (_useOpeningCrossing && (_sampleCount == 4 || _gray && _sampleCount == 3) && _crossingCount > 0 &&
                 _levels[0] == sweep.Levels[0] && _crossings[0] < _samples[0].Time)
             {
                 firstTime = _crossings[0];
@@ -253,11 +295,17 @@ internal sealed class NbaMeterSweepTiming(double target)
                 double phaseTime = sweep.Times[end - 1] + (sample.Progress - startLevel) / velocity;
                 offsets[usable++] = sample.Time - phaseTime;
             }
-            if (usable < 5 || time - firstTime < 75 || meter.Progress - firstProgress < .15 * target
+            // A sparse gray rise can span more of the sweep in four readings
+            // than five at full frame rate. Require extra travel and time,
+            // then compare non-overlapping halves for drift.
+            bool grayPrefix = _gray && meter.InferredCap && _sampleCount <= 4 && usable == 4 &&
+                time - firstTime >= 90 && meter.Progress - firstProgress >= .20 * target && meter.Score >= .85;
+            if ((usable < 5 && !grayPrefix) || time - firstTime < 75 || meter.Progress - firstProgress < .15 * target
                 || velocity is < .00015 or > .03) continue;
             var observed = offsets[..usable];
             double shift = Median(observed, scratch);
-            double drift = Math.Abs(Median(observed[..3], scratch) - Median(observed[^3..], scratch));
+            int flank = grayPrefix ? 2 : 3;
+            double drift = Math.Abs(Median(observed[..flank], scratch) - Median(observed[^flank..], scratch));
             double currentError = Math.Abs(observed[^1] - shift);
             for (int i = 0; i < usable; i++) observed[i] = Math.Abs(observed[i] - shift);
             double deviation = Median(observed, scratch);

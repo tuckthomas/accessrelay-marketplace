@@ -11,6 +11,7 @@ internal static class MeterLearningChecks
     {
         CheckWeakFrames();
         CheckGrayAcquisition();
+        CheckGrayCourt();
         CheckSearchAndMotion();
         CheckSampling();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
@@ -261,11 +262,40 @@ internal static class MeterLearningChecks
             throw new Exception("A shorter colored tip erased the new fill or changed the verified ribbon length.");
     }
 
+    private static void CheckGrayCourt()
+    {
+        var pixels = new byte[Width * Height * 4];
+        foreach (bool mirror in new[] { false, true })
+        {
+            var detector = new NbaMeterDetector(new());
+            detector.RestoreRails(new(139, 17));
+            NbaMeterDetector.Measurement? Read(int ms, double progress, bool rim = true, bool duplicate = false)
+            {
+                Render(pixels, progress, duplicate, capVisible: false, mirror: mirror, grayCourt: true, rim: rim);
+                return detector.Detect(pixels, Width, Height, Width * 4, ms * Stopwatch.Frequency / 1000);
+            }
+            if (Read(400, .13) is not null || Read(432, .13) is not null)
+                throw new Exception("A static rim acquired a meter without rising fill.");
+            if (Read(464, .21) is not { InferredCap: true, MeasuredFill: true, Progress: > .16 and < .27 } ||
+                detector.ConfirmedGrayOpening is not { } opening || opening.Ticks != 432 * Stopwatch.Frequency / 1000)
+                throw new Exception("A gray-on-gray meter lost its confirmed first reading.");
+            if (Read(496, .30) is not { Progress: > .25 and < .36 } || detector.ConfirmedGrayOpening.HasValue)
+                throw new Exception("A tracked meter reused its opening or lost the rising edge.");
+            detector.Reset();
+            if (Read(600, .14, false) is not null || Read(632, .23, false) is not null)
+                throw new Exception("An unsupported white strip passed the gray court outline check.");
+            detector.Reset();
+            Read(700, .14, duplicate: true);
+            if (Read(732, .23, duplicate: true) is not null || !detector.Ambiguous)
+                throw new Exception("Two low-contrast meters were mistaken for one.");
+        }
+    }
+
     private static void Render(byte[] pixels, double progress, bool twoMeters = false, bool capVisible = true,
-        int shift = 0, bool mirror = false, double capHalfWidth = 8)
+        int shift = 0, bool mirror = false, double capHalfWidth = 8, bool grayCourt = false, bool rim = false)
     {
         // The rails and the moving inner fill are rasterized independently of the detector.
-        System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Fill(0xff262626);
+        System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Fill(grayCourt ? 0xff757575 : 0xff262626);
         DrawMeter(245 + shift);
         if (twoMeters) DrawMeter(536);
 
@@ -285,6 +315,8 @@ internal static class MeterLearningChecks
                 }
                 double distance = Math.Sqrt(Math.Pow(dx - length * (.76 * t * (1 - t) - .07 * t), 2) + Math.Pow(dy - t * length, 2));
                 int offset = 4 * (y * Width + x);
+                if (rim && t is >= .04 and <= .98 && distance > .55 * bar && distance < .72 * bar)
+                    pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = distance < .63 * bar ? (byte)139 : (byte)82;
                 if (t is >= .04 and <= .98 && distance <= .55 * bar)
                 {
                     byte shade = t >= .96 - .90 * progress && t <= .96 && distance <= .24 * bar ? (byte)184 : (byte)107;

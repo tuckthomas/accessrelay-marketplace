@@ -12,7 +12,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public string Id => "nba2k27";
     public string Name => "NBA 2K27";
-    public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings) => new NbaFeedbackSession(settings);
+    public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings) => new NbaFeedbackSession(settings, _selected?.MeterEvidence);
     public bool UseSavedFeedback(VisionSettings settings) => true;
     public IReplayPractice ReplayPractice => NbaReplayPractice.Instance;
     public string AcquisitionInstructions => "Return to gameplay and take one manual shot. Its full gameplay clip is saved when controller input or a raised-hands pose triggers capture.";
