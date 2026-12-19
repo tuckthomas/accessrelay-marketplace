@@ -35,14 +35,14 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             throw new InvalidDataException("The three-point rating must be between 0 and 100.");
         if (CameraView is not ("2K" or "2K Low" or "2K Legacy"))
             throw new InvalidDataException("Choose the camera view 2K, 2K Low, or 2K Legacy.");
-        CheckLabel(Base, 120, "Base");
-        CheckLabel(UpperRelease1, 120, "Upper Release 1");
-        CheckLabel(UpperRelease2, 120, "Upper Release 2");
-        if (UsesShotMeter) CheckLabel(MeterReleaseType, 120, "Meter release type");
+        CheckOptionalLabel(Base, 120, "Base");
+        CheckOptionalLabel(UpperRelease1, 120, "Upper Release 1");
+        CheckOptionalLabel(UpperRelease2, 120, "Upper Release 2");
+        if (UsesShotMeter) CheckOptionalLabel(MeterReleaseType, 120, "Shot Timing Visual Cue");
         if (ShotSpeed is < 1 or > 4)
-            throw new InvalidDataException("Shot speed must be one of the four options, from 1 (slowest) to 4 (fastest).");
+            throw new InvalidDataException("Release Speed must be one of the four options, from 1 (slowest) to 4 (fastest).");
         if (Release1Percent is < 0 or > 100)
-            throw new InvalidDataException("Upper Release 1 allocation must be between 0 and 100 percent; Upper Release 2 receives the remainder.");
+            throw new InvalidDataException("Animation Blending must be between 0 and 100 percent for Upper Release 1; Upper Release 2 receives the remainder.");
         if (Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl)) throw new InvalidDataException("Enter a displayed gamertag of at most 32 characters.");
     }
 
@@ -51,7 +51,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var meter = NbaMeterSettings.Read(settings); meter.Validate();
         if (!meter.Enabled) return null;
-        if (!UsesShotMeter) throw new InvalidDataException("Choose a meter-on shot profile and enable the curved shot meter in NBA 2K27.");
+        if (!UsesShotMeter) throw new InvalidDataException("Choose a meter-on shot profile and enable the shot meter in NBA 2K27.");
         return new NbaMeterPredictor(this, meter, settings);
     }
     void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => NbaMeterSettings.Read(settings).Validate();
@@ -209,7 +209,31 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 
     public static string FormatHeight(int inches) => $"{inches / 12}' {inches % 12}\"";
 
+    // Runtime-only state (MeterEvidence / MeterTimingDirectory) must not affect saved-profile equality.
+    public bool Equals(Nba2K27ShotProfile? other) => other is not null
+        && Id == other.Id && Name == other.Name && HeightInches == other.HeightInches
+        && ThreePointRating == other.ThreePointRating && Base == other.Base
+        && UpperRelease1 == other.UpperRelease1 && UpperRelease2 == other.UpperRelease2
+        && UsesShotMeter == other.UsesShotMeter && MeterReleaseType == other.MeterReleaseType
+        && ShotSpeed == other.ShotSpeed && Release1Percent == other.Release1Percent
+        && CameraView == other.CameraView && Gamertag == other.Gamertag;
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id); hash.Add(Name); hash.Add(HeightInches); hash.Add(ThreePointRating);
+        hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
+        hash.Add(UsesShotMeter); hash.Add(MeterReleaseType); hash.Add(ShotSpeed);
+        hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag);
+        return hash.ToHashCode();
+    }
+
     private static string Normalize(string text) => text.Trim().Normalize(NormalizationForm.FormC);
+    private static void CheckOptionalLabel(string? text, int maximum, string name)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        CheckLabel(text, maximum, name);
+    }
     private static void CheckLabel(string? text, int maximum, string name)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > maximum || text.Any(char.IsControl))

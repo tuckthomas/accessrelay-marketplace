@@ -13,7 +13,8 @@ function cancellationMessage(reason?: string | null) {
 }
 
 export const meterDefaults = {
-  version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold', style: 'curved',
+  version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold',
+  shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side',
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
   strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
@@ -46,9 +47,17 @@ const triggerLabels: Record<string, string> = {
   smallRight: 'P2 · Small right paddle', smallLeft: 'P1 · Small left paddle', physicalStick: 'Physical right-stick down',
 };
 const initialConfig = (s: any) => {
-  const p = s.pluginAssistance;
-  const legacyStick = p?.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
-  return { ...meterDefaults, ...p, ...legacyStick, enabled: true, gameBuild: p?.gameBuild || s.trainingCapture?.gameBuild || '' };
+  const p = s.pluginAssistance ?? {};
+  const { style: legacyStyle, ...rest } = p;
+  const shotMeterGraphic = p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
+  const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
+  return {
+    ...meterDefaults, ...rest, ...legacyStick,
+    shotMeterGraphic,
+    shotMeterSize: p.shotMeterSize ?? meterDefaults.shotMeterSize,
+    shotMeterPlacement: p.shotMeterPlacement ?? meterDefaults.shotMeterPlacement,
+    enabled: true, gameBuild: p.gameBuild || s.trainingCapture?.gameBuild || '',
+  };
 };
 
 const initialTiming = (s: any) => ({
@@ -299,7 +308,26 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             <SelectOption value="hold">Hold through shot</SelectOption>
           </Select>
         </Field>
+        <Field label="Shot Meter Graphic">
+          <Select value={config.shotMeterGraphic} disabled={locked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
+            <SelectOption value="Curve">Curve</SelectOption>
+            <SelectOption value="Arrow 2">Arrow 2</SelectOption>
+          </Select>
+        </Field>
+        <Field label="Shot Meter Size">
+          <Select value={config.shotMeterSize} disabled={locked || working} onValueChange={v => edit('shotMeterSize', v)}>
+            <SelectOption value="Large">Large</SelectOption>
+          </Select>
+        </Field>
+        <Field label="Shot Meter Placement">
+          <Select value={config.shotMeterPlacement} disabled={locked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
+            <SelectOption value="To The Side">To The Side</SelectOption>
+          </Select>
+        </Field>
       </div>
+      {config.shotMeterGraphic === 'Arrow 2' && (
+        <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
+      )}
       {copying && profile && (
         <div className="meter-profile-row meter-copy-row">
           <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
@@ -308,7 +336,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         </div>
       )}
       {profile && (
-        <p className="subtle meter-profile-summary">{profile.cameraView} camera · {profile.meterReleaseType || 'Release cue not set'} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
+        <p className="subtle meter-profile-summary">{profile.cameraView} camera · {config.shotMeterGraphic} · {config.shotMeterSize} · {config.shotMeterPlacement} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
       )}
       <p className="subtle meter-profile-summary">
         {config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger) && 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories. '}
@@ -426,9 +454,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
 
     <Disclosure title="Diagnostic recording">
       <p className="subtle">
-        Save gameplay frames and detection telemetry continuously until you stop recording. {output.armed
-          ? 'Automatic reversal is on. Recording captures your live assisted shots.'
-          : 'Automatic reversal is off; recording captures observations only.'}
+        Each press of the assigned shooting control saves a video starting up to 0.3 seconds before the press. It ends 0.5 seconds after feedback or 4 seconds after the press if feedback is missing.
+        {' '}{output.armed ? 'Automatic reversal is on.' : 'Automatic reversal is off. Recording captures observations only.'}
       </p>
       <div className="button-group">
         <Button active={recordingDiagnostics} aria-pressed={undefined}
@@ -443,7 +470,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       {diagnostic && (
         <div className="stack-sm">
           <StatusText live>{diagnostic.message}</StatusText>
-          <StatusText>{diagnostic.observedFrames ?? 0} frames analyzed · {diagnostic.storedFrames ?? 0} images saved · {diagnostic.droppedFrames ?? 0} images skipped</StatusText>
+          <StatusText>{diagnostic.savedClips ?? 0} clips saved · {diagnostic.storedFrames ?? 0} unique frames saved · {diagnostic.droppedFrames ?? 0} frames skipped</StatusText>
         </div>
       )}
       {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}

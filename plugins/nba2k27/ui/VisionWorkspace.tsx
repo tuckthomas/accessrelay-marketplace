@@ -229,8 +229,8 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         </div>
         {profile && (
           <div className="vision-summary">
-            <span>{Math.floor(profile.heightInches / 12)}′ {profile.heightInches % 12}″ · {profile.threePointRating} three-point</span>
-            <span>{profile.base}</span>
+            {profile.heightInches > 0 && <span>{Math.floor(profile.heightInches / 12)}′ {profile.heightInches % 12}″ · {profile.threePointRating} three-point</span>}
+            {profile.base && <span>{profile.base}</span>}
             <span>{profile.cameraView} camera</span>
             <Badge tone="mint">{profile.usesShotMeter ? 'Meter on' : 'Meter off'}</Badge>
           </div>

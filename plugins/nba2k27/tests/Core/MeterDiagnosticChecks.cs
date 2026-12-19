@@ -36,8 +36,7 @@ internal static class MeterDiagnosticChecks
         arbiter.BeginSession();
         var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
-        var frames = root.GetProperty("frames").EnumerateArray().ToArray();
-        foreach (var frame in frames)
+        foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
         {
             long seq = frame.GetProperty("sequence").GetInt64(), ticks = frame.GetProperty("captureTicks").GetInt64();
             var original = frame.GetProperty("physicalContext").Deserialize<VisionSignalContext>(NbaMeterSettings.Json);
@@ -80,7 +79,9 @@ internal static class MeterDiagnosticChecks
             {
                 // All input polls are replayed. A missing image contributes no new pixel inference.
                 int w = frame.GetProperty("width").GetInt32(), h = frame.GetProperty("height").GetInt32(), stride = frame.GetProperty("stride").GetInt32();
-                int size = checked(stride * h); if (pixels.Length != size) pixels = new byte[size];
+                int size = checked(stride * h);
+                if (decoded is not null) pixels = decoded;
+                else if (pixels.Length != size) pixels = new byte[size];
                 if (observations is not null)
                 {
                     observations.Read(frame, seq, w, h);
@@ -91,9 +92,14 @@ internal static class MeterDiagnosticChecks
                 }
                 else
                 {
-                    if (!frame.TryGetProperty("file", out var image) || image.ValueKind != JsonValueKind.String) continue;
-                    filename = image.GetString()!;
-                    using (var gzip = new GZipStream(File.OpenRead(Path.Combine(directory, filename)), CompressionMode.Decompress)) gzip.ReadExactly(pixels);
+                    if (decoded is not null) filename = video;
+                    else
+                    {
+                        if (!frame.TryGetProperty("file", out var image) || image.ValueKind != JsonValueKind.String) continue;
+                        filename = image.GetString()!;
+                        using var gzip = new GZipStream(File.OpenRead(Path.Combine(directory, filename)), CompressionMode.Decompress);
+                        gzip.ReadExactly(pixels);
+                    }
                     long began = Stopwatch.GetTimestamp();
                     found = detector.Detect(pixels, w, h, stride, ticks); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
                 }

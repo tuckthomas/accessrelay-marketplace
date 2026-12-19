@@ -49,7 +49,7 @@ internal sealed partial class NbaMeterDetector
         AcquisitionArea = new(left, top, w, h);
     }
 
-    private static (double X, double Y)? FindIndicator(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+    internal static (double X, double Y)? FindIndicator(ReadOnlySpan<byte> pixels, int width, int height, int stride)
     {
         int dx = Math.Max(2, height / 144), dy = Math.Max(1, height / 480);
         int offset = dy * 3;

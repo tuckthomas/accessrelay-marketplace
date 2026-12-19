@@ -20,6 +20,23 @@ const liveResult = (id = 1, timing = 'excellent') => ({
 });
 
 describe('live meter assistance', () => {
+  it('supports Arrow 2 and Curve with Large and To The Side, migrating legacy style on load', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, style: 'curved', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    expect(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }).textContent).toContain('Curve');
+    expect(screen.getByRole('combobox', { name: 'Shot Meter Size' }).textContent).toContain('Large');
+    expect(screen.getByRole('combobox', { name: 'Shot Meter Placement' }).textContent).toContain('To The Side');
+    await selectValue(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }), 'Arrow 2');
+    expect(screen.getByText(/Arrow 2 detection uses preview geometry/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      configuration: expect.objectContaining({ shotMeterGraphic: 'Arrow 2', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
+    })));
+    const sentConfig = command.mock.calls.find(([action]) => action === 'signalConfigure')![1].configuration;
+    expect('style' in sentConfig).toBe(false);
+  });
+
   it('keeps the suggested copy name within the native limit without splitting a character', () => {
     const state = fixture();
     state.selectedProfile.name = 'A'.repeat(74) + '\u{1F3C0}' + 'BCDE';
@@ -198,24 +215,27 @@ describe('live meter assistance', () => {
       expect(screen.getByText('Attempt cancelled: A complete stroke could not be scheduled. No successful release was recorded.')).toBeTruthy();
       expect(command).not.toHaveBeenCalled();
     });
-  it('records diagnostics separately from assistance and shows saving and skipped images', async () => {
+  it('records shot-clip diagnostics separately from assistance and counts shared frames once', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     expect(command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Diagnostic recording'));
+    expect(screen.getByText(/Each press of the assigned shooting control saves a video/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', undefined));
     expect(command.mock.calls.map(([action]) => action)).toEqual(['diagnosticStart']);
-    const diagnostic = { isRecording: true, isFinalized: false, observedFrames: 40, storedFrames: 35, droppedFrames: 2, message: 'Recording diagnostics.' };
-    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticRecording: diagnostic }} command={command} />);
+    const diagnostic = { isRecording: true, isFinalized: false, savedClips: 2, storedFrames: 80, droppedFrames: 3, message: 'Recording diagnostics.' };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: diagnostic }} command={command} />);
+    expect(screen.getByText('2 clips saved · 80 unique frames saved · 3 frames skipped')).toBeTruthy();
+    expect(screen.queryByText(/images saved/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop diagnostic recording' }).getAttribute('data-state')).toBe('on');
     expect((screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStop', undefined));
-    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticRecording: { ...diagnostic, isRecording: false } }} command={command} />);
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: { ...diagnostic, isRecording: false } }} command={command} />);
     expect((screen.getByRole('button', { name: 'Record diagnostics' }) as HTMLButtonElement).disabled).toBe(true);
-    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticRecording: { ...diagnostic, isRecording: false, isFinalized: true } }} command={command} />);
-    expect(screen.getByText('40 frames analyzed · 35 images saved · 2 images skipped')).toBeTruthy();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: { ...diagnostic, isRecording: false, isFinalized: true } }} command={command} />);
+    expect(screen.getByText('2 clips saved · 80 unique frames saved · 3 frames skipped')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open diagnostic folder' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('openDiagnosticFolder', undefined));
     expect(command.mock.calls.some(([action]) => action === 'armedSet')).toBe(false);

@@ -2,7 +2,7 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal sealed partial class NbaMeterDetector
 {
-    private static int PixelOffset(int width, int height, int stride, double x, double y) =>
+    internal static int PixelOffset(int width, int height, int stride, double x, double y) =>
         Math.Clamp((int)Math.Round(y), 0, height - 1) * stride + 4 * Math.Clamp((int)Math.Round(x), 0, width - 1);
 
     private static int CapBackground(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap)

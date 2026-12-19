@@ -154,9 +154,13 @@ internal static class MeterChecks
     }
     internal static void Calibration()
     {
-        var legacy = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "largeRight", practiceDistanceFeet = 20 }));
-        if (!legacy.Confirmed || legacy.Trigger != "largeRight" || legacy.Export().TryGetProperty("practiceDistanceFeet", out _))
-            throw new Exception("Loading a saved meter profile lost calibration or retained the retired distance choice.");
+        var legacy = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "largeRight", practiceDistanceFeet = 20, style = "curved" }));
+        if (!legacy.Confirmed || legacy.Trigger != "largeRight" || legacy.ShotMeterGraphic != "Curve"
+            || legacy.ShotMeterSize != "Large" || legacy.ShotMeterPlacement != "To The Side"
+            || legacy.Export().TryGetProperty("practiceDistanceFeet", out _)
+            || legacy.Export().TryGetProperty("style", out _))
+            throw new Exception("Loading a saved meter profile lost calibration, failed style migration, or retained retired fields.");
+        Reject(() => NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { style = "triangle" })), "Invalid legacy style was accepted.");
         var p = new Nba2K27ShotProfile(Guid.NewGuid(), "Fixture", 83, 91, "Base", "Upper 1", "Upper 2", true, "Push");
         var config = new NbaMeterSettings { Trigger = "physicalStick", Enabled = true };
         var settings = VisionSettings.Default with { CaptureSourceKey = "fixture-source" };
@@ -168,9 +172,17 @@ internal static class MeterChecks
         if (config.TuningContextKey(p, settings) != (config with { StrokeDurationMs = 56 }).TuningContextKey(p, settings with { CorrectionMs = -8 }))
             throw new Exception("Tuning history could not span correction and stroke changes.");
         if (config.Key(p, settings) == config.Key(p, settings with { CaptureSourceKey = "another-source" })
-            || config.Key(p, settings) == config.Key(p with { ShotSpeed = 2 }, settings)
+            || config.Key(p, settings) == config.Key(p with { Id = Guid.NewGuid() }, settings)
+            || config.Key(p, settings) == config.Key(p with { CameraView = "2K Low" }, settings)
+            || config.Key(p, settings) == (config with { ShotMeterGraphic = "Arrow 2" }).Key(p, settings)
             || config.Key(p, settings) == config.Key(p, settings with { TempoCorrectionMs = 100 }))
-            throw new Exception("A source, shot or tempo change reused the same live timing key.");
+            throw new Exception("A source, profile, camera, graphic or tempo change reused the same live timing key.");
+        if (config.Key(p, settings) != config.Key(p with { ShotSpeed = 2, HeightInches = 77, ThreePointRating = 65, Base = "Other", MeterReleaseType = "Set Point" }, settings))
+            throw new Exception("Editing unused jump shot metadata invalidated the live meter key.");
+        Reject(() => (config with { ShotMeterGraphic = "Funnel" }).Validate(), "Unsupported graphic was accepted.");
+        Reject(() => (config with { ShotMeterSize = "Small" }).Validate(), "Unsupported size was accepted.");
+        Reject(() => (config with { ShotMeterPlacement = "Below Feet" }).Validate(), "Unsupported placement was accepted.");
+        Arrow2VerticalSmokeCheck();
         string run = Guid.NewGuid().ToString("N");
         config = config with { Results = Enumerable.Range(1, 5).Select(id => new NbaMeterCalibrationResult(id,
             config.Key(p, settings), "excellent", "none", id, run, 2560, 1440, ShotType: "rhythm")).ToArray() };
@@ -250,7 +262,66 @@ internal static class MeterChecks
             new(default(ControllerState), holdTs, 1, 1, holdTs, true) { HoldStartedTimestamp = holdTs, HeldPaddles = PaddleButtons.LargeRight });
         if (paddleObserve.Message == "Waiting for your assigned shot control.")
             throw new Exception("Paddle predictor ignored a held LargeRight paddle when the right stick stayed centered.");
-        Console.WriteLine("SUCCESS Live meter assistance preserves history and uses the current frame without a trial.");
+        Console.WriteLine("SUCCESS Live meter assistance preserves history, Arrow 2 routing, and normalized settings.");
+    }
+    private static void Arrow2VerticalSmokeCheck()
+    {
+        var arrowSettings = new NbaMeterSettings { ShotMeterGraphic = "Arrow 2", ShotMeterSize = "Large", ShotMeterPlacement = "To The Side", Enabled = true };
+        arrowSettings.Validate();
+        if (NbaMeterDetectorFactory.Create(arrowSettings) is not NbaArrow2MeterDetector detector)
+            throw new Exception("Arrow 2 did not route to the vertical Arrow 2 detector.");
+        if (NbaMeterDetectorFactory.Create(new NbaMeterSettings { ShotMeterGraphic = "Curve" }) is not NbaMeterDetector)
+            throw new Exception("Curve did not route to the curved meter detector.");
+
+        const int w = 1280, h = 720, stride = w * 4;
+        byte[] frame = new byte[stride * h];
+        int cx = 640, topY = 200, meterH = 210, shaftW = 37, halfW = shaftW / 2;
+        int fillTop = topY + (int)(meterH * 0.50);
+        void DrawArrow2(bool greenCap, bool withTick)
+        {
+            for (int i = 0; i < frame.Length; i += 4) { frame[i] = 32; frame[i + 1] = 30; frame[i + 2] = 28; frame[i + 3] = 255; }
+            for (int y = topY; y < topY + meterH; y++)
+            {
+                bool inCap = greenCap && y < topY + 60;
+                for (int x = cx - halfW - 1; x <= cx + halfW + 1; x++)
+                {
+                    int o = y * stride + x * 4;
+                    bool edge = Math.Abs(x - cx) >= halfW;
+                    bool innerWhite = y >= fillTop && Math.Abs(x - cx) <= halfW - 4;
+                    if (edge) { frame[o] = frame[o + 1] = frame[o + 2] = 175; }
+                    else if (innerWhite) { frame[o] = frame[o + 1] = frame[o + 2] = 215; }
+                    else if (inCap) { frame[o] = 50; frame[o + 1] = 215; frame[o + 2] = 60; }
+                    else { frame[o] = frame[o + 1] = frame[o + 2] = 85; }
+                }
+            }
+            if (withTick)
+            {
+                int ty = topY + 75;
+                for (int y = ty; y <= ty + 2; y++)
+                for (int x = cx - halfW - 12; x <= cx + halfW + 12; x++)
+                {
+                    int o = y * stride + x * 4;
+                    frame[o] = frame[o + 1] = frame[o + 2] = 235;
+                }
+            }
+        }
+        DrawArrow2(greenCap: true, withTick: true);
+        var found = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 green-cap vertical meter was not detected.");
+        if (!found.MeasuredFill || found.Bow != 0 || found.Progress is < 0.42 or > 0.56)
+            throw new Exception($"Arrow 2 fill measurement was unexpected: {found}");
+        // ReadEndpoint checks the near-top finish zone (within 1.65 * width of the tip).
+        fillTop = topY + 24;
+        DrawArrow2(greenCap: true, withTick: true);
+        double ex = found.TargetX, ey = found.TargetY;
+        var gap = detector.ReadEndpoint(frame, w, h, stride, ref ex, ref ey, 0, found.Thickness);
+        if (gap is not { } g || g < 20 || g > 28)
+            throw new Exception($"Arrow 2 vertical endpoint check returned an unexpected gap: {gap}.");
+        fillTop = topY + (int)(meterH * 0.50);
+        detector.ResetSession();
+        DrawArrow2(greenCap: false, withTick: true);
+        var gray = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 zero-green fallback missed the vertical meter.");
+        if (!gray.MeasuredFill || !gray.InferredCap || gray.Progress is < 0.40 or > 0.60)
+            throw new Exception($"Arrow 2 zero-green progress was unexpected: {gray}");
     }
     private static void Reject(Action action,string message) { try {action();} catch(InvalidDataException){return;} throw new Exception(message); }
 }

@@ -55,7 +55,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
 
     internal void Begin(VisionSignalContext context, NbaMeterDetector.Measurement meter, long landmark)
     {
-        if (meter.InferredCap || !meter.MeasuredFill || meter.Thickness < 5 || meter.Bow == 0 ||
+        if (meter.InferredCap || !meter.MeasuredFill || meter.Thickness < 5 ||
             context.StrokeAnchorTimestamp <= 0 || context.ShotToken == 0) return;
         _generation = context.SessionGeneration;
         _token = context.ShotToken;
@@ -63,7 +63,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _landmark = landmark;
         _x = meter.TargetX; _y = meter.TargetY;
         _bar = meter.Thickness;
-        _side = Math.Sign(meter.Bow);
+        _side = meter.Bow == 0 ? 0 : Math.Sign(meter.Bow);
         _samples = _consecutive = 0;
         _lastRead = _closestAt = 0;
         _closest = double.PositiveInfinity;
@@ -71,7 +71,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _continuous = true;
     }
 
-    internal void Observe(NbaMeterDetector detector, ReadOnlySpan<byte> pixels, int width, int height,
+    internal void Observe(INbaMeterDetector detector, ReadOnlySpan<byte> pixels, int width, int height,
         int stride, long ticks, VisionSignalContext context)
     {
         if (!Active) return;

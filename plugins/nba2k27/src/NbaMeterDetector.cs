@@ -12,7 +12,24 @@ internal interface INbaMeterDetector
         => Detect(pixels, width, height, stride);
     bool Ambiguous { get; }
     bool HasRailIdentity => false;
+    NbaMeterRails? Rails => null;
+    bool RailsChanged => false;
     void Reset();
+    void ResetSession() => Reset();
+    void RestoreRails(NbaMeterRails? rails) { }
+    void ObserveIndicator(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks) { }
+    void ObserveRails(ReadOnlySpan<byte> pixels, int width, int height, int stride, NbaMeterDetector.Measurement meter) { }
+    double? ReadEndpoint(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+        ref double x, ref double y, double side, double bar) => null;
+}
+
+internal static class NbaMeterDetectorFactory
+{
+    internal static INbaMeterDetector Create(NbaMeterSettings settings) => settings.ShotMeterGraphic switch
+    {
+        "Arrow 2" => new NbaArrow2MeterDetector(settings),
+        _ => new NbaMeterDetector(settings)
+    };
 }
 
 /// <summary>CPU-only curved-meter geometry. A location hint cannot qualify a shot.</summary>
@@ -309,12 +326,13 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             selected = StabilizeHeight(selected, referenceHeight, height);
         return selected.MeasuredFill ? selected : selected with { Progress = Progress(pixels,width,height,stride,selected) };
     }
-    private bool MatchesCap(ReadOnlySpan<byte> pixels, int i, double targetHue)
+    internal bool MatchesCap(ReadOnlySpan<byte> pixels, int i, double targetHue) => MatchesCap(pixels, i, targetHue, settings.ColorToleranceDegrees);
+    internal static bool MatchesCap(ReadOnlySpan<byte> pixels, int i, double targetHue, double toleranceDegrees)
     {
         int b = pixels[i], g = pixels[i+1], r = pixels[i+2], high = Math.Max(r, Math.Max(g,b));
         if (high < 100 || high - Math.Min(r, Math.Min(g,b)) < 40) return false;
         double difference = Math.Abs(Hue(r,g,b) - targetHue);
-        return Math.Min(difference, 360 - difference) <= settings.ColorToleranceDegrees;
+        return Math.Min(difference, 360 - difference) <= toleranceDegrees;
     }
 
     private Measurement? FitOutline(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap, bool hasReliablePrior)
@@ -501,25 +519,35 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         }
         return progress;
     }
-    private static (double Luma,int Chroma) Pixel(ReadOnlySpan<byte> p,int width,int height,int stride,double x,double y)
+    internal static (double Luma,int Chroma) Pixel(ReadOnlySpan<byte> p,int width,int height,int stride,double x,double y)
     {
         int i=PixelOffset(width,height,stride,x,y);
         int b=p[i],g=p[i+1],r=p[i+2];return((r*77+g*150+b*29)/256d,Math.Max(r,Math.Max(g,b))-Math.Min(r,Math.Min(g,b)));
     }
-    private static double Hue(int r,int g,int b)
+    internal static double Hue(int r,int g,int b)
     {
         int max=Math.Max(r,Math.Max(g,b)),min=Math.Min(r,Math.Min(g,b)),delta=max-min;if(delta==0)return 0;
         double hue=max==r?60d*(g-b)/delta:max==g?120+60d*(b-r)/delta:240+60d*(r-g)/delta;return hue<0?hue+360:hue;
     }
-    private static VisionCrop ShiftPredicted(VisionCrop b, double dx, double dy)
+    internal static VisionCrop ShiftPredicted(VisionCrop b, double dx, double dy)
     {
         double l = Math.Clamp(b.Left + dx, 0, Math.Max(0, 1 - b.Width));
         double t = Math.Clamp(b.Top + dy, 0, Math.Max(0, 1 - b.Height));
         return b with { Left = l, Top = t };
     }
-    private static VisionCrop Expand(VisionCrop b,double factor)
+    internal static VisionCrop Expand(VisionCrop b,double factor)
     {
         double l=Math.Max(0,b.Left-b.Width*factor),t=Math.Max(0,b.Top-b.Height*factor),r=Math.Min(1,b.Left+b.Width*(1+factor)),bottom=Math.Min(1,b.Top+b.Height*(1+factor));
         return new(l,t,r-l,bottom-t);
     }
+    NbaMeterRails? INbaMeterDetector.Rails => Rails;
+    bool INbaMeterDetector.RailsChanged => RailsChanged;
+    void INbaMeterDetector.RestoreRails(NbaMeterRails? rails) => RestoreRails(rails);
+    void INbaMeterDetector.ObserveIndicator(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks)
+        => ObserveIndicator(pixels, width, height, stride, captureTicks);
+    void INbaMeterDetector.ObserveRails(ReadOnlySpan<byte> pixels, int width, int height, int stride, Measurement meter)
+        => ObserveRails(pixels, width, height, stride, meter);
+    double? INbaMeterDetector.ReadEndpoint(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+        ref double x, ref double y, double side, double bar)
+        => ReadEndpoint(pixels, width, height, stride, ref x, ref y, side, bar);
 }

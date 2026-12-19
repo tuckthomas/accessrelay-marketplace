@@ -18,7 +18,7 @@ internal static class MeterPrefixChecks
         var rows = new List<object>();
         long token = 0;
         var sweeps = new NbaMeterSweepTiming(config.TargetProgress);
-        foreach (var frame in root.GetProperty("frames").EnumerateArray())
+        foreach (var (frame, _, _) in DiagnosticFrames.Read(recording, root))
         {
             var ctx = frame.GetProperty("physicalContext").Deserialize<VisionSignalContext>(NbaMeterSettings.Json);
             if (ctx.ShotToken == 0) continue;

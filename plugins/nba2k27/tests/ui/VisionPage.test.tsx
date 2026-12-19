@@ -166,6 +166,7 @@ describe('vision workflows', () => {
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    fireEvent.click(within(dialog).getByText('Jump shot & training details (optional)'));
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '6' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height inches' }), { target: { value: '10' } });

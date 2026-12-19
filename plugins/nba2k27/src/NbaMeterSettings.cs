@@ -14,7 +14,15 @@ internal sealed record NbaMeterSettings
     public string InputMode { get; init; } = "rhythm";
     public string Trigger { get; init; } = "largeRight";
     public string Activation { get; init; } = "hold";
-    public string Style { get; init; } = "curved";
+    public string ShotMeterGraphic { get; init; } = "Curve";
+    public string ShotMeterSize { get; init; } = "Large";
+    public string ShotMeterPlacement { get; init; } = "To The Side";
+    // Accept the legacy 2.1.26 style key on load without emitting it in new saves.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Style { get; init; }
+    internal static readonly string[] ShotMeterGraphics = ["Curve", "Arrow 2"];
+    internal static readonly string[] ShotMeterSizes = ["Large"];
+    internal static readonly string[] ShotMeterPlacements = ["To The Side"];
     public VisionCrop Viewport { get; init; } = new(0, 0, 1, 1);
     public int TargetRed { get; init; } = 80;
     public int TargetGreen { get; init; } = 210;
@@ -46,10 +54,28 @@ internal sealed record NbaMeterSettings
 
     internal static NbaMeterSettings Parse(JsonElement data)
     {
+        if (data.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Meter settings must be a JSON object.");
+        bool hasGraphic = false;
+        string? legacyStyle = null;
+        bool hasTrigger = false;
+        foreach (var property in data.EnumerateObject())
+        {
+            if (property.Name.Equals("shotMeterGraphic", StringComparison.OrdinalIgnoreCase)) hasGraphic = true;
+            else if (property.Name.Equals("trigger", StringComparison.OrdinalIgnoreCase)) hasTrigger = true;
+            else if (property.Name.Equals("style", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind != JsonValueKind.Null)
+            {
+                if (property.Value.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException("Unsupported legacy shot meter style.");
+                legacyStyle = property.Value.GetString();
+                if (legacyStyle is not ("curved" or "Curve" or "Arrow 2"))
+                    throw new InvalidDataException($"Unsupported legacy shot meter style '{legacyStyle}'.");
+            }
+        }
         var meter = data.Deserialize<NbaMeterSettings>(Json) ?? throw new InvalidDataException("Meter settings are empty.");
+        if (!hasGraphic && legacyStyle is not null)
+            meter = meter with { ShotMeterGraphic = legacyStyle == "Arrow 2" ? "Arrow 2" : "Curve" };
         // Before paddle selection existed, confirmed profiles calibrated a physical stick hold.
-        return meter.Confirmed && !data.EnumerateObject().Any(p => p.Name.Equals("trigger", StringComparison.OrdinalIgnoreCase))
-            ? meter with { Trigger = "physicalStick" } : meter;
+        return meter.Confirmed && !hasTrigger ? meter with { Trigger = "physicalStick" } : meter;
     }
     internal JsonElement Export() => JsonSerializer.SerializeToElement(this, Json);
     private static readonly Dictionary<string, ControlId> Controls = ControlMap.All.ToDictionary(
@@ -61,7 +87,9 @@ internal sealed record NbaMeterSettings
         Viewport.Validate();
         if (Version != 1 || InputMode is not ("button" or "rhythm") || Activation is not ("tap" or "hold")
             || (Trigger is null || (Trigger != "physicalStick" && !Controls.ContainsKey(Trigger) && !Directions.ContainsKey(Trigger)))
-            || Style != "curved"
+            || !ShotMeterGraphics.Contains(ShotMeterGraphic)
+            || !ShotMeterSizes.Contains(ShotMeterSize)
+            || !ShotMeterPlacements.Contains(ShotMeterPlacement)
             || TargetRed is < 0 or > 255 || TargetGreen is < 0 or > 255 || TargetBlue is < 0 or > 255
             || !Between(ColorToleranceDegrees, 5, 60) || !Between(HoldMs, 0, 250) || !Between(AcquisitionWindowMs,100,3000)
             || !Between(StrokeDurationMs, 8, 500) || !Between(AnchorFraction, 0, 1)
@@ -78,7 +106,8 @@ internal sealed record NbaMeterSettings
     }
     internal string Key(Nba2K27ShotProfile profile, VisionSettings settings)
     {
-        string value = JsonSerializer.Serialize(new { policy = "direct-curved-fill-v6", ConfigurationFingerprint = (profile with { Gamertag = "" }).ConfigurationFingerprint, profile.CameraView, InputMode, Trigger, Style,
+        string value = JsonSerializer.Serialize(new { policy = "direct-meter-fill-v7", ProfileId = profile.Id, profile.CameraView, InputMode, Trigger,
+            ShotMeterGraphic, ShotMeterSize, ShotMeterPlacement,
             Viewport, TargetRed, TargetGreen, TargetBlue, ColorToleranceDegrees, HoldMs, AcquisitionWindowMs, StrokeDurationMs, AnchorFraction, UpHoldMs,
             TargetProgress, SmoothStroke, GameBuild, settings.CaptureSourceKey, settings.ShootButton, settings.MinimumConfidence, settings.MaximumUncertaintyMs,
             settings.MaximumFrameAgeMs, settings.MaximumLatenessMs, settings.EstimatedVideoDelayMs, settings.EstimatedInputDelayMs, settings.CorrectionMs, settings.TempoCorrectionMs, settings.TrainingCapture.ShotCategory }, Json);

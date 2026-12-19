@@ -68,20 +68,20 @@ internal static class Nba2K27ShotProfileVerification
         }) Check(profile.ConfigurationFingerprint != changed.ConfigurationFingerprint, "Every game-setting edit invalidates configuration identity.");
         foreach (var invalid in new[]
         {
-            Nba2K27ShotProfile.Create(), profile with { Id = Guid.Empty }, profile with { Name = " " },
+            Nba2K27ShotProfile.Create() with { Name = "" }, profile with { Id = Guid.Empty }, profile with { Name = " " },
             profile with { Name = "bad\nname" }, profile with { HeightInches = int.MaxValue },
             profile with { HeightInches = 0 }, profile with { ThreePointRating = -1 },
-            profile with { ThreePointRating = 101 }, profile with { Base = "" },
+            profile with { ThreePointRating = 101 }, profile with { Base = "bad\nbase" },
             profile with { Base = "\ud800" },
-            profile with { UsesShotMeter = true, MeterReleaseType = "" },
             profile with { UsesShotMeter = true, MeterReleaseType = "bad\nrelease" },
             profile with { ShotSpeed = 0 }, profile with { ShotSpeed = 5 },
             profile with { Release1Percent = -1 }, profile with { Release1Percent = 101 },
             profile with { CameraView = "" }, profile with { CameraView = "2k" },
             profile with { CameraView = "2K low" }, profile with { CameraView = " 2K" },
             profile with { CameraView = "Broadcast" }, profile with { CameraView = null! },
-            profile with { UpperRelease1 = new string('x', 121) }, profile with { UpperRelease2 = " " }
+            profile with { UpperRelease1 = new string('x', 121) }, profile with { UpperRelease2 = "bad\tupper" }
         }) Expect<InvalidDataException>(invalid.Validate);
+        (Nba2K27ShotProfile.Create() with { Name = "Minimal meter-on", UsesShotMeter = true }).Validate();
         Equal("6' 6\"", Nba2K27ShotProfile.FormatHeight(78));
         Equal(profile.ConfigurationFingerprint, (profile with { MeterReleaseType = "Dormant off-mode text" }).ConfigurationFingerprint);
         var meter = profile with { UsesShotMeter = true, MeterReleaseType = "Custom type" };
@@ -172,7 +172,7 @@ internal static class Nba2K27ShotProfileVerification
             var store = new Nba2K27ShotProfileStore(directory);
             Equal(0, store.LoadAll().Count);
             Equal<Guid?>(null, store.LoadSelectedId());
-            Expect<InvalidDataException>(() => store.Save(Nba2K27ShotProfile.Create()));
+            Expect<InvalidDataException>(() => store.Save(Nba2K27ShotProfile.Create() with { Name = "" }));
             var first = Complete();
             var second = Complete("Moving jumper") with { Base = "Another custom base", HeightInches = 80 };
             store.Save(first); store.Save(second); store.Select(first.Id);

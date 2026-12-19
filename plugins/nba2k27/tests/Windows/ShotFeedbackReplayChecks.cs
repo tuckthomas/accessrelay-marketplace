@@ -49,7 +49,7 @@ internal static class ShotFeedbackReplayChecks
             reads.Add((r, new(r.Id, r.RunId, "unrecognized", "none", "none", "", 0, 0, Disposition: reason)));
             pending = null;
         }
-        foreach (var frame in root.GetProperty("frames").EnumerateArray())
+        foreach (var (frame, _, decoded) in DiagnosticFrames.Read(recording, root, decode: true))
         {
             long ticks = frame.GetProperty("captureTicks").GetInt64();
             if (frame.TryGetProperty("lastAttempt", out var latest) && latest.ValueKind == JsonValueKind.Object
@@ -64,16 +64,17 @@ internal static class ShotFeedbackReplayChecks
             if (pending?.Outcome == VisionActionOutcome.Cancelled && frame.GetProperty("output").TryGetProperty("holdingCancelledTriggerShot", out var held) && held.GetBoolean())
                 after = ticks;
             if (pending is not null && ticks - after > 3 * frequency) End("No fresh grade");
-            if (!frame.TryGetProperty("file", out var name) || name.ValueKind != JsonValueKind.String) continue;
-            var file = Path.Combine(recording, name.GetString()!);
+            string? file = frame.TryGetProperty("file", out var name) && name.ValueKind == JsonValueKind.String
+                ? Path.Combine(recording, name.GetString()!) : null;
+            if (file is null && decoded is null) continue;
             int w = frame.GetProperty("width").GetInt32(), h = frame.GetProperty("height").GetInt32(), stride = frame.GetProperty("stride").GetInt32();
             if (probe is not null && ticks >= nextProbe)
             {
-                if (probe.Cleared(Crop(file, w, h, stride, probe.Region, ticks))) { sequence.ConfirmClear(ticks - 1); wipes++; }
+                if (probe.Cleared(Crop(file, decoded, w, h, stride, probe.Region, ticks))) { sequence.ConfirmClear(ticks - 1); wipes++; }
                 nextProbe = ticks + frequency / 50;
             }
             if (ticks < nextOcr) continue;
-            var crop = Crop(file, w, h, stride, primary, ticks);
+            var crop = Crop(file, decoded, w, h, stride, primary, ticks);
             long began = Stopwatch.GetTimestamp();
             var lines = models.ReadText(crop.Pixels, crop.Width, crop.Height, crop.Stride);
             var banner = ShotFeedbackAnalysis.ParseFeedback(lines);
@@ -118,17 +119,24 @@ internal static class ShotFeedbackReplayChecks
             trials.Add(new { shot.ShotToken, read.Distance, read.Coverage, eligible, before, correction, tempoCorrection, suggestedPracticeTempoMs, hold });
         }
         File.WriteAllText(report, JsonSerializer.Serialize(new { modelSet = set.Id, invalidHashRejected = true, inferences, wipes,
-            medianOcrMs = costs.Order().ElementAt(costs.Count / 2), grades = reads.Select(r => new { r.Receipt.ShotToken, r.Receipt.Outcome, r.Read }), trials }, json));
+            medianOcrMs = costs.Count == 0 ? (double?)null : costs.Order().ElementAt(costs.Count / 2),
+            grades = reads.Select(r => new { r.Receipt.ShotToken, r.Receipt.Outcome, r.Read }), trials }, json));
         Console.WriteLine($"Read {reads.Count(r => r.Read.Disposition == null)} fresh grades over {reads.Count} receipts, {wipes} heading wipes. {report}");
     }
 
-    private static CapturedCropFrame Crop(string file, int w, int h, int stride, VisionCrop crop, long ticks)
+    private static CapturedCropFrame Crop(string? file, byte[]? decoded, int w, int h, int stride, VisionCrop crop, long ticks)
     {
         int x = (int)Math.Floor(crop.Left * w), y = (int)Math.Floor(crop.Top * h);
         int cw = Math.Clamp((int)Math.Ceiling((crop.Left + crop.Width) * w) - x, 1, w - x);
         int ch = Math.Clamp((int)Math.Ceiling((crop.Top + crop.Height) * h) - y, 1, h - y);
         var bytes = new byte[cw * ch * 4];
-        using var gzip = new GZipStream(File.OpenRead(file), CompressionMode.Decompress);
+        if (decoded is not null)
+        {
+            for (int n = 0; n < ch; n++)
+                decoded.AsSpan((y + n) * stride + x * 4, cw * 4).CopyTo(bytes.AsSpan(n * cw * 4));
+            return new(bytes, cw, ch, cw * 4, ticks);
+        }
+        using var gzip = new GZipStream(File.OpenRead(file!), CompressionMode.Decompress);
         var row = new byte[stride];
         for (int n = 0; n < y; n++) gzip.ReadExactly(row);
         for (int n = 0; n < ch; n++) { gzip.ReadExactly(row); row.AsSpan(x * 4, cw * 4).CopyTo(bytes.AsSpan(n * cw * 4)); }

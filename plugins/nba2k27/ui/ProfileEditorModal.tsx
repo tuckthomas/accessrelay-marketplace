@@ -1,5 +1,5 @@
 import {
-  React, useState, Button, DiscardDialog, Field, Icon, Input, Modal, Notice,
+  React, useState, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
   Select, SelectOption, Slider, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
@@ -61,55 +61,57 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, run, busy, e
           <Field label="Copy name"><Input maxLength={80} value={copyName} onChange={e => setCopyName(e.target.value)} /></Field>
         ) : (
           <>
-            <Field label="Gamertag" hint="Match the displayed text and capitalization.">
-              <Input value={p.gamertag ?? ''} maxLength={32} onChange={e => edit('gamertag', e.target.value)} />
-            </Field>
             <Field label="Shot profile name">
               <Input value={p.name} maxLength={80} autoFocus placeholder="For example, Stretch Big" onChange={e => edit('name', e.target.value)} />
             </Field>
             <div className="form-grid">
-              <div className="vision-height-fields">
-                <Field label="Height feet"><Input type="number" min={3} max={9} step={1} value={feet} onChange={e => setFeet(e.target.value)} /></Field>
-                <Field label="Height inches"><Input type="number" min={0} max={11} step={1} value={inches} onChange={e => setInches(e.target.value)} /></Field>
-              </div>
-              <NumberField label="Three-point rating" min={0} max={100} value={p.threePointRating} onChange={v => edit('threePointRating', v)} />
               <Field label="Camera">
                 <Select value={p.cameraView} onValueChange={v => edit('cameraView', v)}>
                   {['2K', '2K Low', '2K Legacy'].map(camera => <SelectOption key={camera} value={camera}>{camera}</SelectOption>)}
                 </Select>
               </Field>
-              <Field label="Shot speed">
-                <Select value={p.shotSpeed} onValueChange={v => edit('shotSpeed', +v)}>
-                  {[1, 2, 3, 4].map(speed => (
-                    <SelectOption key={speed} value={speed}>{speed} / 4{speed === 1 ? ' · slowest' : speed === 4 ? ' · fastest' : ''}</SelectOption>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-            <div className="vision-divider" />
-            <h3>Custom jump shot</h3>
-            <div className="form-grid">
-              {([['base', 'Base'], ['upperRelease1', 'Upper release 1'], ['upperRelease2', 'Upper release 2']] as const).map(([key, label]) => (
-                <Field label={label} key={key}><Input value={p[key]} maxLength={120} onChange={e => edit(key, e.target.value)} /></Field>
-              ))}
-              <Field label="Release blend" valueText={`${p.release1Percent}% / ${100 - p.release1Percent}%`}>
-                <div className="vision-blend"><span>{p.release1Percent}% release 1</span><span>{100 - p.release1Percent}% release 2</span></div>
-                <Slider aria-label="Upper release 1 allocation" min={0} max={100} value={p.release1Percent}
-                  onChange={e => edit('release1Percent', +e.target.value)} />
-              </Field>
             </div>
             <Toggle
-              label="Shot meter is enabled in the game"
-              description="Initial supervised training uses meter-on footage. Meter-off evaluation has a separate capture purpose."
+              label="Visibility for Shots (shot meter on)"
+              description="Live meter assistance requires the shot meter enabled in NBA 2K27. Meter-off evaluation has a separate capture purpose."
               checked={p.usesShotMeter}
               onChange={value => { edit('usesShotMeter', value); if (!value) edit('meterReleaseType', ''); }}
             />
-            {p.usesShotMeter && (
-              <Field label="Meter release type / cue">
-                <Input value={p.meterReleaseType} maxLength={120} placeholder="Match the release setting in your game"
-                  onChange={e => edit('meterReleaseType', e.target.value)} />
-              </Field>
-            )}
+            <Disclosure title="Jump shot &amp; training details (optional)">
+              <div className="stack">
+                <Field label="Gamertag" hint="Only needed for automatic pose/capture setup. Match the displayed text and capitalization.">
+                  <Input value={p.gamertag ?? ''} maxLength={32} onChange={e => edit('gamertag', e.target.value)} />
+                </Field>
+                <div className="form-grid">
+                  <div className="vision-height-fields">
+                    <Field label="Height feet"><Input type="number" min={3} max={9} step={1} value={feet} onChange={e => setFeet(e.target.value)} /></Field>
+                    <Field label="Height inches"><Input type="number" min={0} max={11} step={1} value={inches} onChange={e => setInches(e.target.value)} /></Field>
+                  </div>
+                  <NumberField label="Three-point rating" min={0} max={100} value={p.threePointRating} onChange={v => edit('threePointRating', v)} />
+                  <Field label="Release Speed">
+                    <Select value={p.shotSpeed} onValueChange={v => edit('shotSpeed', +v)}>
+                      {[1, 2, 3, 4].map(speed => (
+                        <SelectOption key={speed} value={speed}>{speed} / 4{speed === 1 ? ' · slowest' : speed === 4 ? ' · fastest' : ''}</SelectOption>
+                      ))}
+                    </Select>
+                  </Field>
+                  {p.usesShotMeter && (
+                    <Field label="Shot Timing Visual Cue">
+                      <Input value={p.meterReleaseType} maxLength={120} placeholder="Optional (e.g., Push, Set Point, Release)"
+                        onChange={e => edit('meterReleaseType', e.target.value)} />
+                    </Field>
+                  )}
+                  {([['base', 'Base'], ['upperRelease1', 'Upper Release 1'], ['upperRelease2', 'Upper Release 2']] as const).map(([key, label]) => (
+                    <Field label={label} key={key}><Input value={p[key]} maxLength={120} onChange={e => edit(key, e.target.value)} /></Field>
+                  ))}
+                  <Field label="Animation Blending" valueText={`${p.release1Percent}% / ${100 - p.release1Percent}%`}>
+                    <div className="vision-blend"><span>{p.release1Percent}% release 1</span><span>{100 - p.release1Percent}% release 2</span></div>
+                    <Slider aria-label="Upper release 1 allocation" min={0} max={100} value={p.release1Percent}
+                      onChange={e => edit('release1Percent', +e.target.value)} />
+                  </Field>
+                </div>
+              </div>
+            </Disclosure>
             {isSaved && (
               <div className="vision-profile-tools">
                 <Button variant="ghost" disabled={busy} onClick={() => leave(() => setOperation('copy'))}><Icon name="copy" size={16} />Duplicate saved profile</Button>
