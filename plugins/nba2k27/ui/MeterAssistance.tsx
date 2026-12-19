@@ -81,6 +81,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const saved = state.settings ?? emptySettings;
   const s = status ?? state.status ?? {};
   const session = s.session ?? {};
+  const direct = (s.xbox ?? state.xbox)?.direct === true;
   const signal = s.signal ?? {};
   const profile = state.selectedProfile;
   const [config, setConfig] = useState<any>(() => initialConfig(saved));
@@ -427,12 +428,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : dirty ? 'Apply or discard your settings changes before starting a trial.'
     : !connected ? 'Connect controller output below.'
     : !session.running ? (accepted ? 'Start assistance to begin capture and automatic reversal.'
-      : automatic ? 'Start practice once. Studio captures each shot, reads the result and prepares the next trial automatically.'
+      : automatic ? 'Start practice once, then take your shots. Results save automatically.'
       : 'Start a practice trial to begin capture and one automatic reversal.')
     : !accepted && successes >= 3 ? matching ? 'Three matching results are saved. Save this calibration to continue.' : 'Complete a trial in this session to confirm your saved results.'
     : !session.canArm && !prepare ? session.message || 'Waiting for live capture.'
     : accepted ? 'Start assistance to enable automatic reversal.'
-    : automatic ? 'Start practice once. Studio reads each shot, saves the result and prepares the next trial automatically.'
+    : automatic ? 'Start practice once, then take your shots. Results save automatically.'
     : 'Start a practice trial to enable one automatic reversal.';
 
   function number(label: string, key: string, min: number, max: number, step = 1, info?: string) {
@@ -446,6 +447,10 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const activationHelp = config.activation === 'tap'
     ? directional ? 'Push the stick in the assigned direction once. You can center it immediately.' : 'Tap the assigned control once. You can release it immediately.'
     : 'Hold the assigned control through the shot.';
+
+  const captureControl = locked
+    ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>{direct ? 'Stop detection' : 'Stop preview'}</Button>
+    : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
 
   return <div className="page-stack meter-workflow">
     <Card title="Profile presets" description="Save separate calibrated presets for different modes or jumpshots and switch live.">
@@ -522,15 +527,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       </div>
     </Card>
 
-    <div className="meter-layout">
-      <GameplayPreview status={s} window={captureWindow} onError={setError} actions={locked
-        ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>Stop preview</Button>
-        : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>Start preview</Button>} />
+    <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
+      {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} actions={captureControl} />}
       <div className="meter-controls">
-        <Card title={accepted ? 'Meter assistance' : 'Calibrate your shot'}>
+        <Card title={accepted ? 'Meter assistance' : 'Calibrate your shot'} actions={direct ? captureControl : undefined}>
           <div className="stack">
             <div className="meter-readiness" aria-label="Connection readiness">
-              <div><span>Gameplay</span><strong>{session.sourceStale ? 'Stream paused' : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
+              <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
               <div>
                 <span>Controller output</span>
                 {connected ? (
@@ -542,6 +545,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                 )}
               </div>
             </div>
+            {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
             {error && <Notice tone="danger">{error}</Notice>}
             {savedResult && (!signature || savedResult === signature) && resultMessage && <Notice tone="info">{resultMessage}</Notice>}
             {adjustmentFailed && dirty && <Button disabled={working || !!output.armed} onClick={() => { void save(config, true).catch(() => {}); }}>Retry adjustment</Button>}
@@ -618,7 +622,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                   </div>
                 </div>
               ) : (
-                <StatusText>{used || (signature && savedResult === signature) ? 'Result saved.' : 'Shot feedback appears here after Studio completes a controller action.'}</StatusText>
+                <StatusText>{used || (signature && savedResult === signature) ? 'Result saved.' : 'Waiting for a shot.'}</StatusText>
               )}
               {successes >= 3 && (
                 <Button variant="primary" disabled={working || !matching || awaitingFeedback} onClick={() => void confirm()}>Save calibration</Button>
@@ -626,26 +630,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             </>}
             {accepted && <StatusText tone="success">Calibration saved for this profile, capture size, and timing setup.</StatusText>}
 
-            <div className="meter-ocr-box">
-              <Toggle
-                label="Auto-adapt timing from shot feedback (OCR)"
-                checked={config.autoOcrTiming !== false}
-                disabled={working || !!output.armed}
-                onChange={checked => { const next = { ...config, autoOcrTiming: checked }; setConfig(next); if (profile) void save(next, true).catch(() => {}); }}
-              />
-              {s.ocrReaderStatus && (
-                <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Current timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
-              )}
-              {!accepted && (
-                <Toggle
-                  label="Auto-save OCR practice results & re-arm"
-                  checked={automatic}
-                  disabled={config.autoOcrTiming === false || (!autoSubmitPractice && working)}
-                  onChange={checked => { if (!checked) cancelAutomatic(); setManualReceipt(''); setAutoSubmitPractice(checked); }}
-                />
-              )}
+            {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
               {ocr?.message && (
-                <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}{ocr.rawText ? ` (${ocr.rawText})` : ''}</StatusText>
+                <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
               )}
               {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && (
                 <Disclosure title={`Shot feedback log (${s.ocrHistory.length})`}>
@@ -665,62 +652,80 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                       <StatusText key={dist}>{dist}: {g.total} shots · {g.excellent} excellent · {g.early} early · {g.late} late · {g.fast} fast · {g.slow} slow</StatusText>
                     ))}
                   </div>
+                  {ocr?.rawText && <StatusText>{ocr.rawText}</StatusText>}
                   {s.ocrHistoryPath && <StatusText>Saved to {s.ocrHistoryPath}</StatusText>}
                 </Disclosure>
               )}
-            </div>
+            </div>}
           </div>
         </Card>
-
-        <Disclosure title="Detection details">
-          <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
-          <MetricGrid columns={2}>
-            <MetricTile label="Fill" value={`${fmt(signal.progress * 100)}%`} />
-            <MetricTile label="Predicted target" value={`${fmt(signal.timeToTargetMs)} ms`} />
-            <MetricTile label="Fill velocity" value={signal.continueCommittedAction ? '—' : `${fmt(signal.velocityPerMs * 1000 * 100)}% / s`} />
-            <MetricTile label="Samples" value={signal.samples ?? 0} />
-            <MetricTile label="Action phase" value={signal.continueCommittedAction
-              ? (output.armed ? 'Finishing anchored stroke' : 'Observation only — assistance off')
-              : signal.invalidateAttempt ? 'Attempt cancelled'
-              : signal.timeToTargetMs != null ? (output.armed ? 'Live forecast' : 'Observation only — assistance off') : 'Observing'} />
-            <MetricTile label="Uncertainty" value={signal.continueCommittedAction ? '—' : `${fmt(signal.uncertaintyMs)} ms`} />
-            <MetricTile label="Processing" value={`${fmt(signal.processingMs, 2)} ms`} />
-            <MetricTile label="Geometry score" value={fmt(signal.confidence, 2)} />
-          </MetricGrid>
-        </Disclosure>
-
-        <Disclosure title="Diagnostic recording">
-          <p className="subtle">
-            Save gameplay frames and detection telemetry continuously until you stop recording. {output.armed
-              ? accepted ? 'Automatic reversal is on; recording captures your live assisted shots.' : 'Automatic reversal is on for one practice shot.'
-              : 'Automatic reversal is off; recording captures observations only.'}
-          </p>
-          <div className="button-group">
-            <Button active={recordingDiagnostics} aria-pressed={undefined}
-              disabled={savingDiagnostics || (!recordingDiagnostics && (working || !session.running || !!s.stopping || !!s.training?.isRecording))}
-              busy={busy === 'diagnosticStart'} onClick={() => invoke(recordingDiagnostics ? 'diagnosticStop' : 'diagnosticStart')}>
-              {recordingDiagnostics ? 'Stop diagnostic recording' : 'Record diagnostics'}
-            </Button>
-            {diagnostic?.isFinalized && (
-              <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
-            )}
-          </div>
-          {diagnostic && (
-            <div className="stack-sm">
-              <StatusText live>{diagnostic.message}</StatusText>
-              <StatusText>{diagnostic.observedFrames ?? 0} frames analyzed · {diagnostic.storedFrames ?? 0} images saved · {diagnostic.droppedFrames ?? 0} images skipped</StatusText>
-            </div>
-          )}
-          {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}
-        </Disclosure>
       </div>
     </div>
+
+    <Disclosure title="Detection details" defaultOpen>
+      <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
+      <MetricGrid columns={4} className="meter-results">
+        <MetricTile label="Fill" value={`${fmt(signal.progress * 100)}%`} />
+        <MetricTile label="Predicted target" value={`${fmt(signal.timeToTargetMs)} ms`} />
+        <MetricTile label="Fill velocity" value={signal.continueCommittedAction ? '—' : `${fmt(signal.velocityPerMs * 1000 * 100)}% / s`} />
+        <MetricTile label="Samples" value={signal.samples ?? 0} />
+        <MetricTile label="Action phase" value={signal.continueCommittedAction
+          ? (output.armed ? 'Finishing anchored stroke' : 'Observation only — assistance off')
+          : signal.invalidateAttempt ? 'Attempt cancelled'
+          : signal.timeToTargetMs != null ? (output.armed ? 'Live forecast' : 'Observation only — assistance off') : 'Observing'} />
+        <MetricTile label="Uncertainty" value={signal.continueCommittedAction ? '—' : `${fmt(signal.uncertaintyMs)} ms`} />
+        <MetricTile label="Processing" value={`${fmt(signal.processingMs, 2)} ms`} />
+        <MetricTile label="Geometry score" value={fmt(signal.confidence, 2)} />
+      </MetricGrid>
+    </Disclosure>
+
+    <Disclosure title="Diagnostic recording">
+      <p className="subtle">
+        Save gameplay frames and detection telemetry continuously until you stop recording. {output.armed
+          ? accepted ? 'Automatic reversal is on; recording captures your live assisted shots.' : 'Automatic reversal is on for one practice shot.'
+          : 'Automatic reversal is off; recording captures observations only.'}
+      </p>
+      <div className="button-group">
+        <Button active={recordingDiagnostics} aria-pressed={undefined}
+          disabled={savingDiagnostics || (!recordingDiagnostics && (working || !session.running || !!s.stopping || !!s.training?.isRecording))}
+          busy={busy === 'diagnosticStart'} onClick={() => invoke(recordingDiagnostics ? 'diagnosticStop' : 'diagnosticStart')}>
+          {recordingDiagnostics ? 'Stop diagnostic recording' : 'Record diagnostics'}
+        </Button>
+        {diagnostic?.isFinalized && (
+          <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
+        )}
+      </div>
+      {diagnostic && (
+        <div className="stack-sm">
+          <StatusText live>{diagnostic.message}</StatusText>
+          <StatusText>{diagnostic.observedFrames ?? 0} frames analyzed · {diagnostic.storedFrames ?? 0} images saved · {diagnostic.droppedFrames ?? 0} images skipped</StatusText>
+        </div>
+      )}
+      {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}
+    </Disclosure>
 
     {profile?.usesShotMeter && config.inputMode === 'rhythm' && calibration.stickTrajectory && (
       <StickTrajectoryGraph stroke={calibration.stickTrajectory} correctionMs={strokeCorrection} />
     )}
 
     <Disclosure title="Advanced settings" className="meter-advanced">
+      <Toggle
+        label="Adjust timing from game feedback"
+        checked={config.autoOcrTiming !== false}
+        disabled={working || !!output.armed}
+        onChange={checked => { const next = { ...config, autoOcrTiming: checked }; setConfig(next); if (profile) void save(next, true).catch(() => {}); }}
+      />
+      {!accepted && (
+        <Toggle
+          label="Save results and start the next trial automatically"
+          checked={automatic}
+          disabled={config.autoOcrTiming === false || (!autoSubmitPractice && working)}
+          onChange={checked => { if (!checked) cancelAutomatic(); setManualReceipt(''); setAutoSubmitPractice(checked); }}
+        />
+      )}
+      {s.ocrReaderStatus && (
+        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Current timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
+      )}
       <Toggle
         label="Monitor Xbox stream statistics"
         checked={timing.streamTelemetry?.enabled !== false}

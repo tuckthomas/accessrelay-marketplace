@@ -14,7 +14,11 @@ function fixture(overrides: any = {}) {
     status: { session: { running: true, canArm: true }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }, ...overrides };
 }
 
-const autoSave = () => screen.getByRole('checkbox', { name: 'Auto-save OCR practice results & re-arm' });
+const autoSave = () => {
+  const settings = screen.getByText('Advanced settings');
+  if (!settings.closest('details')?.open) fireEvent.click(settings);
+  return screen.getByRole('checkbox', { name: 'Save results and start the next trial automatically' });
+};
 const practiceResult = (id = 1, timing = 'excellent') => ({
   lastAction: { id, runId: 'run', configurationKey: 'current-setup', eligibleForFeedback: true },
   ocrFeedback: { receiptId: id, runId: 'run', timing, tempo: 'excellent', shotType: 'rhythm', feedbackEligible: true }
@@ -27,6 +31,17 @@ describe('meter calibration workflow', () => {
     render(<Workspace mode="live" state={state} status={state.status} command={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
     expect((screen.getByLabelText('New profile name') as HTMLInputElement).value).toBe('A'.repeat(74) + ' copy');
+  });
+  it('uses the Xbox player as the sole playback surface and shows detection results across the page', () => {
+    const state = fixture();
+    const status = { ...state.status, xbox: { direct: true, connected: true }, preview: { url: 'unused', sourceWidth: 1280, sourceHeight: 720 } };
+    const command = vi.fn();
+    render(<Workspace mode="live" state={state} status={status} command={command} />);
+    expect(screen.queryByText('Gameplay capture')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Live gameplay capture' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop detection' })).toBeTruthy();
+    expect(screen.getByText('Detection details').closest('.meter-layout')).toBeNull();
+    expect(command).not.toHaveBeenCalled();
   });
   it('does not start a delayed preview after leaving the add-on', async () => {
     let saved!: () => void;
@@ -314,11 +329,11 @@ describe('meter calibration workflow', () => {
   it('shows an existing connection and requires an explicit practice action; advanced tuning starts collapsed', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(autoSave());
     expect(screen.getByText('Connected')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Connect controller' })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /calibration/i })).toBeNull();
     expect(document.querySelector('.meter-advanced')?.hasAttribute('open')).toBe(false);
+    fireEvent.click(autoSave());
     expect(screen.getByRole('button', { name: 'Start practice trial' }).getAttribute('data-state')).toBe('off');
     expect(command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));

@@ -7,6 +7,13 @@ export const nbaPluginStyles = `
 .meter-profile-summary { margin-top: var(--space-3); }
 .meter-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.85fr); gap: var(--space-5); align-items: start; }
 .meter-layout > * { min-width: 0; }
+.meter-layout.meter-direct { grid-template-columns: minmax(0, 1fr); }
+.meter-direct .meter-readiness { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: var(--space-5); margin-bottom: 0; }
+.meter-direct .meter-primary { width: fit-content; min-width: min(100%, 200px); }
+.meter-direct .meter-feedback { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); align-items: end; }
+.meter-direct .meter-feedback > :is(h3, p, .button-group) { grid-column: 1 / -1; }
+.meter-workflow .meter-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.meter-workflow .meter-results > * { min-width: 0; overflow-wrap: anywhere; }
 .meter-controls { display: flex; flex-direction: column; gap: var(--space-4); }
 .meter-readiness { display: grid; margin-bottom: var(--space-4); }
 .meter-readiness > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 48px; padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
@@ -17,7 +24,7 @@ export const nbaPluginStyles = `
 .meter-progress span { font-size: var(--text-sm); color: var(--muted); }
 .meter-feedback { display: flex; flex-direction: column; gap: var(--space-3); }
 .meter-ocr-box { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
-.meter-ocr-summary { display: flex; flex-direction: column; gap: var(--space-1); }
+.meter-ocr-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--space-2) var(--space-4); }
 
 .nba-stick-graph { container-type: inline-size; margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .nba-stick-key { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-4); color: var(--ink); }
@@ -98,6 +105,7 @@ export const nbaPluginStyles = `
 .vision-shot-meta { font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
 
 @media (max-width: 1080px) {
+  .meter-workflow .meter-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .meter-layout, .vision-capture-grid, .vision-review-grid, .vision-assistance-grid { grid-template-columns: minmax(0, 1fr); }
   .vision-aside { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -106,6 +114,7 @@ export const nbaPluginStyles = `
   .vision-coordinates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
+  .meter-workflow .meter-results { grid-template-columns: minmax(0, 1fr); }
   .vision-aside { display: flex; flex-direction: column; }
   .vision-preview-head { flex-direction: column; align-items: flex-start; }
   .vision-profile-tools { flex-direction: column; }

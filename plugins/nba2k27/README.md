@@ -2,7 +2,7 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.21**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.22**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting practice.
 
@@ -215,10 +215,12 @@ backward progression and broken cadence invalidate the attempt. Rolling
 past/present-only fits report velocity, forecast and uncertainty. Noisy fits
 withhold updates; they cannot refresh the host's valid-forecast deadline.
 
-The preview and practice panel sit together. Readiness shows whether automatic
+With direct Xbox Remote Play, the Xbox player shows the only live picture.
+Use **Show detection boxes** next to the six dots in the player to see capture
+regions while detection runs. The shot panel and detection results use the full
+width in Studio. Window capture still provides its own preview. Readiness shows whether automatic
 reversal is on, gameplay is capturing and controller output is connected; connection errors appear beside the
-controls. Start the preview, connect output if needed, then choose **Start practice
-trial**. Hold the physical input until the reversal finishes, then return neutral.
+controls. Connect output if needed, then choose **Start practice trial**. Hold the physical input until the reversal finishes, then return neutral.
 The page pauses a trial started there when its new native action receipt arrives.
 Opening the page never starts capture, connects output or arms assistance.
 
@@ -226,8 +228,7 @@ By default, start practice once and take your shots. The add-on reads the game's
 feedback, saves each eligible result once and adjusts the next trial. A RHYTHM
 Excellent counts even when the game shows no separate tempo. If recognition fails,
 choose **Start next trial** to retry without typing or **Enter result manually**
-to record the grade yourself. Turn off **Auto-save OCR practice results & re-arm**
-to review every result. Three matching Excellent results stop the automatic
+to record the grade yourself. Under **Advanced settings**, turn off **Save results and start the next trial automatically** to review every result. Three matching Excellent results stop the automatic
 sequence and enable **Save calibration**. An existing unconfirmed set from another app session
 requires a fresh completed action before confirmation.
 

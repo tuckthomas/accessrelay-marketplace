@@ -157,6 +157,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
   const transition = (action: () => void) => { if (hasUnsavedChanges()) setNextAction(() => action); else action(); };
   const s = status ?? state?.status ?? {};
   const session = s.session ?? {};
+  const direct = (s.xbox ?? state?.xbox)?.direct === true;
   const training = s.training ?? {};
   const profile = state?.selectedProfile;
   const selectedSourceId = s.selectedSourceId ?? state?.selectedSourceId ?? '';
@@ -243,15 +244,17 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         <section className="vision-preview">
           <div className="vision-preview-head">
             <div>
-              <p className="eyebrow">Gameplay preview</p>
-              <h2>{session.running ? 'Your live view' : 'Check the picture first'}</h2>
+              {direct ? <h2>Xbox recording</h2> : <>
+                <p className="eyebrow">Gameplay preview</p>
+                <h2>{session.running ? 'Your live view' : 'Check the picture first'}</h2>
+              </>}
             </div>
             <div className="vision-preview-actions">
               {locked ? (
-                <Button active={!!session.running} aria-pressed={undefined} onClick={() => run('stop')}><Icon name="stop" size={16} />Stop preview</Button>
+                <Button active={!!session.running} aria-pressed={undefined} onClick={() => run('stop')}><Icon name="stop" size={16} />{direct ? 'Stop capture' : 'Stop preview'}</Button>
               ) : (
                 <Button active={false} aria-pressed={undefined} disabled={!context || working} busy={busy === 'start'} onClick={() => run('start', { loadModel: false })}>
-                  <Icon name="play" size={17} />Start preview
+                  <Icon name="play" size={17} />{direct ? 'Start capture' : 'Start preview'}
                 </Button>
               )}
               {recording ? (
@@ -275,7 +278,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
               : ready ? 'Viewing only · Use Record training clip to save footage.'
               : recordHint}</span>
           </div>
-          <div className="vision-stage">
+          {!direct && <div className="vision-stage">
             {captureWindow?.detached ? (
               <div className="vision-stage-empty">
                 <p>Capture is open in a separate window.</p>
@@ -294,9 +297,9 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
                 {!profile && <Button onClick={() => setEditor(fresh())}>Create a shot profile</Button>}
               </div>
             )}
-          </div>
+          </div>}
           <div className="vision-preview-foot">
-            <span>{s.preview?.sourceWidth ? `${s.preview.sourceWidth} × ${s.preview.sourceHeight}` : 'Source resolution appears here'}</span>
+            <span>{direct ? (session.captureWidth ? session.captureWidth + ' × ' + session.captureHeight : 'Xbox player') : s.preview?.sourceWidth ? `${s.preview.sourceWidth} × ${s.preview.sourceHeight}` : 'Source resolution appears here'}</span>
             <span>{session.frames ? `${session.frames.toLocaleString()} frames viewed` : 'Viewing alone does not save footage'}</span>
           </div>
         </section>

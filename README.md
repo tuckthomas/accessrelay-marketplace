@@ -8,11 +8,11 @@ In Studio, open **Add-Ons** to filter by game or package type, review the publis
 
 ## [NBA 2K27](plugins/nba2k27)
 
-The current package is **2.1.21**. It owns the shot profiles, camera choices, meter and player tracking, shot feedback recognition, automatic timing corrections, Lua practice and training workflows. The package includes the licensed pose and OCR capture models. It includes no trained shot-release model.
+The current package is **2.1.22**. It owns the shot profiles, camera choices, meter and player tracking, shot feedback recognition, automatic timing corrections, Lua practice and training workflows. The package includes the licensed pose and OCR capture models. It includes no trained shot-release model.
 
 **NBA 2K27 shot profiles** save player height, three-point rating, base and upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). In **Add-Ons → NBA 2K27**, choose the profile for your current camera. A camera change invalidates the previous model and calibration association.
 
-Start a practice trial once. The add-on reads and saves eligible feedback for each new shot, adjusts the next trial and stops re-arming at three matching Excellent results. If the reader misses a shot, you can retry without typing a grade. Manual entry remains optional.
+Start a practice trial once. The add-on reads and saves eligible feedback for each new shot, adjusts the next trial and stops after three matching Excellent results. If the reader misses a shot, you can retry without typing a grade. Manual entry remains optional.
 
 Update the add-on when upgrading Studio. Existing profiles, clips, calibrated data and user Lua stay local. Keep any prior package version used by a linked controller profile. The trainer checks its exact manifest before editing it. See the [setup and calibration guide](plugins/nba2k27/README.md), [controller recording guide](plugins/nba2k27/docs/controller-shot-trainer.md) and [first real-footage candidate report](docs/nba2k27-first-candidate.md).
 
