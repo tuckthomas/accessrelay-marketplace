@@ -1,6 +1,6 @@
 # Gameplay diagnostic recordings
 
-Select **Add-Ons → NBA 2K27** to review the add-on’s readings. In version 2.1.19 the plugin handles banner recognition, duplicate suppression, trial eligibility and adjustment proposals. Studio checks the active receipt and stages accepted corrections at a safe controller boundary. The sections below describe the recorded behavior of earlier versions. Shared file formats and recording limits are in the [Studio diagnostics guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/vision-diagnostic-recordings.md).
+Select **Add-Ons → NBA 2K27** to review the add-on’s readings. The plugin handles banner recognition, duplicate suppression, trial eligibility and adjustment proposals. Studio checks the active receipt and stages accepted corrections at a safe controller boundary. The sections below describe the recorded behavior of earlier versions. Shared file formats and recording limits are in the [Studio diagnostics guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/vision-diagnostic-recordings.md).
 
 ## Shot feedback in Studio beta.53
 

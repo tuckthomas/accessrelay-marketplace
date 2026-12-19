@@ -2,7 +2,7 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.19**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.21**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting practice.
 
@@ -222,9 +222,13 @@ trial**. Hold the physical input until the reversal finishes, then return neutra
 The page pauses a trial started there when its new native action receipt arrives.
 Opening the page never starts capture, connects output or arms assistance.
 
-After a completed action, select the timing and tempo NBA actually reported and
-choose **Save result** to tune the next practice trial. Feedback starts blank. Three matching Excellent results
-enable **Save calibration**. An existing unconfirmed set from another app session
+By default, start practice once and take your shots. The add-on reads the game's
+feedback, saves each eligible result once and adjusts the next trial. A RHYTHM
+Excellent counts even when the game shows no separate tempo. If recognition fails,
+choose **Start next trial** to retry without typing or **Enter result manually**
+to record the grade yourself. Turn off **Auto-save OCR practice results & re-arm**
+to review every result. Three matching Excellent results stop the automatic
+sequence and enable **Save calibration**. An existing unconfirmed set from another app session
 requires a fresh completed action before confirmation.
 
 **Advanced settings** holds game build, latency estimates, timing correction,

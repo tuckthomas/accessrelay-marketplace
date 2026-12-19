@@ -91,7 +91,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [feedback, setFeedback] = useState({ timing: '', tempo: '', shotType: '' });
   const [skipped, setSkipped] = useState('');
   const [savedResult, setSavedResult] = useState('');
-  const [autoSubmitPractice, setAutoSubmitPractice] = useState(false);
+  const [autoSubmitPractice, setAutoSubmitPractice] = useState(true);
+  const [manualReceipt, setManualReceipt] = useState('');
+  const [readTimeout, setReadTimeout] = useState('');
   const feedbackEpoch = useRef(0);
   const [resultMessage, setResultMessage] = useState('');
   const [adjustmentFailed, setAdjustmentFailed] = useState(false);
@@ -162,15 +164,33 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const ocr = s.ocrFeedback;
   const ocrMatches = !!ocr && !!receipt && ocr.receiptId === receipt.id && ocr.runId === receipt.runId;
 
+  const automatic = autoSubmitPractice && config.autoOcrTiming !== false;
+  const reading = awaitingFeedback && automatic && manualReceipt !== signature;
+  const owned = !!signature && (trial.current.autoReceipt === signature
+    || (trial.current.active && trial.current.before !== signature));
+  const readable = ocrMatches && ocr.feedbackEligible === true && receipt.eligibleForFeedback !== false
+    && timingOptions.some(([key]) => key === ocr.timing)
+    && (config.inputMode !== 'rhythm' || (['rhythm', 'timing'].includes(ocr.shotType)
+      && (!ocr.tempo || tempoOptions.some(([key]) => key === ocr.tempo))));
+  const missed = reading && (!owned || receipt.eligibleForFeedback === false || (ocrMatches ? !readable : readTimeout === signature)
+    || !!error);
+
+  useEffect(() => {
+    if (!reading || !owned || ocrMatches) return;
+    // Allow the native three-second reading window and a delayed status update.
+    const timer = setTimeout(() => setReadTimeout(signature), 5500);
+    return () => clearTimeout(timer);
+  }, [reading, owned, ocrMatches, signature]);
+
   useEffect(() => () => { cancelFeedback(); cancelStart(); }, [profile?.id, source]);
   useEffect(() => {
     const owner = trial.current;
     if (!owner.active || owner.pauseStarted || !matching || signature === owner.before) return;
-    if (autoSubmitPractice && awaitingFeedback) owner.autoReceipt = signature;
+    if (reading) owner.autoReceipt = signature;
     void pauseTrial(owner);
   }, [signature, matching]);
 
-  const automaticReady = autoSubmitPractice && config.autoOcrTiming && !accepted && !!profile?.usesShotMeter && !!source
+  const automaticReady = automatic && !accepted && !!profile?.usesShotMeter && !!source
     && connected && !inputMissing && session.running && !session.sourceStale && !s.stopping;
   useEffect(() => {
     const pending = trial.current.autoReceipt;
@@ -178,18 +198,18 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   }, [automaticReady, signature, s.lastAttempt?.outcome]);
   useEffect(() => { setFeedback({ timing: '', tempo: '', shotType: '' }); }, [signature]);
   useEffect(() => {
-    if (!awaitingFeedback || !ocrMatches || !config.autoOcrTiming || ocr.feedbackEligible === false || receipt?.eligibleForFeedback === false) return;
+    if (!awaitingFeedback || !readable || config.autoOcrTiming === false || manualReceipt === signature) return;
     const nextFeedback = {
-      shotType: config.inputMode === 'rhythm' ? (ocr.shotType || 'rhythm') : '',
+      shotType: config.inputMode === 'rhythm' ? ocr.shotType : '',
       timing: ocr.timing || '',
       tempo: config.inputMode === 'rhythm' ? (ocr.shotType === 'timing' ? 'none' : (ocr.tempo || 'none')) : 'none',
     };
     setFeedback(old => (old.timing || old.shotType ? old : nextFeedback));
-    if (automaticReady && !dirty && trial.current.autoReceipt === signature && nextFeedback.timing
+    if (automaticReady && reading && !missed && !dirty && trial.current.autoReceipt === signature && nextFeedback.timing
       && (config.inputMode !== 'rhythm' || (nextFeedback.shotType && nextFeedback.tempo))) {
       void saveFeedbackWith(nextFeedback, true);
     }
-  }, [awaitingFeedback, ocrMatches, signature, config.autoOcrTiming, automaticReady, ocr?.timing, ocr?.tempo, ocr?.shotType, ocr?.feedbackEligible, receipt?.eligibleForFeedback]);
+  }, [awaitingFeedback, readable, reading, missed, manualReceipt, dirty, signature, config.autoOcrTiming, automaticReady, ocr?.timing, ocr?.tempo, ocr?.shotType, ocr?.feedbackEligible, receipt?.eligibleForFeedback]);
 
   async function run(action: string, args?: any) {
     if (lifecycle.current.mounted) { setBusy(action); setError(''); }
@@ -406,10 +426,14 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : inputMissing ? 'Connect your physical controller.'
     : dirty ? 'Apply or discard your settings changes before starting a trial.'
     : !connected ? 'Connect controller output below.'
-    : !session.running ? (accepted ? 'Start assistance to begin capture and automatic reversal.' : 'Start a practice trial to begin capture and one automatic reversal.')
+    : !session.running ? (accepted ? 'Start assistance to begin capture and automatic reversal.'
+      : automatic ? 'Start practice once. Studio captures each shot, reads the result and prepares the next trial automatically.'
+      : 'Start a practice trial to begin capture and one automatic reversal.')
     : !accepted && successes >= 3 ? matching ? 'Three matching results are saved. Save this calibration to continue.' : 'Complete a trial in this session to confirm your saved results.'
     : !session.canArm && !prepare ? session.message || 'Waiting for live capture.'
-    : accepted ? 'Start assistance to enable automatic reversal.' : 'Start a practice trial to enable one automatic reversal.';
+    : accepted ? 'Start assistance to enable automatic reversal.'
+    : automatic ? 'Start practice once. Studio reads each shot, saves the result and prepares the next trial automatically.'
+    : 'Start a practice trial to enable one automatic reversal.';
 
   function number(label: string, key: string, min: number, max: number, step = 1, info?: string) {
     return <Field key={key} label={label} info={info}>
@@ -542,7 +566,21 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               <div className="meter-progress" aria-label={`${successes} of 3 matching Excellent results`}>
                 <strong>{successes} of 3</strong><span>matching Excellent results</span>
               </div>
-              {awaitingFeedback ? (
+              {reading ? (
+                <div className="stack-sm">
+                  <StatusText live>{busy === 'signalFeedback' ? 'Saving shot feedback…'
+                    : receipt.eligibleForFeedback === false ? 'This shot can’t count toward calibration. Try another shot.'
+                    : missed ? 'No result was saved. Try another shot or enter the result manually.'
+                    : 'Reading shot feedback…'}</StatusText>
+                  {missed && <div className="button-group">
+                    <Button disabled={working || !ready} onClick={() => {
+                      cancelFeedback(); setSkipped(signature); void begin();
+                    }}>Start next trial</Button>
+                    {receipt?.eligibleForFeedback !== false && <Button variant="ghost" disabled={working}
+                      onClick={() => { cancelFeedback(); setManualReceipt(signature); }}>Enter result manually</Button>}
+                  </div>}
+                </div>
+              ) : awaitingFeedback ? (
                 <div className="meter-feedback">
                   <h3>What did NBA 2K27 report?</h3>
                   <p className="subtle">{config.inputMode === 'rhythm'
@@ -576,11 +614,11 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                     <Button variant="primary" busy={busy === 'signalFeedback'}
                       disabled={working || dirty || receipt?.eligibleForFeedback === false || !feedback.timing || (config.inputMode === 'rhythm' && (!feedback.shotType || !feedback.tempo))}
                       onClick={() => void saveFeedbackWith()}>Save result</Button>
-                    <Button disabled={working} onClick={() => { setSkipped(signature); setFeedback({ timing: '', tempo: '', shotType: '' }); }}>Skip this result</Button>
+                    <Button disabled={working} onClick={() => { cancelFeedback(); setSkipped(signature); setFeedback({ timing: '', tempo: '', shotType: '' }); }}>Skip this result</Button>
                   </div>
                 </div>
               ) : (
-                <StatusText>{used ? 'Result saved. Start another practice trial when ready.' : 'Shot feedback appears here after Studio completes a controller action.'}</StatusText>
+                <StatusText>{used || (signature && savedResult === signature) ? 'Result saved.' : 'Shot feedback appears here after Studio completes a controller action.'}</StatusText>
               )}
               {successes >= 3 && (
                 <Button variant="primary" disabled={working || !matching || awaitingFeedback} onClick={() => void confirm()}>Save calibration</Button>
@@ -601,9 +639,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               {!accepted && (
                 <Toggle
                   label="Auto-save OCR practice results & re-arm"
-                  checked={autoSubmitPractice}
-                  disabled={!autoSubmitPractice && (working || config.autoOcrTiming === false)}
-                  onChange={checked => { if (!checked) cancelAutomatic(); setAutoSubmitPractice(checked); }}
+                  checked={automatic}
+                  disabled={config.autoOcrTiming === false || (!autoSubmitPractice && working)}
+                  onChange={checked => { if (!checked) cancelAutomatic(); setManualReceipt(''); setAutoSubmitPractice(checked); }}
                 />
               )}
               {ocr?.message && (
