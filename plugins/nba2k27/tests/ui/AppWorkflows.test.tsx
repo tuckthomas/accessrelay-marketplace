@@ -43,7 +43,7 @@ describe('NBA workspace integration', () => {
     });
 
     render(<App />);
-    await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    await screen.findByRole('heading', { name: 'Dashboard', exact: true });
     fireEvent.click(screen.getByRole('button', { name: 'Add-Ons', exact: true }));
     expect(await screen.findByRole('img', { name: 'NBA 2K27 cover art' })).toBeTruthy();
 
@@ -60,7 +60,7 @@ describe('NBA workspace integration', () => {
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.recordStart', 'controller.outputStart'].includes(method))).toBe(false);
   });
 
-  it('keeps Live Gameplay free of game plugins and guards drafts on the dedicated Game Add-On page', async () => {
+  it('keeps Capture free of game plugins and guards drafts on the dedicated Game Add-On page', async () => {
     state.marketplace = {
       loaded: true,
       entries: [{
@@ -73,9 +73,9 @@ describe('NBA workspace integration', () => {
     state.vision.settings.pluginAssistance = { enabled: false };
 
     render(<App />);
-    await screen.findByRole('heading', { name: 'Your workspace', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Live Gameplay', exact: true }));
-    await screen.findByRole('heading', { name: 'Live Gameplay', exact: true });
+    await screen.findByRole('heading', { name: 'Dashboard', exact: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Capture', exact: true }));
+    await screen.findByRole('heading', { name: 'Capture', exact: true });
     await screen.findByRole('combobox', { name: 'Capture source' });
     expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();

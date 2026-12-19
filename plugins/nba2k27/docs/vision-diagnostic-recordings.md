@@ -2,7 +2,7 @@
 
 Select **Add-Ons → NBA 2K27** to review the add-on’s readings. The plugin handles banner recognition, duplicate suppression, trial eligibility and adjustment proposals. Studio checks the active receipt and stages accepted corrections at a safe controller boundary. The sections below describe the recorded behavior of earlier versions. Shared file formats and recording limits are in the [Studio diagnostics guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/vision-diagnostic-recordings.md).
 
-## Reading a rhythm shot in 2.1.24
+## Reading a rhythm shot in 2.1.26
 
 `timing` keeps the grade read from 2K. `effectiveTiming` shows the timing evidence
 used for adjustment. For an Excellent grade, check `meterFinish` for a top finish,
@@ -10,6 +10,8 @@ a short stop or a reversal. An unresolved finish supplies no correction.
 `closestToTopPx` and `stoppedFromTopPx` are distances along the meter from its tip.
 `meterCapWidthPx` gives their scale. Missing measurements stay empty.
 
+`usedTimingBackup` marks a completed stroke that used a verified previous
+finish. The flag stays false if a live forecast replaced that timing in time.
 `usedCaptureGapTiming` marks a stroke whose timing was protected during a video
 gap, including a previously scheduled stroke. These attempts cannot train timing
 or replace the last verified reference. Distance and Coverage results require

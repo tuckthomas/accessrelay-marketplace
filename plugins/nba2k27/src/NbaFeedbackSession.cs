@@ -16,6 +16,14 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 
     public bool Enabled { get; } = AutoRead(settings);
     public TimeSpan ReadWindow => TimeSpan.FromSeconds(3);
+    internal static string CancellationMessage(string? reason)
+    {
+        string detail = reason?.Trim() ?? "";
+        if (detail.Length == 0) return "Attempt cancelled. Feedback is diagnostic only.";
+        string end = detail[^1] is '.' or '!' or '?' ? "" : ".";
+        return $"Attempt cancelled: {detail}{end} Feedback is diagnostic only.";
+    }
+
     private static bool AutoRead(VisionSettings value) => value.PluginAssistance is { } config
         && (!config.TryGetProperty("autoOcrTiming", out var enabled) || enabled.ValueKind != JsonValueKind.False);
 
@@ -100,7 +108,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             return Plan(step.Changed ? step.Timing.NextCorrectionMs : null, note + step.Message, step.SuggestedPracticeTempoMs);
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
-            ? $"Attempt cancelled: {latestReceipt.CancellationReason}. Feedback is diagnostic only."
+            ? CancellationMessage(latestReceipt.CancellationReason)
             : learningBlocked is not null ? learningBlocked
             : read.ShotType == "unrecognized"
             ? $"Shot #{read.ReceiptId} completed, but OCR did not find a RHYTHM/TIMING banner{(string.IsNullOrWhiteSpace(read.RawText) ? "." : $" (saw: {read.RawText}).")}"
@@ -125,7 +133,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         profileName = context.ProfileName ?? "",
         read.ReceiptId, read.RunId, receipt.ShotToken, read.CaptureTicks, read.ShotType, read.Timing, read.Tempo, read.Distance, read.Coverage, read.RawText,
         effectiveTiming, meterFinish = finish?.Position, closestToTopPx = finish?.ClosestPx,
-        stoppedFromTopPx = finish?.StoppedPx, meterCapWidthPx = finish?.CapWidthPx, meterSamples = finish?.Samples, receipt.UsedCaptureGapTiming,
+        stoppedFromTopPx = finish?.StoppedPx, meterCapWidthPx = finish?.CapWidthPx, meterSamples = finish?.Samples,
+        receipt.UsedCaptureGapTiming, receipt.UsedTimingBackup,
         receipt.Outcome, receipt.CancellationReason, receipt.ActualStartedTimestamp, receipt.ActualAnchorTimestamp,
         receipt.AnchorLatenessMs, receipt.EligibleForFeedback, receipt.StreamTelemetry,
         actionCorrectionMs = receipt.CorrectionMs, actionTempoCorrectionMs = receipt.TempoCorrectionMs,

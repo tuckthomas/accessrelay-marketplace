@@ -23,6 +23,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     {
         internal bool MeasuredFill { get; init; }
         internal bool InferredCap { get; init; }
+        internal bool ConfirmedRelocation { get; init; }
         internal double? FillTopFromCap { get; init; }
     }
     private bool[] _mask = [];

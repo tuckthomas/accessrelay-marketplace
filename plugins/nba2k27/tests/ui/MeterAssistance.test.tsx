@@ -96,7 +96,7 @@ describe('live meter assistance', () => {
     view.rerender(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(graph().getAttribute('aria-label')).toContain('release point is −8 ms');
     expect(curve()).not.toBe(savedCurve);
-    const trial = { ...state, settings: { ...state.settings, pluginAssistance: { ...state.settings.pluginAssistance, calibrationTrial: true } },
+    const trial = { ...state, settings: { ...state.settings, feedbackTimingCorrections: {} },
       assistance: { ...state.assistance, stickTrajectory: { ...stroke, smooth: true, anchorTimeFraction: .7556, automaticDown: false } } };
     view.rerender(<Workspace mode="live" state={trial} status={{}} command={command} />);
     expect(graph().getAttribute('aria-label')).toContain('physical stick');
@@ -171,7 +171,7 @@ describe('live meter assistance', () => {
   it('renders before settings arrive and adopts the first settings snapshot without configuring output', () => {
     const command = vi.fn(), state = fixture({ settings: undefined });
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    expect(screen.getByRole('heading', { name: 'Calibrate your shot' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
     view.rerender(<Workspace mode="live" state={{ ...state, settings: { pluginAssistance: { enabled: true, strokeDurationMs: 64 }, correctionMs: -24 } }}
       status={state.status} command={command} />);
     fireEvent.click(screen.getByText('Advanced settings'));
@@ -190,6 +190,14 @@ describe('live meter assistance', () => {
     expect(screen.getByText('Attempt cancelled')).toBeTruthy();
     expect(command).not.toHaveBeenCalled();
   });
+  it.each(['A complete stroke could not be scheduled.', 'A complete stroke could not be scheduled'])(
+    'ends a cancellation reason once for "%s"', (cancellationReason) => {
+      const state = fixture(), command = vi.fn();
+      render(<Workspace mode="live" state={state} status={{ ...state.status,
+        lastAttempt: { outcome: 'cancelled', cancellationReason } }} command={command} />);
+      expect(screen.getByText('Attempt cancelled: A complete stroke could not be scheduled. No successful release was recorded.')).toBeTruthy();
+      expect(command).not.toHaveBeenCalled();
+    });
   it('records diagnostics separately from assistance and shows saving and skipped images', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);

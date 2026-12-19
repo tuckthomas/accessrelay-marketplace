@@ -5,10 +5,10 @@ import { GameAddonPage, VisionPage } from './TestHost';
 afterEach(cleanup);
 const state = { plugins: [{ id: 'nba2k27', name: 'NBA 2K27' }], selectedPluginId: 'nba2k27', profiles: [], settings: {}, sources: [], status: {} };
 
-it('keeps NBA configuration out of Live Gameplay and hosts it on the dedicated NBA 2K27 Game Add-On page', () => {
+it('keeps NBA configuration out of Capture and hosts it on the dedicated NBA 2K27 Game Add-On page', () => {
   const command = vi.fn().mockResolvedValue(null), onBack = vi.fn();
   const view = render(<VisionPage state={state} status={{}} command={command} mode="live" />);
-  expect(screen.getByRole('heading', { name: 'Live Gameplay' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Capture' })).toBeTruthy();
   expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Shot profile' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
@@ -17,7 +17,7 @@ it('keeps NBA configuration out of Live Gameplay and hosts it on the dedicated N
   render(<GameAddonPage state={state} status={{}} command={command} addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={onBack} />);
   expect(screen.getByRole('heading', { name: 'NBA 2K27' })).toBeTruthy();
   expect(screen.getByRole('combobox', { name: 'Shot profile' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'Calibrate your shot' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to Add-Ons' }));

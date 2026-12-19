@@ -22,6 +22,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
     private bool _held, _forecasted, _awaitingStrokeConfirmation;
+    private bool _backupOffered, _riseReversed;
     private bool _acquired;
     private bool _curvedMeter;
     private bool _sawPreShotClear;
@@ -33,7 +34,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     public double MaximumGapMs { get; private set; } = IdentityGraceMs;
 
     private long? Backup(VisionSignalContext context) =>
-        Action.Kind == VisionActionKind.RightStickStroke && Action.HasAssignedTrigger &&
+        Action.Kind == VisionActionKind.RightStickStroke && Action.HasAssignedTrigger && !_riseReversed &&
         context.ShotToken > 0 && (_hostShotToken != context.ShotToken || _attemptFailure is null)
             ? profile.MeterEvidence.Backup(context, Action.ConfigurationKey,
                 context.ShotToken == _hostShotToken ? _landmark : 0) : null;
@@ -185,17 +186,19 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         if (_last is { } previous)
         {
-            bool posJump = Math.Abs(meter.TargetX - previous.TargetX) > width * .12 || Math.Abs(meter.TargetY - previous.TargetY) > height * .15;
+            bool posJump = !meter.ConfirmedRelocation && (Math.Abs(meter.TargetX - previous.TargetX) > width * .12 ||
+                Math.Abs(meter.TargetY - previous.TargetY) > height * .15);
             double scale = meter.Height / previous.Height;
             bool badScale = scale is < .7 or > 1.4;
             bool backward = meter.Progress < previous.Progress - .12;
             // A resolved downward edge contradicts the rising sweep used to schedule this stroke.
             // Withdraw it while the paddle still owns down. Any replacement must qualify anew.
-            if (_forecasted && context.StrokeAnchorTimestamp == 0 && previous.MeasuredFill && meter.MeasuredFill
+            if ((_forecasted || _backupOffered) && context.StrokeAnchorTimestamp == 0 && previous.MeasuredFill && meter.MeasuredFill
                 && !posJump && !badScale && !backward
                 && previous.Progress - meter.Progress > Math.Max(.015, 2 / (meter.Height * .9)))
             {
-                _forecasted = false; _count = 0;
+                _forecasted = _backupOffered = false; _count = 0;
+                _riseReversed = true;
                 _sweepTiming.BeginHold(learn: false);
                 _last = meter; _lastDetection = captureTicks;
                 _timingLimit = "The measured fill reversed before stroke start. The pending forecast was withdrawn.";
@@ -356,21 +359,36 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false)
         {
             MaximumGapMs = IdentityGraceMs;
-            if (!_forecasted && !invalidate && context.StrokeAnchorTimestamp == 0 && Backup(context) is { } anchor)
+            long? backup = null;
+            if (!_forecasted && !invalidate && context.StrokeAnchorTimestamp == 0 &&
+                Backup(context) is { } anchor)
             {
                 // Wait for a missed frame even at 30 Hz. When the last good
                 // start is near, leave the host time to wake its stroke timer.
                 double toStart = (anchor - captureTicks) * 1000d / Stopwatch.Frequency
                     - Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings);
                 if (toStart > 0) MaximumGapMs = Math.Clamp(toStart - 8, 35, IdentityGraceMs);
+                // A steady stream can still deliver a confident forecast too
+                // late. Reserve the verified stroke while there is time to
+                // start it. A qualified live estimate can still replace it.
+                if (toStart is > 0 and <= IdentityGraceMs && _acquired && _count >= 2 &&
+                    found is { MeasuredFill: true } rising && rising.Score >= settings.MinimumConfidence &&
+                    rising.Progress < configuration.TargetProgress &&
+                    rising.Progress - _history[_count - 2].Progress >= 1 / (rising.Height * .9))
+                {
+                    backup = anchor;
+                    _backupOffered = true;
+                    message = "Meter rising. Holding the last verified timing for this shot.";
+                }
             }
             return new(sequence, captureTicks, found.HasValue, found?.Bounds, found?.Progress ?? 0, configuration.TargetProgress,
                 velocity, tau, confidence ?? found?.Score ?? 0, double.IsFinite(uncertainty) ? uncertainty : 1000, message, _count,
-                Stopwatch.GetElapsedTime(began).TotalMilliseconds, width, height, invalidate) { ForecastLimit = _timingLimit };
+                Stopwatch.GetElapsedTime(began).TotalMilliseconds, width, height, invalidate)
+                { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup };
         }
     }
     private bool CanRecoverWeakCandidate(NbaMeterDetector.Measurement candidate)
-        => !_forecasted && _count <= 2 && candidate.Score < .78;
+        => !_forecasted && !_backupOffered && _count <= 2 && candidate.Score < .78;
     private void ClearWeakCandidate()
     {
         _landmark = 0;
@@ -383,6 +401,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private void ClearAttempt()
     {
         MaximumGapMs = IdentityGraceMs;
+        _backupOffered = _riseReversed = false;
         _landmark = 0;
         _sweepTiming.BeginHold();
         _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = false;

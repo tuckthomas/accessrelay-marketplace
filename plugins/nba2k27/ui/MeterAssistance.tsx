@@ -6,6 +6,12 @@ import {
 import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { suggestedCopyName } from './ShotProfile.js';
 
+function cancellationMessage(reason?: string | null) {
+  const detail = reason?.trim();
+  if (!detail) return 'Attempt cancelled.';
+  return `Attempt cancelled: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}`;
+}
+
 export const meterDefaults = {
   version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold', style: 'curved',
   viewport: { left: 0, top: 0, width: 1, height: 1 },
@@ -331,7 +337,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           <Notice>Local output timing was not validated. This shot won’t change your timing.</Notice>
         )}
         {s.lastAttempt?.outcome === 'cancelled' && (
-          <Notice>Attempt cancelled: {s.lastAttempt.cancellationReason}. {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
+          <Notice>{cancellationMessage(s.lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
         )}
       </div>
     </Card>

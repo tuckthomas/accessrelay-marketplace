@@ -2,7 +2,7 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.25**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.26**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -16,7 +16,13 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 
 ## Direct meter timing
 
-Version 2.1.25 requires Studio runtime contract 9. On a delay in the same video
+Version 2.1.26 requires Studio runtime contract 10. When an assigned rhythm shot
+has a measured rising fill but the live forecast is still uncertain, Studio can
+reserve the last verified top finish for that setup. A timely live forecast can
+replace it until the stroke starts. A reversal can withdraw it. Shots completed
+on backup timing are excluded from calibration.
+
+On a delay in the same video
 stream, assistance stays enabled. For an active assigned rhythm shot, Studio
 keeps an existing release deadline. If one is still needed, the add-on can use
 the last verified top finish from this session and setup. It aligns the timing

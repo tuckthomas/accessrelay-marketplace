@@ -269,9 +269,9 @@ internal static class MeterLearningChecks
         {
             var detector = new NbaMeterDetector(new());
             detector.RestoreRails(new(139, 17));
-            NbaMeterDetector.Measurement? Read(int ms, double progress, bool rim = true, bool duplicate = false)
+            NbaMeterDetector.Measurement? Read(int ms, double progress, bool rim = true, bool duplicate = false, int shift = 0)
             {
-                Render(pixels, progress, duplicate, capVisible: false, mirror: mirror, grayCourt: true, rim: rim);
+                Render(pixels, progress, duplicate, capVisible: false, shift: shift, mirror: mirror, grayCourt: true, rim: rim);
                 return detector.Detect(pixels, Width, Height, Width * 4, ms * Stopwatch.Frequency / 1000);
             }
             if (Read(400, .13) is not null || Read(432, .13) is not null)
@@ -281,6 +281,15 @@ internal static class MeterLearningChecks
                 throw new Exception("A gray-on-gray meter lost its confirmed first reading.");
             if (Read(496, .30) is not { Progress: > .25 and < .36 } || detector.ConfirmedGrayOpening.HasValue)
                 throw new Exception("A tracked meter reused its opening or lost the rising edge.");
+            if (Read(513, .37, shift: 120) is not { ConfirmedRelocation: true, Progress: > .34 and < .40 })
+                throw new Exception("A single rising meter lost a frame when the camera moved.");
+            if (Read(530, .37) is not null)
+                throw new Exception("A stationary fill in a new location replaced a tracked rise.");
+            detector.Reset();
+            Read(540, .13);
+            Read(557, .21);
+            if (Read(574, .30, shift: 120, duplicate: true) is not null || !detector.Ambiguous)
+                throw new Exception("An ambiguous camera move took over a tracked shot.");
             detector.Reset();
             if (Read(600, .14, false) is not null || Read(632, .23, false) is not null)
                 throw new Exception("An unsupported white strip passed the gray court outline check.");

@@ -13,6 +13,7 @@ internal static class MeterContinuityChecks
         AnchoredCompletionIsExplicit();
         HostRejectsHiddenFailures();
         FirstEstimateNeedsFullLead();
+        VerifiedTimingChecks.Run();
         ForecastTimeIsNotShifted();
         CurvedForecastRequiresEnoughEvidence();
         WeakEarlyFalseLockRecoversCleanly();

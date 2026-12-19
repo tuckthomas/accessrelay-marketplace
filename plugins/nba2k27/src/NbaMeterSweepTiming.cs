@@ -110,8 +110,8 @@ internal sealed class NbaMeterSweepTiming(double target)
         {
             if (time <= _lastTime || time - _lastTime > 70 || meter.Progress < _highProgress - .07
                 || meter.Height / previous.Height is < .8 or > 1.25
-                || Math.Abs(meter.Bounds.Left - previous.Bounds.Left) > .08
-                || Math.Abs(meter.Bounds.Top - previous.Bounds.Top) > .08)
+                || !meter.ConfirmedRelocation && (Math.Abs(meter.Bounds.Left - previous.Bounds.Left) > .08
+                    || Math.Abs(meter.Bounds.Top - previous.Bounds.Top) > .08))
             {
                 _finished = true;
                 return null;

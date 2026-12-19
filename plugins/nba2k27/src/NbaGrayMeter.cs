@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
@@ -14,6 +15,7 @@ internal sealed partial class NbaMeterDetector
     {
         var prior = _grayCandidate;
         var area = prior is { } nearby ? Expand(nearby.Bounds, 1) : initial;
+        bool searchedViewport = area == settings.Viewport;
         var found = SearchGray(pixels, width, height, stride, area);
         if (found is { } local && prior is null && initial != settings.Viewport)
         {
@@ -22,7 +24,10 @@ internal sealed partial class NbaMeterDetector
             if (Ambiguous) found = null;
         }
         if (found is null && !Ambiguous && prior.HasValue)
+        {
             found = SearchGray(pixels, width, height, stride, settings.Viewport);
+            searchedViewport = true;
+        }
         if (found is { } gray)
         {
             double verifiedHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
@@ -33,14 +38,39 @@ internal sealed partial class NbaMeterDetector
         _grayCandidateTicks = captureTicks;
         if (found is not { } current) { _grayNeedsClear = false; return null; }
         if (prior is not { } last || Math.Sign(current.Bow) != Math.Sign(last.Bow) ||
-            Math.Abs(current.TargetX - last.TargetX) > last.Height * .55 ||
-            Math.Abs(current.TargetY - last.TargetY) > last.Height * .42 || current.Height / last.Height is < .85 or > 1.18)
+            current.Height / last.Height is < .85 or > 1.18)
         {
             _grayNeedsClear = current.Progress >= .65;
             return null;
         }
         // A still HUD symbol or the end of the previous shot cannot establish a new meter.
         bool continuing = _previous is { MeasuredFill: true } tracked && SameCap(tracked, last);
+        bool jumped = Math.Abs(current.TargetX - last.TargetX) > last.Height * .55 ||
+            Math.Abs(current.TargetY - last.TargetY) > last.Height * .42;
+        if (jumped || Math.Abs(current.Bounds.Left - last.Bounds.Left) > .08 ||
+            Math.Abs(current.Bounds.Top - last.Bounds.Top) > .08)
+        {
+            // A camera move shifts the whole meter. Confirm a unique shape
+            // and continuous fill before carrying timing across that shift.
+            double elapsed = (captureTicks - priorTicks) * 1000d / Stopwatch.Frequency;
+            double rise = current.Progress - last.Progress;
+            bool matches = continuing && elapsed is > 0 and <= 70 &&
+                last.Score >= .85 && current.Score >= .85 &&
+                current.Thickness / last.Thickness is >= .8 and <= 1.25 &&
+                rise >= 1.5 / last.Height && rise <= .006 * elapsed + 2 / last.Height;
+            if (matches && !searchedViewport)
+            {
+                var wide = SearchGray(pixels, width, height, stride, settings.Viewport);
+                if (Ambiguous) { _grayCandidate = null; return null; }
+                matches = wide is { } only && SameCap(only, current);
+            }
+            if (matches) current = current with { ConfirmedRelocation = true };
+            else if (jumped)
+            {
+                _grayNeedsClear = current.Progress >= .65;
+                return null;
+            }
+        }
         if (_grayNeedsClear || !continuing && (last.Progress >= .65 || current.Progress - last.Progress < 1.5 / last.Height))
             return null;
         // Release the opening measurement only once the next frame has

@@ -23,7 +23,7 @@ internal sealed class NbaMeterEvidence
     internal void Remember(VisionActionReceipt receipt, NbaMeterFinish finish)
     {
         if (receipt.TriggerSample is not { } press || receipt.Outcome != VisionActionOutcome.Completed ||
-            !receipt.EligibleForFeedback || receipt.UsedCaptureGapTiming || finish.Position != "top" ||
+            !receipt.EligibleForFeedback || receipt.UsedCaptureGapTiming || receipt.UsedTimingBackup || finish.Position != "top" ||
             finish.Anchor <= press.Timestamp || press.Timestamp <= 0) return;
         long fromMeter = finish.Landmark > press.Timestamp && finish.Landmark < finish.Anchor
             ? finish.Anchor - finish.Landmark : 0;
