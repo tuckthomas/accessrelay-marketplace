@@ -47,7 +47,10 @@ internal sealed class MeterStrokeReplay : IDisposable
             meter = meter with { Enabled = true, CalibrationTrial = true, Trigger = "largeRight", InputMode = "rhythm" };
         if (meter.Trigger != "largeRight" || meter.InputMode != "rhythm") throw new InvalidDataException("A P4 rhythm configuration is required.");
         var profile = tape.Profile with { MeterTimingDirectory = snapshot };
-        if (tape.SavedCalibration && (!meter.Accepted(profile, _settings) || meter.CalibratedWidth != tape.Width || meter.CalibratedHeight != tape.Height))
+        if (tape.SavedCalibration && (!meter.Confirmed || !meter.Results.Any(r =>
+            r.TuningContextKey == meter.TuningContextKey(profile, _settings) && r.StrokeDurationMs == meter.StrokeDurationMs
+            && r.EffectiveStrokeDurationMs == meter.EffectiveStrokeMs(_settings) && r.TempoCorrectionMs == _settings.TempoCorrectionMs)
+            || meter.CalibratedWidth != tape.Width || meter.CalibratedHeight != tape.Height))
             throw new InvalidDataException("The saved calibration does not match the replay profile, settings and dimensions.");
         _startingSweeps = new NbaMeterTimingStore(snapshot, profile.Id, meter.TuningContextKey(profile, _settings)).Load(tape.Width, tape.Height).Length;
         _predictor = new(profile, meter, _settings);

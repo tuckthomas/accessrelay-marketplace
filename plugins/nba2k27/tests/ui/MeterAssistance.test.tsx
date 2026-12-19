@@ -14,17 +14,12 @@ function fixture(overrides: any = {}) {
     status: { session: { running: true, canArm: true }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }, ...overrides };
 }
 
-const autoSave = () => {
-  const settings = screen.getByText('Advanced settings');
-  if (!settings.closest('details')?.open) fireEvent.click(settings);
-  return screen.getByRole('checkbox', { name: 'Save results and start the next trial automatically' });
-};
-const practiceResult = (id = 1, timing = 'excellent') => ({
+const liveResult = (id = 1, timing = 'excellent') => ({
   lastAction: { id, runId: 'run', configurationKey: 'current-setup', eligibleForFeedback: true },
   ocrFeedback: { receiptId: id, runId: 'run', timing, tempo: 'excellent', shotType: 'rhythm', feedbackEligible: true }
 });
 
-describe('meter calibration workflow', () => {
+describe('live meter assistance', () => {
   it('keeps the suggested copy name within the native limit without splitting a character', () => {
     const state = fixture();
     state.selectedProfile.name = 'A'.repeat(74) + '\u{1F3C0}' + 'BCDE';
@@ -54,31 +49,25 @@ describe('meter calibration workflow', () => {
     await act(async () => saved());
     expect(command.mock.calls.map(([action]) => action)).toEqual(['signalConfigure']);
   });
-  it('waits for late OCR, applies the adjustment and cleans up a delayed re-arm on exit', async () => {
-    const state = fixture(), result = practiceResult(1, 'late');
-    result.ocrFeedback.tempo = 'none';
-    let rearm!: () => void;
-    const command = vi.fn().mockResolvedValue(null);
+  it('keeps live assistance active for legacy profiles with five Excellent shots and no build number', async () => {
+    const state = fixture(), command = vi.fn().mockResolvedValue(null);
+    Object.assign(state.settings.pluginAssistance, { calibrationTrial: true, confirmed: false, gameBuild: '',
+      results: Array.from({ length: 5 }, (_, i) => ({ receiptId: i + 1, timing: 'excellent', tempo: 'none', shotType: 'rhythm' })) });
+    state.assistance.successfulTrials = 5;
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    expect((autoSave() as HTMLInputElement).checked).toBe(true);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
-    command.mockClear();
-    await act(async () => view.rerender(<Workspace mode="live" state={state}
-      status={{ ...state.status, lastAction: result.lastAction, output: { armed: true } }} command={command} />));
-    expect(command.mock.calls).toEqual([['armedSet', { armed: false }]]);
-    expect(screen.getByText('Reading shot feedback…')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'Shot timing' })).toBeNull();
-    command.mockImplementation((action: string, args: any) => action === 'armedSet' && args.armed
-      ? new Promise<void>(resolve => { rearm = resolve; }) : Promise.resolve());
-    await act(async () => view.rerender(<Workspace mode="live" state={state}
-      status={{ ...state.status, ...result }} command={command} />));
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'signalFeedback', 'signalConfigure', 'armedSet']);
-    expect(command.mock.calls[1][1].feedback).toEqual({ timing: 'late', tempo: 'none', shotType: 'rhythm' });
-    expect(command.mock.calls[2][1].correctionMs).toBe(-8);
-    view.unmount();
-    command.mockClear();
-    await act(async () => rearm());
-    expect(command).toHaveBeenCalledWith('armedSet', { armed: false });
+    expect(command).not.toHaveBeenCalled();
+    expect(screen.queryByText(/of 3|Calibrate your shot|Save calibration/)).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start assistance' })));
+    for (const [id, timing] of ['late', 'late', 'none', 'excellent', 'excellent', 'excellent'].entries()) {
+      const result = liveResult(id + 6, timing);
+      const status = { ...state.status, ...result, output: { armed: true }, ocrFeedback: {
+        ...result.ocrFeedback, tempo: 'none', feedbackEligible: timing !== 'none' } };
+      await act(async () => view.rerender(<Workspace mode="live" state={state} status={status} command={command} />));
+      expect(screen.getByRole('button', { name: 'Pause assistance' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Save result|Save calibration|trial/i })).toBeNull();
+      expect(screen.queryByRole('combobox', { name: 'Shot timing' })).toBeNull();
+    }
+    expect(command.mock.calls).toEqual([['armedSet', { armed: true }]]);
   });
   it('aborts a live profile change if disarming fails', async () => {
     const state = fixture();
@@ -88,78 +77,6 @@ describe('meter calibration workflow', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save copy' })));
     expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'stop']);
     expect(screen.getByText(/Cannot pause/)).toBeTruthy();
-  });
-  it.each(['signalFeedback', 'signalConfigure'])('never re-arms after %s fails during auto-save', async failure => {
-    const state = fixture();
-    const command = vi.fn(async (action: string) => { if (action === failure) throw Error('Save rejected'); });
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    expect((autoSave() as HTMLInputElement).checked).toBe(true);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
-    command.mockClear();
-    await act(async () => view.rerender(<Workspace mode="live" state={state}
-      status={{ ...state.status, ...practiceResult(1, 'late') }} command={command} />));
-    expect(command.mock.calls.map(([name]) => name)).toContain(failure);
-    expect(command).not.toHaveBeenCalledWith('armedSet', { armed: true });
-    expect(screen.getByText(/Save rejected/)).toBeTruthy();
-  });
-  it.each(['leave', 'stop', 'disconnect', 'profile', 'cancel'])('abandons a pending OCR save on %s', async reason => {
-    let finishSave!: () => void;
-    const command = vi.fn((action: string) => action === 'signalFeedback'
-      ? new Promise<void>(resolve => { finishSave = resolve; }) : Promise.resolve());
-    const state = fixture(), result = { ...state.status, ...practiceResult(1, 'late') };
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    expect((autoSave() as HTMLInputElement).checked).toBe(true);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
-    await act(async () => view.rerender(<Workspace mode="live" state={state} status={result} command={command} />));
-    expect(finishSave).toBeTypeOf('function');
-    command.mockClear();
-    if (reason === 'leave') view.unmount();
-    if (reason === 'stop') fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }));
-    if (reason === 'cancel') fireEvent.click(autoSave());
-    if (reason === 'disconnect') view.rerender(<Workspace mode="live" state={state}
-      status={{ ...result, controllerConnection: { connected: false, inputConnected: false } }} command={command} />);
-    if (reason === 'profile') view.rerender(<Workspace mode="live" state={{ ...state,
-      selectedProfile: { ...state.selectedProfile, id: 'other' } }} status={result} command={command} />);
-    await act(async () => finishSave());
-    expect(command.mock.calls.map(([name]) => name)).not.toContain('signalConfigure');
-    expect(command).not.toHaveBeenCalledWith('armedSet', { armed: true });
-  });
-  it('does not activate output for an old OCR result when opting in', async () => {
-    const state = fixture(), command = vi.fn().mockResolvedValue(null);
-    render(<Workspace mode="live" state={state} status={{ ...state.status, ...practiceResult() }} command={command} />);
-    expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
-    await act(async () => fireEvent.click(autoSave()));
-    await act(async () => fireEvent.click(autoSave()));
-    expect(command).not.toHaveBeenCalled();
-  });
-  it('offers a retry without opening the manual form when the game feedback is unreadable', async () => {
-    const state = fixture(), command = vi.fn().mockResolvedValue(null);
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
-    command.mockClear();
-    const result = practiceResult(1, 'none');
-    result.ocrFeedback.feedbackEligible = false;
-    await act(async () => view.rerender(<Workspace mode="live" state={state}
-      status={{ ...state.status, ...result }} command={command} />));
-    expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Enter result manually' })).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start next trial' })));
-    expect(command.mock.calls).toEqual([['armedSet', { armed: false }], ['armedSet', { armed: true }]]);
-  });
-  it('pauses each new practice shot, saves it once and stops re-arming at three matches', async () => {
-    const state = fixture(), command = vi.fn().mockResolvedValue(null);
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    expect((autoSave() as HTMLInputElement).checked).toBe(true);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' })));
-    for (let id = 1; id <= 3; id++) {
-      command.mockClear();
-      const next = { ...state, assistance: { ...state.assistance, successfulTrials: id - 1 } };
-      const status = { ...state.status, ...practiceResult(id), output: { armed: true } };
-      await act(async () => view.rerender(<Workspace mode="live" state={next} status={status} command={command} />));
-      await act(async () => view.rerender(<Workspace mode="live" state={next} status={{ ...status }} command={command} />));
-      expect(command.mock.calls.map(([name, args]) => name === 'armedSet' ? args.armed : name))
-        .toEqual(id === 3 ? [false, 'signalFeedback'] : [false, 'signalFeedback', true]);
-    }
   });
   it('graphs the applied auto-green stroke offline and moves the release point when tuning changes', () => {
     const state = fixture(), command = vi.fn();
@@ -243,44 +160,13 @@ describe('meter calibration workflow', () => {
     expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
   });
-  it('keeps unvalidated output feedback out of automatic practice saving', () => {
-    const command = vi.fn(), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 2, runId: 'run', configurationKey: 'current-setup', eligibleForFeedback: false },
-      ocrFeedback: { receiptId: 2, runId: 'run', timing: 'excellent', tempo: 'excellent', shotType: 'rhythm', feedbackEligible: false } }} command={command} />);
-    expect(screen.queryByRole('button', { name: 'Enter result manually' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start next trial' })).toBeTruthy();
-    fireEvent.click(autoSave());
-    expect((screen.getByRole('button', { name: 'Save result' }) as HTMLButtonElement).disabled).toBe(true);
+  it('shows an unvalidated shot as diagnostic information only', () => {
+    const state = fixture(), command = vi.fn();
+    render(<Workspace mode="live" state={state} status={{ ...state.status, ...liveResult(),
+      lastAction: { ...liveResult().lastAction, eligibleForFeedback: false } }} command={command} />);
     expect(screen.getByText(/Local output timing was not validated/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
-  });
-  it('records RHYTHM Excellent without inventing a separate tempo grade or changing the successful motion', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 19, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'excellent');
-    expect(screen.getByRole('combobox', { name: 'Shot tempo' }).textContent).toContain('No tempo shown');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await screen.findByText(/Rhythm Excellent recorded/);
-    expect(command).toHaveBeenCalledWith('signalFeedback', { receiptId: 19, runId: 'native-run',
-      feedback: { timing: 'excellent', tempo: 'none', shotType: 'rhythm' } });
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalFeedback']);
-  });
-  it('records plain TIMING Excellent as unconfirmed rhythm evidence and prevents a fabricated tempo', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 20, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'timing');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'excellent');
-    expect((screen.getByRole('combobox', { name: 'Shot tempo' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await screen.findByText(/NBA reported TIMING, so this result does not confirm rhythm calibration/);
-    expect(command).toHaveBeenCalledWith('signalFeedback', { receiptId: 20, runId: 'native-run',
-      feedback: { timing: 'excellent', tempo: 'none', shotType: 'timing' } });
   });
   it('renders before settings arrive and adopts the first settings snapshot without configuring output', () => {
     const command = vi.fn(), state = fixture({ settings: undefined });
@@ -315,7 +201,7 @@ describe('meter calibration workflow', () => {
     const diagnostic = { isRecording: true, isFinalized: false, observedFrames: 40, storedFrames: 35, droppedFrames: 2, message: 'Recording diagnostics.' };
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticRecording: diagnostic }} command={command} />);
     expect(screen.getByRole('button', { name: 'Stop diagnostic recording' }).getAttribute('data-state')).toBe('on');
-    expect((screen.getByRole('button', { name: 'Start practice trial' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStop', undefined));
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticRecording: { ...diagnostic, isRecording: false } }} command={command} />);
@@ -326,142 +212,21 @@ describe('meter calibration workflow', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith('openDiagnosticFolder', undefined));
     expect(command.mock.calls.some(([action]) => action === 'armedSet')).toBe(false);
   });
-  it('shows an existing connection and requires an explicit practice action; advanced tuning starts collapsed', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+  it('shows a ready controller without starting output, with advanced tuning collapsed', () => {
+    const state = fixture(), command = vi.fn();
+    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     expect(screen.getByText('Connected')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Connect controller' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: /calibration/i })).toBeNull();
     expect(document.querySelector('.meter-advanced')?.hasAttribute('open')).toBe(false);
-    fireEvent.click(autoSave());
-    expect(screen.getByRole('button', { name: 'Start practice trial' }).getAttribute('data-state')).toBe('off');
+    expect(screen.getByRole('button', { name: 'Start assistance' }).getAttribute('data-state')).toBe('off');
     expect(command).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
-    const completed = { ...state.status, output: { armed: true }, lastAction: { id: 7, runId: 'native-run', configurationKey: 'current-setup' } };
-    view.rerender(<Workspace mode="live" state={state} status={completed} command={command} />);
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
-    expect(screen.getByRole('button', { name: 'Pause trial' }).getAttribute('data-state')).toBe('on');
-    expect(screen.getByRole('combobox', { name: 'Shot timing' }).textContent).toContain('Choose timing');
-    expect(screen.getByRole('combobox', { name: 'Shot tempo' }).textContent).toContain('Choose tempo');
-    expect((screen.getByRole('button', { name: 'Save result' }) as HTMLButtonElement).disabled).toBe(true);
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'excellent');
-    expect((screen.getByRole('button', { name: 'Save result' }) as HTMLButtonElement).disabled).toBe(true);
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'slightlyFast');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('signalFeedback', {
-      receiptId: 7, runId: 'native-run', feedback: { timing: 'excellent', tempo: 'slightlyFast', shotType: 'rhythm' }
-    }));
   });
-
-  it('saves the original receipt then applies an earlier next trial without guessing a missing tempo', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const completed = { ...state.status, output: { armed: false }, lastAction: { id: 8, runId: 'native-run', configurationKey: 'current-setup' } };
-    render(<Workspace mode="live" state={state} status={completed} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'late');
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'none');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('signalFeedback', {
-      receiptId: 8, runId: 'native-run', feedback: { timing: 'late', tempo: 'none', shotType: 'rhythm' }
-    }));
-    await screen.findByText(/Timing correction: 0 → -8 ms \(earlier\)/);
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalFeedback', 'signalConfigure']);
-    expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({ correctionMs: -8, restart: true,
-      configuration: expect.objectContaining({ strokeDurationMs: 56, calibrationTrial: true }) }));
-    expect(screen.queryByRole('combobox', { name: 'Shot timing' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start practice trial' })).toBeTruthy();
-  });
-
-  it('uses accumulated small adjustments for consecutive late/no-tempo results', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    state.settings = { ...state.settings, correctionMs: -80, estimatedVideoDelayMs: 60, estimatedInputDelayMs: 15 };
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(autoSave());
-    for (let id = 1; id <= 3; id++) {
-      fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
-      await waitFor(() => expect(command.mock.calls.filter(([action, args]) => action === 'armedSet' && args.armed)).toHaveLength(id));
-      const completed = { ...state.status, output: { armed: true },
-        lastAction: { id, runId: 'native-run', configurationKey: 'current-setup' } };
-      view.rerender(<Workspace mode="live" state={state} status={completed} command={command} />);
-      await waitFor(() => expect(command.mock.calls.filter(([action, args]) => action === 'armedSet' && !args.armed)).toHaveLength(id));
-      view.rerender(<Workspace mode="live" state={state} status={{ ...completed, output: { armed: false } }} command={command} />);
-      expect(screen.getByRole('combobox', { name: 'Shot timing' })).toBeTruthy();
-      if (id === 3) break;
-      await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'late');
-      await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-      await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'none');
-      fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-      await screen.findByText(new RegExp(`Timing correction: ${-80 - (id - 1) * 8} → ${-80 - id * 8} ms`));
-      state.assistance.currentResults.push({ receiptId: id, runId: 'native-run', timing: 'late', tempo: 'none' });
-      state.settings = { ...state.settings, correctionMs: -80 - id * 8,
-        pluginAssistance: { ...state.settings.pluginAssistance, strokeDurationMs: 56 } };
-      view.rerender(<Workspace mode="live" state={state} status={{ ...completed, output: { armed: false } }} command={command} />);
-    }
-    expect(command.mock.calls.filter(([action]) => action === 'signalFeedback')).toHaveLength(2);
-    expect(command.mock.calls.filter(([action]) => action === 'signalConfigure').map(([, args]) => args.correctionMs)).toEqual([-88, -96]);
-    expect(command.mock.calls.some(([action]) => ['start', 'stop'].includes(action))).toBe(false);
-    expect(state.settings.correctionMs).toBe(-96);
-    expect(state.assistance.currentResults).toHaveLength(2);
-  }, 15_000); // Three complete practice trials, including the shared accessible selectors.
-
-  it('keeps Excellent timing and tempo unchanged so matching successes can accumulate', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 9, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'excellent');
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'excellent');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await screen.findByText(/Excellent settings kept for the next trial/);
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalFeedback']);
-  });
-
-  it('does not adjust settings when saving the receipt fails', async () => {
-    const command = vi.fn().mockRejectedValue(new Error('A newer shot completed.')), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 10, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'late');
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'none');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await screen.findByText('A newer shot completed.');
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalFeedback']);
-    expect(screen.getByRole('combobox', { name: 'Shot timing' }).textContent).toContain('Late');
-  });
-
-  it('retains a saved receipt and blocks the next trial until a failed adjustment is retried', async () => {
-    const command = vi.fn().mockImplementation(async (action: string) => {
-      if (action === 'signalConfigure' && command.mock.calls.filter(([a]) => a === 'signalConfigure').length === 1)
-        throw new Error('Preview restart failed.');
-    }), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status,
-      lastAction: { id: 11, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    fireEvent.click(autoSave());
-    await selectValue(screen.getByRole('combobox', { name: 'Shot timing' }), 'late');
-    await selectValue(screen.getByRole('combobox', { name: 'Feedback heading' }), 'rhythm');
-    await selectValue(screen.getByRole('combobox', { name: 'Shot tempo' }), 'none');
-    fireEvent.click(screen.getByRole('button', { name: 'Save result' }));
-    await screen.findByText(/Result saved, but the next-trial adjustment could not be applied/);
-    expect((screen.getByRole('button', { name: 'Start practice trial' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry adjustment' }));
-    await waitFor(() => expect(command.mock.calls.filter(([a]) => a === 'signalConfigure')).toHaveLength(2));
-    expect(command.mock.calls.filter(([a]) => a === 'signalFeedback')).toHaveLength(1);
-    expect(command.mock.calls.filter(([a]) => a === 'signalConfigure').map(([, args]) => args.correctionMs)).toEqual([-8, -8]);
-    await screen.findByText(/Timing settings applied for the next trial/);
-  });
-
   it('surfaces connection failure and does not arm or start capture while opening the page', async () => {
     const command = vi.fn().mockRejectedValue(new Error('The virtual controller could not connect.'));
     const state = fixture({ status: { session: { running: true, canArm: true }, controllerConnection: { connected: false, inputConnected: true }, output: { armed: false } } });
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     expect(command).not.toHaveBeenCalled();
-    expect((screen.getByRole('button', { name: 'Start practice trial' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Connect controller' }));
     await screen.findByText('The virtual controller could not connect.');
     expect(command.mock.calls.map(([action]) => action)).toEqual(['connectOutput']);
@@ -475,35 +240,14 @@ describe('meter calibration workflow', () => {
     render(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(screen.queryByText('Automatic reversal')).toBeNull();
     expect(screen.queryByText('Off')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start next trial' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start assistance' })).toBeTruthy();
     expect(screen.getByText('Observation only — assistance off')).toBeTruthy();
     expect(screen.queryByText('Live forecast')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Start practice trial' })).toBeNull();
     fireEvent.click(screen.getByText('Diagnostic recording'));
     expect(screen.getByRole('button', { name: 'Record diagnostics' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Record assisted trial' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record assisted shots' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
-  });
-
-  it('starts diagnostic recording independently without arming controller output, then pauses a started trial after its new completed receipt', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByText('Diagnostic recording'));
-    fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', undefined));
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['diagnosticStart']);
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
-    const completed = { ...state.status, output: { armed: true },
-      diagnosticRecording: { isRecording: true, isFinalized: false },
-      lastAction: { id: 2, runId: 'native-run', configurationKey: 'current-setup' } };
-    view.rerender(<Workspace mode="live" state={state} status={completed} command={command} />);
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['diagnosticStart', 'armedSet', 'armedSet']);
-    view.rerender(<Workspace mode="live" state={state} status={{ ...completed, output: { armed: false } }} command={command} />);
-    expect(screen.getByText('Reading shot feedback…')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Stop diagnostic recording' })).toBeTruthy();
   });
 
   it('keeps accepted assistance on across completed shots even while diagnostic recording is active', async () => {
@@ -523,15 +267,6 @@ describe('meter calibration workflow', () => {
     expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'diagnosticStart']);
   });
 
-  it('pauses an owned practice trial when leaving the page', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
-    view.unmount();
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
-  });
-
   it('disarms a startup that finishes after navigation, including accepted assistance', async () => {
     let finishArm!: () => void;
     const command = vi.fn((action: string, args: any) => action === 'armedSet' && args.armed
@@ -545,43 +280,28 @@ describe('meter calibration workflow', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
   });
 
-  it('stops preview if the automatic practice pause fails and displays the failure', async () => {
-    const command = vi.fn((action: string, args: any) => action === 'armedSet' && !args.armed
-      ? Promise.reject(new Error('Pause request failed.')) : Promise.resolve());
-    const state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
-    const status = { ...state.status, output: { armed: true }, lastAction: { id: 6, runId: 'native-run', configurationKey: 'current-setup' } };
-    view.rerender(<Workspace mode="live" state={state} status={status} command={command} />);
-    await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
-    expect(screen.getByText(/Pause request failed\./)).toBeTruthy();
-    view.rerender(<Workspace mode="live" state={state} status={{ ...status, signal: { samples: 9 } }} command={command} />);
-    expect(command.mock.calls.filter(([action, args]) => action === 'armedSet' && !args.armed)).toHaveLength(1);
-  });
-
-  it('cancels practice trial startup when Stop preview is pressed before arming finishes', async () => {
+  it('cancels assistance startup when Stop preview is pressed before arming finishes', async () => {
     let finishArm!: () => void;
     const command = vi.fn((action: string, args: any) => action === 'armedSet' && args.armed
       ? new Promise<void>(resolve => { finishArm = resolve; }) : Promise.resolve());
     const state = fixture();
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }));
     await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
     finishArm();
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
   });
 
-  it('uses the stop fallback when a manual practice pause fails', async () => {
+  it('uses the stop fallback when a manual pause fails', async () => {
     const command = vi.fn((action: string, args: any) => action === 'armedSet' && !args.armed
       ? Promise.reject(new Error('Manual pause failed.')) : Promise.resolve());
     const state = fixture();
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start practice trial' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Pause trial' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause assistance' }));
     await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
     expect(screen.getByText(/Manual pause failed\./)).toBeTruthy();
   });
@@ -596,11 +316,11 @@ describe('meter calibration workflow', () => {
     })));
   });
 
-  it('defaults rhythm shots to a paddle trigger, guides centered right-stick play when armed, and lets users switch triggers', async () => {
+  it('defaults rhythm shots to a paddle trigger, and lets users switch triggers', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
       session: { running: false, canArm: true } }} command={command} />);
-    expect(screen.getByText(/Hold P4 · Large right paddle down through the automatic reversal.*Keep the right stick centered/)).toBeTruthy();
+    expect(screen.getByText('Meter assistance is on.')).toBeTruthy();
     await selectValue(screen.getByRole('combobox', { name: 'Shot trigger' }), 'largeLeft');
     fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
@@ -608,7 +328,7 @@ describe('meter calibration workflow', () => {
     })));
     view.rerender(<Workspace mode="live" state={fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, calibrationTrial: true, gameBuild: '2.0.0.12', trigger: 'largeLeft' }, trainingCapture: {} } })}
       status={{ ...state.status, output: { armed: true } }} command={command} />);
-    expect(screen.getByText(/Hold P3 · Large left paddle down through the automatic reversal/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Shot trigger' }).textContent).toContain('P3');
   });
 
   it('duplicates a calibrated shot profile from Profile presets while preview is running and re-arms', async () => {

@@ -31,7 +31,10 @@ internal sealed record NbaMeterSettings
     // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
     [System.Text.Json.Serialization.JsonIgnore]
     public int? PracticeDistanceFeet { get; init; }
+    // Accept the obsolete flag in saved profiles. Live detection never uses it.
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool CalibrationTrial { get; init; }
+    // Preserve previous results and metadata when editing an existing preset.
     public bool Confirmed { get; init; }
     public string GameBuild { get; init; } = "";
     public int CalibratedWidth { get; init; }
@@ -82,20 +85,6 @@ internal sealed record NbaMeterSettings
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
     internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(StrokeDurationMs + settings.TempoCorrectionMs, 8, 500);
-    internal bool Accepted(Nba2K27ShotProfile profile, VisionSettings settings)
-    {
-        if (!Confirmed || string.IsNullOrWhiteSpace(GameBuild) || CalibratedWidth <= 0 || CalibratedHeight <= 0)
-            return false;
-        string key = Key(profile, settings);
-        string tuningKey = TuningContextKey(profile, settings);
-        return Results.Count(r => (!CalibrationTrial
-                ? (r.TuningContextKey == tuningKey && r.StrokeDurationMs == StrokeDurationMs)
-                : r.Key == key)
-            && r.EffectiveStrokeDurationMs == EffectiveStrokeMs(settings) && r.TempoCorrectionMs == settings.TempoCorrectionMs
-            && r.Width == CalibratedWidth && r.Height == CalibratedHeight && Successful(r)) >= 3;
-    }
-    internal bool Successful(NbaMeterCalibrationResult result) => result.Timing == "excellent" && (InputMode == "button"
-        || (result.ShotType != "timing" && (result.Tempo == "excellent" || (result.ShotType == "rhythm" && result.Tempo == "none"))));
     // Group tuning evidence across the two adjustable values while retaining every
     // other profile, detector, capture and latency setting in its identity.
     internal string TuningContextKey(Nba2K27ShotProfile profile, VisionSettings settings) =>
@@ -112,37 +101,4 @@ internal sealed record NbaMeterSettings
         Curve = SmoothStroke ? VisionStrokeCurve.Smoothstep : VisionStrokeCurve.Linear, ConfigurationKey = Key(profile, settings)
     };
     private static bool Between(double value, double low, double high) => double.IsFinite(value) && value >= low && value <= high;
-    internal NbaMeterSettings Feedback(Nba2K27ShotProfile profile, VisionSettings settings, JsonElement feedback, VisionActionReceipt receipt, VisionSignalObservation observation)
-    {
-        Validate();
-        string key = Key(profile, settings);
-        if (receipt.Outcome != VisionActionOutcome.Completed || !receipt.EligibleForFeedback
-            || (InputMode == "rhythm" && receipt.StrokeDurationMs != EffectiveStrokeMs(settings))
-            || receipt.StreamTelemetry is { State: "unstable" }
-            || receipt.ConfigurationKey != key || receipt.RunId.Length != 32 || observation.CaptureWidth <= 0 || observation.CaptureHeight <= 0
-            || observation.CaptureTimestamp < receipt.StartedTimestamp)
-            throw new InvalidDataException("A new completed calibration action from this exact setup is required.");
-        if (feedback.TryGetProperty("confirmOnly", out var only) && only.GetBoolean())
-        {
-            var confirmed = this with { Confirmed = true, CalibrationTrial = false };
-            if (!confirmed.Accepted(profile, settings)) throw new InvalidDataException("Save three Excellent calibration results for this setup before confirming.");
-            return confirmed;
-        }
-        if (Results.Any(r => r.ReceiptId == receipt.Id && r.RunId == receipt.RunId))
-            throw new InvalidDataException("Feedback for this completed action is already saved.");
-        string timing = feedback.GetProperty("timing").GetString() ?? "";
-        string tempo = InputMode == "button" ? "none" : feedback.GetProperty("tempo").GetString() ?? "";
-        string? shotType = feedback.TryGetProperty("shotType", out var heading) ? heading.GetString() : null;
-        var result = new NbaMeterCalibrationResult(receipt.Id, key, timing, tempo, observation.CaptureTimestamp, receipt.RunId, observation.CaptureWidth, observation.CaptureHeight,
-            TuningContextKey(profile, settings), settings.CorrectionMs, StrokeDurationMs, shotType, settings.TempoCorrectionMs, EffectiveStrokeMs(settings));
-        var updated = this with { Results = Results.Append(result).TakeLast(64).ToArray(), Confirmed = false,
-            CalibratedWidth = observation.CaptureWidth, CalibratedHeight = observation.CaptureHeight };
-        updated.Validate();
-        if (feedback.TryGetProperty("confirm", out var confirm) && confirm.GetBoolean())
-        {
-            updated = updated with { Confirmed = true, CalibrationTrial = false };
-            if (!updated.Accepted(profile, settings)) throw new InvalidDataException("Save three Excellent calibration results for the same timing and tempo settings first.");
-        }
-        return updated;
-    }
 }

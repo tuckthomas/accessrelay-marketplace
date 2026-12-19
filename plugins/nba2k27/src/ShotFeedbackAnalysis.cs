@@ -194,10 +194,9 @@ internal static class ShotFeedbackAnalysis
             string reason = "Waiting for a second matching tempo grade.";
             if (Math.Abs(consecutiveTempoDir) >= 2)
             {
-                // A different stroke duration needs its own practice results. Keep the active stroke calibrated.
+                // Live timing corrections do not change the stick motion during play.
                 suggestedPracticeTempoMs = tempoStep.NextCorrectionMs;
-                reason = $"Two {read.Tempo} grades suggest {FormatMs(tempoStep.NextCorrectionMs)} ms for a practice trial. " +
-                    $"Live tempo stays at {FormatMs(currentTempoCorrectionMs)} ms.";
+                reason = $"Two {read.Tempo} grades. Live tempo stays at {FormatMs(currentTempoCorrectionMs)} ms.";
                 consecutiveTempoDir = 0;
             }
             tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0, reason);

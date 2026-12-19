@@ -17,10 +17,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedb
     private static bool AutoRead(VisionSettings value) => value.PluginAssistance is { } config
         && (!config.TryGetProperty("autoOcrTiming", out var enabled) || enabled.ValueKind != JsonValueKind.False);
 
-    internal static bool IsTrial(VisionSettings value) => value.PluginAssistance is { } cfg &&
-        (cfg.TryGetProperty("calibrationTrial", out var trial) ? trial.ValueKind == JsonValueKind.True
-            : !cfg.TryGetProperty("confirmed", out var confirmed) || confirmed.ValueKind != JsonValueKind.True);
-
     public VisionCrop SearchRegion(TimeSpan? elapsed)
     {
         if (elapsed is null || elapsed == TimeSpan.Zero) _misses = 0;
@@ -51,7 +47,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings) : IVisionFeedb
         var current = context.Current;
         var assignedTrigger = context.AssignedTrigger;
         var active = context.Settings;
-        bool autoAdjust = !IsTrial(active) && AutoRead(active);
+        bool autoAdjust = AutoRead(active);
         bool rhythmMode = active.PluginAssistance is { } modeJson
             && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0

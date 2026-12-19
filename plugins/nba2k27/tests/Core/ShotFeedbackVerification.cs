@@ -127,15 +127,15 @@ internal static class ShotFeedbackVerification
         var key = new string('a', 64);
         var settings = VisionSettings.Default with { CorrectionMs = 2, PracticeTimingCorrections = new() { [key + "/20"] = -18 },
             PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, practiceDistanceFeet = 20 }) };
-        Check(settings.FeedbackCorrection(key, !NbaFeedbackSession.IsTrial(settings)) == 2, "A historical distance-specific offset was applied to every shot.");
+        Check(settings.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(settings)) == 2, "A historical distance-specific offset was applied to every shot.");
         var changed = settings.WithFeedbackCorrection(key, second.Timing.NextCorrectionMs);
         changed = System.Text.Json.JsonSerializer.Deserialize<VisionSettings>(System.Text.Json.JsonSerializer.Serialize(changed))!;
         changed.Validate();
-        Check(changed.FeedbackCorrection(key, !NbaFeedbackSession.IsTrial(changed)) == second.Timing.NextCorrectionMs && changed.FeedbackCorrection("different-action", !NbaFeedbackSession.IsTrial(changed)) == 2
+        Check(changed.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(changed)) == second.Timing.NextCorrectionMs && changed.FeedbackCorrection("different-action", new Nba2K27VisionPlugin().UseSavedFeedback(changed)) == 2
             && changed.PracticeTimingCorrections?[key + "/20"] == -18 && changed.CorrectionMs == 2,
             "Reloading changed another action, legacy history, or the confirmed baseline.");
         var trial = changed with { PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, calibrationTrial = true }) };
-        Check(trial.FeedbackCorrection(key, !NbaFeedbackSession.IsTrial(trial)) == 2, "A new calibration trial inherited an automatic timing offset.");
+        Check(trial.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(trial)) == second.Timing.NextCorrectionMs, "An old profile lost its live timing correction.");
     }
     private static void Poll(ControllerOutputArbiter a, long t, bool held = true)
     {
@@ -154,8 +154,8 @@ internal static class ShotFeedbackVerification
         var live = Settings(true, true);
         var unconfirmed = Settings(true, false);
         var trial = Settings(true, true, trial: true);
-        Check(plugin.UseSavedFeedback(live) && !plugin.UseSavedFeedback(unconfirmed) && !plugin.UseSavedFeedback(trial),
-            "A trial reused the live feedback correction.");
+        Check(plugin.UseSavedFeedback(live) && plugin.UseSavedFeedback(unconfirmed) && plugin.UseSavedFeedback(trial),
+            "An old confirmation flag blocked live feedback.");
         Check(plugin.CreateFeedbackSession(Settings(false, true)) is { Enabled: false }, "Disabling automatic feedback did not disable reading.");
         var session = plugin.CreateFeedbackSession(live) ?? throw new Exception("Missing live recognition policy.");
         Check(session.Enabled && session.ReadWindow == TimeSpan.FromSeconds(3), "Feedback window changed.");
@@ -187,9 +187,10 @@ internal static class ShotFeedbackVerification
         Check(independent.Evaluate(next).ProposedCorrectionMs is null, "Learning leaked across sessions.");
         foreach (var settings in new[] { trial, unconfirmed, Settings(false, true) })
         {
-            var inactive = plugin.CreateFeedbackSession(settings)!;
-            inactive.Evaluate(first with { Settings = settings });
-            Check(inactive.Evaluate(next with { Settings = settings }).ProposedCorrectionMs is null, "An inactive policy tuned live timing.");
+            var policy = plugin.CreateFeedbackSession(settings)!;
+            policy.Evaluate(first with { Settings = settings });
+            var proposed = policy.Evaluate(next with { Settings = settings }).ProposedCorrectionMs;
+            Check(policy.Enabled ? proposed is < 0 : proposed is null, "A legacy flag interfered with automatic live timing.");
         }
     }
 

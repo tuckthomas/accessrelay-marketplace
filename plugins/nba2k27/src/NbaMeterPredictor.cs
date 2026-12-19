@@ -23,15 +23,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private bool _acquired;
     private bool _curvedMeter;
     private bool _sawPreShotClear;
-    private readonly bool _acceptedCalibration = configuration.Accepted(profile, settings);
     private NbaMeterDetector.Measurement? _last;
     public string Name => "CPU meter geometry";
     public VisionControllerAction Action { get; } = configuration.Action(profile, settings);
-    public bool CanArm => profile.UsesShotMeter && _width > 0 && (configuration.CalibrationTrial ||
-        (_acceptedCalibration && _width == configuration.CalibratedWidth && _height == configuration.CalibratedHeight));
-    public string Status => configuration.CalibrationTrial ? "Meter calibration trial. Assistance starts only when explicitly armed."
-        : CanArm ? "Saved meter calibration matches this profile, timing and capture size."
-        : "Observe the meter, then calibrate timing and rhythm tempo before enabling assistance.";
+    public bool CanArm => profile.UsesShotMeter && _width > 0 && _height > 0;
+    public string Status => CanArm ? "Meter detection is ready." : "Waiting for a live frame.";
 
     public VisionSignalObservation Observe(ReadOnlySpan<byte> bgra, int width, int height, int stride,
         long sequence, long generation, long captureTicks, VisionSignalContext context)

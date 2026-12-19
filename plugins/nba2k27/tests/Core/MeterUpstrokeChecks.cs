@@ -55,7 +55,7 @@ internal static class MeterUpstrokeChecks
         {
             var detector = new Detector();
             var selected = config with { Activation = activation };
-            if (!selected.Accepted(profile, settings) || selected.TuningContextKey(profile, settings) != context)
+            if (selected.Key(profile, settings) != key || selected.TuningContextKey(profile, settings) != context)
                 throw new Exception("Changing activation lost the confirmed calibration or saved sweeps.");
             using var predictor = new NbaMeterPredictor(profile, selected, settings, detector);
             var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);

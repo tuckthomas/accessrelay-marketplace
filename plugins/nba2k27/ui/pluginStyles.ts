@@ -10,8 +10,6 @@ export const nbaPluginStyles = `
 .meter-layout.meter-direct { grid-template-columns: minmax(0, 1fr); }
 .meter-direct .meter-readiness { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: var(--space-5); margin-bottom: 0; }
 .meter-direct .meter-primary { width: fit-content; min-width: min(100%, 200px); }
-.meter-direct .meter-feedback { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); align-items: end; }
-.meter-direct .meter-feedback > :is(h3, p, .button-group) { grid-column: 1 / -1; }
 .meter-workflow .meter-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .meter-workflow .meter-results > * { min-width: 0; overflow-wrap: anywhere; }
 .meter-controls { display: flex; flex-direction: column; gap: var(--space-4); }
@@ -19,10 +17,6 @@ export const nbaPluginStyles = `
 .meter-readiness > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 48px; padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
 .meter-connected { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--success); }
 .meter-primary { width: 100%; }
-.meter-progress { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
-.meter-progress strong { font-size: var(--text-2xl); }
-.meter-progress span { font-size: var(--text-sm); color: var(--muted); }
-.meter-feedback { display: flex; flex-direction: column; gap: var(--space-3); }
 .meter-ocr-box { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .meter-ocr-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--space-2) var(--space-4); }
 

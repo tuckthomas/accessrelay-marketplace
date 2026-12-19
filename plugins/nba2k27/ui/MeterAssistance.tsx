@@ -3,7 +3,6 @@ import {
   Input, MetricGrid, MetricTile, Notice, ProfilePicker, Select, SelectOption, StatusText,
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
-import { adjustMeterCalibration, successfulMeterResult } from './MeterCalibration.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { suggestedCopyName } from './ShotProfile.js';
 
@@ -12,7 +11,7 @@ export const meterDefaults = {
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
   strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
-  autoOcrTiming: true, calibrationTrial: false, confirmed: false, gameBuild: '', results: [], calibratedWidth: 0, calibratedHeight: 0,
+  autoOcrTiming: true, gameBuild: '',
 };
 
 export function meterArguments(configuration: any, settings: any) {
@@ -40,41 +39,21 @@ const triggerLabels: Record<string, string> = {
   largeRight: 'P4 · Large right paddle', largeLeft: 'P3 · Large left paddle',
   smallRight: 'P2 · Small right paddle', smallLeft: 'P1 · Small left paddle', physicalStick: 'Physical right-stick down',
 };
-const timingOptions = [['early', 'Early'], ['slightlyEarly', 'Slightly early'], ['excellent', 'Excellent'], ['slightlyLate', 'Slightly late'], ['late', 'Late']] as const;
-const tempoOptions = [['none', 'No tempo shown'], ['fast', 'Fast'], ['slightlyFast', 'Slightly fast'], ['excellent', 'Excellent'], ['slightlySlow', 'Slightly slow'], ['slow', 'Slow']] as const;
-
 const initialConfig = (s: any) => {
   const p = s.pluginAssistance;
-  const hasExcellent = p?.results?.some((r: any) => successfulMeterResult(r, p.inputMode));
-  const legacyUncalibrated = p && !p.confirmed && !hasExcellent && (p.inputMode ?? 'rhythm') === 'rhythm'
-    && (p.targetProgress === 1 || p.targetProgress === 0.88);
-  const legacyStick = p && p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
-  return {
-    ...meterDefaults, ...p, ...legacyStick,
-    ...(legacyUncalibrated ? { strokeDurationMs: 56, anchorFraction: 0.85, targetProgress: 0.75 } : {}),
-    enabled: true,
-    gameBuild: p?.gameBuild || s.trainingCapture?.gameBuild || '',
-  };
+  const legacyStick = p?.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
+  return { ...meterDefaults, ...p, ...legacyStick, enabled: true, gameBuild: p?.gameBuild || s.trainingCapture?.gameBuild || '' };
 };
 
-const initialTiming = (s: any) => {
-  const p = s.pluginAssistance;
-  const hasExcellent = p?.results?.some((r: any) => successfulMeterResult(r, p.inputMode));
-  const uncalibrated = !p?.confirmed && !hasExcellent;
-  const zeroDelays = (s.estimatedVideoDelayMs ?? 0) === 0 && (s.estimatedInputDelayMs ?? 0) === 0 && (s.correctionMs ?? 0) === 0;
-  const legacyLateTarget = uncalibrated && (p?.inputMode ?? 'rhythm') === 'rhythm' && (p?.targetProgress === 1 || p?.targetProgress === 0.88);
-  return {
-    ...s,
-    minimumConfidence: p?.enabled ? s.minimumConfidence : 0.65,
-    maximumUncertaintyMs: p?.enabled ? s.maximumUncertaintyMs : 12,
-    ...(uncalibrated && zeroDelays ? { estimatedVideoDelayMs: 60, estimatedInputDelayMs: 15 } : {}),
-    ...(legacyLateTarget && (s.correctionMs ?? 0) < 0 ? { correctionMs: 0 } : {}),
-  };
-};
+const initialTiming = (s: any) => ({
+  ...s,
+  minimumConfidence: s.pluginAssistance?.enabled ? s.minimumConfidence : 0.65,
+  maximumUncertaintyMs: s.pluginAssistance?.enabled ? s.maximumUncertaintyMs : 12,
+  ...(!s.pluginAssistance && !s.estimatedVideoDelayMs && !s.estimatedInputDelayMs && !s.correctionMs
+    ? { estimatedVideoDelayMs: 60, estimatedInputDelayMs: 15 } : {}),
+});
 
-type PracticeTrial = { active: boolean; before: string; autoReceipt: string; pauseStarted: boolean; pausePromise: Promise<string> | null };
-type AssistanceStart = { epoch: number; automatic: boolean; cancelled: boolean; armAttempted: boolean; trial: PracticeTrial };
-const practiceTrial = (before = ''): PracticeTrial => ({ active: false, before, autoReceipt: '', pauseStarted: false, pausePromise: null });
+type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean };
 const emptySettings = {};
 
 export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile }: VisionWorkspaceProps & { editProfile: (profile?: any) => void }) {
@@ -89,23 +68,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState({ timing: '', tempo: '', shotType: '' });
-  const [skipped, setSkipped] = useState('');
-  const [savedResult, setSavedResult] = useState('');
-  const [autoSubmitPractice, setAutoSubmitPractice] = useState(true);
-  const [manualReceipt, setManualReceipt] = useState('');
-  const [readTimeout, setReadTimeout] = useState('');
-  const feedbackEpoch = useRef(0);
-  const [resultMessage, setResultMessage] = useState('');
-  const [adjustmentFailed, setAdjustmentFailed] = useState(false);
   const [copying, setCopying] = useState(false);
   const [copyName, setCopyName] = useState('');
-  const savingFeedback = useRef(false);
-  const appliedAdjustment = useRef<{ correctionMs: number; strokeDurationMs: number } | null>(null);
+  const profileEpoch = useRef(0);
   const rearmProfile = useRef('');
   const previousProfileId = useRef(profile?.id ?? '');
   const [connectionConfirmed, setConnectionConfirmed] = useState(false);
-  const trial = useRef<PracticeTrial>(practiceTrial());
   const commandRef = useRef(command);
   const lifecycle = useRef({ mounted: false, epoch: 0 });
   const starting = useRef<AssistanceStart | null>(null);
@@ -118,8 +86,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       lifecycle.current.mounted = false;
       lifecycle.current.epoch++;
       const pending = starting.current;
-      if (pending) { pending.cancelled = true; void cleanupStart(pending); }
-      else if (trial.current.active) void pauseTrial(trial.current);
+      if (pending) { pending.cancelled = true; if (pending.armAttempted) void pauseOutput(); }
     };
   }, []);
   useUnsavedChanges(dirty);
@@ -128,9 +95,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     const profileChanged = previousProfileId.current !== (profile?.id ?? '');
     if (profileChanged) previousProfileId.current = profile?.id ?? '';
     if (dirty && !profileChanged) return;
-    const expected = appliedAdjustment.current;
-    if (!profileChanged && expected && (saved.correctionMs !== expected.correctionMs || saved.pluginAssistance?.strokeDurationMs !== expected.strokeDurationMs)) return;
-    appliedAdjustment.current = null;
     if (profileChanged) setDirty(false);
     setConfig(initialConfig(saved));
     setTiming(initialTiming(saved));
@@ -141,8 +105,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const output = s.output ?? {};
   const calibration = state.assistance ?? {};
   const receipt = s.lastAction;
-  const savedTrial = saved.pluginAssistance?.calibrationTrial ?? !saved.pluginAssistance?.confirmed;
-  const savedCorrection = (savedTrial ? undefined : saved.feedbackTimingCorrections?.[calibration.key]) ?? saved.correctionMs ?? 0;
+  const savedCorrection = saved.feedbackTimingCorrections?.[calibration.key] ?? saved.correctionMs ?? 0;
   const strokeCorrection = session.running && session.modelReady && Number.isFinite(s.ocrEffectiveTimingMs) ? s.ocrEffectiveTimingMs : savedCorrection;
   const diagnostic = s.diagnosticRecording;
   const recordingDiagnostics = !!diagnostic?.isRecording;
@@ -150,67 +113,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty;
   const nativeStats = s.streamTelemetry?.direct;
   const streamStats = nativeStats ?? s.streamTelemetry?.latest;
-  const signature = receipt ? `${receipt.runId}:${receipt.id}` : '';
-  const matching = !!receipt && receipt.configurationKey === calibration.key
-    && (!s.lastAttempt || (s.lastAttempt.id === receipt.id && s.lastAttempt.runId === receipt.runId && s.lastAttempt.outcome !== 'cancelled'));
-  const used = (calibration.currentResults ?? []).some((r: any) => r.receiptId === receipt?.id && r.runId === receipt?.runId);
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
   const inputMissing = s.controllerConnection?.inputConnected === false;
   const source = s.selectedSourceId ?? state.selectedSourceId;
-  const differentSize = session.captureWidth > 0 && config.calibratedWidth > 0
-    && (session.captureWidth !== config.calibratedWidth || session.captureHeight !== config.calibratedHeight);
-  const accepted = !!calibration.accepted && !differentSize;
-  const successes = differentSize ? 0 : calibration.successfulTrials ?? 0;
-  const awaitingFeedback = !accepted && matching && !used && signature !== skipped;
   const ocr = s.ocrFeedback;
-  const ocrMatches = !!ocr && !!receipt && ocr.receiptId === receipt.id && ocr.runId === receipt.runId;
 
-  const automatic = autoSubmitPractice && config.autoOcrTiming !== false;
-  const reading = awaitingFeedback && automatic && manualReceipt !== signature;
-  const owned = !!signature && (trial.current.autoReceipt === signature
-    || (trial.current.active && trial.current.before !== signature));
-  const readable = ocrMatches && ocr.feedbackEligible === true && receipt.eligibleForFeedback !== false
-    && timingOptions.some(([key]) => key === ocr.timing)
-    && (config.inputMode !== 'rhythm' || (['rhythm', 'timing'].includes(ocr.shotType)
-      && (!ocr.tempo || tempoOptions.some(([key]) => key === ocr.tempo))));
-  const missed = reading && (!owned || receipt.eligibleForFeedback === false || (ocrMatches ? !readable : readTimeout === signature)
-    || !!error);
-
-  useEffect(() => {
-    if (!reading || !owned || ocrMatches) return;
-    // Allow the native three-second reading window and a delayed status update.
-    const timer = setTimeout(() => setReadTimeout(signature), 5500);
-    return () => clearTimeout(timer);
-  }, [reading, owned, ocrMatches, signature]);
-
-  useEffect(() => () => { cancelFeedback(); cancelStart(); }, [profile?.id, source]);
-  useEffect(() => {
-    const owner = trial.current;
-    if (!owner.active || owner.pauseStarted || !matching || signature === owner.before) return;
-    if (reading) owner.autoReceipt = signature;
-    void pauseTrial(owner);
-  }, [signature, matching]);
-
-  const automaticReady = automatic && !accepted && !!profile?.usesShotMeter && !!source
-    && connected && !inputMissing && session.running && !session.sourceStale && !s.stopping;
-  useEffect(() => {
-    const pending = trial.current.autoReceipt;
-    if (!automaticReady || (pending && (signature !== pending || s.lastAttempt?.outcome === 'cancelled'))) cancelAutomatic();
-  }, [automaticReady, signature, s.lastAttempt?.outcome]);
-  useEffect(() => { setFeedback({ timing: '', tempo: '', shotType: '' }); }, [signature]);
-  useEffect(() => {
-    if (!awaitingFeedback || !readable || config.autoOcrTiming === false || manualReceipt === signature) return;
-    const nextFeedback = {
-      shotType: config.inputMode === 'rhythm' ? ocr.shotType : '',
-      timing: ocr.timing || '',
-      tempo: config.inputMode === 'rhythm' ? (ocr.shotType === 'timing' ? 'none' : (ocr.tempo || 'none')) : 'none',
-    };
-    setFeedback(old => (old.timing || old.shotType ? old : nextFeedback));
-    if (automaticReady && reading && !missed && !dirty && trial.current.autoReceipt === signature && nextFeedback.timing
-      && (config.inputMode !== 'rhythm' || (nextFeedback.shotType && nextFeedback.tempo))) {
-      void saveFeedbackWith(nextFeedback, true);
-    }
-  }, [awaitingFeedback, readable, reading, missed, manualReceipt, dirty, signature, config.autoOcrTiming, automaticReady, ocr?.timing, ocr?.tempo, ocr?.shotType, ocr?.feedbackEligible, receipt?.eligibleForFeedback]);
+  useEffect(() => () => { profileEpoch.current++; cancelStart(); }, [profile?.id, source]);
 
   async function run(action: string, args?: any) {
     if (lifecycle.current.mounted) { setBusy(action); setError(''); }
@@ -220,53 +128,33 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   }
   const invoke = (action: string, args?: any) => { void run(action, args).catch(() => {}); };
 
-  async function pauseTrial(owner: PracticeTrial, force = false): Promise<string> {
-    if (owner.pausePromise) { const message = await owner.pausePromise; if (!force) return message; }
-    if (!owner.active && !force) return '';
-    owner.pauseStarted = true;
-    if (lifecycle.current.mounted) setBusy('armedSet');
-    owner.pausePromise = (async () => {
-      try { await commandRef.current('armedSet', { armed: false }); owner.active = false; return ''; }
-      catch (e) {
-        owner.autoReceipt = '';
-        let message = `Could not pause automatic reversal: ${e instanceof Error ? e.message : String(e)}`;
-        try { await commandRef.current('stop'); owner.active = false; message += ' Preview stopped to disable assistance.'; }
-        catch (stopError) { message += ` Preview could not be stopped: ${stopError instanceof Error ? stopError.message : String(stopError)}`; }
-        if (lifecycle.current.mounted) setError(message);
-        return message;
-      }
-    })();
-    try { return await owner.pausePromise; }
-    finally { owner.pausePromise = null; if (lifecycle.current.mounted) setBusy(''); }
+  async function pauseOutput() {
+    try { await run('armedSet', { armed: false }); return true; }
+    catch (e) {
+      let message = e instanceof Error ? e.message : String(e);
+      try { await run('stop'); message += ' Detection stopped to disable assistance.'; }
+      catch (stopError) { message += ' Could not stop detection. ' + String(stopError); }
+      if (lifecycle.current.mounted) setError(message);
+      return false;
+    }
   }
 
-  function startOperation(automatic: boolean) {
-    const operation: AssistanceStart = { epoch: lifecycle.current.epoch, automatic, cancelled: false, armAttempted: false, trial: practiceTrial(signature) };
+  function startOperation() {
+    const operation = { epoch: lifecycle.current.epoch, cancelled: false, armAttempted: false };
     starting.current = operation;
     return operation;
   }
   const currentStart = (operation: AssistanceStart) => lifecycle.current.mounted && !operation.cancelled
     && operation.epoch === lifecycle.current.epoch && starting.current === operation;
-  async function cleanupStart(operation: AssistanceStart, afterArm = false) {
-    const errors: string[] = [];
-    if (operation.armAttempted) { const message = await pauseTrial(operation.trial, afterArm || !operation.trial.active); if (message) errors.push(message); }
-    return errors;
-  }
   function cancelStart() { if (starting.current) starting.current.cancelled = true; }
-  function cancelFeedback() { feedbackEpoch.current++; trial.current.autoReceipt = ''; }
-  function cancelAutomatic() {
-    if (trial.current.autoReceipt) cancelFeedback();
-    const pending = starting.current;
-    if (pending?.automatic && !pending.cancelled) { pending.cancelled = true; void cleanupStart(pending); }
-  }
+  function cancelPending() { profileEpoch.current++; cancelStart(); rearmProfile.current = ''; }
   async function pauseAssistance() {
-    cancelFeedback(); cancelStart(); rearmProfile.current = '';
-    await pauseTrial(trial.current, true);
+    cancelPending();
+    await pauseOutput();
   }
   async function stopPreview() {
-    cancelFeedback(); cancelStart(); rearmProfile.current = '';
-    try { await run('stop'); trial.current.active = false; }
-    catch { /* Keep ownership so navigation can retry disabling this trial. */ }
+    cancelPending();
+    try { await run('stop'); } catch { /* shown beside actions */ }
   }
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
@@ -275,17 +163,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     else void save({ ...config, activation: value }, !!session.running).catch(() => {});
   }
   async function save(next = config, restart = false) {
-    if (appliedAdjustment.current) appliedAdjustment.current = { correctionMs: timing.correctionMs ?? 0, strokeDurationMs: next.strokeDurationMs };
     await run('signalConfigure', { ...meterArguments(next, timing), restart });
-    setConfig(next);
-    setDirty(false);
-    if (savedResult) setResultMessage('Result saved. Timing settings applied for the next trial. Start the next practice trial when ready.');
-    setAdjustmentFailed(false);
+    if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
   }
   async function preview() {
-    const operation = startOperation(false);
+    const operation = startOperation();
     try {
-      await save({ ...config, calibrationTrial: !accepted });
+      await save();
       if (currentStart(operation)) await run('start', { loadModel: true });
     } catch { /* shown beside actions */ }
     finally { if (starting.current === operation) starting.current = null; }
@@ -294,22 +178,14 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     try { const result = await run('connectOutput'); if (result?.connected === true) setConnectionConfirmed(true); }
     catch { /* shown beside actions */ }
   }
-  async function begin(automatic = false) {
-    if (!automatic) setSavedResult('');
-    const operation = startOperation(automatic);
-    trial.current = operation.trial;
-    operation.trial.active = !accepted;
+  async function begin() {
+    if (starting.current) return;
+    const operation = startOperation();
     try {
-      if (!automatic && prepare) {
-        const next = { ...config, calibrationTrial: !accepted };
-        await run('signalConfigure', { ...meterArguments(next, timing), restart: !!session.running });
+      if (!session.running || session.modelReady === false) {
+        if (session.running) await run('stop');
         if (!currentStart(operation)) return;
-        setConfig(next); setDirty(false);
-        if (savedResult) setResultMessage('Result saved. Timing settings applied for the next trial. Start the next practice trial when ready.');
-        setAdjustmentFailed(false);
-      }
-      if (!automatic && (!session.running || session.modelReady === false)) {
-        if (session.running && !prepare) await run('stop');
+        if (!saved.pluginAssistance?.enabled) await save();
         if (!currentStart(operation)) return;
         operation.armAttempted = true;
         await run('start', { loadModel: true, armed: true });
@@ -317,25 +193,27 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         operation.armAttempted = true;
         await run('armedSet', { armed: true });
       }
-      if (!currentStart(operation)) await cleanupStart(operation, true);
-    } catch { await cleanupStart(operation, true); }
-    finally { if (starting.current === operation) starting.current = null; }
+      if (!currentStart(operation)) await pauseOutput();
+    } catch (e) {
+      if (operation.armAttempted && await pauseOutput() && lifecycle.current.mounted)
+        setError(e instanceof Error ? e.message : String(e));
+    } finally { if (starting.current === operation) starting.current = null; }
   }
 
   useEffect(() => {
-    if (!rearmProfile.current || profile?.id !== rearmProfile.current || !session.running || !session.canArm || !accepted || output.armed) return;
+    if (!rearmProfile.current || profile?.id !== rearmProfile.current || !session.running || !session.canArm || output.armed) return;
     rearmProfile.current = '';
     void begin();
-  }, [profile?.id, session.running, session.canArm, accepted, output.armed]);
+  }, [profile?.id, session.running, session.canArm, output.armed]);
 
   async function switchProfile(id: string) {
     if (!id || id === profile?.id) return;
     const wasArmed = !!output.armed;
-    cancelFeedback(); cancelStart(); rearmProfile.current = '';
-    const epoch = feedbackEpoch.current;
+    cancelPending();
+    const epoch = profileEpoch.current;
     try {
-      if (wasArmed && await pauseTrial(trial.current, true)) return;
-      if (!lifecycle.current.mounted || feedbackEpoch.current !== epoch) return;
+      if (wasArmed && !await pauseOutput()) return;
+      if (!lifecycle.current.mounted || profileEpoch.current !== epoch) return;
       rearmProfile.current = wasArmed ? id : '';
       await run('profileSelect', { id, restart: !!session.running });
     } catch { rearmProfile.current = ''; }
@@ -345,96 +223,27 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     const trimmed = copyName.trim();
     if (!profile || !trimmed) return;
     const wasArmed = !!output.armed;
-    cancelFeedback(); cancelStart(); rearmProfile.current = '';
-    const epoch = feedbackEpoch.current;
+    cancelPending();
+    const epoch = profileEpoch.current;
     try {
-      if (wasArmed && await pauseTrial(trial.current, true)) return;
-      if (!lifecycle.current.mounted || feedbackEpoch.current !== epoch) return;
+      if (wasArmed && !await pauseOutput()) return;
+      if (!lifecycle.current.mounted || profileEpoch.current !== epoch) return;
       const created = await run('profileDuplicate', { id: profile.id, name: trimmed, restart: !!session.running });
       rearmProfile.current = wasArmed && created?.id ? created.id : '';
       setCopying(false);
     } catch { rearmProfile.current = ''; }
   }
 
-  async function saveFeedbackWith(chosen = feedback, automatic = false) {
-    if (savingFeedback.current) return;
-    const owner = trial.current;
-    const epoch = feedbackEpoch.current;
-    const current = () => lifecycle.current.mounted && owner === trial.current && feedbackEpoch.current === epoch
-      && (!automatic || owner.autoReceipt === signature);
-    savingFeedback.current = true;
-    setAdjustmentFailed(false);
-    let resultSaved = false;
-    try {
-      cancelStart();
-      if (owner.pausePromise && await owner.pausePromise) return;
-      if (!current()) return;
-      if (output.armed && !owner.pauseStarted) await run('armedSet', { armed: false });
-      if (!current()) return;
-      owner.active = false;
-      await run('signalFeedback', {
-        receiptId: receipt.id,
-        runId: receipt.runId,
-        feedback: config.inputMode === 'rhythm' ? chosen : { timing: chosen.timing, tempo: 'none' },
-      });
-      if (!current()) return;
-      resultSaved = true;
-      setSkipped(signature);
-      setSavedResult(signature);
-      const adjustment = adjustMeterCalibration(config, timing, chosen, calibration.tuningContextKey);
-      setFeedback({ timing: '', tempo: '', shotType: '' });
-      if (adjustment.changed) {
-        setDirty(true); setConfig(adjustment.configuration); setTiming(adjustment.timing);
-        appliedAdjustment.current = { correctionMs: adjustment.timing.correctionMs, strokeDurationMs: adjustment.configuration.strokeDurationMs };
-        await run('signalConfigure', { ...meterArguments(adjustment.configuration, adjustment.timing), restart: true });
-        if (!current()) return;
-        setDirty(false);
-      }
-      const completed = successes + Number(successfulMeterResult(chosen, config.inputMode)) >= 3;
-      if (automatic && !completed && (config.inputMode !== 'rhythm' || chosen.shotType === 'rhythm')) {
-        setResultMessage(`Result saved. ${adjustment.message}`);
-        await begin(true);
-        return;
-      }
-      setResultMessage(completed ? 'Three matching results saved. Save calibration to finish.'
-        : `Result saved. ${adjustment.message} Start the next practice trial when ready.`);
-    } catch {
-      if (current() && resultSaved) {
-        setAdjustmentFailed(true);
-        setResultMessage('Result saved, but the next-trial adjustment could not be applied. Retry the adjustment before starting another trial.');
-      }
-    } finally { owner.autoReceipt = ''; savingFeedback.current = false; }
-  }
-
-  async function confirm() {
-    try {
-      cancelStart();
-      if (output.armed) await run('armedSet', { armed: false });
-      trial.current.active = false;
-      await run('signalFeedback', { receiptId: receipt.id, runId: receipt.runId, feedback: { confirmOnly: true } });
-      await save({ ...config, calibrationTrial: false }, true);
-    } catch { /* shown beside actions */ }
-  }
-
-  const prepare = !accepted && (!saved.pluginAssistance?.calibrationTrial
-    || (saved.pluginAssistance?.targetProgress != null && saved.pluginAssistance.targetProgress !== config.targetProgress));
   const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !dirty && !s.stopping
-    && !(session.running && session.sourceStale) && (!session.running || session.canArm || prepare);
+    && !(session.running && session.sourceStale) && (!session.running || session.canArm || session.modelReady === false);
   const nextStep = !profile ? 'Choose your shot profile.'
     : !profile.usesShotMeter ? 'Enable the shot meter in this profile and in NBA 2K27.'
-    : !source ? (s.xbox?.direct ? 'Connect your Xbox above.' : 'Choose a capture source above.')
-    : session.sourceStale ? 'Resume the Remote Play stream in your browser.'
+    : !source ? (direct ? 'Connect your Xbox above.' : 'Choose a capture source above.')
+    : session.sourceStale ? 'Resume the Remote Play stream.'
     : inputMissing ? 'Connect your physical controller.'
-    : dirty ? 'Apply or discard your settings changes before starting a trial.'
-    : !connected ? 'Connect controller output below.'
-    : !session.running ? (accepted ? 'Start assistance to begin capture and automatic reversal.'
-      : automatic ? 'Start practice once, then take your shots. Results save automatically.'
-      : 'Start a practice trial to begin capture and one automatic reversal.')
-    : !accepted && successes >= 3 ? matching ? 'Three matching results are saved. Save this calibration to continue.' : 'Complete a trial in this session to confirm your saved results.'
-    : !session.canArm && !prepare ? session.message || 'Waiting for live capture.'
-    : accepted ? 'Start assistance to enable automatic reversal.'
-    : automatic ? 'Start practice once, then take your shots. Results save automatically.'
-    : 'Start a practice trial to enable one automatic reversal.';
+    : dirty ? 'Apply or discard your changes to start assistance.'
+    : !connected ? 'Connect controller output.'
+    : !ready ? session.message || 'Waiting for live capture.' : '';
 
   function number(label: string, key: string, min: number, max: number, step = 1, info?: string) {
     return <Field key={key} label={label} info={info}>
@@ -453,7 +262,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
 
   return <div className="page-stack meter-workflow">
-    <Card title="Profile presets" description="Save separate calibrated presets for different modes or jumpshots and switch live.">
+    <Card title="Profile presets" description="Switch presets for different modes or jump shots.">
       <div className="meter-profile-row">
         <ProfilePicker
           label="Shot profile"
@@ -519,7 +328,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           ))}
         </MetricGrid>
         {receipt?.eligibleForFeedback === false && s.lastAttempt?.outcome !== 'cancelled' && (
-          <Notice>Local output timing was not validated. This attempt is diagnostic only; complete a new practice trial.</Notice>
+          <Notice>Local output timing was not validated. This shot won’t change your timing.</Notice>
         )}
         {s.lastAttempt?.outcome === 'cancelled' && (
           <Notice>Attempt cancelled: {s.lastAttempt.cancellationReason}. {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
@@ -530,7 +339,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
       {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} actions={captureControl} />}
       <div className="meter-controls">
-        <Card title={accepted ? 'Meter assistance' : 'Calibrate your shot'} actions={direct ? captureControl : undefined}>
+        <Card title="Meter assistance" actions={direct ? captureControl : undefined}>
           <div className="stack">
             <div className="meter-readiness" aria-label="Connection readiness">
               <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
@@ -547,89 +356,19 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             </div>
             {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
             {error && <Notice tone="danger">{error}</Notice>}
-            {savedResult && (!signature || savedResult === signature) && resultMessage && <Notice tone="info">{resultMessage}</Notice>}
-            {adjustmentFailed && dirty && <Button disabled={working || !!output.armed} onClick={() => { void save(config, true).catch(() => {}); }}>Retry adjustment</Button>}
-            {!output.armed && !awaitingFeedback && <StatusText live>{nextStep}</StatusText>}
+            {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
             {output.armed ? (
-              <div className="stack">
-                <Notice tone="info">{accepted ? 'Meter assistance is on.'
-                  : config.activation === 'tap' || config.inputMode === 'button' ? `Take one stationary shot. ${activationHelp}`
-                  : (config.trigger ?? 'largeRight') !== 'physicalStick'
-                    ? `Take one stationary shot. Hold ${triggerLabels[config.trigger ?? 'largeRight'] ?? 'the assigned control'} down through the automatic reversal, then release it.${['rightUp', 'rightDown', 'rightLeft', 'rightRight'].includes(config.trigger) ? '' : ' Keep the right stick centered.'}`
-                    : 'Take one stationary shot. Hold the right stick down through the automatic reversal, then return to neutral.'}</Notice>
+              <div className="stack-sm">
+                <StatusText live>Meter assistance is on.</StatusText>
                 {output.message && <StatusText>{output.message}</StatusText>}
-                <Button active={true} aria-pressed={undefined} onClick={() => void pauseAssistance()}>Pause {accepted ? 'assistance' : 'trial'}</Button>
+                <Button active={true} aria-pressed={undefined} onClick={() => void pauseAssistance()}>Pause assistance</Button>
               </div>
-            ) : !awaitingFeedback && (accepted || successes < 3 || !matching) && (
+            ) : (
               <Button active={false} aria-pressed={undefined} className="meter-primary" disabled={working || !ready}
                 busy={busy === 'start' || busy === 'armedSet' || busy === 'signalConfigure'} onClick={() => void begin()}>
-                <Icon name="play" size={18} />{accepted ? 'Start assistance' : 'Start practice trial'}
+                <Icon name="play" size={18} />Start assistance
               </Button>
             )}
-            {!accepted && <>
-              <div className="meter-progress" aria-label={`${successes} of 3 matching Excellent results`}>
-                <strong>{successes} of 3</strong><span>matching Excellent results</span>
-              </div>
-              {reading ? (
-                <div className="stack-sm">
-                  <StatusText live>{busy === 'signalFeedback' ? 'Saving shot feedback…'
-                    : receipt.eligibleForFeedback === false ? 'This shot can’t count toward calibration. Try another shot.'
-                    : missed ? 'No result was saved. Try another shot or enter the result manually.'
-                    : 'Reading shot feedback…'}</StatusText>
-                  {missed && <div className="button-group">
-                    <Button disabled={working || !ready} onClick={() => {
-                      cancelFeedback(); setSkipped(signature); void begin();
-                    }}>Start next trial</Button>
-                    {receipt?.eligibleForFeedback !== false && <Button variant="ghost" disabled={working}
-                      onClick={() => { cancelFeedback(); setManualReceipt(signature); }}>Enter result manually</Button>}
-                  </div>}
-                </div>
-              ) : awaitingFeedback ? (
-                <div className="meter-feedback">
-                  <h3>What did NBA 2K27 report?</h3>
-                  <p className="subtle">{config.inputMode === 'rhythm'
-                    ? "Copy the game's feedback heading and result. RHYTHM Excellent counts without a separate tempo grade."
-                    : 'Enter the timing shown by the game. Saving adjusts the next trial.'}</p>
-                  {config.inputMode === 'rhythm' && (
-                    <Field label="Feedback heading">
-                      <Select value={feedback.shotType} disabled={working}
-                        onValueChange={v => setFeedback(old => ({ ...old, shotType: v, tempo: v === 'timing' ? 'none' : old.tempo || 'none' }))}>
-                        <SelectOption value="" disabled>Choose heading…</SelectOption>
-                        <SelectOption value="rhythm">RHYTHM</SelectOption>
-                        <SelectOption value="timing">TIMING</SelectOption>
-                      </Select>
-                    </Field>
-                  )}
-                  <Field label="Shot timing">
-                    <Select value={feedback.timing} disabled={working} onValueChange={v => setFeedback(old => ({ ...old, timing: v }))}>
-                      <SelectOption value="" disabled>Choose timing…</SelectOption>
-                      {timingOptions.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-                    </Select>
-                  </Field>
-                  {config.inputMode === 'rhythm' && (
-                    <Field label="Shot tempo">
-                      <Select value={feedback.tempo} disabled={working || feedback.shotType === 'timing'} onValueChange={v => setFeedback(old => ({ ...old, tempo: v }))}>
-                        <SelectOption value="" disabled>Choose tempo…</SelectOption>
-                        {tempoOptions.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-                      </Select>
-                    </Field>
-                  )}
-                  <div className="button-group">
-                    <Button variant="primary" busy={busy === 'signalFeedback'}
-                      disabled={working || dirty || receipt?.eligibleForFeedback === false || !feedback.timing || (config.inputMode === 'rhythm' && (!feedback.shotType || !feedback.tempo))}
-                      onClick={() => void saveFeedbackWith()}>Save result</Button>
-                    <Button disabled={working} onClick={() => { cancelFeedback(); setSkipped(signature); setFeedback({ timing: '', tempo: '', shotType: '' }); }}>Skip this result</Button>
-                  </div>
-                </div>
-              ) : (
-                <StatusText>{used || (signature && savedResult === signature) ? 'Result saved.' : 'Waiting for a shot.'}</StatusText>
-              )}
-              {successes >= 3 && (
-                <Button variant="primary" disabled={working || !matching || awaitingFeedback} onClick={() => void confirm()}>Save calibration</Button>
-              )}
-            </>}
-            {accepted && <StatusText tone="success">Calibration saved for this profile, capture size, and timing setup.</StatusText>}
-
             {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
               {ocr?.message && (
                 <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
@@ -682,7 +421,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     <Disclosure title="Diagnostic recording">
       <p className="subtle">
         Save gameplay frames and detection telemetry continuously until you stop recording. {output.armed
-          ? accepted ? 'Automatic reversal is on; recording captures your live assisted shots.' : 'Automatic reversal is on for one practice shot.'
+          ? 'Automatic reversal is on. Recording captures your live assisted shots.'
           : 'Automatic reversal is off; recording captures observations only.'}
       </p>
       <div className="button-group">
@@ -715,14 +454,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         disabled={working || !!output.armed}
         onChange={checked => { const next = { ...config, autoOcrTiming: checked }; setConfig(next); if (profile) void save(next, true).catch(() => {}); }}
       />
-      {!accepted && (
-        <Toggle
-          label="Save results and start the next trial automatically"
-          checked={automatic}
-          disabled={config.autoOcrTiming === false || (!autoSubmitPractice && working)}
-          onChange={checked => { if (!checked) cancelAutomatic(); setManualReceipt(''); setAutoSubmitPractice(checked); }}
-        />
-      )}
       {s.ocrReaderStatus && (
         <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Current timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
       )}
@@ -752,7 +483,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         </div>
       )}
       <div className="form-grid">
-        <Field label="Game build" info="Tracks the NBA 2K27 patch version for this calibration so results are kept separate across game updates.">
+        <Field label="Game build" info="Optional. Use a patch number to keep timing corrections separate after a game update.">
           <Input value={config.gameBuild} maxLength={80} disabled={working || !!output.armed} onChange={e => edit('gameBuild', e.target.value)} />
         </Field>
         {number('Stroke duration · ms', 'strokeDurationMs', 8, 500, 1, 'How fast the virtual right stick flips from down to up for a rhythm shot. Lower = faster tempo; higher = slower tempo.')}
@@ -818,10 +549,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         <Button variant="primary" disabled={working || !!output.armed || !profile || !dirty} busy={busy === 'signalConfigure'}
           onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
         {dirty && (
-          <Button disabled={working} onClick={() => {
-            appliedAdjustment.current = null; setDirty(false); setAdjustmentFailed(false);
-            if (savedResult) setResultMessage('Result saved. Proposed timing changes discarded. The previous timing settings will be used.');
-          }}>Discard changes</Button>
+          <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
         )}
       </div>
     </Disclosure>

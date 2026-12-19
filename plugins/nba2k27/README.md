@@ -2,11 +2,11 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.22**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, timing corrections, trial confirmation, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.23**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
-Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting practice.
+Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
-For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
+For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and select **Start assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
 Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
@@ -22,16 +22,15 @@ Choose **Shot activation** in Shot meter to tap your assigned control once or ho
 
 While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector checks for competing meters and widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
 
-The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape guides the fit and never counts as a successful calibration trial.
+The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape helps the detector recognize the meter on the next shot.
 
 The [Windows shot meter replay](../../docs/nba2k27-meter-color-replay.md) measures full-frame
 delivery and compares P4 upstroke timing with CPU and GPU color conversion.
 
-For a curved meter in practice, keep the trial running through two stationary shots
-with the shot meter visible. Studio measures the bright fill against the gray sides
+Keep the curved meter visible as you play. Studio measures the bright fill against the gray sides
 of the meter. If two meters appear before tracking starts, the add-on keeps looking
 for a single meter. It can learn a sweep that first becomes visible partway up,
-using the fill positions it sees. When the trial ends, it saves those measurements.
+using the fill positions it sees. The detector saves those measurements automatically.
 Assistance can use them on the first shot after
 a restart with the same profile, capture source, and resolution. Each new shot must
 show matching meter movement before Studio schedules the upstroke.
@@ -42,11 +41,10 @@ horizon, validation error and disagreement between plausible models. It may with
 an early forecast when the evidence cannot support the configured timing budget;
 a small regression residual alone no longer qualifies a stroke.
 
-Calibration binds both tempo correction and effective stroke duration. Existing
-results without that evidence remain readable but require fresh practice confirmation.
-Cancelled actions, unvalidated local output timing and observed unstable streaming
-cannot supply calibration evidence. The UI shows stream readings and cancellation
-reasons, and prevents saving an older completed receipt after a newer cancellation.
+Live feedback uses your saved timing from the first shot. A repeated early or
+late result can move the timing correction for the next shot. Cancelled shots,
+unverified controller timing and unstable streams cannot change it. The add-on
+keeps the configured stick motion and does not infer missing tempo grades.
 
 Enable the Xbox statistics overlay in the captured window. Studio reads labelled
 ping/latency, jitter, decode time and FPS in the background with Windows OCR. Adjust
@@ -218,19 +216,17 @@ withhold updates; they cannot refresh the host's valid-forecast deadline.
 With direct Xbox Remote Play, the Xbox player shows the only live picture.
 Use **Show detection boxes** next to the six dots in the player to see capture
 regions while detection runs. The shot panel and detection results use the full
-width in Studio. Window capture still provides its own preview. Readiness shows whether automatic
-reversal is on, gameplay is capturing and controller output is connected; connection errors appear beside the
-controls. Connect output if needed, then choose **Start practice trial**. Hold the physical input until the reversal finishes, then return neutral.
-The page pauses a trial started there when its new native action receipt arrives.
-Opening the page never starts capture, connects output or arms assistance.
+width in Studio. Window capture still provides its own preview.
 
-By default, start practice once and take your shots. The add-on reads the game's
-feedback, saves each eligible result once and adjusts the next trial. A RHYTHM
-Excellent counts even when the game shows no separate tempo. If recognition fails,
-choose **Start next trial** to retry without typing or **Enter result manually**
-to record the grade yourself. Under **Advanced settings**, turn off **Save results and start the next trial automatically** to review every result. Three matching Excellent results stop the automatic
-sequence and enable **Save calibration**. An existing unconfirmed set from another app session
-requires a fresh completed action before confirmation.
+Connect your controller and choose **Start assistance**. Keep playing normally.
+The add-on reads feedback from each shot and keeps assistance on between shots.
+If it misses a result, it keeps the current timing and continues automatically.
+Use **Pause assistance** to stop. **Start detection** by itself observes the meter
+without activating controller output. Opening the page does not start assistance.
+
+Existing settings, including profiles that previously showed a trial counter,
+work without confirmation or a game build number. See **Shot feedback log** for
+the recorded feedback and **Advanced settings** to turn timing adjustment off.
 
 **Advanced settings** holds game build, latency estimates, timing correction,
 stroke duration, timing-anchor fraction, curve, up hold and detector tuning. Apply

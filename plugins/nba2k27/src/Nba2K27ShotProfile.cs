@@ -58,7 +58,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var previous = NbaMeterSettings.Read(current);
         var edited = NbaMeterSettings.Parse(proposed);
-        // UI edits cannot manufacture completed actions or confirm calibration.
+        // Preserve historical shot data without treating it as a prerequisite for live assistance.
         edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
         edited.Validate(); return edited.Export();
@@ -68,9 +68,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = NbaMeterSettings.Read(settings); meter.Validate();
         var action = meter.Action(this, settings);
         string key = action.ConfigurationKey;
-        return new { key, tuningContextKey = meter.TuningContextKey(this, settings), accepted = meter.Accepted(this, settings), successfulTrials = meter.Results.Count(r => r.Key == key && r.Width == meter.CalibratedWidth && r.Height == meter.CalibratedHeight
-            && r.TempoCorrectionMs == settings.TempoCorrectionMs && r.EffectiveStrokeDurationMs == meter.EffectiveStrokeMs(settings) && meter.Successful(r)),
-            currentResults = meter.Results.Where(r => r.Key == key).ToArray(),
+        return new { key,
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),
@@ -78,9 +76,6 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 automaticDown = action.HasAssignedTrigger
             } : null };
     }
-    JsonElement IVisionCaptureProfile.ApplyLiveCalibration(VisionSettings settings, JsonElement feedback,
-        VisionActionReceipt receipt, VisionSignalObservation observation)
-        => NbaMeterSettings.Read(settings).Feedback(this, settings, feedback, receipt, observation).Export();
     string IVisionCaptureProfile.AnimationProfile => "nba2k27:" + ConfigurationFingerprint;
     object IVisionCaptureProfile.ExportProfile() => this;
     bool IVisionCaptureProfile.ReferenceTriggered(ControllerState input) => Math.Abs((int)input.RightY) > 16000 || ControlMap.IsPressed(ControlId.X, input, PaddleButtons.None);
