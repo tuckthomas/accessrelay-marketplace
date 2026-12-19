@@ -18,23 +18,37 @@ export let Checkbox: GameUiHost['ui']['Checkbox'];
 export let Badge: GameUiHost['ui']['Badge'];
 export let Button: GameUiHost['ui']['Button'];
 export let Card: GameUiHost['ui']['Card'];
+export let DataTable: GameUiHost['ui']['DataTable'];
+export let DirtyFormFooter: GameUiHost['ui']['DirtyFormFooter'];
 export let DiscardDialog: GameUiHost['ui']['DiscardDialog'];
+export let Disclosure: GameUiHost['ui']['Disclosure'];
 export let EmptyState: GameUiHost['ui']['EmptyState'];
 export let Field: GameUiHost['ui']['Field'];
 export let Icon: GameUiHost['ui']['Icon'];
+export let KeyValueList: GameUiHost['ui']['KeyValueList'];
+export let ListRow: GameUiHost['ui']['ListRow'];
+export let MetricGrid: GameUiHost['ui']['MetricGrid'];
+export let MetricTile: GameUiHost['ui']['MetricTile'];
 export let Modal: GameUiHost['ui']['Modal'];
 export let Notice: GameUiHost['ui']['Notice'];
+export let SelectableCard: GameUiHost['ui']['SelectableCard'];
+export let StatusText: GameUiHost['ui']['StatusText'];
 export let Tabs: GameUiHost['ui']['Tabs'];
 export let Toggle: GameUiHost['ui']['Toggle'];
 export let hasUnsavedChanges: GameUiHost['ui']['hasUnsavedChanges'];
 export let useUnsavedChanges: GameUiHost['ui']['useUnsavedChanges'];
 export let humanize: GameUiHost['ui']['humanize'];
+
 export function bindHost(host: GameUiHost) {
   if (host.apiVersion !== 1) throw new Error('This plugin requires Studio UI API 1.');
-  React = host.React; ({ useState, useEffect, useRef } = host.React);
+  React = host.React;
+  ({ useState, useEffect, useRef } = host.React);
   GameplayPreview = host.GameplayPreview;
   ControllerTrainer = host.ControllerTrainer;
-  ({ ProfilePicker, Select, SelectOption, Input, Slider, Checkbox, Badge, Button, Card,
-    DiscardDialog, EmptyState, Field, Icon, Modal, Notice, Tabs, Toggle, hasUnsavedChanges,
-    useUnsavedChanges, humanize } = host.ui);
+  ({
+    ProfilePicker, Select, SelectOption, Input, Slider, Checkbox, Badge, Button, Card,
+    DataTable, DirtyFormFooter, DiscardDialog, Disclosure, EmptyState, Field, Icon,
+    KeyValueList, ListRow, MetricGrid, MetricTile, Modal, Notice, SelectableCard,
+    StatusText, Tabs, Toggle, hasUnsavedChanges, useUnsavedChanges, humanize,
+  } = host.ui);
 }

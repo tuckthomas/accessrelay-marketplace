@@ -21,10 +21,10 @@ describe('NBA controller feedback integration', () => {
     await waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
     expect(command).toHaveBeenCalledWith('packAction', { action: 'feedback', id, variant: undefined,
       timingFeedback: 'slightlyEarly', tempoFeedback: 'none' });
-    expect(screen.queryByText('Feedback adjustment applied to the saved sequence.')).toBeNull();
+    expect(screen.queryByText('Feedback adjustment applied to the saved script.')).toBeNull();
     expect((screen.getByRole('button', { name: 'Apply feedback adjustment' }) as HTMLButtonElement).disabled).toBe(true);
     finishReload();
-    await screen.findByText('Feedback adjustment applied to the saved sequence.');
+    await screen.findByText('Feedback adjustment applied to the saved script.');
     expect((screen.getByRole('button', { name: 'Apply feedback adjustment' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -36,6 +36,6 @@ describe('NBA controller feedback integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply feedback adjustment' }));
     await screen.findByText('That sequence no longer exists.');
     expect(onApplied).not.toHaveBeenCalled();
-    expect(screen.queryByText('Feedback adjustment applied to the saved sequence.')).toBeNull();
+    expect(screen.queryByText('Feedback adjustment applied to the saved script.')).toBeNull();
   });
 });

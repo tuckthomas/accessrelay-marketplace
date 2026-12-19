@@ -101,7 +101,7 @@ describe('NBA workspace integration', () => {
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'training', visible: true }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
-    await screen.findByRole('heading', { name: 'Studio settings' });
+    await screen.findByRole('heading', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Register dataset folder' })).toBeNull();
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.stop', 'vision.recordStart'].includes(method))).toBe(false);
   });

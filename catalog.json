@@ -6,12 +6,12 @@
       "name": "NBA 2K27",
       "description": "NBA 2K27 profiles, curved-meter assistance, RHYTHM/TIMING feedback recognition, automatic timing, animation training and Lua shot practice. Update this add-on with Studio to keep feedback and calibration available.",
       "author": "AccessRelay",
-      "version": "2.1.19",
+      "version": "2.1.20",
       "kind": "training-plugin",
       "gameId": "nba2k27",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27/2.1.19/pack.json",
-      "manifestSha256": "f3a5ba1c27eba5826e30ec41b7828d5fbbf2f835a13d6c967e97dd26c9767145",
+      "manifestPath": "packages/nba2k27/2.1.20/pack.json",
+      "manifestSha256": "7a283a349e1660e7ff8b4c41509ad55954effa6a51cc28b4a2294dfcaebcce23",
       "tags": [
         "nba2k27",
         "vision",
@@ -20,7 +20,7 @@
         "lua"
       ],
       "nativeCode": true,
-      "coverPath": "packages/nba2k27/2.1.19/data/cover.jpg",
+      "coverPath": "packages/nba2k27/2.1.20/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     }
   ]
