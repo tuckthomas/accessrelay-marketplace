@@ -172,15 +172,17 @@ internal static class ShotFeedbackVerification
         var key = new string('a', 64);
         var settings = VisionSettings.Default with { CorrectionMs = 2, PracticeTimingCorrections = new() { [key + "/20"] = -18 },
             PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, practiceDistanceFeet = 20 }) };
-        Check(settings.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(settings)) == 2, "A historical distance-specific offset was applied to every shot.");
+        // A feedback fixture must never open or upgrade the user's profiles.
+        var plugin = new Nba2K27VisionPlugin(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        Check(settings.FeedbackCorrection(key, plugin.UseSavedFeedback(settings)) == 2, "A historical distance-specific offset was applied to every shot.");
         var changed = settings.WithFeedbackCorrection(key, second.Timing.NextCorrectionMs);
         changed = System.Text.Json.JsonSerializer.Deserialize<VisionSettings>(System.Text.Json.JsonSerializer.Serialize(changed))!;
         changed.Validate();
-        Check(changed.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(changed)) == second.Timing.NextCorrectionMs && changed.FeedbackCorrection("different-action", new Nba2K27VisionPlugin().UseSavedFeedback(changed)) == 2
+        Check(changed.FeedbackCorrection(key, plugin.UseSavedFeedback(changed)) == second.Timing.NextCorrectionMs && changed.FeedbackCorrection("different-action", plugin.UseSavedFeedback(changed)) == 2
             && changed.PracticeTimingCorrections?[key + "/20"] == -18 && changed.CorrectionMs == 2,
             "Reloading changed another action, legacy history, or the confirmed baseline.");
         var trial = changed with { PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, calibrationTrial = true }) };
-        Check(trial.FeedbackCorrection(key, new Nba2K27VisionPlugin().UseSavedFeedback(trial)) == second.Timing.NextCorrectionMs, "An old profile lost its live timing correction.");
+        Check(trial.FeedbackCorrection(key, plugin.UseSavedFeedback(trial)) == second.Timing.NextCorrectionMs, "An old profile lost its live timing correction.");
     }
     private static void Poll(ControllerOutputArbiter a, long t, bool held = true)
     {

@@ -33,7 +33,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     }
     private NbaShotTiming.Attempt? _opening;
     private readonly NbaMeterTimingStore? _timingStore = profile.MeterTimingDirectory is { } directory
-        ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings)) : null;
+        ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings),
+            configuration.ShotMeterGraphic, configuration.ShotMeterSize, configuration.ShotMeterPlacement, profile.CameraView)
+        : null;
     private readonly (double Time, double Progress)[] _history = new (double, double)[8];
     private int _count, _width, _height;
     private long _holdStart, _hostHoldStart, _lastCapture, _lastDetection, _hostShotToken, _generation = -1;
@@ -42,7 +44,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private const double RailOnlyGraceMs = 40;
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
-    private bool _held, _forecasted, _awaitingStrokeConfirmation;
+    private bool _held, _forecasted, _awaitingStrokeConfirmation, _strokeAnchored;
     private bool _moving, _missedReading;
     private long _lastForecast;
     private bool _backupOffered, _riseReversed;
@@ -107,6 +109,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             if (_timingStore is not null)
             {
                 _standingSweeps.Restore(_timingStore.Load(width, height, out var rails, out var moving, out var minimalGreen));
+                if (_standingSweeps.CompletedSweeps < 2)
+                    _standingSweeps.SeedBaseline(_timingStore.LoadBaseline(width, height, profile, configuration, settings));
                 _movingSweeps.Restore(moving);
                 _minimalGreenSweeps.Restore(minimalGreen);
                 _detector.RestoreRails(rails);
@@ -118,6 +122,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (!_endpoint.Active && _last is { } tracked && context.StrokeAnchorTimestamp > 0 &&
             context.ShotToken == _hostShotToken)
             _endpoint.Begin(context, tracked, _landmark, _earlyLandmark);
+        if (context.StrokeAnchorTimestamp > 0 && context.ShotToken == _hostShotToken)
+            _strokeAnchored = true;
         _endpoint.Observe(_detector, bgra, width, height, stride, captureTicks, context);
         bool assigned = Action.HasAssignedTrigger;
         bool tap = context.Armed && Action.ContinueAfterTriggerRelease;
@@ -135,7 +141,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 : (input.Buttons & (ushort)settings.ShootButton) != 0);
         if (!held)
         {
-            bool invalid = _forecasted; ClearAttempt(); _held = false; _holdStart = _hostHoldStart = 0;
+            bool invalid = _forecasted;
+            if (_hostShotToken > 0 && !_strokeAnchored) _sweepTiming.ResolveUnstroked();
+            ClearAttempt(); _held = false; _holdStart = _hostHoldStart = 0;
             if (context.Armed && context.Physical.HasValue)
                 _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
             return Observation(assigned ? "Waiting for your assigned shot control." : "Waiting for your shoot hold.", invalidate: invalid);
@@ -145,6 +153,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // A release/repress between video frames is still a new physical attempt.
         if (!_held || (physicalStart > 0 && _hostHoldStart > 0 && physicalStart != _hostHoldStart))
         {
+            if (_hostShotToken > 0 && !_strokeAnchored) _sweepTiming.ResolveUnstroked();
             ClearAttempt();
             _holdStart = physicalStart > 0 ? physicalStart : captureTicks;
             _hostHoldStart = physicalStart;
@@ -198,7 +207,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (actionEnded)
         {
             // A valid, already-identified sweep can finish teaching after local output ends.
-            if (_acquired) _sweepTiming.Observe(measured, _detector.Ambiguous, sampleMs, true);
+            if (_acquired)
+            {
+                _sweepTiming.Observe(measured, _detector.Ambiguous, sampleMs, true);
+                if (!_strokeAnchored) _sweepTiming.ResolveUnstroked();
+            }
             return Observation("Controller action ended. Check controller status and return to neutral.");
         }
         // A missing frame can finish processing during the first output report.
@@ -372,6 +385,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             meter.MeasuredFill && prior.Score >= settings.MinimumConfidence && meter.Score >= settings.MinimumConfidence &&
             prior.Progress >= configuration.TargetProgress && meter.Progress >= configuration.TargetProgress)
         {
+            if (!_strokeAnchored) _sweepTiming.ResolveUnstroked();
             _timingLimit ??= _firstShortForecast;
             return Fail("The meter passed the target before a full stroke could be scheduled.", meter);
         }
@@ -468,6 +482,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
 
         VisionSignalObservation Fail(string message, NbaMeterDetector.Measurement? current = null, double velocity = 0)
         {
+            if (_hostShotToken > 0 && !_strokeAnchored) _sweepTiming.ResolveUnstroked();
             _attemptFailure = !_forecasted && _timingLimit is { } limit ? limit + " " + message : message;
             _forecasted = false; _count = 0;
             return Observation(_attemptFailure, current, velocity, invalidate: true);
@@ -533,7 +548,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _backupOffered = _riseReversed = false;
         _landmark = _earlyLandmark = 0;
         _sweepTiming.BeginHold();
-        _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = false;
+        _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = _strokeAnchored = false;
         _last = null; _lastCapture = _lastDetection = 0;
         _attemptFailure = _timingLimit = _firstShortForecast = null; _bestConfidence = 0; _hostShotToken = 0;
         _bestUncertainty = double.PositiveInfinity;

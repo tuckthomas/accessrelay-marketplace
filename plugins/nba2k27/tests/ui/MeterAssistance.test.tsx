@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { selectValue } from '@studio/select-test-helper';
 import { loadGameUiHost } from '@studio/game-plugins/registry';
 import { createPlugin } from '../../dist/ui/index.js';
@@ -24,9 +24,12 @@ describe('live meter assistance', () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, style: 'curved', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    expect(screen.getByRole('heading', { name: 'Game settings' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }).textContent).toContain('Curve');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Size' }).textContent).toContain('Large');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Placement' }).textContent).toContain('To The Side');
+    expect(screen.queryByRole('combobox', { name: 'Shot trigger' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Shot activation' })).toBeNull();
     await selectValue(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }), 'Arrow 2');
     expect(screen.getByText(/Arrow 2 detection uses preview geometry/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
@@ -124,24 +127,105 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('heading', { name: 'Auto-green stick trajectory' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
   });
-  it.each([['largeRight', 'Tap once'], ['rightDown', 'Push once'], ['a', 'Tap once']])('saves and restores activation for %s', async (trigger, label) => {
+  it.each([['largeRight', 'Tap once'], ['rightDown', 'Push once'], ['a', 'Tap once']])('saves and restores activation for %s inside Edit profile', async (trigger, label) => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
     Object.assign(state.settings.pluginAssistance, { trigger, confirmed: true });
-    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    const picker = () => screen.getByRole('combobox', { name: 'Shot activation' });
+    const stoppedStatus = { ...state.status, session: { running: false, canArm: true } };
+    const view = render(<Workspace mode="live" state={state} status={stoppedStatus} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    const picker = () => within(dialog).getByRole('combobox', { name: 'Shot activation' });
     expect(picker().textContent).toContain('Hold through shot');
     await selectValue(picker(), 'tap');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ trigger, activation: 'tap', confirmed: true }), restart: true })));
+      configuration: expect.objectContaining({ trigger, activation: 'tap', confirmed: true }), restart: false })));
     const persisted = command.mock.calls.find(([name]) => name === 'signalConfigure')![1].configuration;
     view.unmount();
     const saved = { ...state, settings: { ...state.settings, pluginAssistance: persisted } };
-    render(<Workspace mode="live" state={saved} status={saved.status} command={command} />);
-    expect(picker().textContent).toContain(label);
-    expect(screen.queryByRole('spinbutton', { name: /Hold qualification/ })).toBeNull();
-    await selectValue(picker(), 'hold');
+    render(<Workspace mode="live" state={saved} status={{ ...saved.status, session: { running: false, canArm: true } }} command={command} />);
+    expect(screen.getByText(new RegExp(label))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const reopened = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    expect(within(reopened).getByRole('combobox', { name: 'Shot activation' }).textContent).toContain(label);
+    await selectValue(within(reopened).getByRole('combobox', { name: 'Shot activation' }), 'hold');
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
       configuration: expect.objectContaining({ trigger, activation: 'hold', confirmed: true }) })));
+    expect(command.mock.calls.some(([action]) => action === 'profileSave')).toBe(false);
+  });
+
+  it('saves profile and control edits together on supported hosts and keeps the draft after rejection', async () => {
+    const state = fixture({ supportsProfileControls: true });
+    const command = vi.fn().mockRejectedValueOnce(new Error('Edited settings rejected')).mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
+    const save = within(dialog).getByRole('button', { name: 'Save shot profile' });
+    fireEvent.click(save);
+    await within(dialog).findByText('Edited settings rejected');
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
+      profile: expect.objectContaining({ id: 'shot-profile', isOnline: true }),
+      controls: expect.objectContaining({ configuration: expect.objectContaining({ activation: 'tap', enabled: true }) }),
+    }));
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
+  });
+
+  it('creates a profile without transferring the previous player’s timing, trigger or meter history', async () => {
+    const state = fixture({ supportsProfileControls: true });
+    Object.assign(state.settings, { correctionMs: 34, tempoCorrectionMs: 21, shootButton: 'y' });
+    Object.assign(state.settings.pluginAssistance, { trigger: 'leftTrigger', confirmed: true, results: [{ receiptId: 9 }] });
+    const command = vi.fn().mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create shot profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create a shot profile' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'New guard' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    const [action, args] = command.mock.calls[0];
+    expect(action).toBe('profileSave');
+    expect(args.controls).toMatchObject({ correctionMs: 0, tempoCorrectionMs: 0, shootButton: 'x', initialize: true,
+      configuration: { trigger: 'largeRight', enabled: true } });
+    expect(args.controls.configuration.results).toBeUndefined();
+  });
+
+  it('keeps the older host busy through both saves and retries only the failed controls', async () => {
+    const state = fixture();
+    let reject!: (error: Error) => void;
+    const waiting = new Promise<void>((_, fail) => { reject = fail; });
+    const command = vi.fn().mockResolvedValueOnce(state.selectedProfile).mockReturnValueOnce(waiting).mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
+    const save = within(dialog).getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement;
+    fireEvent.click(save);
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    expect(save.disabled).toBe(true);
+    await act(async () => reject(new Error('Controls rejected')));
+    expect(within(dialog).getByText(/retry the shooting controls/)).toBeTruthy();
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['profileSave', 'signalConfigure', 'signalConfigure']);
+  });
+
+  it('prevents saving inside the profile editor while detection is active so profile and controls never save partially', () => {
+    const state = fixture();
+    const command = vi.fn().mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create shot profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create a shot profile' });
+    expect(within(dialog).getByText(/Stop detection and any active recording/)).toBeTruthy();
+    const saveButton = within(dialog).getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    expect(command).not.toHaveBeenCalled();
   });
   it('shows feedback from the shot HUD without asking for a distance or configuring output', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
@@ -361,29 +445,33 @@ describe('live meter assistance', () => {
     expect(screen.getByText(/Manual pause failed\./)).toBeTruthy();
   });
 
-  it.each(['a', 'dPadLeft', 'leftTrigger', 'rightStick', 'leftDown'])('saves %s as the auto-green trigger', async trigger => {
+  it.each(['a', 'dPadLeft', 'leftTrigger', 'rightStick', 'leftDown'])('saves %s as the auto-green trigger inside Edit profile', async trigger => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: false, canArm: true } }} command={command} />);
-    await selectValue(screen.getByRole('combobox', { name: 'Shot trigger' }), trigger);
-    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot trigger' }), trigger);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
       configuration: expect.objectContaining({ trigger })
     })));
   });
 
-  it('defaults rhythm shots to a paddle trigger, and lets users switch triggers', async () => {
+  it('defaults rhythm shots to a paddle trigger, and lets users switch triggers inside Edit profile', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
+    const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: false },
       session: { running: false, canArm: true } }} command={command} />);
-    expect(screen.getByText('Meter assistance is on.')).toBeTruthy();
-    await selectValue(screen.getByRole('combobox', { name: 'Shot trigger' }), 'largeLeft');
-    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot trigger' }), 'largeLeft');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
       configuration: expect.objectContaining({ trigger: 'largeLeft' })
     })));
     view.rerender(<Workspace mode="live" state={fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, calibrationTrial: true, gameBuild: '2.0.0.12', trigger: 'largeLeft' }, trainingCapture: {} } })}
       status={{ ...state.status, output: { armed: true } }} command={command} />);
-    expect(screen.getByRole('combobox', { name: 'Shot trigger' }).textContent).toContain('P3');
+    expect(screen.getByText(/Meter assistance is on\./)).toBeTruthy();
+    expect(screen.getByText(/Rhythm \(P3 · Large left paddle\)/)).toBeTruthy();
   });
 
   it('duplicates a calibrated shot profile from Profile presets while preview is running and re-arms', async () => {

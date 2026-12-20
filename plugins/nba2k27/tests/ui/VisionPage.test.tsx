@@ -161,21 +161,39 @@ describe('vision workflows', () => {
     expect((screen.getByRole('textbox', { name: 'Copy name' }) as HTMLInputElement).value).toBe('A'.repeat(75) + ' copy');
   });
 
+  it.each([true, false])('keeps the animation method when editing a training binding with meter visibility %s', async usesShotMeter => {
+    const saved = { ...profile, usesShotMeter };
+    const state = fixture({ selectedProfile: saved, profiles: [saved], supportsProfileControls: true });
+    const command = vi.fn().mockResolvedValue(null);
+    render(<VisionPage mode="training" state={state} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      profileId: saved.id, controlsOnly: true, configuration: expect.objectContaining({ enabled: false, activation: 'tap' }),
+    })));
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+
   it('lets height be cleared and reentered and keeps release blending complementary in saved profile data', async () => {
     const command = vi.fn().mockResolvedValue(profile);
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    fireEvent.click(within(dialog).getByText('Jump shot & training details (optional)'));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
+    fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '' } });
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '6' } });
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height inches' }), { target: { value: '10' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '7' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height inches' }), { target: { value: '4' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Wingspan feet' }), { target: { value: '7' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Wingspan inches' }), { target: { value: '10' } });
     fireEvent.change(within(dialog).getByRole('slider', { name: 'Upper release 1 allocation' }), { target: { value: '35' } });
     expect(within(dialog).getByText('35% release 1')).toBeTruthy();
     expect(within(dialog).getByText('65% release 2')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ expectedFingerprint: 'native-profile-fingerprint',
-      profile: expect.objectContaining({ id: profile.id, heightInches: 82, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
+      profile: expect.objectContaining({ id: profile.id, isOnline: true, heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
   });
 
   it('does not silently reconfirm the scene and feedback after source changes after source or resolution invalidation', async () => {

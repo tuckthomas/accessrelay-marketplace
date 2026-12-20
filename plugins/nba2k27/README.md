@@ -2,9 +2,11 @@
 
 ## Install and update
 
-Update Studio to **1.9.0-beta.57** or another build supporting runtime contract 15, then open **Add-Ons → NBA 2K27** and install or update to **2.1.40**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, inference, controller scheduling and local persistence.
+Update Studio to **1.9.0-beta.58** for combined profile and control saves, then open **Add-Ons → NBA 2K27** and install or update to **2.1.41**. Earlier builds supporting runtime contract 15 can still load this plugin. They save controls separately and offer a retry if the second write fails.
 
-Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
+When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
+
+Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns HUD options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and select **Start assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
@@ -100,7 +102,7 @@ and cannot supply a backup. Only a verified finish at the top can do that.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 
-Choose **Shot activation** in Shot meter to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
+Choose **Shot activation** in **Edit profile** to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
 
 While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
 
@@ -114,8 +116,11 @@ sides and uses the rails to rule out false matches in the background.
 It can learn a sweep that first becomes visible partway up,
 using the fill positions it sees. With automatic feedback enabled, the detector
 waits for a matching result before saving an ordinary rhythm sweep.
-Assistance can use them on the first shot after
-a restart with the same profile, capture source, and resolution. A live forecast
+Assistance can use saved sweeps on the first shot after a restart. A new profile
+can temporarily use two or more sweeps from one other profile with matching
+meter, target, camera and capture settings. It never copies that player's timing
+correction. If those sweeps fail to produce a forecast, complete rises measured
+locally can replace them for the session. A live forecast
 requires matching meter movement. Backup timing is kept only for the current session.
 
 The meter forecast compares linear, logarithmic and quadratic progression models

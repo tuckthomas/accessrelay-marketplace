@@ -15,6 +15,7 @@ internal static class MeterLearningChecks
         CheckWhiteLine();
         CheckSearchAndMotion();
         CheckSampling();
+        CheckOfflineColdStartAndBaselineSeed();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
         try
         {
@@ -357,6 +358,130 @@ internal static class MeterLearningChecks
             if (Read(732, .23, duplicate: true) is not null || !detector.Ambiguous)
                 throw new Exception("Low-contrast clutter gave a false match.");
         }
+    }
+
+    private static void CheckOfflineColdStartAndBaselineSeed()
+    {
+        string directory = Directory.CreateTempSubdirectory("nba-meter-offline-").FullName;
+        try
+        {
+            var config = new NbaMeterSettings { Enabled = true, Activation = "tap", Trigger = "largeRight",
+                StrokeDurationMs = 48, AnchorFraction = .85, GameBuild = "fixture", HoldMs = 0, TargetProgress = Target };
+            var settings = VisionSettings.Default with { CaptureSourceKey = "direct-test", MinimumConfidence = .65,
+                EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15, MaximumUncertaintyMs = 12,
+                PluginAssistance = config.Export() };
+            var offline = Nba2K27ShotProfile.Create() with { Name = "Offline test", UsesShotMeter = true, MeterTimingDirectory = directory };
+            var online = offline with { Id = Guid.NewGuid(), Name = "Online", IsOnline = true };
+            var target = new NbaMeterTimingStore(directory, offline.Id, config.TuningContextKey(offline, settings),
+                config.ShotMeterGraphic, config.ShotMeterSize, config.ShotMeterPlacement, offline.CameraView);
+            var pixels = new byte[Width * Height * 4];
+
+            // Exercise the host's pending-feedback path. A release with no stroke must
+            // retain a complete rise locally without accepting it as a saved sweep.
+            ExpectForecast(config, 3);
+            ExpectForecast(config with { Activation = "hold" }, 3);
+
+            // A 100% target can match the entire observed prefix of a 75% shot while
+            // projecting an extra 60 ms at the end. Never let that curve drive shot 1.
+            NbaMeterSweep[] wrongTail = [NbaMeterSweep.FromLegacy([0, 36, 78, 132, 180, 300]),
+                NbaMeterSweep.FromLegacy([0, 36, 78, 132, 180, 300])];
+            var legacy = online with { LegacySetup = new(true, online.HeightInches) };
+            Write(online, config with { TargetProgress = 1 }, wrongTail);
+            Write(online, config with { GameBuild = "different build" }, wrongTail);
+            Write(online with { CameraView = "2K Low" }, config, wrongTail);
+            Write(legacy, config with { ShotMeterGraphic = "Arrow 2" }, wrongTail, tagged: false);
+            Write(offline with { IsOnline = true }, config, wrongTail);
+            Write(online, config, wrongTail, source: settings with { CaptureSourceKey = "other" });
+            // Sibling profiles can be malformed or edited. Only the key in the
+            // measurement file and its filename can identify the original setup.
+            File.WriteAllText(Path.Combine(directory, $"{online.Id:N}.json"), """{"profile":null}""");
+            var corrupt = online with { Id = Guid.NewGuid() };
+            File.WriteAllText(CachePath(corrupt), "{");
+            var renamed = online with { Id = Guid.NewGuid() };
+            File.Copy(CachePath(online, config with { TargetProgress = 1 }), CachePath(renamed));
+            Write(online with { Id = Guid.NewGuid() }, config, [wrongTail[0]]);
+            Write(online with { Id = Guid.NewGuid() }, config, [wrongTail[1]]);
+            if (target.LoadBaseline(Width, Height, offline, config, settings).Length != 0)
+                throw new Exception("The meter borrowed an incompatible, malformed or incomplete reference.");
+            ExpectForecast(config, 3);
+
+            // A compatible key alone cannot guarantee a matching jumper. An
+            // unsuitable seed must be replaced after two clean, un-stroked rises.
+            Write(online, config, [NbaMeterSweep.FromLegacy([0, 12, 24, 36, 48, 60]),
+                NbaMeterSweep.FromLegacy([0, 14, 28, 42, 56, 70])]);
+            if (target.LoadBaseline(Width, Height, offline, config, settings).Length != 2)
+                throw new Exception("The incompatible-pace test did not exercise borrowed references.");
+            ExpectForecast(config, 3);
+
+            // Both a current online sibling and a pre-mode cache can seed a new
+            // offline profile on its very first attempt, even with an unreadable profile.
+            NbaMeterSweep[] matching = [NbaMeterSweep.FromLegacy([0, 36, 78, 132, 180, 240]),
+                NbaMeterSweep.FromLegacy([0, 38, 80, 135, 184, 244])];
+            Write(online, config, matching);
+            ExpectForecast(config, 1);
+            File.Delete(CachePath(online));
+            Write(legacy, config, matching, tagged: false);
+            ExpectForecast(config, 1);
+            Console.WriteLine("SUCCESS Configured tap and hold learn after two rises. Only compatible sibling curves seed shot one.");
+
+            string CachePath(Nba2K27ShotProfile p, NbaMeterSettings? cfg = null) => Path.Combine(directory, "MeterTiming",
+                $"{p.Id:N}.{(cfg ?? config).TuningContextKey(p, settings)}.{Width}x{Height}.json");
+
+            void Write(Nba2K27ShotProfile p, NbaMeterSettings cfg, NbaMeterSweep[] sweeps, bool tagged = true,
+                VisionSettings? source = null)
+            {
+                string key = cfg.TuningContextKey(p, source ?? settings);
+                var store = tagged ? new NbaMeterTimingStore(directory, p.Id, key, cfg.ShotMeterGraphic, cfg.ShotMeterSize,
+                    cfg.ShotMeterPlacement, p.CameraView) : new NbaMeterTimingStore(directory, p.Id, key);
+                store.Save(Width, Height, sweeps);
+            }
+
+            void ExpectForecast(NbaMeterSettings cfg, int expectedShot)
+            {
+                bool hold = cfg.Activation == "hold";
+                var configured = settings with { PluginAssistance = cfg.Export() };
+                int first = 0;
+                using (var predictor = new NbaMeterPredictor(offline, cfg, configured))
+                {
+                    for (int shot = 1; shot <= 3 && first == 0; shot++)
+                    {
+                        long start = shot * Stopwatch.Frequency;
+                        for (int ms = 16; ms <= 288; ms += 16)
+                        {
+                            Render(pixels, .12 + .0025 * (ms - 16));
+                            long ts = start + ms * Stopwatch.Frequency / 1000;
+                            var obs = predictor.Observe(pixels, Width, Height, Width * 4, 100 * shot + ms / 16, 1, ts,
+                                new(default(ControllerState), ts, 1, shot, start, true)
+                                {
+                                    HoldStartedTimestamp = hold ? start : 0, TriggerSample = new(start, 0, 0, 0, 0),
+                                    HeldPaddles = hold ? PaddleButtons.LargeRight : PaddleButtons.None
+                                });
+                            if (obs.TimeToTargetMs is >= 100)
+                            {
+                                if (expectedShot == 1 && obs.TimeToTargetMs < 150)
+                                    throw new Exception("The matching sibling failed to provide 150 ms of lead time.");
+                                first = shot;
+                                break;
+                            }
+                            if (obs.InvalidateAttempt)
+                            {
+                                if (hold) throw new Exception("Hold test cancelled before the physical release.");
+                                break;
+                            }
+                        }
+                        if (first > 0) break;
+                        long release = start + 304 * Stopwatch.Frequency / 1000;
+                        predictor.Observe(pixels, Width, Height, Width * 4, 100 * shot + 19, 1, release,
+                            new(default(ControllerState), release, 1, 0, 0, true));
+                    }
+                }
+                if (first != expectedShot)
+                    throw new Exception($"{cfg.Activation} expected first forecast on shot {expectedShot}, received {first}.");
+                if (target.Load(Width, Height).Length != 0)
+                    throw new Exception("Unconfirmed or borrowed curves were written to the receiving profile's cache.");
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private static void Render(byte[] pixels, double progress, bool twoMeters = false, bool capVisible = true,

@@ -12,6 +12,7 @@ internal static class Nba2K27ShotProfileVerification
         BoundedReadsAndIdentity();
         MeterSpeedBlendAndLegacyDefaults();
         CameraViewsAndMigration();
+        ProfileMigrationChecks.Run();
         PluginOwnsProfileData();
     }
 
@@ -59,7 +60,8 @@ internal static class Nba2K27ShotProfileVerification
         Equal(profile.ConfigurationFingerprint, (profile with { Base = " Custom base " }).ConfigurationFingerprint);
         foreach (var changed in new[]
         {
-            profile with { HeightInches = 79 }, profile with { ThreePointRating = 86 },
+            profile with { HeightInches = 79 }, profile with { WingspanInches = 84 },
+            profile with { IsOnline = true }, profile with { ThreePointRating = 86 },
             profile with { Base = "Different base" }, profile with { UpperRelease1 = "Different upper one" },
             profile with { UpperRelease2 = "Different upper two" },
             profile with { UsesShotMeter = true, MeterReleaseType = "Custom release type" },
@@ -70,7 +72,9 @@ internal static class Nba2K27ShotProfileVerification
         {
             Nba2K27ShotProfile.Create() with { Name = "" }, profile with { Id = Guid.Empty }, profile with { Name = " " },
             profile with { Name = "bad\nname" }, profile with { HeightInches = int.MaxValue },
-            profile with { HeightInches = 0 }, profile with { ThreePointRating = -1 },
+            profile with { HeightInches = 0 }, profile with { HeightInches = 68 },
+            profile with { HeightInches = 89 }, profile with { WingspanInches = 77 },
+            profile with { HeightInches = 88, WingspanInches = 95 }, profile with { ThreePointRating = -1 },
             profile with { ThreePointRating = 101 }, profile with { Base = "bad\nbase" },
             profile with { Base = "\ud800" },
             profile with { UsesShotMeter = true, MeterReleaseType = "bad\nrelease" },
@@ -82,7 +86,10 @@ internal static class Nba2K27ShotProfileVerification
             profile with { UpperRelease1 = new string('x', 121) }, profile with { UpperRelease2 = "bad\tupper" }
         }) Expect<InvalidDataException>(invalid.Validate);
         (Nba2K27ShotProfile.Create() with { Name = "Minimal meter-on", UsesShotMeter = true }).Validate();
+        (Complete() with { HeightInches = 69, WingspanInches = 69 }).Validate();
+        (Complete() with { HeightInches = 88, WingspanInches = 94, IsOnline = true }).Validate();
         Equal("6' 6\"", Nba2K27ShotProfile.FormatHeight(78));
+        Equal("7' 10\"", Nba2K27ShotProfile.FormatHeight(94));
         Equal(profile.ConfigurationFingerprint, (profile with { MeterReleaseType = "Dormant off-mode text" }).ConfigurationFingerprint);
         var meter = profile with { UsesShotMeter = true, MeterReleaseType = "Custom type" };
         Check(meter.ConfigurationFingerprint != (meter with { MeterReleaseType = "Another type" }).ConfigurationFingerprint,

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using EliteScriptStudio.Core;
 
@@ -24,7 +25,7 @@ internal sealed class Nba2K27ShotProfileStore
 
     public string DirectoryPath { get; }
 
-    public Nba2K27ShotProfileStore(string? directory = null)
+    public Nba2K27ShotProfileStore(string? directory)
     {
         DirectoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Nba2K27", "ShotProfiles")));
@@ -48,23 +49,72 @@ internal sealed class Nba2K27ShotProfileStore
         }
     }
 
-    public Nba2K27ShotProfile Load(Guid id)
+    public Nba2K27ShotProfile Load(Guid id) => Load(id, null);
+
+    // An explicit mode is only used by an import of a pre-mode profile.
+    internal Nba2K27ShotProfile Load(Guid id, bool? initialOnline)
     {
         string path = PathFor(id);
         lock (_gate)
         {
-            using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length <= 0 || input.Length > MaximumFileBytes)
-                throw new InvalidDataException("The shot profile is empty or too large.");
             Document document;
-            try { document = JsonSerializer.Deserialize<Document>(input, Format)
-                    ?? throw new InvalidDataException("The shot profile is empty."); }
+            JsonNode root;
+            try
+            {
+                using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (input.Length <= 0 || input.Length > MaximumFileBytes)
+                    throw new InvalidDataException("The shot profile is empty or too large.");
+                root = JsonNode.Parse(input, new JsonNodeOptions { PropertyNameCaseInsensitive = true },
+                    new JsonDocumentOptions { MaxDepth = Format.MaxDepth })
+                    ?? throw new InvalidDataException("The shot profile is empty.");
+                document = root.Deserialize<Document>(Format) ?? throw new InvalidDataException("The shot profile is empty.");
+            }
             catch (JsonException error) { throw new InvalidDataException("The shot profile JSON is invalid.", error); }
             if (document.Version != Version || document.Profile is null || document.Profile.Id != id)
                 throw new InvalidDataException("The shot profile version or filename identity is invalid.");
-            document.Profile.Validate();
-            return document.Profile.UsesShotMeter ? document.Profile : document.Profile with { MeterReleaseType = "" };
+            var profile = document.Profile;
+            var fields = root["profile"]!.AsObject();
+            // Keep the v1 envelope readable by the previous release. Both new
+            // fields are written in the same atomic replacement, once per ID.
+            if (profile.LegacySetup is null && !fields.ContainsKey("isOnline") && !fields.ContainsKey("wingspanInches"))
+            {
+                bool online = initialOnline ?? HasOnlineLabel(profile.Name);
+                profile = profile with
+                {
+                    IsOnline = online, WingspanInches = profile.HeightInches,
+                    LegacySetup = new NbaLegacySetup(online, profile.HeightInches)
+                };
+                profile.Validate();
+                fields["isOnline"] = online;
+                fields["wingspanInches"] = profile.HeightInches;
+                fields["legacySetup"] = JsonSerializer.SerializeToNode(profile.LegacySetup, Format);
+                byte[] updated = JsonSerializer.SerializeToUtf8Bytes(root, Format);
+                if (updated.Length <= MaximumFileBytes)
+                {
+                    try
+                    {
+                        string backup = path + ".before-player-fields.bak";
+                        if (!File.Exists(backup)) File.Copy(path, backup);
+                        WriteAtomically(path, updated);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        // A read-only store can still open the profile. Retry on the next load.
+                        if (initialOnline.HasValue) throw;
+                    }
+                }
+            }
+            else profile.Validate();
+            return profile.UsesShotMeter ? profile : profile with { MeterReleaseType = "" };
         }
+    }
+
+    private static bool HasOnlineLabel(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        var words = name.Split([' ', '(', ')', '[', ']', '/', '_'], StringSplitOptions.RemoveEmptyEntries);
+        if (words.Contains("Offline", StringComparer.OrdinalIgnoreCase)) return false;
+        return words.Any(word => word.ToUpperInvariant() is "ONLINE" or "THEATER" or "CREWHQ" or "PARK" or "REC" or "PRO-AM");
     }
 
     public void Save(Nba2K27ShotProfile profile)

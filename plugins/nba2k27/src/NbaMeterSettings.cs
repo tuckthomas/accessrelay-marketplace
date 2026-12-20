@@ -106,11 +106,15 @@ internal sealed record NbaMeterSettings
     }
     internal string Key(Nba2K27ShotProfile profile, VisionSettings settings)
     {
-        string value = JsonSerializer.Serialize(new { policy = "direct-meter-fill-v7", ProfileId = profile.Id, profile.CameraView, InputMode, Trigger,
+        var identity = JsonSerializer.SerializeToNode(new { policy = "direct-meter-fill-v7", ProfileId = profile.Id, profile.IsOnline, profile.CameraView, InputMode, Trigger,
             ShotMeterGraphic, ShotMeterSize, ShotMeterPlacement,
             Viewport, TargetRed, TargetGreen, TargetBlue, ColorToleranceDegrees, HoldMs, AcquisitionWindowMs, StrokeDurationMs, AnchorFraction, UpHoldMs,
             TargetProgress, SmoothStroke, GameBuild, settings.CaptureSourceKey, settings.ShootButton, settings.MinimumConfidence, settings.MaximumUncertaintyMs,
-            settings.MaximumFrameAgeMs, settings.MaximumLatenessMs, settings.EstimatedVideoDelayMs, settings.EstimatedInputDelayMs, settings.CorrectionMs, settings.TempoCorrectionMs, settings.TrainingCapture.ShotCategory }, Json);
+            settings.MaximumFrameAgeMs, settings.MaximumLatenessMs, settings.EstimatedVideoDelayMs, settings.EstimatedInputDelayMs, settings.CorrectionMs, settings.TempoCorrectionMs, settings.TrainingCapture.ShotCategory }, Json)!.AsObject();
+        // Preserve every existing action and sweep key, including setups that
+        // are not currently selected. The other mode uses its own new key.
+        if (profile.UsesOriginalMode) identity.Remove("isOnline");
+        string value = identity.ToJsonString(Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
     internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(StrokeDurationMs + settings.TempoCorrectionMs, 8, 500);

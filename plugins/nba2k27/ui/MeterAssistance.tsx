@@ -5,7 +5,12 @@ import {
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { TimingFeedback } from './TimingFeedback.js';
-import { suggestedCopyName } from './ShotProfile.js';
+import {
+  initialConfig, initialTiming, isDirectionalTrigger, meterArguments, meterDefaults,
+  paddleTriggers, suggestedCopyName, triggerLabels,
+} from './ShotProfile.js';
+
+export { meterArguments, meterDefaults };
 
 function cancellationMessage(reason?: string | null) {
   const detail = reason?.trim();
@@ -13,61 +18,7 @@ function cancellationMessage(reason?: string | null) {
   return `Attempt cancelled: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}`;
 }
 
-export const meterDefaults = {
-  version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold',
-  shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side',
-  viewport: { left: 0, top: 0, width: 1, height: 1 },
-  targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
-  strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
-  autoOcrTiming: true, gameBuild: '',
-};
-
-export function meterArguments(configuration: any, settings: any) {
-  return {
-    configuration,
-    videoDelayMs: settings.estimatedVideoDelayMs ?? 0,
-    inputDelayMs: settings.estimatedInputDelayMs ?? 0,
-    correctionMs: settings.correctionMs ?? 0,
-    tempoCorrectionMs: settings.tempoCorrectionMs ?? 0,
-    minimumConfidence: settings.minimumConfidence ?? 0.65,
-    maximumUncertaintyMs: settings.maximumUncertaintyMs ?? 12,
-    shootButton: settings.shootButton ?? 'x',
-    streamTelemetry: settings.streamTelemetry ?? { enabled: true, region: { left: 0.45, top: 0, width: 0.55, height: 0.22 } },
-  };
-}
-
 const fmt = (v: unknown, digits = 1) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—';
-const paddleTriggers = ['largeRight', 'largeLeft', 'smallRight', 'smallLeft'];
-const triggerLabels: Record<string, string> = {
-  a: 'A', b: 'B', x: 'X', y: 'Y', leftBumper: 'LB', rightBumper: 'RB', leftTrigger: 'LT', rightTrigger: 'RT',
-  dPadUp: 'D-pad up', dPadDown: 'D-pad down', dPadLeft: 'D-pad left', dPadRight: 'D-pad right',
-  leftStick: 'Left stick click', rightStick: 'Right stick click', menu: 'Menu', view: 'View',
-  leftUp: 'Left stick up', leftDown: 'Left stick down', leftLeft: 'Left stick left', leftRight: 'Left stick right',
-  rightUp: 'Right stick up', rightDown: 'Right stick down', rightLeft: 'Right stick left', rightRight: 'Right stick right',
-  largeRight: 'P4 · Large right paddle', largeLeft: 'P3 · Large left paddle',
-  smallRight: 'P2 · Small right paddle', smallLeft: 'P1 · Small left paddle', physicalStick: 'Physical right-stick down',
-};
-const initialConfig = (s: any) => {
-  const p = s.pluginAssistance ?? {};
-  const { style: legacyStyle, ...rest } = p;
-  const shotMeterGraphic = p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
-  const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
-  return {
-    ...meterDefaults, ...rest, ...legacyStick,
-    shotMeterGraphic,
-    shotMeterSize: p.shotMeterSize ?? meterDefaults.shotMeterSize,
-    shotMeterPlacement: p.shotMeterPlacement ?? meterDefaults.shotMeterPlacement,
-    enabled: true, gameBuild: p.gameBuild || s.trainingCapture?.gameBuild || '',
-  };
-};
-
-const initialTiming = (s: any) => ({
-  ...s,
-  minimumConfidence: s.pluginAssistance?.enabled ? s.minimumConfidence : 0.65,
-  maximumUncertaintyMs: s.pluginAssistance?.enabled ? s.maximumUncertaintyMs : 12,
-  ...(!s.pluginAssistance && !s.estimatedVideoDelayMs && !s.estimatedInputDelayMs && !s.correctionMs
-    ? { estimatedVideoDelayMs: 60, estimatedInputDelayMs: 15 } : {}),
-});
 
 type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean };
 const emptySettings = {};
@@ -179,10 +130,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   }
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
-  function changeActivation(value: string) {
-    if (dirty || !profile) edit('activation', value);
-    else void save({ ...config, activation: value }, !!session.running).catch(() => {});
-  }
   async function save(next = config, restart = false) {
     await run('signalConfigure', { ...meterArguments(next, timing), restart });
     if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
@@ -273,17 +220,20 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     </Field>;
   }
 
-  const directional = config.inputMode === 'rhythm' && (config.trigger === 'physicalStick' || /^(left|right)(Up|Down|Left|Right)$/.test(config.trigger));
-  const activationHelp = config.activation === 'tap'
-    ? directional ? 'Push the stick in the assigned direction once. You can center it immediately.' : 'Tap the assigned control once. You can release it immediately.'
-    : 'Hold the assigned control through the shot.';
+  const directional = isDirectionalTrigger(config.inputMode, config.trigger ?? 'largeRight');
+  const activationLabel = config.activation === 'tap'
+    ? (directional ? 'Push once' : 'Tap once')
+    : 'Hold through shot';
+  const inputLabel = config.inputMode === 'rhythm'
+    ? `Rhythm (${triggerLabels[config.trigger ?? 'largeRight'] ?? config.trigger})`
+    : `Button (${String(timing.shootButton ?? 'x').toUpperCase()})`;
 
   const captureControl = locked
     ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>{direct ? 'Stop detection' : 'Stop preview'}</Button>
     : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
 
   return <div className="page-stack meter-workflow">
-    <Card title="Profile presets" description="Switch presets for different modes or jump shots.">
+    <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
       <div className="meter-profile-row">
         <ProfilePicker
           label="Shot profile"
@@ -295,25 +245,24 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         />
         <Button disabled={!profile || locked || working || dirty} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
         <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
-        <Field label="Shooting input">
-          <Select value={config.inputMode} disabled={locked || working} onValueChange={v => edit('inputMode', v)}>
-            <SelectOption value="rhythm">Rhythm · right stick</SelectOption>
-            <SelectOption value="button">Shoot button</SelectOption>
-          </Select>
-        </Field>
-        {config.inputMode === 'rhythm' && (
-          <Field label="Shot trigger">
-            <Select value={config.trigger ?? 'largeRight'} disabled={locked || working} onValueChange={v => edit('trigger', v)}>
-              {Object.entries(triggerLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-            </Select>
-          </Field>
-        )}
-        <Field label="Shot activation">
-          <Select value={config.activation} disabled={working || !!output.armed || !!s.stopping || (!!diagnostic && !diagnostic.isFinalized)} onValueChange={changeActivation}>
-            <SelectOption value="tap">{directional ? 'Push once' : 'Tap once'}</SelectOption>
-            <SelectOption value="hold">Hold through shot</SelectOption>
-          </Select>
-        </Field>
+      </div>
+      {copying && profile && (
+        <div className="meter-profile-row meter-copy-row">
+          <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
+          <Button variant="primary" disabled={switchingBlocked || !copyName.trim()} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
+          <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
+        </div>
+      )}
+      {profile && (
+        <p className="subtle meter-profile-summary">{profile.isOnline ? 'Online' : 'Offline'} · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
+      )}
+      {config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger) && (
+        <p className="subtle meter-profile-summary">Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.</p>
+      )}
+    </Card>
+
+    <Card title="Game settings" description="Match your NBA 2K27 in-game shot meter HUD options.">
+      <div className="meter-profile-row">
         <Field label="Shot Meter Graphic">
           <Select value={config.shotMeterGraphic} disabled={locked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
@@ -334,20 +283,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       {config.shotMeterGraphic === 'Arrow 2' && (
         <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
       )}
-      {copying && profile && (
-        <div className="meter-profile-row meter-copy-row">
-          <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
-          <Button variant="primary" disabled={switchingBlocked || !copyName.trim()} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
-          <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
+      {dirty && profile && (
+        <div className="button-group meter-game-actions">
+          <Button variant="primary" disabled={working || !!output.armed} busy={busy === 'signalConfigure'}
+            onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
+          <Button disabled={working} onClick={() => { setConfig(initialConfig(saved)); setTiming(initialTiming(saved)); setDirty(false); }}>Discard changes</Button>
         </div>
       )}
-      {profile && (
-        <p className="subtle meter-profile-summary">{profile.cameraView} camera · {config.shotMeterGraphic} · {config.shotMeterSize} · {config.shotMeterPlacement} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
-      )}
-      <p className="subtle meter-profile-summary">
-        {config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger) && 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories. '}
-        {activationHelp}
-      </p>
     </Card>
 
     <Card

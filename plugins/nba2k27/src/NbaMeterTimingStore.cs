@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
 
@@ -10,11 +11,13 @@ internal readonly record struct NbaMeterRails(double HeightPx, double ThicknessP
 
 // This cache holds rail geometry and milliseconds at observed fill levels. A different player setup,
 // capture route or picture size has a separate entry. It never arms the controller.
-internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileId, string contextKey)
+internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileId, string contextKey,
+    string? graphic = null, string? size = null, string? placement = null, string? camera = null)
 {
     private sealed record Document(int Version, string ContextKey, int Width, int Height,
         double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null,
-        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? MinimalGreen = null);
+        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? MinimalGreen = null,
+        string? Graphic = null, string? Size = null, string? Placement = null, string? Camera = null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private string PathFor(int width, int height) => Path.Combine(profileDirectory, "MeterTiming",
@@ -36,13 +39,7 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             if (input.Length is <= 0 or > 16384) return [];
             var doc = JsonSerializer.Deserialize<Document>(input, Json);
             if (doc is null || doc.ContextKey != contextKey || doc.Width != width || doc.Height != height) return [];
-            var references = doc switch
-            {
-                { Version: 1, Sweeps.Length: > 0 and <= NbaMeterSweepTiming.Capacity } =>
-                    doc.Sweeps.Select(NbaMeterSweep.FromLegacy).ToArray(),
-                { Version: 2 or 3 or 4 or 5, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
-                _ => []
-            };
+            var references = ExtractReferences(doc);
             if (doc.Version is 3 or 4 or 5 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
             if (doc.Version is 4 or 5)
             {
@@ -53,6 +50,67 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
+
+    internal NbaMeterSweep[] LoadBaseline(int width, int height, Nba2K27ShotProfile profile,
+        NbaMeterSettings configuration, VisionSettings settings)
+    {
+        if (profile.Id != profileId || configuration.TuningContextKey(profile, settings) != contextKey) return [];
+        string directory = Path.Combine(profileDirectory, "MeterTiming");
+        if (!Directory.Exists(directory)) return [];
+        var allowed = new Dictionary<Guid, string[]>();
+        try
+        {
+            var files = new DirectoryInfo(directory).EnumerateFiles($"*.{width}x{height}.json")
+                .OrderByDescending(file => file.LastWriteTimeUtc)
+                .Take(64);
+            foreach (var file in files)
+            {
+                var parts = file.Name.Split('.');
+                if (parts.Length != 4 || !Guid.TryParseExact(parts[0], "N", out Guid id) ||
+                    id == Guid.Empty || id == profileId || parts[1].Length != 64) continue;
+                // Sweep levels are relative to the configured target. Recreate the exact
+                // capture-time key, even for legacy files without meter metadata. The
+                // sibling's current profile cannot tell us how a past shot was measured.
+                if (!allowed.TryGetValue(id, out var keys))
+                {
+                    var sibling = profile with { Id = id, LegacySetup = null };
+                    allowed[id] = keys =
+                    [
+                        configuration.TuningContextKey(sibling, settings),
+                        configuration.TuningContextKey(sibling with { IsOnline = !sibling.IsOnline }, settings),
+                        configuration.TuningContextKey(sibling with { LegacySetup = new(sibling.IsOnline, sibling.HeightInches) }, settings)
+                    ];
+                }
+                if (!keys.Contains(parts[1])) continue;
+                try
+                {
+                    using var input = file.Open(FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    if (input.Length is <= 0 or > 16384) continue;
+                    var doc = JsonSerializer.Deserialize<Document>(input, Json);
+                    if (doc is null || doc.ContextKey != parts[1] || doc.Width != width || doc.Height != height ||
+                        doc.Graphic is not null && doc.Graphic != configuration.ShotMeterGraphic ||
+                        doc.Size is not null && doc.Size != configuration.ShotMeterSize ||
+                        doc.Placement is not null && doc.Placement != configuration.ShotMeterPlacement ||
+                        doc.Camera is not null && doc.Camera != profile.CameraView) continue;
+                    var references = ExtractReferences(doc);
+                    // Only measured standing curves can cross profiles or modes.
+                    if (references.Length < 2 || !references.All(NbaMeterSweep.IsValid)) continue;
+                    return references.Take(NbaMeterSweepTiming.Capacity).ToArray();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return [];
+    }
+
+    private static NbaMeterSweep[] ExtractReferences(Document doc) => doc switch
+    {
+        { Version: 1, Sweeps.Length: > 0 and <= NbaMeterSweepTiming.Capacity } =>
+            doc.Sweeps.Select(NbaMeterSweep.FromLegacy).ToArray(),
+        { Version: 2 or 3 or 4 or 5, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
+        _ => []
+    };
 
     private static bool Valid(NbaMeterSweep[]? curves) =>
         curves is { Length: <= NbaMeterSweepTiming.Capacity } && curves.All(NbaMeterSweep.IsValid);
@@ -69,7 +127,8 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         {
             string path = PathFor(width, height);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving, MinimalGreen: minimalGreen);
+            var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving,
+                MinimalGreen: minimalGreen, Graphic: graphic, Size: size, Placement: placement, Camera: camera);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }

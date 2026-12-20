@@ -8,18 +8,28 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
 
+// The original mode owns the pre-mode calibration. Remember the decision
+// once, so renaming a player never changes the mode or reassigns timing.
+internal sealed record NbaLegacySetup(bool IsOnline, int HeightInches);
+
 /// <summary>Player and custom shot configuration. Entry guards are not a game animation catalog.</summary>
 internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches, int ThreePointRating,
     string Base, string UpperRelease1, string UpperRelease2, bool UsesShotMeter = false,
-    string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "") : IVisionCaptureProfile
+    string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "",
+    bool IsOnline = false, int? WingspanInches = null) : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
     [JsonIgnore] internal NbaMeterEvidence MeterEvidence { get; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NbaLegacySetup? LegacySetup { get; init; }
+    internal bool UsesOriginalMode => LegacySetup?.IsOnline == IsOnline;
 
     public const int MaximumProfiles = 64;
-    public const int MinimumHeightInches = 36;
-    public const int MaximumHeightInches = 108;
+    // NBA 2K27 MyPLAYER Builder height (5' 9"–7' 4") and wingspan (height to height + 6", up to 7' 10").
+    public const int MinimumHeightInches = 69;
+    public const int MaximumHeightInches = 88;
+    public const int MaximumWingspanOffsetInches = 6;
     public static IReadOnlyList<string> CameraViews { get; } = Array.AsReadOnly(new[] { "2K", "2K Low", "2K Legacy" });
 
     // An incomplete draft can be displayed and edited, but cannot be persisted or selected.
@@ -29,8 +39,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         if (Id == Guid.Empty) throw new InvalidDataException("A shot profile needs an ID.");
         CheckLabel(Name, 80, "Shot profile name");
-        if (HeightInches is < MinimumHeightInches or > MaximumHeightInches)
-            throw new InvalidDataException($"Player height must be between {MinimumHeightInches} and {MaximumHeightInches} inches. These are data-entry limits, not game catalog limits.");
+        if (HeightInches is < MinimumHeightInches or > MaximumHeightInches &&
+            !(HeightInches is >= 36 and <= 108 && LegacySetup?.HeightInches == HeightInches))
+            throw new InvalidDataException($"Player height must be between {FormatHeight(MinimumHeightInches)} ({MinimumHeightInches} in) and {FormatHeight(MaximumHeightInches)} ({MaximumHeightInches} in).");
+        if (WingspanInches is { } wingspan && (wingspan < HeightInches || wingspan > HeightInches + MaximumWingspanOffsetInches))
+            throw new InvalidDataException($"Player wingspan must be between {FormatHeight(HeightInches)} and {FormatHeight(HeightInches + MaximumWingspanOffsetInches)} for this height.");
         if (ThreePointRating is < 0 or > 100)
             throw new InvalidDataException("The three-point rating must be between 0 and 100.");
         if (CameraView is not ("2K" or "2K Low" or "2K Legacy"))
@@ -185,6 +198,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         return regions;
     }
 
+    public int EffectiveWingspanInches => WingspanInches ?? HeightInches;
     public int Release2Percent => 100 - Release1Percent;
 
     [JsonIgnore]
@@ -195,13 +209,23 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             Validate();
             // Fixed-property canonical payload excludes display name and ID so duplicates of the
             // same game configuration share an identity; actual game-setting edits invalidate it.
-            string canonical = JsonSerializer.Serialize(new
+            var identity = JsonSerializer.SerializeToNode(new
             {
-                version = 3, heightInches = HeightInches, threePointRating = ThreePointRating, cameraView = CameraView,
+                version = 3, heightInches = HeightInches, wingspanInches = EffectiveWingspanInches,
+                threePointRating = ThreePointRating, cameraView = CameraView,
                 @base = Normalize(Base), upperRelease1 = Normalize(UpperRelease1), upperRelease2 = Normalize(UpperRelease2),
                 usesShotMeter = UsesShotMeter, meterReleaseType = UsesShotMeter ? Normalize(MeterReleaseType) : "",
-                shotSpeed = ShotSpeed, release1Percent = Release1Percent, release2Percent = Release2Percent
-            });
+                shotSpeed = ShotSpeed, release1Percent = Release1Percent, release2Percent = Release2Percent,
+                isOnline = IsOnline
+            })!.AsObject();
+            // Existing model manifests refer to the exact version 3 identity.
+            // Only the migrated mode with the original default span can use it.
+            if (UsesOriginalMode && EffectiveWingspanInches == LegacySetup!.HeightInches)
+            {
+                identity.Remove("wingspanInches");
+                identity.Remove("isOnline");
+            }
+            string canonical = identity.ToJsonString();
             if (Gamertag.Length != 0) canonical += "\nidentity-tag-v1:" + Normalize(Gamertag);
             return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
         }
@@ -212,6 +236,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     // Runtime-only state (MeterEvidence / MeterTimingDirectory) must not affect saved-profile equality.
     public bool Equals(Nba2K27ShotProfile? other) => other is not null
         && Id == other.Id && Name == other.Name && HeightInches == other.HeightInches
+        && WingspanInches == other.WingspanInches && IsOnline == other.IsOnline && LegacySetup == other.LegacySetup
         && ThreePointRating == other.ThreePointRating && Base == other.Base
         && UpperRelease1 == other.UpperRelease1 && UpperRelease2 == other.UpperRelease2
         && UsesShotMeter == other.UsesShotMeter && MeterReleaseType == other.MeterReleaseType
@@ -221,8 +246,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     public override int GetHashCode()
     {
         var hash = new HashCode();
-        hash.Add(Id); hash.Add(Name); hash.Add(HeightInches); hash.Add(ThreePointRating);
-        hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
+        hash.Add(Id); hash.Add(Name); hash.Add(HeightInches); hash.Add(WingspanInches); hash.Add(IsOnline);
+        hash.Add(LegacySetup); hash.Add(ThreePointRating); hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
         hash.Add(UsesShotMeter); hash.Add(MeterReleaseType); hash.Add(ShotSpeed);
         hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag);
         return hash.ToHashCode();

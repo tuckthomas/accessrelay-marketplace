@@ -4,6 +4,7 @@ export const nbaPluginStyles = `
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-copy-row { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.meter-game-actions { margin-top: var(--space-3); }
 .meter-profile-summary { margin-top: var(--space-3); }
 .meter-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.85fr); gap: var(--space-5); align-items: start; }
 .meter-layout > * { min-width: 0; }
@@ -68,6 +69,8 @@ export const nbaPluginStyles = `
 .vision-assistance-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: var(--space-5); }
 .vision-baseline { background: var(--surface-elevated); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
 .vision-divider { height: 1px; background: var(--line); margin: var(--space-1) 0; }
+.vision-height-group { display: flex; flex-direction: column; gap: var(--space-1); }
+.vision-height-group .field-hint { margin: 0; font-size: var(--text-sm); color: var(--muted); }
 .vision-height-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .vision-blend { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); margin-bottom: var(--space-2); }
 .vision-profile-tools { border-top: 1px solid var(--line); padding-top: var(--space-4); display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

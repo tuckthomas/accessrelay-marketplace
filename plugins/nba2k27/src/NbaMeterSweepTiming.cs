@@ -34,10 +34,19 @@ internal sealed class NbaMeterSweepTiming(double target)
     // Gray meters can bootstrap from verified sweeps. Their own observations
     // stay local to this session and never replace a measured-cap reference.
     private readonly Queue<NbaMeterSweep> _baseline = new();
+    private bool _baselineSeeded;
     internal void SeedFrom(NbaMeterSweepTiming source)
     {
-        if (_baseline.Count > 0 || source._completed.Count < 2) return;
-        foreach (var curve in source._completed) _baseline.Enqueue(curve);
+        var seed = source._completed.Count >= 2 ? source._completed : source._baseline;
+        if (_baseline.Count > 0 || seed.Count < 2) return;
+        foreach (var curve in seed) _baseline.Enqueue(curve);
+        _baselineSeeded = true;
+    }
+    internal void SeedBaseline(IEnumerable<NbaMeterSweep> sweeps)
+    {
+        if (_baseline.Count > 0 || _completed.Count >= 2) return;
+        foreach (var curve in sweeps.Where(NbaMeterSweep.IsValid).Take(Capacity)) _baseline.Enqueue(curve);
+        _baselineSeeded = _baseline.Count > 0;
     }
     private Queue<NbaMeterSweep> References =>
         _gray && _graySweeps.Count >= 2 ? _graySweeps :
@@ -60,6 +69,25 @@ internal sealed class NbaMeterSweepTiming(double target)
         if (_pending is not { } p || !timing.Confirmed(p.Generation, p.Token)) return;
         Add(p.Sweep, p.Gray);
         _pending = null;
+    }
+
+    // When a profile stalls without firing a stroke (or borrowed sibling curves
+    // fail to schedule), replace seeded curves and rotate in own observed rises.
+    internal void ResolveUnstroked()
+    {
+        if (_pending is not { Gray: false } pending) return;
+        _pending = null;
+        if (_completed.Count >= 2) return;
+        if (_baselineSeeded)
+        {
+            _baseline.Clear();
+            _baselineSeeded = false;
+        }
+        else if (_baseline.Count >= 2)
+        {
+            _baseline.Dequeue();
+        }
+        _baseline.Enqueue(pending.Sweep);
     }
 
     // Selection can happen after a confirmed gray opening or the first
@@ -114,6 +142,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         _pending = null;
         _completed.Clear();
         _baseline.Clear();
+        _baselineSeeded = false;
         _graySweeps.Clear();
         HasNewSweeps = false;
     }

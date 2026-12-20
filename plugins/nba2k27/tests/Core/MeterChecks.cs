@@ -173,10 +173,11 @@ internal static class MeterChecks
             throw new Exception("Tuning history could not span correction and stroke changes.");
         if (config.Key(p, settings) == config.Key(p, settings with { CaptureSourceKey = "another-source" })
             || config.Key(p, settings) == config.Key(p with { Id = Guid.NewGuid() }, settings)
+            || config.Key(p, settings) == config.Key(p with { IsOnline = !p.IsOnline }, settings)
             || config.Key(p, settings) == config.Key(p with { CameraView = "2K Low" }, settings)
             || config.Key(p, settings) == (config with { ShotMeterGraphic = "Arrow 2" }).Key(p, settings)
             || config.Key(p, settings) == config.Key(p, settings with { TempoCorrectionMs = 100 }))
-            throw new Exception("A source, profile, camera, graphic or tempo change reused the same live timing key.");
+            throw new Exception("A source, profile, online mode, camera, graphic or tempo change reused the same live timing key.");
         if (config.Key(p, settings) != config.Key(p with { ShotSpeed = 2, HeightInches = 77, ThreePointRating = 65, Base = "Other", MeterReleaseType = "Set Point" }, settings))
             throw new Exception("Editing unused jump shot metadata invalidated the live meter key.");
         Reject(() => (config with { ShotMeterGraphic = "Funnel" }).Validate(), "Unsupported graphic was accepted.");

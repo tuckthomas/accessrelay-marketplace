@@ -18,6 +18,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [pendingMethod, setPendingMethod] = useState<string | null>(null);
   const s = props.status ?? props.state?.status ?? {};
+  const locked = !!s.session?.running || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
 
   async function switchMethod(next: string) {
     if (next === method) return;
@@ -74,12 +75,16 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
         profile={editor}
         isSaved={(props.state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === props.state?.selectedProfile?.id ? props.state?.selectedFingerprint : ''}
+        settings={props.state?.settings}
+        supportsProfileControls={props.state?.supportsProfileControls}
+        saveControlsOnCreate={method === 'meter'}
+        locked={locked}
         busy={busy}
         error={error}
         close={() => setEditor(null)}
         run={async (action, args, done) => {
           setBusy(true); setError('');
-          try { const result = await props.command(action, args); done?.(result); return result; }
+          try { const result = await props.command(action, args); await done?.(result); return result; }
           catch (e) { setError(e instanceof Error ? e.message : String(e)); }
           finally { setBusy(false); }
         }}
@@ -190,7 +195,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
 
   const run: Run = async (action, args, done) => {
     setError(''); setBusy(action);
-    try { const result = await command(action, args); done?.(result); return result; }
+    try { const result = await command(action, args); await done?.(result); return result; }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); return undefined; }
     finally { setBusy(''); }
   };
@@ -229,7 +234,8 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         </div>
         {profile && (
           <div className="vision-summary">
-            {profile.heightInches > 0 && <span>{Math.floor(profile.heightInches / 12)}′ {profile.heightInches % 12}″ · {profile.threePointRating} three-point</span>}
+            <span>{profile.isOnline ? 'Online' : 'Offline'}</span>
+            {profile.heightInches > 0 && <span>{Math.floor(profile.heightInches / 12)}′ {profile.heightInches % 12}″{profile.wingspanInches && profile.wingspanInches !== profile.heightInches ? ` · ${Math.floor(profile.wingspanInches / 12)}′ ${profile.wingspanInches % 12}″ wingspan` : ''} · {profile.threePointRating} three-point</span>}
             {profile.base && <span>{profile.base}</span>}
             <span>{profile.cameraView} camera</span>
             <Badge tone="mint">{profile.usesShotMeter ? 'Meter on' : 'Meter off'}</Badge>
@@ -607,6 +613,9 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         profile={editor}
         isSaved={(state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === profile?.id ? state?.selectedFingerprint : ''}
+        settings={state?.settings}
+        supportsProfileControls={state?.supportsProfileControls}
+        locked={locked || saving || recording || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized)}
         run={run}
         busy={working}
         error={error}
