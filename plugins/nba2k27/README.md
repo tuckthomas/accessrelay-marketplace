@@ -2,7 +2,7 @@
 
 ## Install and update
 
-In Studio, open **Add-Ons → NBA 2K27** and install or update to **2.1.27**. Use the companion Studio main build for the new plugin services. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.30**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -15,6 +15,10 @@ Open **Lua shot trainer** for [baseline recording and assignment](docs/controlle
 The [meter implementation](docs/history/direct-meter-assistance.md), [player tracking and training log](docs/history/training-plugin-and-player-tracking.md), [synthetic export checks](docs/history/vision-experiments-synthetic-smoke.md), [original capture plan](docs/remote-play-vision-implementation-plan.md) and [validation notes](docs/remote-play-vision-validation.md) describe earlier builds. Use the current setup instructions above when installing the add-on.
 
 ## Direct meter timing
+
+With **Settings → Direct Xbox Remote Play → Capture color conversion → Automatic**, compatible GPUs scan the full image for configured meter colors, bright neutral regions and the player indicator. For Curve, the GPU also checks paired gray edges, curved outline contrast and possible fill rows to narrow the search. For Arrow 2, the GPU screens each vertical candidate's left and right wall separation before transferring pixels. The CPU verifies surviving candidates using the original pixels and measures the exact fill edge before predicting a release. Arrow 2 still needs real gameplay recordings to verify and tune its preview-derived geometry.
+
+The search can follow camera movement and look outside earlier locations. If the GPU cannot score a batch, the detector uses the ordinary pixel checks for that batch. Studio keeps full-frame CPU detection available on other systems and when **CPU** is selected. Reconnect Xbox after changing that setting. Live detection operates on individual frames. Saving a video still requires **Record diagnostics**.
 
 In 2.1.27 with the updated Studio host, **Record diagnostics** saves an MP4 and a
 matching JSON report for each shooting input. It includes up to 300 ms before the

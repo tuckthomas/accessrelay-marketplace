@@ -17,7 +17,7 @@ internal sealed partial class NbaMeterDetector
 
     // Estimate the outside-to-outside span of the actual gray strip. The cap
     // provides orientation but its colored length is not a width measurement.
-    internal void ObserveRails(ReadOnlySpan<byte> pixels, int width, int height, int stride, Measurement m)
+    internal void ObserveRails(MeterPixels pixels, int width, int height, int stride, Measurement m)
     {
         if (!m.MeasuredFill || m.Score < .85 || m.Progress is < .15 or > .85 || m.Thickness < 4) return;
         Span<double> spans = stackalloc double[7];
@@ -57,7 +57,7 @@ internal sealed partial class NbaMeterDetector
             new(a.HeightPx + (b.HeightPx - a.HeightPx) * weight, a.ThicknessPx + (b.ThicknessPx - a.ThicknessPx) * weight);
     }
 
-    private static double RailEdge(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private static double RailEdge(MeterPixels pixels, int width, int height, int stride,
         double x, double y, double nx, double ny, double bar, out double shade)
     {
         double start = bar * .36;

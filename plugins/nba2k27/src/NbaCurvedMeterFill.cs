@@ -8,7 +8,7 @@ internal sealed partial class NbaMeterDetector
         Math.Clamp((.96 * height - leadingEdge) / (.90 * height), 0, 1);
     // The tilted target cap locates the curved meter and fixes its orientation.
     // Measure the bottom-connected bright strip against its own gray rails.
-    private Measurement? ReadCurvedFill(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap, double hue,
+    private Measurement? ReadCurvedFill(MeterPixels pixels, int width, int height, int stride, Cap cap, double hue,
         bool recoverMutedEdge = false)
     {
         int background = recoverMutedEdge ? CapBackground(pixels, width, height, stride, cap) : 0;
@@ -76,7 +76,7 @@ internal sealed partial class NbaMeterDetector
         return ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, nominal, verifyOutline: false, out _);
     }
 
-    private static Measurement? ReadRibbon(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private static Measurement? ReadRibbon(MeterPixels pixels, int width, int height, int stride,
         double cx, double cy, double side, double bar, double nominal, bool verifyOutline, out double railScore)
     {
         railScore = 0;
@@ -168,7 +168,7 @@ internal sealed partial class NbaMeterDetector
             progress,confidence,measuredHeight,cx,cy,side*.19*measuredHeight,-side*.07*measuredHeight,bar)
             { MeasuredFill = true, FillTopFromCap = leadingEdge };
 
-        double EdgeLuma(ReadOnlySpan<byte> data, int w, int h, int pitch, int row)
+        double EdgeLuma(MeterPixels data, int w, int h, int pitch, int row)
         {
             var (x,dx,dy) = CrossSection(row / nominal);
             double y = cy + row;
@@ -188,14 +188,14 @@ internal sealed partial class NbaMeterDetector
     // On mid-gray courts the ground beyond the shadow can match the rail
     // shade on both sides. The narrow bright rim and the dark band just
     // outside it are still visible. Require that pair on both curved edges.
-    private static bool HasRailOutline(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private static bool HasRailOutline(MeterPixels pixels, int width, int height, int stride,
         double x, double y, double dx, double dy, double shade)
     {
         if (OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, .78) ||
             OutsideRails(pixels, width, height, stride, x, y, dx, dy, shade, 1.15)) return true;
         return HasRim(pixels, -dx, -dy) && HasRim(pixels, dx, dy);
 
-        bool HasRim(ReadOnlySpan<byte> data, double nx, double ny)
+        bool HasRim(MeterPixels data, double nx, double ny)
         {
             double brightest = shade;
             for (double offset = .44; offset <= .90; offset += .055)
@@ -208,7 +208,7 @@ internal sealed partial class NbaMeterDetector
         }
     }
 
-    private static bool OutsideRails(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private static bool OutsideRails(MeterPixels pixels, int width, int height, int stride,
         double x, double y, double dx, double dy, double shade, double radius)
     {
         var left = Pixel(pixels, width, height, stride, x - dx * radius, y - dy * radius);

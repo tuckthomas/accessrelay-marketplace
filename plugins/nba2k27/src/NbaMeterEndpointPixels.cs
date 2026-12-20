@@ -4,7 +4,7 @@ internal sealed partial class NbaMeterDetector
 {
     // The normal at the top of the same curve used by ReadRibbon. Measure the
     // distance to its outer edge in screen pixels, independently of green depth.
-    internal double? ReadEndpoint(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    internal double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
         ref double x, ref double y, double side, double bar)
     {
         const double slope = .76 - .07;

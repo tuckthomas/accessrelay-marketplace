@@ -5,7 +5,7 @@ internal sealed partial class NbaMeterDetector
     internal static int PixelOffset(int width, int height, int stride, double x, double y) =>
         Math.Clamp((int)Math.Round(y), 0, height - 1) * stride + 4 * Math.Clamp((int)Math.Round(x), 0, width - 1);
 
-    private static int CapBackground(ReadOnlySpan<byte> pixels, int width, int height, int stride, Cap cap)
+    private static int CapBackground(MeterPixels pixels, int width, int height, int stride, Cap cap)
     {
         int total = 0;
         foreach (int x in (ReadOnlySpan<int>)[cap.Left - 2, cap.Right + 2])
@@ -20,7 +20,7 @@ internal sealed partial class NbaMeterDetector
     // A translucent neutral strip attenuates the court's tint. Accept moderate
     // residual tint only when both exterior samples agree and it points in
     // the same color direction. A uniform colored surface must fail this test.
-    private static bool TintReduced(ReadOnlySpan<byte> p, int width, int height, int stride,
+    private static bool TintReduced(MeterPixels p, int width, int height, int stride,
         double x, double y, double dx, double dy, double offset, int chroma)
     {
         if (chroma > 52) return false;
@@ -37,7 +37,7 @@ internal sealed partial class NbaMeterDetector
         return dot > 0 && Math.Abs(sr * blue - sb * r) <= .35 * dot;
     }
 
-    internal static double BilinearLuma(ReadOnlySpan<byte> p, int width, int height, int stride, double x, double y)
+    internal static double BilinearLuma(MeterPixels p, int width, int height, int stride, double x, double y)
     {
         x = Math.Clamp(x, 0, width - 1);
         y = Math.Clamp(y, 0, height - 1);
@@ -49,7 +49,7 @@ internal sealed partial class NbaMeterDetector
         double bottom = Luma(p, a + row) * (1 - u) + Luma(p, b + row) * u;
         return top * (1 - v) + bottom * v;
 
-        static double Luma(ReadOnlySpan<byte> data, int i) =>
+        static double Luma(MeterPixels data, int i) =>
             (data[i + 2] * 77 + data[i + 1] * 150 + data[i] * 29) / 256d;
     }
 }

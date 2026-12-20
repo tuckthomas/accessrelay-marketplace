@@ -307,6 +307,7 @@ internal static class MeterChecks
         }
         DrawArrow2(greenCap: true, withTick: true);
         var found = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 green-cap vertical meter was not detected.");
+        ClassifiedMeterFrame.Check(new NbaArrow2MeterDetector(arrowSettings), arrowSettings, frame, w, h, found);
         if (!found.MeasuredFill || found.Bow != 0 || found.Progress is < 0.42 or > 0.56)
             throw new Exception($"Arrow 2 fill measurement was unexpected: {found}");
         // ReadEndpoint checks the near-top finish zone (within 1.65 * width of the tip).
@@ -320,8 +321,29 @@ internal static class MeterChecks
         detector.ResetSession();
         DrawArrow2(greenCap: false, withTick: true);
         var gray = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 zero-green fallback missed the vertical meter.");
+        ClassifiedMeterFrame.Check(new NbaArrow2MeterDetector(arrowSettings), arrowSettings, frame, w, h, gray);
         if (!gray.MeasuredFill || !gray.InferredCap || gray.Progress is < 0.40 or > 0.60)
             throw new Exception($"Arrow 2 zero-green progress was unexpected: {gray}");
+
+        // Verify GPU edge screening matches CPU on cluttered green/white distractors
+        // and skips pixel reads for wall-less distractors.
+        DrawArrow2(greenCap: true, withTick: true);
+        for (int y = 260; y < 300; y++) for (int x = 180; x < 216; x++) { int o = y * stride + x * 4; frame[o] = 50; frame[o + 1] = 215; frame[o + 2] = 60; }
+        for (int y = 260; y < 360; y++) for (int x = 960; x < 984; x++) { int o = y * stride + x * 4; frame[o] = frame[o + 1] = frame[o + 2] = 215; }
+        var cpuClutter = new NbaArrow2MeterDetector(arrowSettings).Detect(frame, w, h, stride)
+            ?? throw new Exception("Arrow 2 missed the meter on a cluttered frame.");
+        var screened = new ClassifiedMeterFrame(frame, w, h, arrowSettings) { EvaluateEdges = true };
+        var gpuClutter = new NbaArrow2MeterDetector(arrowSettings).Detect(new MeterPixels(screened, w, h), w, h, stride);
+        if (gpuClutter != cpuClutter || screened.BandEdgeCalls == 0 || screened.Reads >= frame.Length / 40)
+            throw new Exception($"Arrow 2 GPU edge screening diverged ({gpuClutter} vs {cpuClutter}, calls={screened.BandEdgeCalls}, reads={screened.Reads}).");
+        // Verify wall-less distractors alone trigger GPU screening with zero pixel reads.
+        for (int i = 0; i < frame.Length; i += 4) { frame[i] = 32; frame[i + 1] = 30; frame[i + 2] = 28; frame[i + 3] = 255; }
+        for (int y = 260; y < 300; y++) for (int x = 180; x < 216; x++) { int o = y * stride + x * 4; frame[o] = 50; frame[o + 1] = 215; frame[o + 2] = 60; }
+        for (int y = 260; y < 360; y++) for (int x = 960; x < 984; x++) { int o = y * stride + x * 4; frame[o] = frame[o + 1] = frame[o + 2] = 215; }
+        var emptyGpu = new ClassifiedMeterFrame(frame, w, h, arrowSettings) { EvaluateEdges = true };
+        if (new NbaArrow2MeterDetector(arrowSettings).Detect(new MeterPixels(emptyGpu, w, h), w, h, stride) is not null
+            || emptyGpu.BandEdgeCalls < 2 || emptyGpu.Reads != 0)
+            throw new Exception($"Arrow 2 distractors should be rejected on GPU without pixel reads (calls={emptyGpu.BandEdgeCalls}, reads={emptyGpu.Reads}).");
     }
     private static void Reject(Action action,string message) { try {action();} catch(InvalidDataException){return;} throw new Exception(message); }
 }

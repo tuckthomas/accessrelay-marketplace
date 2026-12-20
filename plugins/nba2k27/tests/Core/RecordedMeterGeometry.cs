@@ -11,7 +11,7 @@ internal sealed class RecordedMeterGeometry(JsonElement rows, bool preferImages 
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
     internal bool HasObservation { get; private set; }
-    public NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride) => Current;
+    public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride) => Current;
     public void Reset() { }
 
     internal void Read(JsonElement frame, long seq, int w, int h)

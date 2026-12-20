@@ -71,7 +71,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _continuous = true;
     }
 
-    internal void Observe(INbaMeterDetector detector, ReadOnlySpan<byte> pixels, int width, int height,
+    internal void Observe(INbaMeterDetector detector, MeterPixels pixels, int width, int height,
         int stride, long ticks, VisionSignalContext context)
     {
         if (!Active) return;

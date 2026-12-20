@@ -5,7 +5,7 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 /// <summary>Causal meter progression; the protruding, input-driven tempo tick is never the clock.</summary>
 internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSettings configuration, VisionSettings settings,
-    INbaMeterDetector? detector = null) : IVisionLivePredictor, IVisionCaptureGapTiming
+    INbaMeterDetector? detector = null) : IVisionClassifiedPredictor, IVisionCaptureGapTiming
 {
     private readonly INbaMeterDetector _detector = detector ?? NbaMeterDetectorFactory.Create(configuration);
     private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
@@ -27,7 +27,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private bool _curvedMeter;
     private bool _sawPreShotClear;
     private NbaMeterDetector.Measurement? _last;
-    public string Name => "CPU meter geometry";
+    public string Name => "Meter geometry";
+    public VisionColorRules ColorRules { get; } = new(
+        NbaMeterDetector.Hue(configuration.TargetRed, configuration.TargetGreen, configuration.TargetBlue),
+        configuration.ColorToleranceDegrees, 100, 40, 148, configuration.ShotMeterGraphic == "Arrow 2" ? 24 : 22,
+        115, 85, 65, 0, 60);
     public VisionControllerAction Action { get; } = configuration.Action(profile, settings);
     public bool CanArm => profile.UsesShotMeter && _width > 0 && _height > 0;
     public string Status => CanArm ? "Meter detection is ready." : "Waiting for a live frame.";
@@ -52,6 +56,15 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     }
 
     public VisionSignalObservation Observe(ReadOnlySpan<byte> bgra, int width, int height, int stride,
+        long sequence, long generation, long captureTicks, VisionSignalContext context)
+        => ObservePixels(bgra, width, height, stride, sequence, generation, captureTicks, context);
+
+    public VisionSignalObservation ObserveClassified(IVisionClassifiedFrame frame, int width, int height,
+        long sequence, long generation, long captureTicks, VisionSignalContext context)
+        => ObservePixels(new MeterPixels(frame, width, height), width, height, checked(width * 4),
+            sequence, generation, captureTicks, context);
+
+    private VisionSignalObservation ObservePixels(MeterPixels bgra, int width, int height, int stride,
         long sequence, long generation, long captureTicks, VisionSignalContext context)
     {
         long began = Stopwatch.GetTimestamp();

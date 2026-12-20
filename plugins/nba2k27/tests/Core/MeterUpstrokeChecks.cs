@@ -12,7 +12,7 @@ internal static class MeterUpstrokeChecks
         internal NbaMeterDetector.Measurement Meter;
         public bool Ambiguous => false;
         public void Reset() { }
-        public NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride) => Meter;
+        public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride) => Meter;
     }
 
     internal static void Run()

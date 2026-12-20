@@ -10,7 +10,7 @@ internal sealed partial class NbaMeterDetector
     private bool _grayNeedsClear;
     internal (long Ticks, Measurement Meter)? ConfirmedGrayOpening { get; private set; }
 
-    private Measurement? FindGrayMeter(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private Measurement? FindGrayMeter(MeterPixels pixels, int width, int height, int stride,
         VisionCrop initial, long captureTicks)
     {
         var prior = _grayCandidate;
@@ -103,7 +103,9 @@ internal sealed partial class NbaMeterDetector
         };
     }
 
-    private Measurement? SearchGray(ReadOnlySpan<byte> pixels, int width, int height, int stride, VisionCrop area)
+    private readonly List<(double X, double Y, int Height, double MeanWidth)> _graySeeds = [];
+
+    private Measurement? SearchGray(MeterPixels pixels, int width, int height, int stride, VisionCrop area)
     {
         var viewport = settings.Viewport;
         int step = Math.Max(1, height / 420);
@@ -125,9 +127,13 @@ internal sealed partial class NbaMeterDetector
                 bool lit = false;
                 if (x < cols)
                 {
-                    int b = pixels[pos], g = pixels[pos + 1], r = pixels[pos + 2];
-                    int low = Math.Min(b, Math.Min(g, r));
-                    lit = low >= 148 && Math.Max(b, Math.Max(g, r)) - low < 22;
+                    if (pixels.Classified) lit = (pixels.FlagsAt(left + x * step, top + y * step) & 2) != 0;
+                    else
+                    {
+                        int b = pixels[pos], g = pixels[pos + 1], r = pixels[pos + 2];
+                        int low = Math.Min(b, Math.Min(g, r));
+                        lit = low >= 148 && Math.Max(b, Math.Max(g, r)) - low < 22;
+                    }
                     _mask[row + x] = lit;
                 }
                 if (lit) { run++; continue; }
@@ -136,7 +142,7 @@ internal sealed partial class NbaMeterDetector
             }
         }
 
-        Measurement? best = null;
+        _graySeeds.Clear();
         for (int start = 0; start < count; start++)
         {
             if (!_mask[start]) continue;
@@ -154,7 +160,31 @@ internal sealed partial class NbaMeterDetector
                 footX += p % cols; footCount++;
             }
             double xEnd = left + step * footX / footCount, yEnd = top + step * blob.MaxY;
-            var candidate = FitGray(pixels, width, height, stride, xEnd, yEnd, h, meanWidth, step);
+            _graySeeds.Add((xEnd, yEnd, h, meanWidth));
+        }
+
+        bool screened = ScreenGray(pixels, height);
+        if (pixels.Classified && !screened)
+        {
+            foreach (var (xEnd, yEnd, h, meanWidth) in _graySeeds)
+            {
+                double max = Math.Min(Math.Min(height * .38, yEnd), h / .055);
+                double extent = Math.Min(max, Math.Max(KnownGrayHeight * 1.05, meanWidth * 18 * 1.12));
+                if (extent >= Math.Max(height * .035, h / 1.05))
+                    pixels.Queue(xEnd, yEnd, extent * .32, extent * .94, extent * .06);
+            }
+        }
+
+        Measurement? best = null;
+        Span<VisionBand> local = stackalloc VisionBand[MaxGrayFits];
+        for (int k = 0; k < _graySeeds.Count; k++)
+        {
+            var (xEnd, yEnd, h, meanWidth) = _graySeeds[k];
+            int start = 0, fits, refine;
+            if (screened) (start, fits, refine) = _ranges[k];
+            else fits = GrayBands(xEnd, yEnd, h, meanWidth, height, local, out refine);
+            var candidate = FitGray(pixels, width, height, stride, h, meanWidth, step,
+                screened ? _bands.AsSpan(start, fits) : local[..fits], refine, screened ? _scores.AsSpan(start, fits) : default);
             if (candidate is not { } meter) continue;
             if (meter.TargetX < viewport.Left * width || meter.TargetX >= (viewport.Left + viewport.Width) * width ||
                 meter.TargetY < viewport.Top * height) continue;
@@ -164,20 +194,22 @@ internal sealed partial class NbaMeterDetector
         return best;
     }
 
-    private Measurement? FitGray(ReadOnlySpan<byte> pixels, int width, int height, int stride,
-        double xEnd, double yEnd, double fillHeight, double meanWidth, int step)
+    private double KnownGrayHeight => _grayCandidate?.Height ?? Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
+
+    private const int MaxGrayFits = 9 * 2 * 3;
+
+    private int GrayBands(double xEnd, double yEnd, double fillHeight, double meanWidth, int height,
+        Span<VisionBand> bands, out int refine)
     {
-        double known = _grayCandidate?.Height ?? Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
+        double known = KnownGrayHeight;
         double estimated = meanWidth * 18;
         ReadOnlySpan<double> heights = [known, known * 1.05, known * .95, estimated, estimated * .9, estimated * 1.12, estimated * .8];
         ReadOnlySpan<double> refinements = [known * 1.025, known * .975];
-        Measurement? best = null;
-        double bestFit = double.NegativeInfinity;
+        int count = 0;
+        refine = 0;
         for (int i = 0; i < heights.Length + refinements.Length; i++)
         {
-            // Refine only a validated shape. A five-percent step can move the
-            // next search window by several pixels as the meter crosses a logo.
-            if (i == heights.Length && (known <= 0 || !best.HasValue)) break;
+            if (i == heights.Length) refine = count;
             double h = i < heights.Length ? heights[i] : refinements[i - heights.Length];
             if (h < height * .035 || h > height * .38 || fillHeight > h * 1.05 || fillHeight < h * .055 || yEnd < h) continue;
             double bar = Rails is { } saved && Math.Abs(h / saved.HeightPx - 1) <= .08 ? saved.ThicknessPx : h / 8.4;
@@ -188,26 +220,44 @@ internal sealed partial class NbaMeterDetector
                 foreach (double shift in (ReadOnlySpan<double>)[0, -.18, .18])
                 {
                     double x = center + shift * bar;
-                    if (!HasGrayEdges(pixels, width, height, stride, x, y, side, h, bar)) continue;
-                    var reading = ReadRibbon(pixels, width, height, stride, x, y, side,
-                        bar, h, verifyOutline: true, out double outline);
-                    if (reading is not { } m || outline < .81 ||
-                        Math.Abs(m.Progress * .9 * m.Height - fillHeight) > Math.Max(2 * step, bar * .65)) continue;
-                    double reference = known > 0 ? known : estimated;
-                    double fit = outline - .65 * Math.Abs(m.Height / reference - 1)
-                        - .30 * Math.Abs(m.Progress * .9 * m.Height - fillHeight) / bar;
-                    if (fit > bestFit)
-                    {
-                        best = m with { Score = outline };
-                        bestFit = fit;
-                    }
+                    bands[count++] = new(x, y, h, side*.19*h, -side*.07*h, bar);
                 }
+            }
+        }
+        return count;
+    }
+
+    private Measurement? FitGray(MeterPixels pixels, int width, int height, int stride, double fillHeight, double meanWidth,
+        int step, ReadOnlySpan<VisionBand> bands, int refine, ReadOnlySpan<VisionBandResult> scores)
+    {
+        Measurement? best = null;
+        double bestFit = double.NegativeInfinity;
+        double known = KnownGrayHeight;
+        double reference = known > 0 ? known : meanWidth * 18;
+        for (int i=0; i<bands.Length; i++)
+        {
+            // Preserve the CPU rule that only a validated fit may enter refinement.
+            if (i == refine && (known <= 0 || !best.HasValue)) break;
+            if (!scores.IsEmpty && !PossibleFill(scores[i])) continue;
+            var (x,y,h,bow,_,bar) = bands[i];
+            int side = Math.Sign(bow);
+            if (!HasGrayEdges(pixels, width, height, stride, x, y, side, h, bar)) continue;
+            var reading = ReadRibbon(pixels, width, height, stride, x, y, side,
+                bar, h, verifyOutline: true, out double outline);
+            if (reading is not { } m || outline < .81 ||
+                Math.Abs(m.Progress * .9 * m.Height - fillHeight) > Math.Max(2 * step, bar * .65)) continue;
+            double fit = outline - .65 * Math.Abs(m.Height / reference - 1)
+                - .30 * Math.Abs(m.Progress * .9 * m.Height - fillHeight) / bar;
+            if (fit > bestFit)
+            {
+                best = m with { Score = outline };
+                bestFit = fit;
             }
         }
         return best;
     }
 
-    private static bool HasGrayEdges(ReadOnlySpan<byte> pixels, int width, int height, int stride,
+    private static bool HasGrayEdges(MeterPixels pixels, int width, int height, int stride,
         double cx, double cy, int side, double h, double bar)
     {
         int matched = 0;

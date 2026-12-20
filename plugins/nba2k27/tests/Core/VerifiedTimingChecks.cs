@@ -9,7 +9,7 @@ internal static class VerifiedTimingChecks
         public double Fill;
         public bool Ambiguous => false;
         public void Reset() { }
-        public NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+        public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride)
             => new NbaMeterDetector.Measurement(new(.1, .1, .2, .6), Fill, .96, 170, 40, 40) { MeasuredFill = true };
     }
 

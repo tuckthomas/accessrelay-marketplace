@@ -1,58 +1,168 @@
-# AccessRelay Marketplace
+<div align="center">
+  <img src="docs/images/accessrelay.png" alt="AccessRelay Marketplace logo" width="112" height="112" />
+  <h1>AccessRelay Marketplace</h1>
+  <p><strong>Controller scripts, game profiles, and training tools for AccessRelay Studio.</strong></p>
+</div>
 
-This repository owns scripts, controller profiles and game/training implementations.
-Studio's generic engine, plugin host and shared UI live in
-[accessrelay-studio](https://github.com/tuckthomas/accessrelay-studio).
+<p align="center">
+  <img src="https://img.shields.io/badge/.NET-10-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=111827" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  <img src="https://img.shields.io/badge/Lua-2C2D72?style=for-the-badge&logo=lua&logoColor=white" alt="Lua" />
+  <img src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.13" />
+  <img src="https://img.shields.io/badge/Vitest-5-729B1B?style=for-the-badge&logo=vitest&logoColor=white" alt="Vitest 5" />
+  <img src="https://img.shields.io/badge/pnpm-11-F69220?style=for-the-badge&logo=pnpm&logoColor=white" alt="pnpm 11" />
+</p>
 
-In Studio, open **Add-Ons** to filter by game or package type, review the publisher and install or update a package. Use **Open** on the game card to access its tools. Standalone controller packs appear in **Controller → Plugins**. Installed training workflows appear in **Model Training**. Installation leaves recording, inference and output stopped.
+AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://github.com/tuckthomas/accessrelay-studio). Players can install a game workspace and keep their existing controller profiles. Each listing in [the catalog](catalog.json) points to a specific package so developers can inspect the same files Studio loads.
 
-## [NBA 2K27](plugins/nba2k27)
+[Install an add-on](#install-an-add-on) · [NBA 2K27](#nba-2k27) · [Gallery](#gallery) · [Build from source](#development-setup) · [Package a release](#package-a-release)
 
-The current package is **2.1.27**. It owns the shot profiles, camera choices, meter and player tracking, shot feedback recognition, automatic timing corrections, Lua practice and training workflows. The package includes the licensed pose and OCR capture models. It includes no trained shot-release model.
+## What is implemented
 
-**NBA 2K27 shot profiles** save player height, three-point rating, base and upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). In **Add-Ons → NBA 2K27**, choose the profile for your current camera. A camera change invalidates the previous model and calibration association.
+- **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Add-Ons page and check for updates.
+- **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
+- **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
+- **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
 
-Select **Start assistance** once and take your shots. The add-on reads game feedback and adjusts timing automatically during play. There is no practice or confirmation step. Older profiles and shot history stay available.
+## Install an add-on
 
-Update the add-on when upgrading Studio. Existing profiles, clips, calibrated data and user Lua stay local. Keep any prior package version used by a linked controller profile. The trainer checks its exact manifest before editing it. See the [setup and calibration guide](plugins/nba2k27/README.md), [controller recording guide](plugins/nba2k27/docs/controller-shot-trainer.md) and [first real-footage candidate report](docs/nba2k27-first-candidate.md).
+1. In Studio, open **Add-Ons**. Filter by game or content type and review the publisher, source, and package details.
+2. Choose **Install**. After installation, use **Open** on the game card for live tools or **Open training** for its training workspace.
+3. For an existing installation, choose **Review updates** to update one or more packages. **Later** leaves the installed versions in place.
 
-## Package contracts
+If Studio reports an unsupported runtime contract, [update Studio](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/windows-updates.md) first. Then return to **Add-Ons** and retry the package update.
 
-Schema/API 1 uses sandboxed Lua/declarative tuning. Schema/API 2 loads .NET, UI and
-workflow code with the user's permissions; it is trusted code, not a sandbox.
-Listings declare nativeCode: true. Review source before installing. Every asset
-has a checked path, size and SHA-256. Older enabling-only manifests remain in history;
-new Studio versions require an actual implementation package.
+## NBA 2K27
 
-## Build and verify
+A shot profile keeps player height, three-point rating, jump shot, release blend, speed, and camera together. Choose the profile that matches the current camera before using assistance. Changing cameras invalidates the previous model and calibration match.
 
-Use a sibling `AccessRelayStudio-Source` checkout of [Studio main](https://github.com/tuckthomas/accessrelay-studio) for the shared SDK and controls. Run the following in this repository.
+| In Studio | What you can do |
+| --- | --- |
+| [Shot meter](plugins/nba2k27/README.md) | Select Curve or Arrow 2, match the in-game meter settings, and choose the shot trigger. The add-on tracks the fill and reads timing feedback during play. |
+| [Lua shot trainer](plugins/nba2k27/docs/controller-shot-trainer.md) | Record separate standing, off-dribble, and fade-away shots. Convert a baseline into a standalone Lua script and assign it to a control. |
+| [Model Training](plugins/nba2k27/docs/vision-model-workflow.md) | Record clips, review the evidence, and train a model for a specific profile and camera. |
+| [Record diagnostics](plugins/nba2k27/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each configured shot input. Review the trigger, detector observations, and feedback together. |
 
-    pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
-    pnpm install --frozen-lockfile
-    dotnet build plugins/nba2k27/accessrelay.nba2k27.csproj -c Release
-    pnpm --dir plugins/nba2k27 build
-    dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
-    pnpm --dir plugins/nba2k27 test
-    python -S -m unittest discover -s plugins/nba2k27/tests/python -p "test_*.py"
-    python tools/validate.py
+Live assistance reads individual frames. **Record diagnostics** enables the short video buffer separately. A clip includes up to 300 ms before the press, even when the detector misses the meter.
 
-Use ACCESSRELAY_SDK_ROOT for UI/tests and -p:HostSdkRoot=<path> for .NET with a
-custom checkout path. The optional tools/Install-NbaCaptureModels.ps1 populates a
-development cache from pinned upstream URLs; Studio does not run it.
+## Privacy and package trust
 
-Contributions add packages/<id>/<version>/pack.json, declared resources, source,
-licenses and a catalog entry with the exact manifest SHA-256. Published versions
-are immutable: use a new version for changes. tools/validate.py checks identities,
-resource hashes and implementation source provenance without executing the package.
-Earlier sample packages remain unlisted.
+Installation leaves capture, recording, inference, and controller output stopped. Studio keeps your profiles, clips, calibration data, and Lua scripts locally. Game packages have different levels of access.
 
-To publish a change, increment the plugin version, then run tools/package_nba.py
-with --model-cache pointing to a verified capture-model directory. The packager
-refuses to rewrite a version already committed to Git.
+| Package format | What Studio loads | Access |
+| --- | --- | --- |
+| Schema/API 1 | Controller profiles, tuning data, and Lua scripts | Studio’s restricted Lua environment |
+| Schema/API 2 | .NET assemblies, UI modules, and optional Python workflows | Trusted code running with your Windows permissions. Listings declare `nativeCode: true`. |
 
-Source-only development branches can validate the existing published catalog with
-`python tools/validate.py --catalog-only`. This still verifies every manifest and
-asset hash. The default command also compares package provenance with current
-plugin sources and is required after building a new package. Historical packages
-are not rewritten to match unpublished development changes.
+Studio checks each declared path, size, and SHA-256 digest. A matching hash confirms that the files match the listing. It cannot establish who wrote the code or what the code will do. Review the [plugin contract](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/installed-game-plugins.md) before installing or publishing an implementation.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    build["Package builder"] --> listing["Catalog listing"]
+    build --> files["Versioned package"]
+    listing -->|Player selects a version in Add-Ons| loader["Studio package loader"]
+    files -->|Manifest and assets| loader
+    loader --> controller["Controller profiles"]
+    loader --> game["Game workspace"]
+    loader --> training["Model Training"]
+```
+
+| Area | Software | Responsibility |
+| --- | --- | --- |
+| Distribution | JSON, SHA-256 | Match a listing to one immutable package version and its resources |
+| Runtime | C#, .NET 10 | Implement game profiles, detection, feedback, and calibration using Studio’s shared contracts |
+| Interface | TypeScript, React 19 | Build game controls using Studio’s React instance, shared components, theme, and preview |
+| Training | Python, ONNX | Prepare datasets and evaluate models for local inference |
+| Host | [AccessRelay Studio](https://github.com/tuckthomas/accessrelay-studio) | Capture frames, schedule controller output, manage installations, and store local data |
+
+## Requirements
+
+Players need a compatible installation of [Studio for Windows](https://github.com/tuckthomas/accessrelay-studio#install-on-windows). Studio reads the catalog directly.
+
+For development, the Windows verification workflow uses the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), Node.js 24, pnpm 11, Python 3.13, and PowerShell. The Studio source checkout supplies the .NET contracts and shared UI.
+
+## Development setup
+
+Place the two checkouts next to one another. The default project paths expect these directory names.
+
+```text
+workspace/
+  AccessRelayStudio-Source/
+  AccessRelayMarketplace-Source/
+```
+
+From the Marketplace repository root, install the locked dependencies and build the add-on.
+
+```powershell
+pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
+pnpm install --frozen-lockfile
+dotnet build plugins/nba2k27/accessrelay.nba2k27.csproj -c Release
+pnpm --dir plugins/nba2k27 build
+```
+
+For a different Studio location, set `ACCESSRELAY_SDK_ROOT` for the UI and tests, and pass `-p:HostSdkRoot=<path>` to .NET. Use the same checkout for both.
+
+## Verification
+
+```powershell
+dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
+pnpm --dir plugins/nba2k27 test
+python -S -m unittest discover -s plugins/nba2k27/tests/python -p "test_*.py"
+python tools/validate.py --catalog-only
+```
+
+Use `--catalog-only` when editing source ahead of a release. It still checks the published manifests and assets. Full validation also compares the packaged source inventory with the current implementation. The [desktop integration guide](plugins/nba2k27/tests/desktop/README.md) covers loading a package in an isolated Studio fixture.
+
+## Package a release
+
+1. Choose a new version in [package.json](plugins/nba2k27/package.json) and the [project file](plugins/nba2k27/accessrelay.nba2k27.csproj). The builder refuses to overwrite a version already committed to Git.
+2. If you need a local copy of the capture models, run `./tools/Install-NbaCaptureModels.ps1`. It verifies the downloads and populates `artifacts/AutoCaptureModels`.
+3. Build the package and run full validation. Adjust `--model-cache` if your verified models are elsewhere.
+
+```powershell
+python tools/package_nba.py --sdk ../AccessRelayStudio-Source --model-cache ./artifacts/AutoCaptureModels
+python tools/validate.py
+```
+
+Review the new `packages/<id>/<version>/pack.json`, its declared files and notices, and the matching manifest hash in `catalog.json` together. Include the implementation source with the release. Keep older versions available for profiles that reference them.
+
+## Gallery
+
+These screenshots show Studio’s Add-Ons catalog and the packaged NBA 2K27 interface with a sample profile in the desktop preview. Select an image to open it at full size.
+
+| Add-Ons catalog | Model Training |
+| --- | --- |
+| [![NBA 2K27 game card with source, open, and training actions](docs/images/add-ons.png)](docs/images/add-ons.png) | [![Training folders, capture settings, and player profile in Model Training](docs/images/model-training.png)](docs/images/model-training.png) |
+
+| Shot meter | Lua shot trainer |
+| --- | --- |
+| [![Shot profile with trigger, activation, meter graphic, size, and placement](docs/images/shot-meter.png)](docs/images/shot-meter.png) | [![Trainer showing the three shot categories and the standing shot baseline controls](docs/images/lua-shot-trainer.png)](docs/images/lua-shot-trainer.png) |
+
+## Repository layout
+
+```text
+catalog.json                   Listings read by Studio
+packages/<id>/<version>/       Published manifests and checked resources
+plugins/nba2k27/
+  src/                         Runtime, detection, and feedback rules
+  ui/                          Game workspace and controller tuning
+  training/                    Training, dataset, and experiment scripts
+  tests/                       Runtime, interface, Python, and desktop checks
+  docs/                        Setup, recording, and training guides
+  notices/                     Capture model sources and licenses
+tools/                         Package builder, model installer, and validator
+docs/                          Benchmark reports and evaluation results
+```
+
+## Current limitations
+
+- The included pose and text recognition models help locate players and read feedback. The package ships without a trained shot-release model. See the [first gameplay evaluation](docs/nba2k27-first-candidate.md).
+- Arrow 2 detection uses geometry derived from the meter preview. It still needs verification against real gameplay.
+- A linked controller profile needs the exact package version and manifest hash for retuning. A saved standalone Lua script can still play without the original package.
+
+## License
+
+Original Marketplace source uses the [BSD Zero Clause License](LICENSE) (`0BSD`). The bundled capture models have separate [Apache 2.0 license terms](plugins/nba2k27/notices/capture-models-APACHE-2.0.txt), [notices](plugins/nba2k27/notices/capture-models-NOTICE.txt), and [source information](plugins/nba2k27/notices/capture-models.md).

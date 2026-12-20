@@ -375,12 +375,22 @@ internal static class MeterContinuityChecks
             return pixels;
         }
         var detector = new NbaMeterDetector(new());
+        var classified = new NbaMeterDetector(new());
+        var unfiltered = new NbaMeterDetector(new());
+        int batches = 0;
         // Simulate a fast sideways dribble pull-up shifting 30 px per frame across consecutive frames.
         for (int f = 0; f < 4; f++)
         {
-            var found = detector.Detect(RenderAt(640 - f * 30, .20 + f * .12), w, h, stride);
+            var image = RenderAt(640 - f * 30, .20 + f * .12);
+            var found = detector.Detect(image, w, h, stride);
+            ClassifiedMeterFrame.Check(classified, new(), image, w, h, found);
+            var frame = new ClassifiedMeterFrame(image, w, h, new()) { AcceptAll = true };
+            var observed = unfiltered.Detect(new MeterPixels(frame, w, h), w, h, stride);
+            batches += frame.BandCalls;
+            Check(observed == found, "Band bounds must still be refined against source pixels.");
             Check(found is { } m && m.Score >= .65 && m.Progress > .10, $"Moving meter dropped at step {f}: {found}.");
         }
+        Check(batches > 0, "Moving meter fixture never requested band scoring.");
     }
 
     private static void DelayedOffDribbleMeterAcquiresAfterClearSearch()
@@ -499,7 +509,7 @@ internal static class MeterContinuityChecks
         internal bool IsAmbiguous;
         public bool HasRailIdentity { get; set; }
         public bool Ambiguous => IsAmbiguous;
-        public NbaMeterDetector.Measurement? Detect(ReadOnlySpan<byte> pixels, int width, int height, int stride) => Next;
+        public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride) => Next;
         public void Reset() { }
     }
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
