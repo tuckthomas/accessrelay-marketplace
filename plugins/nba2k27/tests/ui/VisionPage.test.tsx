@@ -72,7 +72,9 @@ describe('vision workflows', () => {
     expect(screen.getByRole('combobox', { name: 'Image preparation' }).textContent).toContain('CPU');
     selectValue(screen.getByRole('combobox', { name: 'Image preparation' }), 'd3D11Cuda');
     expect(hasUnsavedChanges()).toBe(true);
-    expect(screen.getByText(/Experimental GPU preparation is observation-only/)).toBeTruthy();
+    expect(screen.getByText(/Choose CPU image preparation for automatic release/)).toBeTruthy();
+    expect(screen.getByText(/Live pose detection uses separate image processing/)).toBeTruthy();
+    expect(screen.getByText(/Off by default\. The model must pass/)).toBeTruthy();
     view.rerender(<GameAddonPage addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={vi.fn()} state={{ ...state, settings: { ...state.settings } }} status={{ session: { canArm: true } }} command={command} />);
     expect((screen.getByRole('checkbox', { name: 'Automatic release' }) as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Save analysis settings' }));
@@ -183,6 +185,7 @@ describe('vision workflows', () => {
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
     fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
+    expect(within(dialog).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '7' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height inches' }), { target: { value: '4' } });
@@ -249,6 +252,18 @@ describe('vision workflows', () => {
     expect(within(editor).getByText('1 of 5 areas marked')).toBeTruthy();
     expect(hasUnsavedChanges()).toBe(true);
     expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a shared gamertag without switching to meter assistance or rewriting model settings', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ assistance: { gameSettings: { gamertag: 'Player one', shotMeterGraphic: 'Arrow 2' } } });
+    render(<VisionPage mode="training" state={state} status={null} command={command} />);
+    fireEvent.change(screen.getByDisplayValue('Player one'), { target: { value: 'Player two' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save gamertag' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      profileId: profile.id, controlsOnly: true, restart: false,
+      configuration: expect.objectContaining({ enabled: false, gamertag: 'Player two', shotMeterGraphic: 'Arrow 2' }),
+    })));
   });
 
   it('detects capture areas without manual drawing and requires review before using the proposal', async () => {

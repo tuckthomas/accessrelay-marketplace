@@ -2,6 +2,15 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
 
+// Normal timing is saved by Studio under the same action key. Keep the
+// other groups absolute so a later normal adjustment cannot shift them.
+internal sealed record NbaTimingPreset(double? Moving, double? MinimalGreen, Dictionary<string, double>? Variants)
+{
+    internal bool Valid => (Moving is null or >= -1000 and <= 1000) &&
+        (MinimalGreen is null or >= -1000 and <= 1000) &&
+        Variants?.Any(v => v.Key.Length is 0 or > 128 || v.Value is not (>= -1000 and <= 1000)) != true;
+}
+
 internal sealed class NbaShotTiming
 {
     // The composed axes describe what the game saw on the trigger poll.
@@ -42,7 +51,24 @@ internal sealed class NbaShotTiming
     private sealed record Layout(long Generation, string Key, long Token, bool Coverage);
     private volatile Layout? _layout;
     private volatile Calibration? _calibration;
+    private string? _predictorKey;
     private volatile VisionActionReceipt? _confirmed;
+
+    internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter)
+    {
+        _predictorKey = key;
+        _confirmed = null;
+        _layout = null;
+        Array.Clear(_attempts);
+        _calibration = meter.TimingPresets?.GetValueOrDefault(key) is { } preset
+            ? new(0, key, settings.FeedbackCorrection(key, true), preset.Moving, preset.MinimalGreen, preset.Variants)
+            : null;
+    }
+
+    internal NbaTimingPreset? Snapshot(string key, long generation, double shared) =>
+        _calibration is { } live && live.Key == key && live.Shared == shared &&
+            (live.Generation == generation || _predictorKey == key && live.Generation < generation)
+            ? new(live.Moving, live.MinimalGreen, live.Variants) : null;
 
     internal Attempt? Find(long generation, long token)
     {
@@ -74,6 +100,11 @@ internal sealed class NbaShotTiming
 
     internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true, bool scoreboard = false)
     {
+        // Pause/resume advances the controller generation within a single
+        // predictor. Carry corrections only, never pending grades or backups.
+        if (_predictorKey == key && _calibration is { } current && current.Key == key &&
+            current.Generation < context.SessionGeneration)
+            _calibration = current with { Generation = context.SessionGeneration };
         bool match = measureGreen && (scoreboard || _layout is { Coverage: true } layout &&
             layout.Generation == context.SessionGeneration && layout.Key == key && layout.Token < context.ShotToken);
         var shot = new Attempt(context.SessionGeneration, context.ShotToken, 0, measureGreen, [])

@@ -249,7 +249,7 @@ internal static class VerifiedTimingChecks
         Grade("late", moving: true);
         if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
-        if (shared != .5 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
+        if (shared != initial + 6 * 4 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
             shared + evidence.Timing.MinimalGreenOffset(1, "key") != initial - 2.5)
             throw new Exception("Stationary timing drifted or changed the other groups' corrections.");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);

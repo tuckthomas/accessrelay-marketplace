@@ -5,7 +5,7 @@ export type StickTrajectory = {
   anchorTimeFraction: number; smooth: boolean; automaticDown: boolean;
 };
 
-const ms = (value: number) => Number(value.toFixed(2)).toString().replace('-', '−');
+const ms = (value: number) => Number(value.toFixed(3)).toString().replace('-', '−');
 
 export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTrajectory; correctionMs: number }) {
   const { durationMs, fullUpHoldMs, anchorFraction, anchorTimeFraction, smooth, automaticDown } = stroke;

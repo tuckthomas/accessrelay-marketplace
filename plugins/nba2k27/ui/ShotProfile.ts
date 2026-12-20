@@ -27,7 +27,7 @@ export function parseFeetInches(feet: string, inches: string) {
 
 export const meterDefaults = {
   version: 1, enabled: true, inputMode: 'rhythm', trigger: 'largeRight', activation: 'hold',
-  shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side',
+  shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side', gamertag: '',
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
   strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
@@ -52,16 +52,19 @@ export function isDirectionalTrigger(inputMode: string, trigger: string) {
   return inputMode === 'rhythm' && (trigger === 'physicalStick' || /^(left|right)(Up|Down|Left|Right)$/.test(trigger));
 }
 
-export function initialConfig(s: any) {
+export function initialConfig(s: any, assistance?: any) {
   const p = s?.pluginAssistance ?? {};
-  const { style: legacyStyle, ...rest } = p;
-  const shotMeterGraphic = p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
+  const shared = assistance?.gameSettings ?? {};
+  const { style: legacyStyle, AutoOcrTiming: importedTuning, ...rest } = p;
+  const shotMeterGraphic = shared.shotMeterGraphic ?? p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
   const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
   return {
     ...meterDefaults, ...rest, ...legacyStick,
+    autoOcrTiming: p.autoOcrTiming ?? importedTuning ?? meterDefaults.autoOcrTiming,
+    gamertag: shared.gamertag ?? p.gamertag ?? '',
     shotMeterGraphic,
-    shotMeterSize: p.shotMeterSize ?? meterDefaults.shotMeterSize,
-    shotMeterPlacement: p.shotMeterPlacement ?? meterDefaults.shotMeterPlacement,
+    shotMeterSize: shared.shotMeterSize ?? p.shotMeterSize ?? meterDefaults.shotMeterSize,
+    shotMeterPlacement: shared.shotMeterPlacement ?? p.shotMeterPlacement ?? meterDefaults.shotMeterPlacement,
     enabled: true, gameBuild: p.gameBuild || s?.trainingCapture?.gameBuild || '',
   };
 }

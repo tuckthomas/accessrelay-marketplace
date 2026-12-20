@@ -17,6 +17,7 @@ internal sealed record NbaMeterSettings
     public string ShotMeterGraphic { get; init; } = "Curve";
     public string ShotMeterSize { get; init; } = "Large";
     public string ShotMeterPlacement { get; init; } = "To The Side";
+    public string Gamertag { get; init; } = "";
     // Accept the legacy 2.1.26 style key on load without emitting it in new saves.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Style { get; init; }
@@ -36,6 +37,8 @@ internal sealed record NbaMeterSettings
     public double TargetProgress { get; init; } = 1;
     public bool SmoothStroke { get; init; }
     public bool AutoOcrTiming { get; init; } = true;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, NbaTimingPreset>? TimingPresets { get; init; }
     // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
     [System.Text.Json.Serialization.JsonIgnore]
     public int? PracticeDistanceFeet { get; init; }
@@ -72,6 +75,7 @@ internal sealed record NbaMeterSettings
             }
         }
         var meter = data.Deserialize<NbaMeterSettings>(Json) ?? throw new InvalidDataException("Meter settings are empty.");
+        meter = meter with { Gamertag = (meter.Gamertag ?? "").Trim().Normalize() };
         if (!hasGraphic && legacyStyle is not null)
             meter = meter with { ShotMeterGraphic = legacyStyle == "Arrow 2" ? "Arrow 2" : "Curve" };
         // Before paddle selection existed, confirmed profiles calibrated a physical stick hold.
@@ -85,11 +89,15 @@ internal sealed record NbaMeterSettings
     internal void Validate()
     {
         Viewport.Validate();
+        if (TimingPresets?.Any(p => p.Key.Length != 64 || !p.Key.All(char.IsAsciiHexDigit) ||
+            p.Value is null || !p.Value.Valid) == true)
+            throw new InvalidDataException("The saved shot timing values are invalid.");
         if (Version != 1 || InputMode is not ("button" or "rhythm") || Activation is not ("tap" or "hold")
             || (Trigger is null || (Trigger != "physicalStick" && !Controls.ContainsKey(Trigger) && !Directions.ContainsKey(Trigger)))
             || !ShotMeterGraphics.Contains(ShotMeterGraphic)
             || !ShotMeterSizes.Contains(ShotMeterSize)
             || !ShotMeterPlacements.Contains(ShotMeterPlacement)
+            || Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl)
             || TargetRed is < 0 or > 255 || TargetGreen is < 0 or > 255 || TargetBlue is < 0 or > 255
             || !Between(ColorToleranceDegrees, 5, 60) || !Between(HoldMs, 0, 250) || !Between(AcquisitionWindowMs,100,3000)
             || !Between(StrokeDurationMs, 8, 500) || !Between(AnchorFraction, 0, 1)

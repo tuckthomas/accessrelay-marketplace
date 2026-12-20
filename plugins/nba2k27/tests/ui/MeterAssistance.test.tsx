@@ -20,11 +20,59 @@ const liveResult = (id = 1, timing = 'excellent') => ({
 });
 
 describe('live meter assistance', () => {
+  it('saves tuning separately during a live recording and leaves assistance and feedback on', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ supportsFeedbackTuning: true, assistance: { key: 'current-setup', minimalGreenSeedMs: -2 } });
+    const status = { ...state.status, session: { running: true, modelReady: true }, output: { armed: true, sessionGeneration: 3 },
+      diagnosticRecording: { isRecording: true }, ocrEffectiveTimingMs: 12.625 };
+    const view = render(<Workspace mode="live" state={state} status={status} command={command} />);
+    const toggle = () => screen.getByRole('checkbox', { name: 'Auto-tune shot timing' }) as HTMLInputElement;
+    expect(toggle().checked).toBe(true);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().checked).toBe(false));
+    expect(command.mock.calls).toEqual([['feedbackTuningSet',
+      { profileId: 'shot-profile', configurationKey: 'current-setup', enabled: false }]]);
+    const saved = { ...state, settings: { ...state.settings, pluginAssistance: { ...state.settings.pluginAssistance,
+      autoOcrTiming: false, timingPresets: { 'current-setup': { minimalGreen: -3.375 } } } } };
+    view.rerender(<Workspace mode="live" state={saved} status={{ ...status, ocrFeedback: {
+      message: 'Early. Auto-tuning is off.', autoTuneEnabled: false } }} command={command} />);
+    expect(screen.getByText('Early. Auto-tuning is off.')).toBeTruthy();
+    expect(screen.getByText('12.625')).toBeTruthy();
+    expect(screen.getByText('-3.375')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Pause assistance' })).toBeTruthy();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    expect(command.mock.calls[1]).toEqual(['feedbackTuningSet',
+      { profileId: 'shot-profile', configurationKey: 'current-setup', enabled: true }]);
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the saved tuning choice after a failed write and switches it with the profile', async () => {
+    const command = vi.fn().mockRejectedValue(new Error('Could not save timing'));
+    const state = fixture({ supportsFeedbackTuning: true });
+    const off = { ...state, settings: { ...state.settings, pluginAssistance: { enabled: true, AutoOcrTiming: false } } };
+    const view = render(<Workspace mode="live" state={off} status={off.status} command={command} />);
+    const toggle = () => screen.getByRole('checkbox', { name: 'Auto-tune shot timing' }) as HTMLInputElement;
+    expect(toggle().checked).toBe(false);
+    fireEvent.click(toggle());
+    expect(await screen.findByText('Could not save timing')).toBeTruthy();
+    expect(toggle().checked).toBe(false);
+    view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: { ...state.selectedProfile, id: 'other' } }}
+      status={state.status} command={command} />);
+    expect(toggle().checked).toBe(true);
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+
   it('supports Arrow 2 and Curve with Large and To The Side, migrating legacy style on load', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, style: 'curved', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     expect(screen.getByRole('heading', { name: 'Game settings' })).toBeTruthy();
+    const headings = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent);
+    expect(headings.indexOf('Game settings')).toBeLessThan(headings.indexOf('Profile presets'));
+    const gameCard = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
+    const gameLabels = Array.from(gameCard.querySelectorAll('label')).map(l => l.textContent);
+    expect(gameLabels[0]).toContain('Gamertag');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }).textContent).toContain('Curve');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Size' }).textContent).toContain('Large');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Placement' }).textContent).toContain('To The Side');
@@ -32,12 +80,17 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('combobox', { name: 'Shot activation' })).toBeNull();
     await selectValue(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }), 'Arrow 2');
     expect(screen.getByText(/Arrow 2 detection uses preview geometry/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Gamertag' }), { target: { value: 'DrakulaVlad2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ shotMeterGraphic: 'Arrow 2', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
+      configuration: expect.objectContaining({ gamertag: 'DrakulaVlad2', shotMeterGraphic: 'Arrow 2', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
     })));
     const sentConfig = command.mock.calls.find(([action]) => action === 'signalConfigure')![1].configuration;
     expect('style' in sentConfig).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const editModal = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    fireEvent.click(within(editModal).getByText('Player & jump shot details (optional)'));
+    expect(within(editModal).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
   });
 
   it('keeps the suggested copy name within the native limit without splitting a character', () => {
@@ -177,7 +230,8 @@ describe('live meter assistance', () => {
   });
 
   it('creates a profile without transferring the previous player’s timing, trigger or meter history', async () => {
-    const state = fixture({ supportsProfileControls: true });
+    const gameSettings = { gamertag: 'Player one', shotMeterGraphic: 'Arrow 2' };
+    const state = fixture({ supportsProfileControls: true, assistance: { gameSettings } });
     Object.assign(state.settings, { correctionMs: 34, tempoCorrectionMs: 21, shootButton: 'y' });
     Object.assign(state.settings.pluginAssistance, { trigger: 'leftTrigger', confirmed: true, results: [{ receiptId: 9 }] });
     const command = vi.fn().mockResolvedValue(null);
@@ -190,7 +244,7 @@ describe('live meter assistance', () => {
     const [action, args] = command.mock.calls[0];
     expect(action).toBe('profileSave');
     expect(args.controls).toMatchObject({ correctionMs: 0, tempoCorrectionMs: 0, shootButton: 'x', initialize: true,
-      configuration: { trigger: 'largeRight', enabled: true } });
+      configuration: { trigger: 'largeRight', enabled: true, ...gameSettings } });
     expect(args.controls.configuration.results).toBeUndefined();
   });
 
@@ -537,6 +591,18 @@ describe('live meter assistance', () => {
     expect(screen.getByRole('tooltip').textContent).toContain('Negative values');
     fireEvent.mouseLeave(infoButton);
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('preserves eighth-millisecond normal corrections in the timing tile and visible and spoken release point', () => {
+    const state = fixture();
+    Object.assign(state.assistance, { minimalGreenSeedMs: -2, stickTrajectory: {
+      durationMs: 54, fullUpHoldMs: 48, anchorFraction: .85, anchorTimeFraction: .85, smooth: false, automaticDown: true,
+    } });
+    const status = { ...state.status, session: { running: true, modelReady: true }, ocrEffectiveTimingMs: 12.125 };
+    render(<Workspace mode="live" state={state} status={status} command={vi.fn()} />);
+    expect(screen.getByText('Normal timing').closest('.ui-metric-tile')!.textContent).toContain('12.125 ms');
+    expect(screen.getByText('Release point 12.125 ms')).toBeTruthy();
+    expect(screen.getByRole('img', { name: /release point is 12\.125 ms/ })).toBeTruthy();
   });
 
   it('keeps both corrections and pending counts visible during the next press and shows only actual changes in this session', () => {

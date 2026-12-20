@@ -59,30 +59,75 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         if (Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl)) throw new InvalidDataException("Enter a displayed gamertag of at most 32 characters.");
     }
 
+    internal Nba2K27GameSettings? SharedGameSettings => Nba2K27ShotProfileStore.TryReadGameSettings(MeterTimingDirectory);
+    internal string EffectiveGamertag => SharedGameSettings is { } game ? game.Gamertag : Gamertag;
+    private NbaMeterSettings ResolveMeter(VisionSettings settings)
+    {
+        var meter = NbaMeterSettings.Read(settings);
+        if (SharedGameSettings is { } game)
+        {
+            meter = meter with
+            {
+                Gamertag = game.Gamertag,
+                ShotMeterGraphic = game.ShotMeterGraphic,
+                ShotMeterSize = game.ShotMeterSize,
+                ShotMeterPlacement = game.ShotMeterPlacement,
+            };
+        }
+        else if (meter.Gamertag.Length == 0 && Gamertag.Length > 0)
+        {
+            meter = meter with { Gamertag = Gamertag };
+        }
+        meter.Validate();
+        return meter;
+    }
+
     bool ITrainingCaptureProfile.UsesSupervisionOverlay => UsesShotMeter;
     IVisionLivePredictor? IVisionCaptureProfile.CreateLivePredictor(VisionSettings settings)
     {
-        var meter = NbaMeterSettings.Read(settings); meter.Validate();
+        var meter = ResolveMeter(settings);
         if (!meter.Enabled) return null;
         if (!UsesShotMeter) throw new InvalidDataException("Choose a meter-on shot profile and enable the shot meter in NBA 2K27.");
+        MeterEvidence.Timing.StartPredictor(meter.Key(this, settings), settings, meter);
         return new NbaMeterPredictor(this, meter, settings);
     }
-    void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => NbaMeterSettings.Read(settings).Validate();
+    void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => ResolveMeter(settings);
     JsonElement IVisionCaptureProfile.ConfigureLiveAssistance(VisionSettings current, JsonElement proposed)
     {
         var previous = NbaMeterSettings.Read(current);
         var edited = NbaMeterSettings.Parse(proposed);
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
-        edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed,
+        edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
-        edited.Validate(); return edited.Export();
+        edited.Validate();
+        if (MeterTimingDirectory is { } directory)
+        {
+            new Nba2K27ShotProfileStore(directory).SaveGameSettings(
+                new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement));
+        }
+        return edited.Export();
+    }
+    public JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation)
+    {
+        var meter = ResolveMeter(current);
+        string key = meter.Key(this, current);
+        var presets = meter.TimingPresets;
+        if (!enabled && generation.HasValue &&
+            MeterEvidence.Timing.Snapshot(key, generation.Value, current.FeedbackCorrection(key, true)) is { } live)
+        {
+            presets = presets is null ? [] : new(presets);
+            presets[key] = live;
+        }
+        return (meter with { AutoOcrTiming = enabled, TimingPresets = presets }).Export();
     }
     object IVisionCaptureProfile.DescribeLiveAssistance(VisionSettings settings)
     {
-        var meter = NbaMeterSettings.Read(settings); meter.Validate();
+        var meter = ResolveMeter(settings);
         var action = meter.Action(this, settings);
         string key = action.ConfigurationKey;
         return new { key, minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
+            gameSettings = new { gamertag = meter.Gamertag, shotMeterGraphic = meter.ShotMeterGraphic,
+                shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement },
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),
@@ -91,7 +136,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             } : null };
     }
     string IVisionCaptureProfile.AnimationProfile => "nba2k27:" + ConfigurationFingerprint;
-    object IVisionCaptureProfile.ExportProfile() => this;
+    object IVisionCaptureProfile.ExportProfile() => EffectiveGamertag == Gamertag ? this : this with { Gamertag = EffectiveGamertag };
     bool IVisionCaptureProfile.ReferenceTriggered(ControllerState input) => Math.Abs((int)input.RightY) > 16000 || ControlMap.IsPressed(ControlId.X, input, PaddleButtons.None);
     int IVisionCaptureProfile.ReferenceDelayMs => 200;
     void IVisionCaptureProfile.ValidateCapture(VisionTrainingCaptureSettings settings)
@@ -150,7 +195,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 
     VisionSettings IVisionCaptureProfile.PrepareAutomaticCapture(VisionSettings settings)
     {
-        var configuration = new Nba2K27AutomaticCapture { Gamertag = Gamertag, Camera = CameraView, MeterOn = UsesShotMeter };
+        var configuration = new Nba2K27AutomaticCapture { Gamertag = EffectiveGamertag, Camera = CameraView, MeterOn = UsesShotMeter };
         configuration.Validate(this, complete: false);
         return settings with { Crop = new(0, 0, 1, 1), TrainingCapture = settings.TrainingCapture with {
             Configured = false, EvidenceMode = VisionEvidenceMode.Automatic, GameplayRegion = new(0, 0, 1, 1),
@@ -171,7 +216,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     }
     VisionSettings IVisionCaptureProfile.CompleteAutomaticCapture(VisionSettings settings, VisionRegionObservation observation, int width, int height)
     {
-        if (!observation.Valid || !observation.AcquisitionComplete || observation.Identity?.ExpectedTag != Gamertag || observation.BodyBounds is not { } body)
+        if (!observation.Valid || !observation.AcquisitionComplete || observation.Identity?.ExpectedTag != EffectiveGamertag || observation.BodyBounds is not { } body)
             throw new InvalidDataException("Automatic capture acquisition has not confirmed this player and the required regions.");
         var configuration = Nba2K27AutomaticCapture.Read(settings.TrainingCapture.PluginConfiguration) with { Feedback = observation.Feedback,
             RelativeMeter = observation.Meter is { } meter ? new((meter.Left - body.Left) / body.Width, (meter.Top - body.Top) / body.Height, meter.Width / body.Width, meter.Height / body.Height) : null };
@@ -226,7 +271,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 identity.Remove("isOnline");
             }
             string canonical = identity.ToJsonString();
-            if (Gamertag.Length != 0) canonical += "\nidentity-tag-v1:" + Normalize(Gamertag);
+            string gamertag = EffectiveGamertag;
+            if (gamertag.Length != 0) canonical += "\nidentity-tag-v1:" + Normalize(gamertag);
             return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
         }
     }

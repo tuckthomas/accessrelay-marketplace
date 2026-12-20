@@ -34,7 +34,7 @@ const grade = (value: string) => ({
   early: 'Early', late: 'Late', slightlyEarly: 'Slightly early', slightlyLate: 'Slightly late',
 } as Record<string, string>)[value] ?? value;
 
-const milliseconds = new Intl.NumberFormat('en-US', {
+export const milliseconds = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 1, maximumFractionDigits: 3, useGrouping: false,
 }).format;
 
@@ -61,9 +61,9 @@ function detail(timing?: Timing) {
 
 // The transient shot message clears at the next press. Keep the last accepted
 // corrections in view, using only this profile, configuration and session.
-export function TimingFeedback({ latest, history, profileId, configurationKey, generation, normalMs, seedMs }: {
+export function TimingFeedback({ latest, history, profileId, configurationKey, generation, normalMs, seedMs, tuning, savedMinimalMs }: {
   latest?: Entry; history?: Entry[]; profileId: string; configurationKey: string;
-  generation: number; normalMs: number; seedMs: number;
+  generation: number; normalMs: number; seedMs: number; tuning: boolean; savedMinimalMs?: number;
 }) {
   const current = (entry: Entry) => entry.sessionGeneration === generation && entry.profileId === profileId
     && entry.configurationKey === configurationKey;
@@ -85,9 +85,9 @@ export function TimingFeedback({ latest, history, profileId, configurationKey, g
 
   return <>
     <MetricGrid columns={2}>
-      <MetricTile label="Normal timing" value={normalMs.toFixed(1)} unit="ms" detail={detail(active?.normalTiming)} />
-      <MetricTile label="Minimal-green timing" value={milliseconds(minimal?.correctionMs ?? normalMs + seedMs)}
-        unit="ms" detail={detail(minimal)} />
+      <MetricTile label="Normal timing" value={milliseconds(normalMs)} unit="ms" detail={tuning ? detail(active?.normalTiming) : 'Auto-tuning off'} />
+      <MetricTile label="Minimal-green timing" value={milliseconds(minimal?.correctionMs ?? savedMinimalMs ?? normalMs + seedMs)}
+        unit="ms" detail={tuning ? detail(minimal) : 'Auto-tuning off'} />
     </MetricGrid>
     {changes.length > 0 && (
       <Disclosure title={`Timing adjustments (${changes.length})`}>

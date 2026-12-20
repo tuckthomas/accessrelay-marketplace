@@ -42,7 +42,8 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     public IVisionCaptureProfile SaveProfile(JsonElement data, string expectedFingerprint)
     {
         var profile = data.Deserialize<Nba2K27ShotProfile>(Format) ?? throw new InvalidDataException("The shot setup is empty.");
-        profile = profile with { Gamertag = (profile.Gamertag ?? "").Trim().Normalize() };
+        string gamertag = _store.TryLoadGameSettings() is { } game ? game.Gamertag : (profile.Gamertag ?? "").Trim().Normalize();
+        profile = profile with { Gamertag = gamertag, MeterTimingDirectory = _store.DirectoryPath };
         if (profile.Id == Guid.Empty) profile = profile with { Id = Guid.NewGuid() };
         // The migration metadata belongs to the saved profile, never the editor.
         profile = profile with { LegacySetup = _profiles.FirstOrDefault(p => p.Id == profile.Id)?.LegacySetup };

@@ -366,7 +366,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                 " \u00B7 ",
                 profile.usesShotMeter ? 'Meter on' : 'Meter off')),
             React.createElement("p", { className: "subtle meter-profile-summary" },
-                config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger) && 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories. ',
+                config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger),
                 activationHelp)),
         React.createElement(Card, { title: "Xbox stream statistics", description: s.xbox?.direct ? 'Studio reads network and decoder statistics from the active Xbox stream.' : 'Enable the statistics overlay in the Xbox app so Studio can read it during window capture.' },
             React.createElement("div", { className: "stack" },

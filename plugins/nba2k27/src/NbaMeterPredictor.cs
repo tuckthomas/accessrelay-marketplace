@@ -169,14 +169,16 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _moving = Action.Kind == VisionActionKind.RightStickStroke && NbaShotTiming.Moving(context.TriggerSample);
             var timing = profile.MeterEvidence.Timing;
             ResolveSweeps();
-            bool measureGreen = context.Armed && configuration.AutoOcrTiming &&
+            bool measureGreen = context.Armed &&
                 Action.Kind == VisionActionKind.RightStickStroke && _detector is NbaMeterDetector;
             _opening = timing.Begin(context, Action.ConfigurationKey, _moving, measureGreen,
                 measureGreen && NbaMatch.Scoreboard(bgra, width, height, stride));
             _moving = _opening.Moving;
             if (_moving) _sweepTiming.SeedFrom(_standingSweeps);
+            // Even with tuning off, wait for explicit approval before
+            // admitting a completed sweep into the learned forecast.
             _sweepTiming.StartShot(timing, context, context.Armed && Action.HasAssignedTrigger &&
-                configuration.AutoOcrTiming && settings.PluginAssistance.HasValue);
+                settings.PluginAssistance.HasValue);
         }
         if (_lastCapture > 0 && (captureTicks <= _lastCapture || (captureTicks - _lastCapture) * 1000d / Stopwatch.Frequency > 70))
             return Fail("Frame cadence broke. Return to neutral before the next attempt.");

@@ -6,11 +6,11 @@ import { NumberField, type Run } from './VisionShared.js';
 import {
   MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES,
   formatFeetInches, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
-  parseFeetInches, shootButtons, splitFeetInches, suggestedCopyName, triggerLabels,
+  paddleTriggers, parseFeetInches, shootButtons, splitFeetInches, suggestedCopyName, triggerLabels,
 } from './ShotProfile.js';
 
-export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
-  profile: any; isSaved: boolean; fingerprint: string; settings?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
+export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
+  profile: any; isSaved: boolean; fingerprint: string; settings?: any; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
 }) {
   const fallbackHeight = typeof profile.heightInches === 'number' && Number.isFinite(profile.heightInches)
     ? profile.heightInches
@@ -23,7 +23,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, su
   const initialWingspan = splitFeetInches(initialWingspanValue);
   // A new player starts with the defaults, never the selected player's calibration.
   const source = isSaved ? settings : undefined;
-  const baseConfig = initialConfig(source);
+  const baseConfig = initialConfig(source, assistance);
   const baseTiming = initialTiming(source);
   const initialControls = {
     inputMode: baseConfig.inputMode ?? 'rhythm',
@@ -190,7 +190,8 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, su
                 </Select>
               </Field>
               {controls.inputMode === 'rhythm' ? (
-                <Field label="Shot trigger">
+                <Field label="Shot trigger"
+                  info={paddleTriggers.includes(controls.trigger) ? 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.' : undefined}>
                   <Select value={controls.trigger} onValueChange={v => editControl('trigger', v)}>
                     {Object.entries(triggerLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
                   </Select>
@@ -216,9 +217,6 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, su
             </div>
             <Disclosure title="Player &amp; jump shot details (optional)">
               <div className="stack">
-                <Field label="Gamertag" hint="Only needed for automatic pose/capture setup. Match the displayed text and capitalization.">
-                  <Input value={p.gamertag ?? ''} maxLength={32} onChange={e => edit('gamertag', e.target.value)} />
-                </Field>
                 <div className="form-grid">
                   <div className="vision-height-group">
                     <div className="vision-height-fields">

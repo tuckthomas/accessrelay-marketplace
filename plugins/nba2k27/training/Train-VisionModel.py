@@ -2,7 +2,7 @@
 """Offline only: train/export the fixed temporal contract or create an untrained diagnostic fixture.
 
 No Python process is used by AccessRelay's production capture/inference loop.
-An exported model always has validation=null and cannot arm automatic release.
+An exported model always has validation=null and cannot enable automatic release.
 targetReleaseTicks labels the captured target GAME PHASE, never physical button-up
 or virtual-controller send time: production compensates video/input delays separately.
 Raw enriched captureEvidence sessions are acquisition artifacts. Only the explicit
@@ -211,7 +211,7 @@ def main() -> int:
     parser.add_argument("--train", type=Path, nargs="+")
     parser.add_argument("--validation", type=Path, nargs="+")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--diagnostic-fixture", action="store_true", help="Export random, untrained weights for GPU compatibility checks; cannot arm")
+    parser.add_argument("--diagnostic-fixture", action="store_true", help="Export random, untrained weights for GPU compatibility checks. Automatic release stays off.")
     parser.add_argument("--animation-profile", default="diagnostic-untrained")
     parser.add_argument("--game-version", default="unvalidated")
     parser.add_argument("--camera", choices=CAMERA_VIEWS, default=None,
@@ -399,7 +399,7 @@ def main() -> int:
         "labelTimeBasis": "captured-target-game-phase",
         "cameraConfiguration": resolved_camera, "legacyCameraAssumptionSessionIds": legacy_camera_session_ids,
         "training": training_log, "modelSha256": model_hash,
-        "limitations": "No held-out accuracy or Remote Play hardware timing result is supplied. This model cannot arm automatic release."}, indent=2) + "\n", encoding="utf-8")
+        "limitations": "No held-out accuracy or Remote Play hardware timing result is supplied. This model cannot enable automatic release."}, indent=2) + "\n", encoding="utf-8")
     print(f"Exported {model_path}. validation=null; automatic release remains disabled.")
     return 0
 

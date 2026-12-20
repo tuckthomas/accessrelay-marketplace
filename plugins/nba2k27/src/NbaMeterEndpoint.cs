@@ -46,6 +46,14 @@ internal sealed class NbaMeterEvidence
     internal void Forget(bool moving = false, bool minimalGreen = false, string? variant = null) => Set(moving, null, minimalGreen, variant);
     internal int Adjustment(bool moving, bool minimalGreen = false, string? variant = null) => Get(moving, minimalGreen, variant)?.AdjustmentMs ?? 0;
     internal int BackupAdjustmentMs => _reference?.AdjustmentMs ?? 0;
+    internal void ClearPendingGrades()
+    {
+        static Reference? Clear(Reference? r) => r is null ? null : r with { PendingDirection = 0 };
+        _reference = Clear(_reference);
+        _movingReference = Clear(_movingReference);
+        _minimalGreenReference = Clear(_minimalGreenReference);
+        _variants = _variants.ToDictionary(pair => pair.Key, pair => pair.Value with { PendingDirection = 0 });
+    }
 
     // Only the feedback worker writes this immutable reference. A backup can
     // refine its own offset, never become the new reference or move a live shot.

@@ -55,6 +55,11 @@ configuration. `savedCorrectionBeforeMs` and `sessionOffsetMs` add up to
 `actionCorrectionMs`. A new capture session starts without the temporary
 offset. Timing learned on a moving or minimal-green shot stays in its group.
 
+Turn off **Auto-tune shot timing** during play to save the current corrections
+for this profile and setup, including temporary offsets. The shot log keeps
+recording grades with `autoTuneEnabled` set to false. Assistance continues
+reading the meter. Turning tuning back on starts fresh confirmation counts.
+
 For a live prediction, `combinedCorrectionMs` includes the selected group's
 offset and the local decoder saving, less any additional measured stream
 delay. Studio freezes that delay on the press. A positive stream delay moves
@@ -73,18 +78,18 @@ Studio schedules the configured travel point separately from the regular
 does not guarantee that the console observes a change of that size.
 
 On normal and moving shots, a clear Early or Late miss of at least one channel width can move session
-timing by up to 8 ms immediately. Smaller errors need agreement, with
-1–2 ms steps near the top. Opposing results narrow the range. An unclear
+timing by up to 8 ms immediately. Smaller errors need agreement. Near the
+top, the gap or reversal relative to channel width can shrink the step to
+0.125 ms. Opposite grades at one correction require three matching grades
+before moving again. An unclear
 Excellent result contributes no direction. One such reading can separate
 two matching observations on the same layout, setting and stream conditions.
 A gap between possessions leaves the first observation intact. Contradictions
-and a second unclear reading break the pair. At a competitive timing limit,
-two full misses in the same direction, each confirmed by at least 40% of a
-channel width of measured shortfall or retreat, can recenter the range.
-The ±100 ms automatic limit remains absolute.
+and a second unclear reading break the pair. Both feedback layouts allow
+automatic adjustments across the full −100 to +100 ms range.
 
-Only four verified stationary Excellent top finishes at the same correction
-can promote it to the profile, with no temporary stream adjustment.
+With tuning on, four verified stationary Excellent top finishes at the same
+correction can promote it to the profile, with no temporary stream adjustment.
 `verifiedTops` counts the evidence and `baselinePromotionRequested` records
 the request. Studio validates the receipt before saving. The next shot's
 baseline confirms a successful save.
@@ -145,7 +150,7 @@ of five readings makes a short stop uncertain. A Late grade with a short stop
 or an Early grade with a reversal also holds the timing correction.
 
 `forecastGroup` and `timingGroup` use the same selection for prediction and
-learning. On Curve rhythm shots with automatic timing enabled, the plugin
+learning. On Curve rhythm shots, even with tuning off, the plugin
 samples the cap color on the first three tracked fill readings at or above
 8% progress that pass the confidence check. Each reading uses the fitted
 shell to scale and orient a patch at the tip. `greenRatioSamples` contains

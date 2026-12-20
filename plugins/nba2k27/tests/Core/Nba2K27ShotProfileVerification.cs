@@ -14,6 +14,7 @@ internal static class Nba2K27ShotProfileVerification
         CameraViewsAndMigration();
         ProfileMigrationChecks.Run();
         PluginOwnsProfileData();
+        SharedGameSettingsAcrossProfiles();
     }
 
     private static void PluginOwnsProfileData() => WithDirectory(directory =>
@@ -240,6 +241,33 @@ internal static class Nba2K27ShotProfileVerification
             Equal(Nba2K27ShotProfile.MaximumProfiles, store.LoadAll().Count);
         });
     }
+
+    private static void SharedGameSettingsAcrossProfiles() => WithDirectory(directory =>
+    {
+        var plugin = new Nba2K27VisionPlugin(directory);
+        var profileA = Nba2K27ShotProfile.Create() with { Name = "Offline Big", UsesShotMeter = true };
+        var profileB = Nba2K27ShotProfile.Create() with { Name = "Online Guard", UsesShotMeter = true, IsOnline = true };
+        var savedA = (Nba2K27ShotProfile)plugin.SaveProfile(System.Text.Json.JsonSerializer.SerializeToElement(profileA), "");
+        var savedB = (Nba2K27ShotProfile)plugin.SaveProfile(System.Text.Json.JsonSerializer.SerializeToElement(profileB), "");
+
+        var settings = VisionSettings.Default;
+        var proposed = new NbaMeterSettings { Enabled = true, ShotMeterGraphic = "Arrow 2", Gamertag = "DrakulaVlad2" }.Export();
+        var updatedJson = ((IVisionCaptureProfile)savedA).ConfigureLiveAssistance(settings, proposed);
+        var updatedSettings = settings with { PluginAssistance = updatedJson };
+        Equal("DrakulaVlad2", ((Nba2K27ShotProfile)((IVisionCaptureProfile)savedB).ExportProfile()).Gamertag);
+
+        var reloaded = new Nba2K27VisionPlugin(directory);
+        reloaded.SelectProfile(savedB.Id);
+        var activeB = (Nba2K27ShotProfile)reloaded.SelectedProfile!;
+        Equal("DrakulaVlad2", activeB.Gamertag);
+        var auto = Nba2K27CaptureConfiguration.Read(((IVisionCaptureProfile)activeB).PrepareAutomaticCapture(VisionSettings.Default).TrainingCapture.PluginConfiguration);
+        var description = System.Text.Json.JsonSerializer.SerializeToElement(((IVisionCaptureProfile)activeB).DescribeLiveAssistance(VisionSettings.Default));
+        Equal("DrakulaVlad2", description.GetProperty("gameSettings").GetProperty("gamertag").GetString());
+        Equal("Arrow 2", description.GetProperty("gameSettings").GetProperty("shotMeterGraphic").GetString());
+        Check(((IVisionCaptureProfile)activeB).PrepareAutomaticCapture(updatedSettings).TrainingCapture.PluginConfiguration!.Value.GetProperty("gamertag").GetString() == "DrakulaVlad2",
+            "Expected shared gamertag in automatic capture configuration.");
+        _ = auto;
+    });
 
     private static void WithDirectory(Action<string> action)
     {

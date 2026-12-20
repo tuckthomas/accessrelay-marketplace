@@ -4,10 +4,10 @@ import {
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
-import { TimingFeedback } from './TimingFeedback.js';
+import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
   initialConfig, initialTiming, isDirectionalTrigger, meterArguments, meterDefaults,
-  paddleTriggers, suggestedCopyName, triggerLabels,
+  suggestedCopyName, triggerLabels,
 } from './ShotProfile.js';
 
 export { meterArguments, meterDefaults };
@@ -30,7 +30,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const direct = (s.xbox ?? state.xbox)?.direct === true;
   const signal = s.signal ?? {};
   const profile = state.selectedProfile;
-  const [config, setConfig] = useState<any>(() => initialConfig(saved));
+  const [config, setConfig] = useState<any>(() => initialConfig(saved, state.assistance));
   const [timing, setTiming] = useState<any>(() => initialTiming(saved));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState('');
@@ -63,14 +63,17 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     if (profileChanged) previousProfileId.current = profile?.id ?? '';
     if (dirty && !profileChanged) return;
     if (profileChanged) setDirty(false);
-    setConfig(initialConfig(saved));
+    setConfig(initialConfig(saved, state.assistance));
     setTiming(initialTiming(saved));
-  }, [saved, dirty, profile?.id]);
+  }, [saved, state.assistance, dirty, profile?.id]);
 
   const locked = !!session.running || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized);
   const working = !!busy || !!s.busy;
   const output = s.output ?? {};
   const calibration = state.assistance ?? {};
+  const tuning = config.autoOcrTiming !== false;
+  const liveTuning = !!state.supportsFeedbackTuning && !!saved.pluginAssistance?.enabled;
+  const preset = saved.pluginAssistance?.timingPresets?.[calibration.key];
   const tracking = Number(output.shotToken) > 0;
   const lastAttempt = tracking ? undefined : s.lastAttempt;
   const receipt = tracking ? undefined : lastAttempt ?? s.lastAction;
@@ -133,6 +136,19 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   async function save(next = config, restart = false) {
     await run('signalConfigure', { ...meterArguments(next, timing), restart });
     if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
+  }
+  async function changeTuning(enabled: boolean) {
+    const epoch = profileEpoch.current;
+    try {
+      if (!liveTuning) {
+        // Initial setup and older hosts use the normal stopped profile save.
+        if (!session.running) await save({ ...config, autoOcrTiming: enabled });
+        return;
+      }
+      await run('feedbackTuningSet', { profileId: profile.id, configurationKey: calibration.key, enabled });
+      if (lifecycle.current.mounted && epoch === profileEpoch.current)
+        setConfig((old: any) => ({ ...old, autoOcrTiming: enabled }));
+    } catch { /* Keep the last saved setting and show the host error. */ }
   }
   async function preview() {
     const operation = startOperation();
@@ -233,36 +249,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
 
   return <div className="page-stack meter-workflow">
-    <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
-      <div className="meter-profile-row">
-        <ProfilePicker
-          label="Shot profile"
-          value={profile?.id ?? ''}
-          disabled={switchingBlocked}
-          options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
-          onSelect={id => { void switchProfile(id); }}
-          onCreate={() => editProfile()}
-        />
-        <Button disabled={!profile || locked || working || dirty} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
-        <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
-      </div>
-      {copying && profile && (
-        <div className="meter-profile-row meter-copy-row">
-          <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
-          <Button variant="primary" disabled={switchingBlocked || !copyName.trim()} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
-          <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
-        </div>
-      )}
-      {profile && (
-        <p className="subtle meter-profile-summary">{profile.isOnline ? 'Online' : 'Offline'} · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
-      )}
-      {config.inputMode === 'rhythm' && paddleTriggers.includes(config.trigger) && (
-        <p className="subtle meter-profile-summary">Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.</p>
-      )}
-    </Card>
-
-    <Card title="Game settings" description="Match your NBA 2K27 in-game shot meter HUD options.">
-      <div className="meter-profile-row">
+    <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
+      <div className="meter-game-grid">
+        <Field label="Gamertag" info="Exact displayed text and capitalization for automatic pose/capture setup.">
+          <Input value={config.gamertag ?? ''} maxLength={32} disabled={locked || working} placeholder="Your displayed gamertag"
+            onChange={e => edit('gamertag', e.target.value)} />
+        </Field>
         <Field label="Shot Meter Graphic">
           <Select value={config.shotMeterGraphic} disabled={locked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
@@ -287,8 +279,33 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         <div className="button-group meter-game-actions">
           <Button variant="primary" disabled={working || !!output.armed} busy={busy === 'signalConfigure'}
             onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
-          <Button disabled={working} onClick={() => { setConfig(initialConfig(saved)); setTiming(initialTiming(saved)); setDirty(false); }}>Discard changes</Button>
+          <Button disabled={working} onClick={() => { setConfig(initialConfig(saved, state.assistance)); setTiming(initialTiming(saved)); setDirty(false); }}>Discard changes</Button>
         </div>
+      )}
+    </Card>
+
+    <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
+      <div className="meter-profile-row">
+        <ProfilePicker
+          label="Shot profile"
+          value={profile?.id ?? ''}
+          disabled={switchingBlocked}
+          options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
+          onSelect={id => { void switchProfile(id); }}
+          onCreate={() => editProfile()}
+        />
+        <Button disabled={!profile || locked || working || dirty} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
+        <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
+      </div>
+      {copying && profile && (
+        <div className="meter-profile-row meter-copy-row">
+          <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
+          <Button variant="primary" disabled={switchingBlocked || !copyName.trim()} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
+          <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
+        </div>
+      )}
+      {profile && (
+        <p className="subtle meter-profile-summary">{profile.isOnline ? 'Online' : 'Offline'} · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
       )}
     </Card>
 
@@ -354,15 +371,24 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                 <Icon name="play" size={18} />Start assistance
               </Button>
             )}
-            {session.running && profile?.usesShotMeter && config.autoOcrTiming !== false &&
+            {profile?.usesShotMeter && (
+              <Toggle label="Auto-tune shot timing" checked={tuning}
+                description={!liveTuning && session.running ? 'Stop detection to change this setting in this version of Studio.'
+                  : tuning ? 'Adjust timing from shot feedback. Turn off to save the current timings for this profile.'
+                  : `Saved normal timing is ${milliseconds(strokeCorrection)} ms. Shot feedback stays on.`}
+                disabled={working || !!s.stopping || (!liveTuning && (dirty || locked))}
+                onChange={enabled => void changeTuning(enabled)} />
+            )}
+            {session.running && profile?.usesShotMeter &&
               config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
               Number.isFinite(calibration.minimalGreenSeedMs) && (
               <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
                 configurationKey={calibration.key} generation={output.sessionGeneration}
-                normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs} />
+                normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
+                tuning={tuning} savedMinimalMs={preset?.minimalGreen} />
             )}
             {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
-              {ocr?.message && (
+              {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (
                 <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
               )}
               {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && (
@@ -439,14 +465,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     )}
 
     <Disclosure title="Advanced settings" className="meter-advanced">
-      <Toggle
-        label="Adjust timing from game feedback"
-        checked={config.autoOcrTiming !== false}
-        disabled={working || !!output.armed}
-        onChange={checked => { const next = { ...config, autoOcrTiming: checked }; setConfig(next); if (profile) void save(next, true).catch(() => {}); }}
-      />
       {s.ocrReaderStatus && (
-        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Normal timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
+        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Normal timing correction ${milliseconds(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
       )}
       <Toggle
         label="Monitor Xbox stream statistics"
@@ -500,7 +520,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             <Input type="number"
               min={key === 'correctionMs' ? -1000 : key === 'tempoCorrectionMs' ? -200 : 0}
               max={key === 'minimumConfidence' ? 1 : key === 'tempoCorrectionMs' ? 200 : 1000}
-              step={key === 'minimumConfidence' ? 0.05 : 1}
+              step={key === 'minimumConfidence' ? 0.05 : key === 'correctionMs' ? 0.125 : 1}
               value={timing[key] ?? 0} disabled={working || !!output.armed}
               onChange={e => editTiming(key, e.target.value === '' ? NaN : +e.target.value)} />
           </Field>

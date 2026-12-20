@@ -2,11 +2,11 @@
 
 ## Install and update
 
-Update Studio to **1.9.0-beta.58** for combined profile and control saves, then open **Add-Ons → NBA 2K27** and install or update to **2.1.41**. Earlier builds supporting runtime contract 15 can still load this plugin. They save controls separately and offer a retry if the second write fails.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update to **2.1.43**. Earlier builds supporting runtime contract 15 can still load this plugin. Changing auto-tuning during play requires the matching Studio update.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
-Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns HUD options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
+Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and select **Start assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
@@ -17,6 +17,14 @@ Open **Lua shot trainer** for [baseline recording and assignment](docs/controlle
 The [meter implementation](docs/history/direct-meter-assistance.md), [player tracking and training log](docs/history/training-plugin-and-player-tracking.md), [synthetic export checks](docs/history/vision-experiments-synthetic-smoke.md), [original capture plan](docs/remote-play-vision-implementation-plan.md) and [validation notes](docs/remote-play-vision-validation.md) describe earlier builds. Use the current setup instructions above when installing the add-on.
 
 ## Direct meter timing
+
+**Auto-tune shot timing** is beside **Start assistance** or **Pause assistance**.
+Leave it on while finding a timing you like. Turn it off during play to save
+your current normal, moving, minimal-green and situation-specific corrections
+for the selected shot profile and setup. You can use a separate profile for each
+online mode. Switching off tuning keeps assistance and shot feedback available.
+The meter still determines when to release on each shot. Switching tuning back
+on starts collecting new grades from the saved timings.
 
 With **Settings → Direct Xbox Remote Play → Capture color conversion → Automatic**, compatible GPUs scan the full image for configured meter colors, bright neutral regions and the player indicator. For Curve, the GPU also checks paired gray edges, curved outline contrast and possible fill rows to narrow the search. For Arrow 2, the GPU screens each vertical candidate's left and right wall separation before transferring pixels. The CPU verifies surviving candidates using the original pixels and measures the exact fill edge before predicting a release. Arrow 2 still needs real gameplay recordings to verify and tune its preview-derived geometry.
 
@@ -49,7 +57,7 @@ The plugin tracks a rising Curve meter as a colored tip turns gray.
 One missing reading can leave a fresh stroke deadline in place. It cannot
 extend that deadline or make an old frame fresh.
 
-With automatic timing enabled, the Curve meter uses the first three clear
+The Curve meter uses the first three clear
 fill readings to select a timing history. In competitive play, a pull-up,
 sprint release or quick stop keeps its movement timing even when the green
 area disappears. The Theater scoreboard can identify a match at the first
@@ -72,7 +80,7 @@ grades. Repeated reversals narrow the step to 0.5, 0.25 and 0.125 ms.
 A clearly visible near miss can also limit the step. Repeated
 misses can move this correction more than 8 ms from its starting value,
 up to the automatic timing range of −100 to +100 ms. Normal and moving
-timing keep their own limits and corrections.
+shots keep separate corrections.
 
 During live Curve rhythm assistance, **Normal timing** and **Minimal-green
 timing** show their own corrections and pending confirmations. Expand
@@ -134,10 +142,11 @@ separate timing evidence for rhythm shots with **Distance** and **Coverage** ban
 A pending grade survives the time between possessions. A change of session,
 configuration, layout or measured stream compensation can break the pair.
 Two matching Early or Late grades can adjust the next shot. A clear large
-miss can move timing by up to 8 ms immediately. In a match, two measured
-misses in the same direction at a local limit can move the center of the
-range. The absolute limit stays at ±100 ms. Opposite grades narrow the
-adjustment. Cancelled attempts,
+miss can move timing by up to 8 ms immediately. For normal and moving
+shots the measured gap or retreat relative to meter width can narrow a step
+to 0.125 ms. Opposite grades at the same correction require three matching
+grades before changing it. Earlier makes no longer impose a temporary
+limit on later adjustments. The automatic range remains ±100 ms. Cancelled attempts,
 unverified controller timing and unstable streams cannot change it. The add-on
 preserves the configured stick motion.
 
@@ -327,7 +336,8 @@ without activating controller output. Opening the page does not start assistance
 
 Existing settings, including profiles that previously showed a trial counter,
 work without confirmation or a game build number. See **Shot feedback log** for
-the recorded feedback and **Advanced settings** to turn timing adjustment off.
+the recorded feedback. Use **Auto-tune shot timing** under **Meter assistance**
+to control automatic adjustments.
 
 **Advanced settings** holds game build, latency estimates, timing correction,
 stroke duration, timing-anchor fraction, curve, up hold and detector tuning. Apply
@@ -343,16 +353,10 @@ drive the host's existing sole output writer at 2 ms scheduled intervals; this
 requests cadence and does not guarantee Windows or Xbox delivery at that cadence.
 The ramp is committed at start, not repeatedly warped after motion begins.
 
-Normal assistance needs three native completed-action receipts with Excellent
-timing. Rhythm mode also requires an explicit RHYTHM heading when no separate
-tempo is shown, or Excellent tempo when a separate grade is reported. Results
-still need explicit confirmation. The
-page refreshes the preview after confirmation and leaves assistance off until started.
-Receipts bind feedback to the actual local action and reject duplicate feedback.
-Profile, camera, meter appearance, game build, capture source, resolution and timing
-edits require matching results. Confirmation is user-reported practice evidence,
-not a statistical accuracy certificate or a measured render-to-Xbox latency.
-No calibration is prefilled or automatically enabled by installation.
+Receipts bind a grade to its local controller action. The tuner ignores
+duplicate grades and shots started before the last change to the switch.
+After changing the profile, camera, meter, controls or capture source, check
+the displayed correction for that setup.
 
 The under-foot indicator can later provide an optional spatial/movement hint.
 Three screen-space deltas mix camera and player motion; they do not reliably

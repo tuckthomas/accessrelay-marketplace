@@ -7,14 +7,34 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
 
+/// <summary>Shared NBA 2K27 settings that stay consistent across all shot profiles.</summary>
+internal sealed record Nba2K27GameSettings(
+    string Gamertag = "",
+    string ShotMeterGraphic = "Curve",
+    string ShotMeterSize = "Large",
+    string ShotMeterPlacement = "To The Side")
+{
+    public void Validate()
+    {
+        if (Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl))
+            throw new InvalidDataException("Enter a displayed gamertag of at most 32 characters.");
+        if (!NbaMeterSettings.ShotMeterGraphics.Contains(ShotMeterGraphic)
+            || !NbaMeterSettings.ShotMeterSizes.Contains(ShotMeterSize)
+            || !NbaMeterSettings.ShotMeterPlacements.Contains(ShotMeterPlacement))
+            throw new InvalidDataException("Choose supported game meter settings.");
+    }
+}
+
 /// <summary>Separate versioned storage; shot profiles never enter the macro-profile enumeration.</summary>
 internal sealed class Nba2K27ShotProfileStore
 {
     private const int Version = 1;
     private const int MaximumFileBytes = 64 * 1024;
     private const string SelectionFile = "selected-shot-profile.txt";
+    private const string GameSettingsFile = "game-settings.json";
     private readonly object _gate = new();
     private sealed record Document(int Version, Nba2K27ShotProfile Profile);
+    private sealed record GameSettingsDocument(int Version, Nba2K27GameSettings Settings);
     private static readonly JsonSerializerOptions Format = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -105,6 +125,8 @@ internal sealed class Nba2K27ShotProfileStore
                 }
             }
             else profile.Validate();
+            if (TryLoadGameSettings() is { } shared)
+                profile = profile with { Gamertag = shared.Gamertag };
             return profile.UsesShotMeter ? profile : profile with { MeterReleaseType = "" };
         }
     }
@@ -115,6 +137,43 @@ internal sealed class Nba2K27ShotProfileStore
         var words = name.Split([' ', '(', ')', '[', ']', '/', '_'], StringSplitOptions.RemoveEmptyEntries);
         if (words.Contains("Offline", StringComparer.OrdinalIgnoreCase)) return false;
         return words.Any(word => word.ToUpperInvariant() is "ONLINE" or "THEATER" or "CREWHQ" or "PARK" or "REC" or "PRO-AM");
+    }
+
+    internal Nba2K27GameSettings? TryLoadGameSettings()
+    {
+        string path = Path.Combine(DirectoryPath, GameSettingsFile);
+        lock (_gate)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (input.Length <= 0 || input.Length > MaximumFileBytes) return null;
+                var document = JsonSerializer.Deserialize<GameSettingsDocument>(input, Format);
+                if (document?.Version != Version || document.Settings is null) return null;
+                var normalized = document.Settings with { Gamertag = (document.Settings.Gamertag ?? "").Trim().Normalize() };
+                normalized.Validate();
+                return normalized;
+            }
+            catch (Exception error) when (IsInvalidOrUnavailable(error)) { return null; }
+        }
+    }
+
+    internal static Nba2K27GameSettings? TryReadGameSettings(string? directory)
+        => string.IsNullOrWhiteSpace(directory) ? null : new Nba2K27ShotProfileStore(directory).TryLoadGameSettings();
+
+    internal void SaveGameSettings(Nba2K27GameSettings settings)
+    {
+        var normalized = settings with { Gamertag = (settings.Gamertag ?? "").Trim().Normalize() };
+        normalized.Validate();
+        string path = Path.Combine(DirectoryPath, GameSettingsFile);
+        lock (_gate)
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new GameSettingsDocument(Version, normalized), Format);
+            if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("The game settings file is too large.");
+            WriteAtomically(path, bytes);
+        }
     }
 
     public void Save(Nba2K27ShotProfile profile)

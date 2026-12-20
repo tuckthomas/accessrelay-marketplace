@@ -23,8 +23,8 @@ internal sealed record Nba2K27AutomaticCapture
         ?? throw new InvalidDataException("Detect the NBA capture areas first.");
     internal void Validate(Nba2K27ShotProfile profile, bool complete)
     {
-        if (Version != 1 || Policy != "gamertag-pose-v1" || ModelSet != Models || Gamertag != profile.Gamertag || Camera != profile.CameraView || MeterOn != profile.UsesShotMeter
-            || string.IsNullOrWhiteSpace(Gamertag)) throw new InvalidDataException("Set the exact displayed gamertag in the shot profile, then detect capture areas again.");
+        if (Version != 1 || Policy != "gamertag-pose-v1" || ModelSet != Models || Gamertag != profile.EffectiveGamertag || Camera != profile.CameraView || MeterOn != profile.UsesShotMeter
+            || string.IsNullOrWhiteSpace(Gamertag)) throw new InvalidDataException("Set the exact displayed gamertag in Game settings, then detect capture areas again.");
         Feedback?.Validate();
         if (RelativeMeter is { } meter && (!double.IsFinite(meter.Left) || !double.IsFinite(meter.Top) || !double.IsFinite(meter.Width)
             || !double.IsFinite(meter.Height) || Math.Abs(meter.Left) > 4 || Math.Abs(meter.Top) > 4 || meter.Width is <= 0 or > 4 || meter.Height is <= 0 or > 4))

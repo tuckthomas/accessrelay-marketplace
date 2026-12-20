@@ -4,7 +4,8 @@ import {
   ProfilePicker, Select, SelectOption, StatusText, Tabs, Toggle, ControllerTrainer,
   hasUnsavedChanges, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
-import { MeterAssistance, meterArguments, meterDefaults } from './MeterAssistance.js';
+import { MeterAssistance, meterArguments } from './MeterAssistance.js';
+import { initialConfig } from './ShotProfile.js';
 import { AnchorOverlay, NumberField, areas, categories, fresh, num, type Run } from './VisionShared.js';
 import { ProfileEditorModal } from './ProfileEditorModal.js';
 import { AutomaticCaptureReview, LayoutEditor } from './CaptureReviewModals.js';
@@ -28,7 +29,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
       try {
         if (props.state?.selectedProfile) {
           await props.command('signalConfigure', meterArguments({
-            ...meterDefaults, ...props.state?.settings?.pluginAssistance, enabled: next === 'meter',
+            ...initialConfig(props.state?.settings, props.state?.assistance), enabled: next === 'meter',
           }, props.state?.settings ?? {}));
         }
         setMethod(next);
@@ -40,7 +41,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   }
 
   // Training owns clip recording and review regardless of the selected Live
-  // assistance method. Opening training must never configure or arm output.
+  // assistance method. Opening training must never configure or enable output.
   if (props.mode === 'training') return <AnimationWorkspace {...props} includeStyles />;
 
   return <div className="page-stack">
@@ -76,6 +77,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
         isSaved={(props.state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === props.state?.selectedProfile?.id ? props.state?.selectedFingerprint : ''}
         settings={props.state?.settings}
+        assistance={props.state?.assistance}
         supportsProfileControls={props.state?.supportsProfileControls}
         saveControlsOnCreate={method === 'meter'}
         locked={locked}
@@ -157,6 +159,9 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
   const [trainingDevice, setTrainingDevice] = useState('cpu');
   const [nextAction, setNextAction] = useState<(() => void) | null>(null);
   const [draftEpoch, setDraftEpoch] = useState(0);
+  const savedGamertag = String(state?.assistance?.gameSettings?.gamertag ?? state?.settings?.pluginAssistance?.gamertag ?? state?.selectedProfile?.gamertag ?? '');
+  const [gamertagDraft, setGamertagDraft] = useState(savedGamertag);
+  useEffect(() => { setGamertagDraft(savedGamertag); }, [savedGamertag]);
   useUnsavedChanges(dirty);
 
   const transition = (action: () => void) => { if (hasUnsavedChanges()) setNextAction(() => action); else action(); };
@@ -320,8 +325,26 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
                   <div key={label}><i style={{ background: color }} />{label}<Icon name={ready ? 'check' : 'circle'} size={15} /></div>
                 ))}
               </div>
-              <p className="subtle">{profile?.gamertag ? `Player: ${profile.gamertag}` : 'Add your exact displayed gamertag to the shot profile first.'}</p>
-              <Button disabled={!context || !profile?.gamertag?.trim() || locked || working || saving} busy={busy === 'detectAreas'}
+              <Field label="Gamertag">
+                <div className="meter-profile-row">
+                  <Input value={gamertagDraft} maxLength={32} disabled={!profile || locked || working || saving}
+                    placeholder="Your displayed gamertag" onChange={e => setGamertagDraft(e.target.value)} />
+                  {gamertagDraft.trim() !== savedGamertag.trim() && (
+                    <Button disabled={!profile || locked || working || saving} busy={busy === 'signalConfigure'}
+                      onClick={() => run('signalConfigure', {
+                        ...meterArguments({
+                          ...initialConfig(state?.settings, state?.assistance),
+                          enabled: !!profile?.usesShotMeter && !!state?.settings?.pluginAssistance?.enabled,
+                          gamertag: gamertagDraft.trim(),
+                        }, state?.settings ?? {}),
+                        controlsOnly: true, profileId: profile.id, restart: false,
+                      })}>
+                      Save gamertag
+                    </Button>
+                  )}
+                </div>
+              </Field>
+              <Button disabled={!context || !savedGamertag.trim() || locked || working || saving} busy={busy === 'detectAreas'}
                 onClick={() => run('detectAreas', undefined, result => { if (result?.token) setFrozen(result); })}>
                 <Icon name="search" size={17} />Detect capture areas
               </Button>
@@ -475,12 +498,12 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
             </div>
             <Toggle
               label="Automatic release"
-              description="Requires accepted model, accuracy, and hardware evidence. Starts disarmed."
+              description="Off by default. The model must pass accuracy and hardware timing checks."
               checked={!!s.output?.armed}
               disabled={gpuPreparation || !session.canArm || working}
               onChange={armed => run('armedSet', { armed })}
             />
-            {gpuPreparation && <StatusText tone="warning">Experimental GPU preparation is observation-only until hardware validation.</StatusText>}
+            {gpuPreparation && <StatusText tone="warning">Experimental GPU image preparation supports analysis only. Choose CPU image preparation for automatic release. CUDA inference can stay on.</StatusText>}
             <StatusText>{s.output?.message ?? session.message ?? 'Choose the shot profile, source, and model first.'}</StatusText>
           </div>
         </Card>
@@ -513,7 +536,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
               <SelectOption value="cpu">CPU</SelectOption>
             </Select>
           </Field>
-          <Field label="Image preparation" hint="CPU preserves the existing path. Experimental GPU preparation stays observation-only.">
+          <Field label="Image preparation" hint="This setting applies to the animation model. Live pose detection uses separate image processing.">
             <Select disabled={locked || working} value={settings.preprocessingBackend ?? 'cpu'} onValueChange={selectionValue => change('preprocessingBackend', selectionValue)}>
               <SelectOption value="cpu">CPU · compatible default</SelectOption>
               <SelectOption value="d3D11Cuda" disabled={(settings.executionProvider ?? 'cuda') !== 'cuda'}>GPU · experimental</SelectOption>
@@ -614,6 +637,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         isSaved={(state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === profile?.id ? state?.selectedFingerprint : ''}
         settings={state?.settings}
+        assistance={state?.assistance}
         supportsProfileControls={state?.supportsProfileControls}
         locked={locked || saving || recording || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized)}
         run={run}

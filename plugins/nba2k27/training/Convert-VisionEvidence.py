@@ -21,7 +21,7 @@ def main():
         return 0
     if args.review is None or args.out is None: raise ValueError("Conversion requires --review and --out")
     result = convert(args.source, args.student_reference, args.review, args.out)
-    print(f"Converted {result['sessionId']}; original captureEvidence retained; no validation/arming evidence supplied.")
+    print(f"Converted {result['sessionId']}. Original captureEvidence retained. No validation evidence for automatic release was supplied.")
     return 0
 
 

@@ -10,6 +10,7 @@ internal static class ShotFeedbackVerification
         LearningEvidence();
         SoloFeedback();
         LiveTempoFeedback();
+        ShotTuningChecks.Run();
         RepeatedBanner();
         // Verify live auto-OCR feedback parsing & damped adaptive timing step.
         var rhythmSlightlyEarly = ShotFeedbackAnalysis.ParseFeedback([
@@ -203,7 +204,7 @@ internal static class ShotFeedbackVerification
         var trial = Settings(true, true, trial: true);
         Check(plugin.UseSavedFeedback(live) && plugin.UseSavedFeedback(unconfirmed) && plugin.UseSavedFeedback(trial),
             "An old confirmation flag blocked live feedback.");
-        Check(plugin.CreateFeedbackSession(Settings(false, true)) is { Enabled: false }, "Disabling automatic feedback did not disable reading.");
+        Check(plugin.CreateFeedbackSession(Settings(false, true)) is { Enabled: true }, "Disabling tuning also disabled shot feedback.");
         var session = plugin.CreateFeedbackSession(live) ?? throw new Exception("Missing live recognition policy.");
         Check(session.Enabled && session.ReadWindow == TimeSpan.FromSeconds(3), "Feedback window changed.");
         var crop = session.SearchRegion(null);
@@ -237,7 +238,8 @@ internal static class ShotFeedbackVerification
             var policy = plugin.CreateFeedbackSession(settings)!;
             policy.Evaluate(first with { Settings = settings });
             var proposed = policy.Evaluate(next with { Settings = settings }).ProposedCorrectionMs;
-            Check(policy.Enabled ? proposed is < 0 : proposed is null, "A legacy flag interfered with automatic live timing.");
+            Check(settings.PluginAssistance!.Value.GetProperty("autoOcrTiming").GetBoolean() ? proposed is < 0 : proposed is null,
+                "Feedback reading and automatic timing were coupled.");
         }
     }
 
