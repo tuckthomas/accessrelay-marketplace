@@ -451,6 +451,53 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
+  it('keeps both corrections and pending counts visible during the next press and shows only actual changes in this session', () => {
+    const state = fixture(), command = vi.fn();
+    Object.assign(state.assistance, { minimalGreenSeedMs: -2 });
+    const active = { ...state.status, session: { running: true, modelReady: true },
+      output: { sessionGeneration: 7, armed: true, shotToken: 14 }, ocrEffectiveTimingMs: -1.5 };
+    const view = render(<Workspace mode="live" state={state} status={active} command={command} />);
+    const tile = (label: string) => screen.getByText(label).closest('.ui-metric-tile')!.textContent!;
+    expect(tile('Normal timing')).toContain('-1.5 ms');
+    expect(tile('Minimal-green timing')).toContain('-3.5 ms');
+    const change = { receiptId: 11, shotToken: 11, runId: 'run', profileId: 'shot-profile', sessionGeneration: 7,
+      configurationKey: 'current-setup', timingGroup: 'stationary', effectiveTiming: 'early', adjustedTiming: true,
+      effectiveCorrectionMs: -3.5, nextCorrectionMs: -1.5 };
+    const deep = { ...change, receiptId: 12, shotToken: 12, timingGroup: 'minimalGreen', effectiveTiming: 'late',
+      effectiveCorrectionMs: -4.5, nextMinimalGreenCorrectionMs: -6.5 };
+    const pending = { pendingCount: 1, requiredCount: 2, evidenceExpiresUtc: new Date(Date.now() + 10000).toISOString() };
+    const latest = { ...change, receiptId: 13, shotToken: 13, adjustedTiming: false, message: 'Previous timing held.',
+      normalTiming: { ...pending, correctionMs: -1.5, pendingDirection: 'early' },
+      minimalGreenTiming: { ...pending, correctionMs: -6.5, pendingDirection: 'late' } };
+    const status = { ...active, ocrFeedback: latest, ocrHistory: [
+      { ...deep, sessionGeneration: 6 }, { ...deep, profileId: 'other' }, { ...deep, runId: 'other' },
+      { ...deep, configurationKey: 'other' }, { ...deep, timingGroup: 'moving' }, change, deep, latest,
+    ] };
+    view.rerender(<Workspace mode="live" state={state} status={status} command={command} />);
+    expect(screen.queryByText('Previous timing held.')).toBeNull();
+    expect(tile('Normal timing')).toContain('Early · 1 of 2 confirmations');
+    expect(tile('Minimal-green timing')).toContain('-6.5 ms');
+    expect(tile('Minimal-green timing')).toContain('Late · 1 of 2 confirmations');
+    fireEvent.click(screen.getByText('Timing adjustments (2)'));
+    const table = screen.getByRole('table', { name: /Timing changes this session/ });
+    const rows = table.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('#12Minimal greenLate-4.5 → -6.5 ms');
+    expect(rows[1].textContent).toContain('#11NormalEarly-3.5 → -1.5 ms');
+    const expired = { ...pending, pendingDirection: 'early', evidenceExpiresUtc: new Date(0).toISOString() };
+    const limit = { ...pending, correctionMs: -11.5, atLimit: true, pendingCount: 0, consecutiveMisses: 11, missDirection: 'late' };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      ocrFeedback: { ...latest, normalTiming: expired, minimalGreenTiming: limit } }} command={command} />);
+    expect(tile('Normal timing')).toContain('No pending grades');
+    expect(tile('Minimal-green timing')).toContain('11 consecutive Late grades · Limit reached');
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      output: { ...active.output, sessionGeneration: 8 } }} command={command} />);
+    expect(tile('Minimal-green timing')).toContain('-3.5 ms');
+    expect(screen.queryByText(/Timing adjustments/)).toBeNull();
+    expect(screen.queryByText(/of 2 confirmations/)).toBeNull();
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it('displays live tempo correction and groups OCR shot feedback log by distance', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture({
       settings: { correctionMs: -10, tempoCorrectionMs: 4, shootButton: 'x', pluginAssistance: { enabled: true }, trainingCapture: {} },

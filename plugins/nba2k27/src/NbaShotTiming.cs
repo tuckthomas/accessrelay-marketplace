@@ -13,6 +13,7 @@ internal sealed class NbaShotTiming
     // Fraction of the tip patch occupied by the selected cap color. The
     // reference patch measured 23 x 21 pixels at a rim-to-foot span of 171.
     internal const double GreenThreshold = 15d / (23 * 21);
+    internal const double MinimalGreenSeedMs = -2;
     internal sealed record Attempt(long Generation, long Token, double Offset, bool MeasureGreen, double[] Ratios, double? GreenRatio = null,
         double? OpeningProgress = null)
     {
@@ -47,7 +48,7 @@ internal sealed class NbaShotTiming
     // then preserve the learned absolute correction when normal timing moves.
     internal double MinimalGreenOffset(long generation, string key) =>
         _calibration is { MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key
-            ? minimal - c.Shared : -2;
+            ? minimal - c.Shared : MinimalGreenSeedMs;
 
     internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true) =>
         Publish(new(context.SessionGeneration, context.ShotToken, moving ? MovingOffset(context.SessionGeneration, key) : 0,

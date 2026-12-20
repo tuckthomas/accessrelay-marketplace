@@ -4,6 +4,7 @@ import {
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
+import { TimingFeedback } from './TimingFeedback.js';
 import { suggestedCopyName } from './ShotProfile.js';
 
 function cancellationMessage(reason?: string | null) {
@@ -411,6 +412,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
                 <Icon name="play" size={18} />Start assistance
               </Button>
             )}
+            {session.running && profile?.usesShotMeter && config.autoOcrTiming !== false &&
+              config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
+              Number.isFinite(calibration.minimalGreenSeedMs) && (
+              <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
+                configurationKey={calibration.key} generation={output.sessionGeneration}
+                normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs} />
+            )}
             {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
               {ocr?.message && (
                 <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
@@ -496,7 +504,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         onChange={checked => { const next = { ...config, autoOcrTiming: checked }; setConfig(next); if (profile) void save(next, true).catch(() => {}); }}
       />
       {s.ocrReaderStatus && (
-        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Current timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
+        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Normal timing correction ${fmt(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
       )}
       <Toggle
         label="Monitor Xbox stream statistics"

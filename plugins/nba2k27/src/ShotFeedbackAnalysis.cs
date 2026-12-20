@@ -170,7 +170,7 @@ internal static class ShotFeedbackAnalysis
         {
             var candidateStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
             if ((excellentStreak >= 2 || liveAssistance) && Math.Abs(consecutiveTimingDir) == 1 && candidateStep.DeltaMs != 0 &&
-                !(liveAssistance && liveTiming?.ClearMiss(read.Timing, finish) == true))
+                !(liveAssistance && liveTiming?.CanMoveWithoutPair(read.Timing, finish) == true))
             {
                 heldAfterExcellent = true;
                 timingStep = new(currentCorrectionMs, currentCorrectionMs, 0,
@@ -230,8 +230,9 @@ internal static class ShotFeedbackAnalysis
             summary = $"OCR {tag}: {string.Join("; ", parts)}.";
         }
         if (hasTempo && tempoStep.DeltaMs == 0 && read.Tempo != "excellent") summary += " " + tempoStep.Reason;
-        // A changed setting needs its own two agreeing grades before another step.
-        if (liveAssistance && timingMoved) consecutiveTimingDir = 0;
+        // A pair is consumed once. The live track separately retains strong,
+        // uninterrupted evidence across minimal-green adjustments.
+        if (liveAssistance && (timingMoved || liveTiming?.AtLimit == true)) consecutiveTimingDir = 0;
         return new(timingStep, tempoStep, strokeClamped && read.Timing != "excellent", timingMoved || tempoMoved, summary, suggestedPracticeTempoMs);
     }
 

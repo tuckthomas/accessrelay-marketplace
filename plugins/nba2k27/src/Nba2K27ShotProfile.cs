@@ -69,7 +69,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = NbaMeterSettings.Read(settings); meter.Validate();
         var action = meter.Action(this, settings);
         string key = action.ConfigurationKey;
-        return new { key,
+        return new { key, minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),

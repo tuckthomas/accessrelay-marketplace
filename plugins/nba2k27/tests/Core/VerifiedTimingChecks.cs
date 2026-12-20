@@ -238,22 +238,23 @@ internal static class VerifiedTimingChecks
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
             throw new Exception("Alternating results moved minimal-green timing.");
         Grade("early", minimal: true);
-        if (evidence.Timing.MinimalGreenOffset(1, "key") != -2 || Grade("excellent", "38 ft", finish: "top") != "stationary")
-            throw new Exception("The return step exceeded one millisecond or distance changed the opening selection.");
+        if (evidence.Timing.MinimalGreenOffset(1, "key") != -2.5 || Grade("excellent", "38 ft", finish: "top") != "stationary")
+            throw new Exception("Alternating grades did not halve the return step or distance changed the opening selection.");
         Grade("late", moving: true, finish: "short");
         Grade("late", moving: true);
         if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
         if (shared != .5 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
-            shared + evidence.Timing.MinimalGreenOffset(1, "key") != initial - 2)
+            shared + evidence.Timing.MinimalGreenOffset(1, "key") != initial - 2.5)
             throw new Exception("Stationary timing drifted or changed the other groups' corrections.");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);
         double start = shared + evidence.Timing.MinimalGreenOffset(1, "key");
         for (int i = 1; i <= 20; i++)
         {
             Grade("late", minimal: true, moving: i % 2 == 0);
-            if (shared + evidence.Timing.MinimalGreenOffset(1, "key") != start - Math.Min(8, i / 2))
-                throw new Exception("A long run bypassed the two-grade step or the minimal-green limit.");
+            double advance = i switch { 1 => 0, 2 => 1, 3 => 3, 4 => 7, _ => 7.5 };
+            if (shared + evidence.Timing.MinimalGreenOffset(1, "key") != start - advance)
+                throw new Exception("A long run lost its direction or moved the original minimal-green limit.");
         }
     }
 

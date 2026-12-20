@@ -13,11 +13,15 @@ internal static class AdaptiveSessionChecks
         private int _id;
         private long _clock;
         internal double Current;
+        internal JsonElement Entry { get; private set; }
+        internal JsonElement Minimal => Entry.GetProperty("minimalGreenTiming");
+        internal double MinimalMs => Minimal.GetProperty("correctionMs").GetDouble();
         internal double Baseline => _settings.FeedbackCorrection("key", true);
         internal Fixture() => _policy = new(_settings, _evidence);
 
         internal FeedbackDecision Shot(string grade, string position, double gap = 0, int seconds = 2,
-            bool changing = false, double stream = 0, long generation = 1, bool accepted = true, double bar = 18)
+            bool changing = false, double stream = 0, long generation = 1, bool accepted = true, double bar = 18,
+            bool minimal = false, bool coverage = false)
         {
             _clock += seconds * Stopwatch.Frequency;
             long tick = Stopwatch.Frequency / 1000;
@@ -30,9 +34,12 @@ internal static class AdaptiveSessionChecks
                 CorrectionMs = Current, StreamDelayChanging = changing, StreamDelayAdjustmentMs = stream,
                 StreamTelemetry = new("stable", "", true, 0, null, 3)
             };
+            var opening = _evidence.Timing.Begin(new(default(ControllerState), _clock, generation, id, _clock, true), "key", false);
+            for (int i = 0; i < 3; i++) opening = _evidence.Timing.ObserveGreen(opening, "key", minimal ? 0 : .3);
             _evidence.Publish(new(generation, id, receipt.AnchorTimestamp, _clock - 90 * tick, position,
                 position == "short" ? gap : 0, gap, bar, 25));
-            var result = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, "none", "RHYTHM", null, "25'0");
+            var result = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, "none", "RHYTHM", null,
+                coverage ? null : "25'0", coverage ? "Open" : null);
             var context = new FeedbackContext(receipt, result, _clock + Stopwatch.Frequency, 0, null,
                 _settings, Current, true, true, null, null);
             var plan = _policy.Evaluate(context);
@@ -42,8 +49,12 @@ internal static class AdaptiveSessionChecks
                 Current = proposed;
                 if (!plan.SessionOnly) _settings = _settings.WithFeedbackCorrection("key", proposed);
             }
-            var entry = JsonSerializer.SerializeToElement(plan.Describe(Current, plan.Message));
+            var entry = Entry = JsonSerializer.SerializeToElement(plan.Describe(Current, plan.Message), NbaMeterSettings.Json);
             if (entry.GetProperty("nextCorrectionMs").GetDouble() != Current ||
+                entry.GetProperty("normalTiming").GetProperty("correctionMs").GetDouble() != Current ||
+                MinimalMs != Current + _evidence.Timing.MinimalGreenOffset(generation, "key") ||
+                entry.GetProperty("sessionGeneration").GetInt64() != generation ||
+                entry.GetProperty("configurationKey").GetString() != "key" ||
                 entry.GetProperty("sessionOffsetMs").GetDouble() != receipt.CorrectionMs - entry.GetProperty("savedCorrectionBeforeMs").GetDouble())
                 throw new Exception("Diagnostic timing did not match the session and saved settings.");
             return plan;
@@ -52,6 +63,7 @@ internal static class AdaptiveSessionChecks
 
     internal static void Run()
     {
+        MinimalGreenRuns();
         var s = new Fixture();
         s.Shot("excellent", "reversed", 11);
         s.Shot("excellent", "unresolved", 10);
@@ -92,6 +104,78 @@ internal static class AdaptiveSessionChecks
         s.Shot("early", "short", 32, bar: 36, accepted: false);
         s.Shot("early", "short", 32, bar: 36);
         if (s.Current != 0) throw new Exception("A rejected adjustment carried over.");
+        s = new();
+        s.Shot("excellent", "top"); s.Shot("excellent", "top");
+        s.Shot("early", "short", 32);
+        var held = s.Shot("early", "unresolved");
+        var limited = s.Entry.GetProperty("normalTiming");
+        if (s.Current != 8 || !held.Message.Contains("limit") || !limited.GetProperty("atLimit").GetBoolean() ||
+            limited.GetProperty("pendingCount").GetInt32() != 0)
+            throw new Exception("A blocked normal correction prompted for a second grade at the limit.");
         Console.WriteLine("SUCCESS bounded meter corrections, ambiguous finishes, session separation and baseline promotion.");
+    }
+
+    private static void MinimalGreenRuns()
+    {
+        foreach (string grade in new[] { "late", "early" })
+        {
+            var s = new Fixture { Current = 3.5 };
+            int sign = grade == "late" ? -1 : 1;
+            for (int n = 1; n <= 11; n++)
+            {
+                var plan = s.Shot(grade, "unresolved", minimal: true);
+                double distance = n switch { 1 => 0, 2 => 1, 3 => 3, 4 => 7, _ => 8 };
+                if (s.MinimalMs != 1.5 + sign * distance || s.Current != 3.5 || plan.ProposedCorrectionMs.HasValue ||
+                    s.Minimal.GetProperty("pendingCount").GetInt32() != (n == 1 ? 1 : 0) ||
+                    s.Minimal.GetProperty("consecutiveMisses").GetInt32() != n ||
+                    s.Minimal.GetProperty("missDirection").GetString() != grade ||
+                    s.Minimal.GetProperty("atLimit").GetBoolean() != (n >= 5) ||
+                    s.Entry.GetProperty("adjustedTiming").GetBoolean() != (n is >= 2 and <= 5) ||
+                    n > 5 && !plan.Message.Contains("limit"))
+                    throw new Exception($"Unexpected minimal-green correction or status after {n} {grade} results.");
+            }
+            for (int i = 0; i < 6; i++) s.Shot(grade, "unresolved", minimal: true, coverage: i < 3);
+            if (s.MinimalMs != 1.5 + sign * 8)
+                throw new Exception("Changing the result banner granted extra minimal-green travel.");
+        }
+
+        var f = new Fixture();
+        void Shot(string grade) => f.Shot(grade, "unresolved", minimal: true);
+        Shot("late"); Shot("late"); Shot("early");
+        if (f.MinimalMs != -3 || f.Minimal.GetProperty("pendingDirection").GetString() != "early")
+            throw new Exception("A reversal must first confirm the new direction.");
+        Shot("early");
+        if (f.MinimalMs != -2.5) throw new Exception("Opposing grades did not bisect the 1 ms interval.");
+        Shot("early"); Shot("late"); Shot("early"); Shot("late");
+        if (f.MinimalMs != -2.5) throw new Exception("Alternating single grades moved the correction.");
+        f = new();
+        Shot("late"); Shot("late"); Shot("slightlyLate");
+        if (f.MinimalMs != -3) throw new Exception("A slight miss used full-miss acceleration.");
+        Shot("slightlyLate"); Shot("slightlyLate"); Shot("slightlyLate");
+        if (f.MinimalMs != -5) throw new Exception("Slight misses should retain 1 ms steps per pair.");
+
+        foreach (string interrupted in new[] { "stale", "layout", "stream", "generation", "unclear", "contradiction", "top" })
+        {
+            f = new();
+            Shot("late"); Shot("late");
+            if (interrupted == "unclear") f.Shot("excellent", "unresolved", minimal: true);
+            if (interrupted == "top") f.Shot("excellent", "top", minimal: true);
+            if (interrupted == "contradiction") f.Shot("late", "short", 10, minimal: true);
+            f.Shot("late", "unresolved", minimal: true, seconds: interrupted == "stale" ? 11 : 2,
+                stream: interrupted == "stream" ? 1 : 0, generation: interrupted == "generation" ? 2 : 1,
+                coverage: interrupted == "layout");
+            if (f.MinimalMs != (interrupted == "generation" ? -2 : -3) || f.Minimal.GetProperty("pendingCount").GetInt32() != 1)
+                throw new Exception($"Minimal-green acceleration crossed {interrupted}.");
+        }
+        f = new();
+        Shot("early");
+        f.Shot("late", "unresolved");
+        if (f.Minimal.GetProperty("pendingDirection").GetString() != "early" ||
+            f.Entry.GetProperty("normalTiming").GetProperty("pendingDirection").GetString() != "late")
+            throw new Exception("A different group's pending grade was lost.");
+        Shot("early");
+        f.Shot("late", "unresolved");
+        if (f.MinimalMs != -1 || f.Current != -2) throw new Exception("Groups did not retain their independent corrections.");
+        Console.WriteLine("SUCCESS minimal-green acceleration, reversals, limits and independent feedback statuses.");
     }
 }

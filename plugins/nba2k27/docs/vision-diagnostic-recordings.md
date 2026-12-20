@@ -39,7 +39,7 @@ include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.36
+## Reading a rhythm shot in 2.1.37
 
 ### Timing during play
 
@@ -60,7 +60,7 @@ already carries its own anchor and gets no second adjustment.
 before group correction. `closestFromAnchorMs` gives the first closest
 approach in the video relative to the scheduled anchor.
 
-A clear Early or Late miss of at least one channel width can move session
+On normal and moving shots, a clear Early or Late miss of at least one channel width can move session
 timing by up to 8 ms immediately. Smaller errors need agreement, with
 1–2 ms steps near the top. Opposing results narrow the range. An unclear
 Excellent result contributes no direction. One such reading can separate
@@ -127,7 +127,8 @@ samples the cap color on the first three tracked fill readings at or above
 shell to scale and orient a patch at the tip. `greenRatioSamples` contains
 the fraction of native pixels matching the selected color in each patch.
 `greenRatio` is the median of the three fractions. A missing measurement
-is distinct from zero matching pixels. An incomplete opening can still use
+is distinct from zero matching pixels. A faint green rim can fall below the
+color threshold and produce three zeros. An incomplete opening can still use
 the normal forecast, but its feedback cannot train a timing group.
 
 If at least two samples are at or below `greenRatioThreshold`, the shot
@@ -139,10 +140,25 @@ diagnostic only.
 
 Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
 `minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Minimal-green timing
-starts at the current normal correction minus 2 ms. Two matching eligible
-grades at the same setting change it by 1 ms, within 8 ms of its initial or
-verified setting. Check `nextMovingCorrectionMs`, `nextMinimalGreenCorrectionMs`
-and `minimalGreenDeltaMs` for session adjustments.
+starts at the current normal correction minus 2 ms. The first full Early or
+Late grade waits for confirmation. The second moves timing 1 ms, the third
+2 ms, and each further full miss in the same direction up to 4 ms. Total
+travel stays within 8 ms of the initial or verified setting. Slight misses
+still need a pair. A reversal requires confirmation and limits the next
+step to at most 1 ms. Confirmed Early and Late settings bound further
+changes. Alternating grades at one setting reduce the next step to 0.5 ms.
+
+Each entry includes `normalTiming` and `minimalGreenTiming` after the decision.
+Each has a `correctionMs`, a pending direction and count, the required count,
+and an evidence expiration time. The minimal-green record also reports
+`consecutiveMisses`, `missDirection` and `atLimit`. A new shot can clear the
+transient feedback message while these values remain visible. The timing
+adjustments table uses the current profile and session in Studio's latest
+100 feedback entries.
+
+`adjustedTiming` includes group changes. `nextCorrectionMs` and `deltaMs`
+still refer to the normal correction. Check `nextMovingCorrectionMs`,
+`nextMinimalGreenCorrectionMs` and `minimalGreenDeltaMs` for group changes.
 
 Each group has its own backup references and saved sweep curves. The moving
 and minimal-green groups can use a snapshot of the standing curves until

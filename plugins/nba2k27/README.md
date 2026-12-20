@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to **1.9.0-beta.55** or another build supporting runtime contract 13, then open **Add-Ons → NBA 2K27** and install or update to **2.1.36**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to **1.9.0-beta.55** or another build supporting runtime contract 13, then open **Add-Ons → NBA 2K27** and install or update to **2.1.37**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -50,9 +50,17 @@ Otherwise, the usual stationary or moving timing applies. A later contest
 cannot switch the selection. Distance remains available in the feedback log.
 
 Minimal-green timing starts 2 ms earlier than your current normal correction.
-Two matching Early grades delay it by 1 ms. Two matching Late grades advance
-it by 1 ms. These changes stay within 8 ms of the initial or verified setting
-and leave your stationary and moving corrections alone.
+Two matching Late grades advance it by 1 ms. A third advances it another
+2 ms, then each additional Late can advance it by up to 4 ms. Early grades
+move it later by the same amounts. A change in direction requires a fresh
+pair. Mixed results narrow the step to as little as 0.5 ms. Adjustments
+stay within 8 ms of the starting or verified correction and leave normal
+and moving timing alone.
+
+During live Curve rhythm assistance, **Normal timing** and **Minimal-green
+timing** show their own corrections and pending confirmations. Expand
+**Timing adjustments** for the shot number, grade and before-and-after
+values. The most recent change stays available through the next press.
 
 Backup shots leave live timing unchanged. Two matching, measured short stops
 or reversals can adjust the aligned backup by 1 ms for minimal green and 2 ms
