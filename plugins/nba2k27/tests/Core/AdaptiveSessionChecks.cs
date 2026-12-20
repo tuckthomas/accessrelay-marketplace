@@ -124,23 +124,46 @@ internal static class AdaptiveSessionChecks
             for (int n = 1; n <= 11; n++)
             {
                 var plan = s.Shot(grade, "unresolved", minimal: true);
-                double distance = n switch { 1 => 0, 2 => 1, 3 => 3, 4 => 7, _ => 8 };
+                double distance = n switch { 1 => 0, 2 => 1, _ => 3 + (n - 3) * 4 };
                 if (s.MinimalMs != 1.5 + sign * distance || s.Current != 3.5 || plan.ProposedCorrectionMs.HasValue ||
                     s.Minimal.GetProperty("pendingCount").GetInt32() != (n == 1 ? 1 : 0) ||
                     s.Minimal.GetProperty("consecutiveMisses").GetInt32() != n ||
                     s.Minimal.GetProperty("missDirection").GetString() != grade ||
-                    s.Minimal.GetProperty("atLimit").GetBoolean() != (n >= 5) ||
-                    s.Entry.GetProperty("adjustedTiming").GetBoolean() != (n is >= 2 and <= 5) ||
-                    n > 5 && !plan.Message.Contains("limit"))
+                    s.Minimal.GetProperty("atLimit").GetBoolean() || plan.Message.Contains("limit") ||
+                    s.Entry.GetProperty("adjustedTiming").GetBoolean() != (n >= 2))
                     throw new Exception($"Unexpected minimal-green correction or status after {n} {grade} results.");
             }
             for (int i = 0; i < 6; i++) s.Shot(grade, "unresolved", minimal: true, coverage: i < 3);
-            if (s.MinimalMs != 1.5 + sign * 8)
-                throw new Exception("Changing the result banner granted extra minimal-green travel.");
+            if (s.MinimalMs != 1.5 + sign * (35 + 3 + 3))
+                throw new Exception("A new banner must start a fresh run at the learned correction.");
+            for (int i = 0; i < 16; i++) s.Shot(grade, "unresolved", minimal: true);
+            var held = s.Shot(grade, "unresolved", minimal: true);
+            if (s.MinimalMs != sign * 100 || !s.Minimal.GetProperty("atLimit").GetBoolean() ||
+                !held.Message.Contains("limit") || s.Entry.GetProperty("adjustedTiming").GetBoolean())
+                throw new Exception("Minimal-green timing did not respect the absolute automatic limit.");
+            string opposite = sign < 0 ? "early" : "late";
+            s.Shot(opposite, "unresolved", minimal: true);
+            if (s.MinimalMs != sign * 100 || s.Minimal.GetProperty("pendingCount").GetInt32() != 1)
+                throw new Exception("A reversal at the absolute limit skipped confirmation.");
+            s.Shot(opposite, "unresolved", minimal: true);
+            if (Math.Abs(s.MinimalMs) >= 100 || s.Minimal.GetProperty("atLimit").GetBoolean() || s.Current != 3.5)
+                throw new Exception("A confirmed reversal could not move away from the absolute limit.");
         }
 
-        var f = new Fixture();
+        // Recreate the former -11.5 ms limit with a fresh pair after a pause.
+        var f = new Fixture { Current = -1.5 };
         void Shot(string grade) => f.Shot(grade, "unresolved", minimal: true);
+        for (int i = 0; i < 4; i++) Shot("late");
+        f.Shot("late", "unresolved", minimal: true, seconds: 11);
+        foreach (double expected in new[] { -11.5, -13.5, -17.5, -21.5 })
+        {
+            Shot("late");
+            if (f.MinimalMs != expected || f.Minimal.GetProperty("atLimit").GetBoolean() ||
+                !f.Entry.GetProperty("adjustedTiming").GetBoolean() || f.Current != -1.5)
+                throw new Exception("Repeated Late grades stalled at the old minimal-green limit.");
+        }
+
+        f = new();
         Shot("late"); Shot("late"); Shot("early");
         if (f.MinimalMs != -3 || f.Minimal.GetProperty("pendingDirection").GetString() != "early")
             throw new Exception("A reversal must first confirm the new direction.");

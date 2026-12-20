@@ -39,7 +39,7 @@ include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.37
+## Reading a rhythm shot in 2.1.38
 
 ### Timing during play
 
@@ -142,9 +142,11 @@ Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
 `minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Minimal-green timing
 starts at the current normal correction minus 2 ms. The first full Early or
 Late grade waits for confirmation. The second moves timing 1 ms, the third
-2 ms, and each further full miss in the same direction up to 4 ms. Total
-travel stays within 8 ms of the initial or verified setting. Slight misses
-still need a pair. A reversal requires confirmation and limits the next
+2 ms, and each further full miss in the same direction up to 4 ms. The
+starting correction sets no limit on total travel. Minimal-green
+`atLimit` indicates the absolute automatic boundary of −100 or +100 ms
+in the direction of the grade. Slight misses still need a pair.
+A reversal requires confirmation and limits the next
 step to at most 1 ms. Confirmed Early and Late settings bound further
 changes. Alternating grades at one setting reduce the next step to 0.5 ms.
 

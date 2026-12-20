@@ -252,9 +252,9 @@ internal static class VerifiedTimingChecks
         for (int i = 1; i <= 20; i++)
         {
             Grade("late", minimal: true, moving: i % 2 == 0);
-            double advance = i switch { 1 => 0, 2 => 1, 3 => 3, 4 => 7, _ => 7.5 };
+            double advance = i switch { 1 => 0, 2 => 1, _ => 3 + 4 * (i - 3) };
             if (shared + evidence.Timing.MinimalGreenOffset(1, "key") != start - advance)
-                throw new Exception("A long run lost its direction or moved the original minimal-green limit.");
+                throw new Exception("A long run lost its direction or stopped at a seed-relative limit.");
         }
     }
 

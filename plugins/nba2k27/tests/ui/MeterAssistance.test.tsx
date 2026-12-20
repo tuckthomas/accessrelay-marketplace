@@ -485,11 +485,17 @@ describe('live meter assistance', () => {
     expect(rows[0].textContent).toContain('#12Minimal greenLate-4.5 → -6.5 ms');
     expect(rows[1].textContent).toContain('#11NormalEarly-3.5 → -1.5 ms');
     const expired = { ...pending, pendingDirection: 'early', evidenceExpiresUtc: new Date(0).toISOString() };
-    const limit = { ...pending, correctionMs: -11.5, atLimit: true, pendingCount: 0, consecutiveMisses: 11, missDirection: 'late' };
+    const running = { ...pending, correctionMs: -14.5, atLimit: false, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      ocrFeedback: { ...latest, minimalGreenTiming: running } }} command={command} />);
+    expect(tile('Minimal-green timing')).toContain('-14.5 ms');
+    expect(tile('Minimal-green timing')).toContain('4 consecutive Late grades');
+    expect(tile('Minimal-green timing')).not.toContain('Limit reached');
+    const limit = { ...running, correctionMs: -100, atLimit: true, consecutiveMisses: 26 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       ocrFeedback: { ...latest, normalTiming: expired, minimalGreenTiming: limit } }} command={command} />);
     expect(tile('Normal timing')).toContain('No pending grades');
-    expect(tile('Minimal-green timing')).toContain('11 consecutive Late grades · Limit reached');
+    expect(tile('Minimal-green timing')).toContain('26 consecutive Late grades · Limit reached');
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       output: { ...active.output, sessionGeneration: 8 } }} command={command} />);
     expect(tile('Minimal-green timing')).toContain('-3.5 ms');

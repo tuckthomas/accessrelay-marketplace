@@ -6,7 +6,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 {
     private double? _early, _late;
     private bool _established;
-    internal double? LimitCenter { get; set; }
+    private double? _limitCenter;
     private string? _pending;
     private double? _pendingError;
     private double? _lastTopProgress, _verifiedProgress;
@@ -30,7 +30,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         AtLimit = _mixed = false;
         if (resetBaseline)
         {
-            LimitCenter = _verifiedProgress = null;
+            _limitCenter = _verifiedProgress = null;
             _established = false;
         }
     }
@@ -68,7 +68,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, NbaMeterFinish? finish = null)
     {
         double current = step.PreviousCorrectionMs;
-        LimitCenter ??= current;
+        _limitCenter ??= current;
         if (clamped || timing == "excellent")
         {
             bool confirmed = _pending == "excellent" && ExpectedCorrection == current;
@@ -83,7 +83,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
                     _verifiedProgress = (a + b) / 2;
                 if (confirmed)
                 {
-                    LimitCenter = current;
+                    _limitCenter = current;
                     _established = true;
                 }
             }
@@ -100,10 +100,18 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
                 _mixed = true;
             FullMissRun = full != 0 && Math.Sign(FullMissRun) == full ? FullMissRun + full : full;
         }
-        double limit = minimalGreen || _established ? 8 : 16;
-        double center = LimitCenter.Value;
-        int sign = timing is "early" or "slightlyEarly" ? 1 : -1;
-        if (sign * (current - center) >= limit || sign * current >= 100)
+        // The minimal-green seed comes from normal shots. It gives us a
+        // starting point, but says nothing about how far this group can move.
+        double lower = Math.Min(current, -ShotFeedbackAnalysis.MaxAutoCorrectionMs);
+        double upper = Math.Max(current, ShotFeedbackAnalysis.MaxAutoCorrectionMs);
+        if (!minimalGreen)
+        {
+            double limit = _established ? 8 : 16;
+            lower = Math.Max(lower, _limitCenter.Value - limit);
+            upper = Math.Min(upper, _limitCenter.Value + limit);
+        }
+        bool earlier = timing is "late" or "slightlyLate";
+        if (earlier ? current <= lower : current >= upper)
         {
             // A second matching grade cannot authorize a move past the limit.
             AtLimit = true;
@@ -164,14 +172,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             double half = Math.Min(gap, Math.Max(.5, Math.Round(gap) / 2));
             magnitude = Math.Min(half, magnitude);
         }
-        double next = current + direction * magnitude;
-
-        // A run of misses cannot erase a verified setting. Move the center
-        // only after another two verified finishes or an explicit adjustment.
-        next = Math.Clamp(next, center - limit, center + limit);
-        next = Math.Clamp(next, Math.Min(current, -100), Math.Max(current, 100));
+        double next = Math.Clamp(current + direction * magnitude, lower, upper);
         ExpectedCorrection = next;
-        AtLimit = direction * (next - center) >= limit || direction * next >= 100;
+        AtLimit = direction < 0 ? next <= lower : next >= upper;
         if (next == current)
             return new(current, current, 0, $"Timing held at the {current:+0.#;-0.#;0} ms limit.");
         if (next == step.NextCorrectionMs) return step;

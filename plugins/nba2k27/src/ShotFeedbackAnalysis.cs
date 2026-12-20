@@ -118,6 +118,8 @@ internal static class ShotFeedbackAnalysis
             new(left, top, Math.Min(1 - left, Math.Max(.01, right - left)), Math.Min(1 - top, Math.Max(.01, bottom - top))), distance, coverage);
     }
 
+    internal const double MaxAutoCorrectionMs = 100;
+
     internal static AdaptiveTimingStep ComputeAdaptiveStep(double currentCorrectionMs, string timing, ref int consecutiveDirection)
     {
         int dir = timing switch
@@ -128,7 +130,8 @@ internal static class ShotFeedbackAnalysis
         };
         bool slight = timing is "slightlyEarly" or "slightlyLate";
         return ComputeAdaptiveStepCore(currentCorrectionMs, dir, slight, ref consecutiveDirection,
-            firstMagnitude: slight ? 1.5 : 2.5, repeatedMagnitude: slight ? 2.5 : 4.0, -100, 100,
+            firstMagnitude: slight ? 1.5 : 2.5, repeatedMagnitude: slight ? 2.5 : 4.0,
+            -MaxAutoCorrectionMs, MaxAutoCorrectionMs,
             unchangedReason: "Excellent timing confirmed; correction unchanged.",
             stepReason: (prev, next) => $"OCR {timing}: timing correction {FormatMs(prev)} → {FormatMs(next)} ms.");
     }

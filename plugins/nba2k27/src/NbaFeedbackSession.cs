@@ -58,11 +58,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         {
             _lastEvidence = ticks;
             _unclear = false;
-            // Distance and Coverage cannot confirm each other's grades. Both
-            // use one minimal-green correction, so switching banners must not
-            // grant another 8 ms of travel.
-            if (minimalGreen && Track is not null)
-                Distance.LimitCenter = Coverage.LimitCenter = Track.LimitCenter;
             VerifiedTops = verifiedTop ? VerifiedTops + 1 : 0;
         }
 
@@ -195,7 +190,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (history.Track != track || changed)
             {
                 if (history.Track is not null) evidence?.Forget(moving, minimalGreen);
-                history.Reset(track, changed && (!minimalGreen || history.Track == track));
+                history.Reset(track, changed);
             }
             history.Prepare(latestReceipt, read.CaptureTicks);
             if ((finish?.Position, read.Timing) is ("short", "late" or "slightlyLate") or ("reversed", "early" or "slightlyEarly"))
