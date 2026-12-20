@@ -6,6 +6,7 @@ internal static class ShotFeedbackVerification
     internal static void Run()
     {
         BannerParsing();
+        TheaterBannerParsing();
         LearningEvidence();
         SoloFeedback();
         LiveTempoFeedback();
@@ -77,6 +78,50 @@ internal static class ShotFeedbackVerification
         Check(ShotFeedbackAnalysis.SelectSearchCrop(3, new(.3, 0, .4, .36)).Top == .24, "Above-player middle band missing from OCR search rotation.");
 
         Console.WriteLine("SUCCESS shot feedback parsing, timing, association, learning and calibration history.");
+    }
+
+    private static void TheaterBannerParsing()
+    {
+        // Normalized positions from the six Theater banners. The distance value
+        // sorts before the grade, even though the heading sorts after COVERAGE.
+        static VisionTextRegion Line(string text, double x, double y, double width) =>
+            new(text, .95, new(x, y, width, .035));
+        foreach (var (heading, label, coverage, feet) in new[]
+        {
+            ("TIMING", "WIDEOPEN", "Wide Open", "28'3"),
+            ("RHYTHM", "WIDEOPEN", "Wide Open", "27'9"),
+            ("RHYTHM", "SOLIDCONTEST", "Solid Contest", "27'9"),
+            ("RHYTHM", "LIGHT CONTEST", "Light Contest", "23'10"),
+            ("RHYTHM", "SEMI-OPEN", "Semi Open", "20'2"),
+            ("RHYTHM", "SEMI-OPEN", "Semi Open", "26'10"),
+            ("RHYTHM", "LIGHTCONTEST", "Light Contest", "26'10"),
+            ("RHYTHM", "SOLID CONTEST", "Solid Contest", "27'9")
+        })
+        {
+            var banner = ShotFeedbackAnalysis.ParseFeedback([
+                Line(label, .40, .128, .16), Line("COVERAGE", .426, .081, .105),
+                Line("DISTANCE", .654, .081, .095), Line("EARLY", .221, .125, .067),
+                Line(heading, .222, .081, .067), Line(feet + "\"", .67, .122, .065)
+            ]);
+            Check(banner is { Timing: "early", Tempo: "none", BannerBounds: { } bounds }
+                && banner.ShotType == heading.ToLowerInvariant() && banner.Coverage == coverage && banner.Distance == feet
+                && banner.RawText.Contains("DISTANCE") && bounds.Left + bounds.Width > .73,
+                $"Theater {label} at {feet} was misread: {banner}");
+        }
+        var unrelated = ShotFeedbackAnalysis.ParseFeedback([
+            Line("RHYTHM", .22, .08, .08), Line("EARLY", .22, .12, .07), Line("COVERAGE", .43, .08, .10),
+            Line("DISTANCE", .65, .08, .10), Line("LATE", .68, .12, .05), Line("42'6", .67, .29, .06)
+        ]);
+        Check(unrelated is { Timing: "early", Distance: null } && !unrelated.RawText.Contains("LATE"),
+            "An unrelated HUD grade or misaligned distance leaked into Theater feedback.");
+        var bare = ShotFeedbackAnalysis.ParseFeedback([
+            Line("TIMING", .22, .08, .08), Line("EARLY", .22, .12, .07), Line("COVERAGE", .43, .08, .10),
+            Line("DISTANCE", .65, .08, .10), Line("72", .45, .12, .04), Line("27", .68, .13, .04)
+        ]);
+        Check(bare?.Distance == "27 ft", "A number in the coverage column replaced the distance.");
+        Check(ShotFeedbackAnalysis.ParseFeedback([
+            Line("TIMING EARLY", .40, .08, .16), Line("DISTANCE", .40, .12, .1), Line("24", .51, .12, .04)
+        ])?.Distance == "24 ft", "A distance printed beside its label was lost.");
     }
 
     private static void BannerParsing()

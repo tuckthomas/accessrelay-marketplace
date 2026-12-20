@@ -29,6 +29,14 @@ internal static class MeterShellChecks
             detector.Reset();
             if (Read(detector, side, 110, 50, 175, 0, 0, 184).ParkedLine.HasValue)
                 throw new Exception("Marker identity leaked across attempts.");
+            // Theater shot 1. The bright wood under the lower end keeps the
+            // core above the dark-edge threshold while both rails end together.
+            var wood = Fit(detector, side, 110, 50, 175, 12, 0, 200, .12, floorHalfWidth: .12);
+            if (wood is not { } floor || Math.Abs(floor.Foot - 225) > 2 ||
+                Math.Abs(floor.Progress - first.Progress) > .01)
+                throw new Exception($"Lost the meter against bright flooring: {wood}");
+            if (Fit(detector, side, 110, 50, 175, 12, 0, 217, .12, floorHalfWidth: .028) != null)
+                throw new Exception("A bright stripe under only the core was accepted as a lower rim.");
         }
         DuplicateFits();
         GrayStripClutter();
@@ -72,7 +80,11 @@ internal static class MeterShellChecks
     }
 
     private static NbaMeterDetector.Shell Read(NbaMeterDetector detector, int side, double cx, double top,
-        double h, double green, double shift, int ms, double tick = .12)
+        double h, double green, double shift, int ms, double tick = .12) =>
+        Fit(detector, side, cx, top, h, green, shift, ms, tick, 0) ?? throw new Exception($"Missing shell at {ms}.");
+
+    private static NbaMeterDetector.Shell? Fit(NbaMeterDetector detector, int side, double cx, double top,
+        double h, double green, double shift, int ms, double tick, double floorHalfWidth)
     {
         var pixels = new byte[W * H * 4];
         // Project each pixel onto a quadratic channel. Its two end faces and
@@ -97,6 +109,10 @@ internal static class MeterShellChecks
                 if (Math.Abs(t - tick) < .012) shade = 186;
             }
             pixels[i] = pixels[i + 1] = pixels[i + 2] = shade;
+            if (t > 1 && off < floorHalfWidth)
+            {
+                pixels[i] = 116; pixels[i + 1] = 184; pixels[i + 2] = 216;
+            }
             if (off < .057 && t > 0 && t * h < green)
             {
                 pixels[i] = 52; pixels[i + 1] = 216; pixels[i + 2] = 32;
@@ -104,7 +120,7 @@ internal static class MeterShellChecks
         }
         var hint = new NbaMeterDetector.Measurement(default, .25, .99, h * 1.02, cx, top + h * .02 + shift,
             side * .19 * h, -side * .07 * h, .10 * h) { MeasuredFill = true, InferredCap = green == 0 };
-        return detector.ReadShell(pixels, W, H, W * 4, hint, At(ms)) ?? throw new Exception($"Missing shell at {ms}.");
+        return detector.ReadShell(pixels, W, H, W * 4, hint, At(ms));
     }
 
     private static void TipRatio()

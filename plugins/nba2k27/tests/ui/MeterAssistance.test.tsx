@@ -465,7 +465,7 @@ describe('live meter assistance', () => {
       effectiveCorrectionMs: -3.5, nextCorrectionMs: -1.5 };
     const deep = { ...change, receiptId: 12, shotToken: 12, timingGroup: 'minimalGreen', effectiveTiming: 'late',
       effectiveCorrectionMs: -4.5, nextMinimalGreenCorrectionMs: -6.5 };
-    const pending = { pendingCount: 1, requiredCount: 2, evidenceExpiresUtc: new Date(Date.now() + 10000).toISOString() };
+    const pending = { pendingCount: 1, requiredCount: 2 };
     const latest = { ...change, receiptId: 13, shotToken: 13, adjustedTiming: false, message: 'Previous timing held.',
       normalTiming: { ...pending, correctionMs: -1.5, pendingDirection: 'early' },
       minimalGreenTiming: { ...pending, correctionMs: -6.5, pendingDirection: 'late' } };
@@ -495,7 +495,12 @@ describe('live meter assistance', () => {
     expect(screen.getByRole('table', { name: /Timing changes this session/ }).textContent).toContain('-14.75 → -14.625 ms');
     expect(screen.getByText('Minimal green · Pull-up · Possible contest')).toBeTruthy();
     expect(screen.getByText('Fadeaway · Catch').closest('tr')!.textContent).toContain('-3.5 → -2.5 ms');
-    const expired = { ...pending, pendingDirection: 'early', evidenceExpiresUtc: new Date(0).toISOString() };
+    const quick = { ...change, timingGroup: 'moving', calibrationGroup: 'match.quickStop', nextMovingCorrectionMs: 1.5 };
+    const sprint = { ...quick, receiptId: 12, shotToken: 12, calibrationGroup: 'match.sprintRelease' };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status, ocrHistory: [quick, sprint] }} command={command} />);
+    expect(screen.getByText('Quick stop').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
+    expect(screen.getByText('Sprint release').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
+    const waiting = { ...pending, pendingDirection: 'early' };
     const running = { ...pending, correctionMs: -14.5, atLimit: false, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       ocrFeedback: { ...latest, minimalGreenTiming: running } }} command={command} />);
@@ -504,8 +509,8 @@ describe('live meter assistance', () => {
     expect(tile('Minimal-green timing')).not.toContain('Limit reached');
     const limit = { ...running, correctionMs: -100, atLimit: true, consecutiveMisses: 26 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
-      ocrFeedback: { ...latest, normalTiming: expired, minimalGreenTiming: limit } }} command={command} />);
-    expect(tile('Normal timing')).toContain('No pending grades');
+      ocrFeedback: { ...latest, normalTiming: waiting, minimalGreenTiming: limit } }} command={command} />);
+    expect(tile('Normal timing')).toContain('Early · 1 of 2 confirmations');
     expect(tile('Minimal-green timing')).toContain('26 consecutive Late grades · Limit reached');
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       output: { ...active.output, sessionGeneration: 8 } }} command={command} />);

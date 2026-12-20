@@ -10,6 +10,37 @@ internal interface IMeterReplayPose
     void Offer(byte[] pixels, int width, int height, long ticks, VisionSignalContext shot, VisionPoseRequest? request);
 }
 
+// Clip windows can overlap, so a frame's active press need not belong to the
+// video currently being decoded. Match by poll timestamp across the recording.
+internal sealed class RecordedMovement(string directory, JsonElement manifest)
+{
+    private readonly Dictionary<long, int> _clips = manifest.TryGetProperty("clips", out var clips)
+        ? clips.EnumerateArray().ToDictionary(c => c.GetProperty("pressTicks").GetInt64(), c => c.GetProperty("number").GetInt32())
+        : [];
+    private readonly Dictionary<long, VisionMovementSample[]?> _history = [];
+
+    internal void Load(long press, JsonElement report)
+    {
+        _history[press] = report.TryGetProperty("trigger", out var trigger) && trigger.ValueKind == JsonValueKind.Object &&
+            trigger.TryGetProperty("timestamp", out var timestamp) && timestamp.GetInt64() == press &&
+            trigger.TryGetProperty("movementHistory", out var polls) && polls.ValueKind == JsonValueKind.Array &&
+            polls.GetArrayLength() is > 0 and <= 1024 && polls[polls.GetArrayLength() - 1].GetProperty("timestamp").GetInt64() == press
+                ? polls.Deserialize<VisionMovementSample[]>(NbaMeterSettings.Json) : null;
+    }
+
+    internal VisionTriggerSample? Restore(VisionTriggerSample? sample)
+    {
+        if (sample is not { } trigger) return null;
+        if (!_history.ContainsKey(trigger.Timestamp) && _clips.TryGetValue(trigger.Timestamp, out int n))
+        {
+            using var report = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, $"shot-{n:D5}.json")));
+            Load(trigger.Timestamp, report.RootElement);
+        }
+        // Older clips have no poll history. Never substitute the interpolated replay polls.
+        return trigger with { MovementHistory = _history.GetValueOrDefault(trigger.Timestamp) };
+    }
+}
+
 internal static class MeterDiagnosticChecks
 {
     internal static void Inspect(string directory, string output, string? referenceFile = null, bool useLoggedSignals = false,
@@ -57,7 +88,8 @@ internal static class MeterDiagnosticChecks
         if (replayShots) effectiveCorrection ??= settings.FeedbackCorrection(predictor.Action.ConfigurationKey, true);
         arbiter.Configure(effectiveCorrection.HasValue ? settings with { CorrectionMs = effectiveCorrection.Value } : settings, predictor.Action);
         arbiter.BeginSession();
-        var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress) : null;
+        var movement = new RecordedMovement(directory, root);
+        var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress, movement) : null;
         var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
         foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
@@ -136,7 +168,7 @@ internal static class MeterDiagnosticChecks
                     }
                 }
                 var simulated = original with { Armed = true, SessionGeneration = before.SessionGeneration, ShotToken = before.ShotToken,
-                    TriggerSample = original.TriggerSample ?? arbiter.TriggerSample,
+                    TriggerSample = movement.Restore(original.TriggerSample ?? arbiter.TriggerSample),
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,
                     MinimumStrokeLeadMs = arbiter.MinimumStrokeLeadMs + Math.Max(0,
                         Stopwatch.GetElapsedTime(ticks, now).TotalMilliseconds - frame.GetProperty("processingMs").GetDouble()) };

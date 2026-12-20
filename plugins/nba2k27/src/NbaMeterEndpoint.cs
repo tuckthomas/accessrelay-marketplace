@@ -54,7 +54,7 @@ internal sealed class NbaMeterEvidence
         var shot = Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         bool moving = shot?.Moving ?? NbaShotTiming.Moving(receipt.TriggerSample);
         bool minimalGreen = shot?.MinimalGreen == true;
-        var prior = Get(moving, minimalGreen, shot?.Variant);
+        var prior = Get(moving, minimalGreen, shot?.Lane);
         if (prior is null || prior.Generation != receipt.SessionGeneration || prior.Key != receipt.ConfigurationKey ||
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
@@ -70,7 +70,7 @@ internal sealed class NbaMeterEvidence
         }
         bool pair = direction != 0 && direction == prior.PendingDirection;
         int next = pair ? Math.Clamp(prior.AdjustmentMs + (minimalGreen ? 1 : 2) * direction, -8, 8) : prior.AdjustmentMs;
-        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, minimalGreen, shot?.Variant);
+        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, minimalGreen, shot?.Lane);
         return next - prior.AdjustmentMs;
     }
 
@@ -90,18 +90,18 @@ internal sealed class NbaMeterEvidence
         var shot = Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         bool moving = shot?.Moving ?? NbaShotTiming.Moving(press);
         bool minimalGreen = shot?.MinimalGreen == true;
-        var prior = Get(moving, minimalGreen, shot?.Variant);
+        var prior = Get(moving, minimalGreen, shot?.Lane);
         int adjustment = prior?.Generation == receipt.SessionGeneration && prior.Key == receipt.ConfigurationKey
             ? prior.AdjustmentMs : 0;
         Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment),
-            minimalGreen, shot?.Variant);
+            minimalGreen, shot?.Lane);
     }
 
     internal long? Backup(VisionSignalContext context, string key, long landmark, long earlyLandmark, out bool aligned)
     {
         aligned = false;
         var shot = Timing.Find(context.SessionGeneration, context.ShotToken);
-        var prior = Get(shot?.Moving ?? NbaShotTiming.Moving(context.TriggerSample), shot?.MinimalGreen == true, shot?.Variant);
+        var prior = Get(shot?.Moving ?? NbaShotTiming.Moving(context.TriggerSample), shot?.MinimalGreen == true, shot?.Lane);
         if (prior is null || !context.Armed || context.ShotToken <= 0 || prior.Key != key ||
             context.ShotStartedTimestamp <= 0 || prior.Generation != context.SessionGeneration) return null;
         aligned = landmark >= context.ShotStartedTimestamp && prior.LandmarkToAnchor > 0;

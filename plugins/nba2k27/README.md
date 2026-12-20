@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to **1.9.0-beta.56** or another build supporting runtime contract 14, then open **Add-Ons → NBA 2K27** and install or update to **2.1.39**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, inference, controller scheduling and local persistence.
+Update Studio to **1.9.0-beta.57** or another build supporting runtime contract 15, then open **Add-Ons → NBA 2K27** and install or update to **2.1.40**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -48,14 +48,20 @@ One missing reading can leave a fresh stroke deadline in place. It cannot
 extend that deadline or make an old frame fresh.
 
 With automatic timing enabled, the Curve meter uses the first three clear
-fill readings to select a timing history. If at least two show very little
-green, the shot uses its own minimal-green timing, even on a pull-up.
-Ordinary standing and moving shots keep separate timing. Reliable signs of a
+fill readings to select a timing history. In competitive play, a pull-up,
+sprint release or quick stop keeps its movement timing even when the green
+area disappears. The Theater scoreboard can identify a match at the first
+press. Other layouts use the most recent Coverage banner for this setup.
+The plugin checks up to 500 ms of controller movement before the press.
+
+When at least two readings show very little green on a standing shot, a
+separate competitive group starts at your current normal timing. It does
+not inherit timing learned on long practice shots. Reliable signs of a
 fadeaway, a catch or a possible contest get separate session history within
 the selected group. A later contest cannot switch the selection. Distance
 remains available in the feedback log.
 
-Minimal-green timing starts 2 ms earlier than your current normal correction.
+Outside a match, minimal-green timing starts 2 ms earlier than normal.
 Two matching Late grades advance it by 1 ms. A third advances it another
 2 ms, then each additional Late can advance it by up to 4 ms. Early grades
 move it later by the same amounts. A change in direction requires a fresh
@@ -120,12 +126,13 @@ a small regression residual alone no longer qualifies a stroke.
 
 The first shot uses Studio’s saved correction. During a session the add-on keeps
 separate timing evidence for rhythm shots with **Distance** and **Coverage** banners.
-It can identify a change only after 2K displays the new result. Two matching early
-or late grades at the same setting can adjust the next shot. With Distance feedback,
-two full Early or Late grades can move timing by 4 ms. Another matching pair at the new
-setting can move it by 8 ms. Coverage uses 8 ms and 16 ms respectively. The
-8 ms limit around verified timing takes precedence. Opposite grades narrow
-the adjustment. Cancelled attempts,
+A pending grade survives the time between possessions. A change of session,
+configuration, layout or measured stream compensation can break the pair.
+Two matching Early or Late grades can adjust the next shot. A clear large
+miss can move timing by up to 8 ms immediately. In a match, two measured
+misses in the same direction at a local limit can move the center of the
+range. The absolute limit stays at ±100 ms. Opposite grades narrow the
+adjustment. Cancelled attempts,
 unverified controller timing and unstable streams cannot change it. The add-on
 preserves the configured stick motion.
 

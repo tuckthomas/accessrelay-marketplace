@@ -254,12 +254,15 @@ internal static class VerifiedTimingChecks
             throw new Exception("Stationary timing drifted or changed the other groups' corrections.");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);
         double start = shared + evidence.Timing.MinimalGreenOffset(1, "key");
+        // The opposing bound survives the intervening stationary possessions.
+        double[] bracket = [0, .25, .25, .375, .375, .5, .5, .5, .625, .625, 1.625];
         for (int i = 1; i <= 20; i++)
         {
             Grade("late", minimal: true, moving: i % 2 == 0);
-            double advance = i switch { 1 => 0, 2 => 1, _ => 3 + 4 * (i - 3) };
-            if (shared + evidence.Timing.MinimalGreenOffset(1, "key") != start - advance)
-                throw new Exception("A long run lost its direction or stopped at a seed-relative limit.");
+            double next = shared + evidence.Timing.MinimalGreenOffset(1, "key");
+            double advance = i <= bracket.Length ? bracket[i - 1] : 3.625 + (i - 12) * 4;
+            if (next != start - advance)
+                throw new Exception("A disputed correction lost its bracket or failed to resume full steps.");
         }
     }
 

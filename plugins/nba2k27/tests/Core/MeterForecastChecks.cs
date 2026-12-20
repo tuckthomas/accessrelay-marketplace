@@ -1,9 +1,13 @@
+using System.Diagnostics;
+using System.Text.Json;
+using EliteScriptStudio.Core;
 using EliteScriptStudio.Packs.Nba2K27;
 
 internal static class MeterForecastChecks
 {
     internal static void Run()
     {
+        CheckRecordedMovement();
         CheckObservedSweeps();
         CheckEarlyPace();
         CheckMinimalGreenStart();
@@ -38,6 +42,22 @@ internal static class MeterForecastChecks
         if (Math.Abs(near.Tau - 60) > .1 || far.Uncertainty <= near.Uncertainty)
             throw new Exception("Long-horizon model disagreement did not raise uncertainty.");
         Console.WriteLine($"SUCCESS Competing meter curves/horizons: {qualified} qualified forecasts, {conservative} conservative forecasts; long-horizon uncertainty.");
+    }
+
+    private static void CheckRecordedMovement()
+    {
+        long press = Stopwatch.Frequency;
+        var polls = Enumerable.Range(0, 9).Select(i => new VisionMovementSample(press - (8 - i) * press / 100,
+            i < 6 ? short.MaxValue : (short)0, 0, 0, i < 6 ? byte.MaxValue : (byte)0)).ToArray();
+        var movement = new RecordedMovement("", JsonSerializer.SerializeToElement(new { }));
+        var trigger = new VisionTriggerSample(press, 0, 0, 0, 0);
+        var report = JsonSerializer.SerializeToElement(new { trigger = new { timestamp = press, movementHistory = polls } }, NbaMeterSettings.Json);
+        movement.Load(press, report);
+        movement.Load(press + 1, report);
+        if (NbaMovement.Read(movement.Restore(trigger)) is not { QuickStop: true, SprintReleaseMs: > 25 and < 35 } ||
+            movement.Restore(trigger with { Timestamp = press + 1 })?.MovementHistory is not null ||
+            movement.Restore(trigger with { Timestamp = press + 2, MovementHistory = polls })?.MovementHistory is not null)
+            throw new Exception("Replay lost the quick stop or mixed recorded and synthesized movement.");
     }
 
     private static void CheckOpeningCrossing()

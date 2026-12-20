@@ -46,7 +46,7 @@ or `Cuda`. The replay holds each result until its measured inference time has
 passed on the recording clock. It simulates controller output. Reported
 starts cannot predict how the game would have graded a different stroke.
 
-## Reading a rhythm shot in 2.1.39
+## Reading a rhythm shot in 2.1.40
 
 ### Timing during play
 
@@ -76,9 +76,12 @@ On normal and moving shots, a clear Early or Late miss of at least one channel w
 timing by up to 8 ms immediately. Smaller errors need agreement, with
 1–2 ms steps near the top. Opposing results narrow the range. An unclear
 Excellent result contributes no direction. One such reading can separate
-two matching observations within ten seconds on the same layout, setting
-and stream conditions. Contradictions and a second unclear reading break
-the pair.
+two matching observations on the same layout, setting and stream conditions.
+A gap between possessions leaves the first observation intact. Contradictions
+and a second unclear reading break the pair. At a competitive timing limit,
+two full misses in the same direction, each confirmed by at least 40% of a
+channel width of measured shortfall or retreat, can recenter the range.
+The ±100 ms automatic limit remains absolute.
 
 Only four verified stationary Excellent top finishes at the same correction
 can promote it to the profile, with no temporary stream adjustment.
@@ -152,15 +155,26 @@ is distinct from zero matching pixels. A faint green rim can fall below the
 color threshold and produce three zeros. An incomplete opening can still use
 the normal forecast, but its feedback cannot train a timing group.
 
-If at least two samples are at or below `greenRatioThreshold`, the shot
-uses `minimalGreen`. The selection stays fixed through a contest, a zoom or
-a later change in the green zone. `movingAtPress` still gives a pull-up its
+The Theater scoreboard at the press or a preceding Coverage banner for
+the current configuration sets `competitive`. In a match, `calibrationGroup`
+distinguishes a moving pull-up, sprint release and quick stop. Movement
+takes priority over low green. For a stationary shot, two readings at or
+below `greenRatioThreshold` select `match.minimalGreen`. The selection
+stays fixed through a contest, a zoom or a later change in the green zone. `movingAtPress` still gives a pull-up its
 longer acquisition window. A measured stride can also qualify a pull-up.
 The distance on the banner is diagnostic only.
 
+Each new clip can store up to 500 ms of composed stick and trigger polls in
+`trigger.movementHistory`. The feedback log stores a `movement` summary.
+A quick stop requires at least 25 ms of sustained travel, reaching 75%,
+ending within 300 ms of the press. A moving shot with a sprint trigger
+release within 150 ms uses the sprint-release group. Older recordings
+lack poll history, so replay relies on the recorded press.
+
 Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
-`minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Minimal-green timing
-starts at the current normal correction minus 2 ms. The first full Early or
+`minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Competitive movement and
+minimal-green groups start at the current normal correction. Outside a
+match the minimal-green seed remains 2 ms earlier. The first full Early or
 Late grade waits for confirmation. The second moves timing 1 ms, the third
 2 ms, and each further full miss in the same direction up to 4 ms. The
 starting correction sets no limit on total travel. Minimal-green
@@ -174,8 +188,8 @@ step to 0.25, 0.5 or 1 ms respectively. A sustained run of full misses
 can resume the faster search when a previous bound stops holding.
 
 Each entry includes `normalTiming` and `minimalGreenTiming` after the decision.
-Each has a `correctionMs`, a pending direction and count, the required count,
-and an evidence expiration time. The minimal-green record also reports
+Each has a `correctionMs`, a pending direction and count, and the required
+count. Confirmations have no time limit. The minimal-green record also reports
 `consecutiveMisses`, `missDirection` and `atLimit`. A new shot can clear the
 transient feedback message while these values remain visible. The timing
 adjustments table uses the current profile and session in Studio's latest
@@ -212,9 +226,8 @@ Use `poseLabelVerified` to select reliable gathers paired with an accepted
 rhythm grade, a measured meter and validated live controller timing. It
 validates the association, not the accuracy of an inferred movement class.
 Join on run, session generation and shot token. `poseGroup` identifies a
-separate session correction and sweep history when needed. A minimal-green
-pull-up stays isolated from both ordinary moving shots and stationary
-minimal-green shots. The plugin keeps ordinary stationary calibration intact.
+separate session correction and sweep history when needed. Competitive
+pull-ups retain their movement group when the green zone disappears. The plugin keeps ordinary stationary calibration intact.
 The feedback log records these features without starting a video recording.
 
 `usedTimingBackup` marks a completed stroke that used a verified previous

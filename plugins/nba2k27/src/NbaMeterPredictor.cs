@@ -16,7 +16,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private readonly NbaMeterSweepTiming _standingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _movingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _minimalGreenSweeps = new(configuration.TargetProgress);
-    private readonly Dictionary<string, NbaMeterSweepTiming> _poseSweeps = [];
+    private readonly Dictionary<string, NbaMeterSweepTiming> _groupSweeps = [];
     private readonly NbaPoseGather _gather = new();
     public VisionCaptureModelSet PoseModels => Nba2K27AutomaticCapture.Models;
     public VisionPoseRequest? PoseRequest { get; private set; }
@@ -24,10 +24,10 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     {
         get
         {
-            if (_opening?.Variant is not { } lane)
+            if (_opening?.Lane is not { } lane)
                 return _opening?.MinimalGreen == true ? _minimalGreenSweeps : _moving ? _movingSweeps : _standingSweeps;
-            if (!_poseSweeps.TryGetValue(lane, out var timing))
-                _poseSweeps[lane] = timing = new(configuration.TargetProgress);
+            if (!_groupSweeps.TryGetValue(lane, out var timing))
+                _groupSweeps[lane] = timing = new(configuration.TargetProgress);
             return timing;
         }
     }
@@ -160,10 +160,12 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _moving = Action.Kind == VisionActionKind.RightStickStroke && NbaShotTiming.Moving(context.TriggerSample);
             var timing = profile.MeterEvidence.Timing;
             ResolveSweeps();
-            if (_moving) _movingSweeps.SeedFrom(_standingSweeps);
             bool measureGreen = context.Armed && configuration.AutoOcrTiming &&
                 Action.Kind == VisionActionKind.RightStickStroke && _detector is NbaMeterDetector;
-            _opening = timing.Begin(context, Action.ConfigurationKey, _moving, measureGreen);
+            _opening = timing.Begin(context, Action.ConfigurationKey, _moving, measureGreen,
+                measureGreen && NbaMatch.Scoreboard(bgra, width, height, stride));
+            _moving = _opening.Moving;
+            if (_moving) _sweepTiming.SeedFrom(_standingSweeps);
             _sweepTiming.StartShot(timing, context, context.Armed && Action.HasAssignedTrigger &&
                 configuration.AutoOcrTiming && settings.PluginAssistance.HasValue);
         }
@@ -322,7 +324,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         {
             var currentSweep = _sweepTiming;
             _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, Action.ConfigurationKey, ratio, meter.Progress);
-            if (_opening.MinimalGreen)
+            if (!ReferenceEquals(currentSweep, _sweepTiming))
             {
                 _sweepTiming.SeedFrom(_standingSweeps);
                 _sweepTiming.AdoptOpening(currentSweep);
@@ -449,7 +451,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         void LockGather()
         {
             PoseRequest = null;
-            var gather = _gather.Lock(captureTicks, _detector.PlayerIndicator, _moving);
+            var gather = _gather.Lock(captureTicks, _detector.PlayerIndicator, _opening?.MovingAtPress ?? _moving);
             if (gather is null || _opening is null) return;
             var previousSweep = _sweepTiming;
             _opening = profile.MeterEvidence.Timing.LockGather(_opening, Action.ConfigurationKey, gather);
@@ -543,7 +545,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _standingSweeps.Resolve(timing);
         _movingSweeps.Resolve(timing);
         _minimalGreenSweeps.Resolve(timing);
-        foreach (var group in _poseSweeps.Values) group.Resolve(timing);
+        foreach (var group in _groupSweeps.Values) group.Resolve(timing);
     }
 
     public void Reset()
@@ -557,7 +559,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _standingSweeps.Reset();
         _movingSweeps.Reset();
         _minimalGreenSweeps.Reset();
-        _poseSweeps.Clear();
+        _groupSweeps.Clear();
         _held = false;
         _holdStart = _hostHoldStart = 0;
         _generation = -1;

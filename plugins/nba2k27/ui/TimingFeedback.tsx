@@ -8,7 +8,6 @@ type Timing = {
   consecutiveMisses: number;
   missDirection?: 'early' | 'late';
   atLimit: boolean;
-  evidenceExpiresUtc?: string;
 };
 
 type Entry = {
@@ -20,6 +19,7 @@ type Entry = {
   shotToken: number;
   timingGroup: 'stationary' | 'minimalGreen' | 'moving' | 'pose';
   poseGroup?: string;
+  calibrationGroup?: string;
   effectiveTiming: string;
   adjustedTiming: boolean;
   effectiveCorrectionMs: number;
@@ -43,16 +43,18 @@ function groupName(entry: Entry) {
     minimalGreen: 'Minimal green', stationary: 'Stationary', pullUp: 'Pull-up',
     fadeaway: 'Fadeaway', catch: 'Catch', contest: 'Possible contest',
   };
+  if (entry.calibrationGroup === 'match.quickStop') return 'Quick stop';
+  if (entry.calibrationGroup === 'match.sprintRelease') return 'Sprint release';
+  if (entry.timingGroup === 'moving') return 'Moving';
   return entry.poseGroup?.split('.').map(part => labels[part]).filter(Boolean).join(' · ')
     || (entry.timingGroup === 'minimalGreen' ? 'Minimal green' : 'Normal');
 }
 
 function detail(timing?: Timing) {
   if (!timing) return 'Starting correction';
-  const fresh = timing.evidenceExpiresUtc && Date.parse(timing.evidenceExpiresUtc) > Date.now();
-  if (fresh && timing.pendingDirection)
+  if (timing.pendingDirection)
     return `${grade(timing.pendingDirection)} · ${timing.pendingCount} of ${timing.requiredCount} confirmations`;
-  const run = fresh && timing.consecutiveMisses > 1 && timing.missDirection
+  const run = timing.consecutiveMisses > 1 && timing.missDirection
     ? `${timing.consecutiveMisses} consecutive ${grade(timing.missDirection)} grades` : '';
   return [run, timing.atLimit && 'Limit reached'].filter(Boolean).join(' · ') || 'No pending grades';
 }
@@ -68,11 +70,11 @@ export function TimingFeedback({ latest, history, profileId, configurationKey, g
   const active = latest && current(latest) ? latest : undefined;
   const minimal = active?.minimalGreenTiming;
   const changes = (active && Array.isArray(history) ? history : []).flatMap(entry => {
-    if (!entry.adjustedTiming || !current(entry) || entry.runId !== active?.runId || entry.timingGroup === 'moving') return [];
+    if (!entry.adjustedTiming || !current(entry) || entry.runId !== active?.runId) return [];
     const deep = entry.timingGroup === 'minimalGreen';
     const before = entry.effectiveCorrectionMs;
     const after = deep ? entry.nextMinimalGreenCorrectionMs
-      : entry.timingGroup === 'pose' ? entry.nextMovingCorrectionMs : entry.nextCorrectionMs;
+      : entry.timingGroup === 'pose' || entry.timingGroup === 'moving' ? entry.nextMovingCorrectionMs : entry.nextCorrectionMs;
     if (!Number.isFinite(before) || after == null || !Number.isFinite(after) || before === after) return [];
     return [{
       key: String(entry.receiptId),

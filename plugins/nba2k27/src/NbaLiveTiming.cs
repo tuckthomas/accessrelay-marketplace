@@ -16,10 +16,11 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal int FullMissRun { get; private set; }
     internal bool AtLimit { get; private set; }
     private bool _mixed;
-    private int _lastAdjustment;
+    private int _lastAdjustment, _edgeMiss;
     private double _fineStep;
     internal int RequiredCount => _mixed ? 3 : 2;
-    internal void StopAcceleration() => FullMissRun = 0;
+    internal int PendingEdgeDirection => _edgeMiss;
+    internal void StopAcceleration() => FullMissRun = _edgeMiss = 0;
 
     // Switching layouts or a rejected host update breaks a run of misses.
     // Retain only a setting that produced two Excellent grades on this layout.
@@ -30,7 +31,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         _pendingError = null;
         _lastTopProgress = null;
         FullMissRun = 0;
-        _lastAdjustment = 0;
+        _lastAdjustment = _edgeMiss = 0;
         _fineStep = 0;
         AtLimit = _mixed = false;
         if (resetBaseline)
@@ -80,6 +81,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     {
         if (minimalGreen)
             return FullMissRun * FullDirection(timing) >= 2 && !_mixed && (_early is null || _late is null);
+        if (_edgeMiss != 0 && _edgeMiss == FullDirection(timing) && Error(timing, finish) >= .4) return true;
         return timing is "early" or "late" && Error(timing, finish) >= 1 && !OpposesPhase(timing, finish) &&
             (timing == "early" ? _late : _early) is null;
     }
@@ -127,18 +129,33 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (!minimalGreen)
         {
             double limit = _established ? 8 : 16;
+            int directionAtEdge = FullDirection(timing);
+            bool credible = coverage && directionAtEdge != 0 && Error(timing, finish) >= .4 &&
+                directionAtEdge * (current - _limitCenter.Value) >= limit &&
+                directionAtEdge * current < ShotFeedbackAnalysis.MaxAutoCorrectionMs;
+            // A verified center may become stale during a match. Require two
+            // independent measured misses at this exact edge before moving it.
+            if (credible && _edgeMiss == directionAtEdge && ExpectedCorrection == current)
+            {
+                _limitCenter = current;
+                _verifiedProgress = _early = _late = null;
+                _edgeMiss = 0;
+            }
+            else _edgeMiss = credible ? directionAtEdge : 0;
             lower = Math.Max(lower, _limitCenter.Value - limit);
             upper = Math.Min(upper, _limitCenter.Value + limit);
         }
         bool earlier = timing is "late" or "slightlyLate";
         if (earlier ? current <= lower : current >= upper)
         {
-            // A second matching grade cannot authorize a move past the limit.
+            // The absolute safety bound is never widened.
             AtLimit = true;
             ExpectedCorrection = current;
             _pending = null;
             _pendingError = null;
-            return new(current, current, 0, $"Timing held at the {current:+0.###;-0.###;0} ms limit.");
+            return new(current, current, 0, _edgeMiss != 0
+                ? $"At {current:+0.###;-0.###;0} ms. Waiting for a second measured {timing} finish to adjust the range."
+                : $"Timing held at the {current:+0.###;-0.###;0} ms limit.");
         }
         var measured = minimalGreen ? StripError(timing, finish) : Error(timing, finish);
         if (_mixed && confirmations < RequiredCount)

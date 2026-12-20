@@ -18,11 +18,18 @@ internal sealed class NbaShotTiming
         double? OpeningProgress = null)
     {
         internal bool AwaitingGreen => MeasureGreen && !GreenRatio.HasValue;
-        internal bool MinimalGreen => GreenRatio is <= GreenThreshold;
+        internal bool Competitive { get; init; }
+        internal NbaMovement? Movement { get; init; }
+        internal bool MinimalGreen => GreenRatio is <= GreenThreshold && !(Competitive && Moving);
         internal NbaGather? Gather { get; init; }
         internal bool MovingAtPress { get; init; }
-        internal bool Moving => MovingAtPress || Gather?.Motion is "pullUp" or "fadeaway";
+        internal bool Moving => MovingAtPress || Movement?.QuickStop == true || Gather?.Motion is "pullUp" or "fadeaway";
         internal string? Variant => Gather?.Variant(Moving, MinimalGreen);
+        internal string? Lane => !Competitive ? Variant :
+            Variant is { } pose ? "match." + pose :
+            Movement?.QuickStop == true ? "match.quickStop" :
+            Moving ? Movement?.SprintReleaseMs <= 150 ? "match.sprintRelease" : "match.pullUp" :
+            MinimalGreen ? MatchMinimal : null;
     }
 
     // A late banner must describe its own opening even after the next press.
@@ -31,6 +38,9 @@ internal sealed class NbaShotTiming
     private readonly Attempt?[] _attempts = new Attempt?[HistorySize];
     private sealed record Calibration(long Generation, string Key, double Shared, double? Moving, double? MinimalGreen,
         Dictionary<string, double>? Variants);
+    internal const string MatchMinimal = "match.minimalGreen";
+    private sealed record Layout(long Generation, string Key, long Token, bool Coverage);
+    private volatile Layout? _layout;
     private volatile Calibration? _calibration;
     private volatile VisionActionReceipt? _confirmed;
 
@@ -55,18 +65,33 @@ internal sealed class NbaShotTiming
         _calibration is { MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key
             ? minimal - c.Shared : MinimalGreenSeedMs;
 
-    internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true) =>
-        Publish(new(context.SessionGeneration, context.ShotToken, moving ? MovingOffset(context.SessionGeneration, key) : 0,
-            measureGreen, []) { MovingAtPress = moving });
+    internal void ObserveLayout(VisionActionReceipt receipt, bool coverage)
+    {
+        if (_layout is { } prior && (prior.Generation > receipt.SessionGeneration ||
+            prior.Generation == receipt.SessionGeneration && prior.Token >= receipt.ShotToken)) return;
+        _layout = new(receipt.SessionGeneration, receipt.ConfigurationKey, receipt.ShotToken, coverage);
+    }
+
+    internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true, bool scoreboard = false)
+    {
+        bool match = measureGreen && (scoreboard || _layout is { Coverage: true } layout &&
+            layout.Generation == context.SessionGeneration && layout.Key == key && layout.Token < context.ShotToken);
+        var shot = new Attempt(context.SessionGeneration, context.ShotToken, 0, measureGreen, [])
+        {
+            MovingAtPress = moving, Competitive = match,
+            Movement = match ? NbaMovement.Read(context.TriggerSample) : null
+        };
+        return Publish(shot with { Offset = Offset(shot, key) });
+    }
+
+    internal double LaneOffset(long generation, string key, string lane, double seed = 0) =>
+        _calibration is { Variants: { } learned } c && c.Generation == generation && c.Key == key &&
+            learned.TryGetValue(lane, out double correction) ? correction - c.Shared : seed;
 
     internal double Offset(Attempt shot, string key)
     {
-        if (shot.Variant is { } lane)
-        {
-            if (_calibration is { Variants: { } learned } c && c.Generation == shot.Generation && c.Key == key &&
-                learned.TryGetValue(lane, out double correction)) return correction - c.Shared;
-            return shot.MinimalGreen ? MinimalGreenSeedMs : 0;
-        }
+        if (shot.Lane is { } lane)
+            return LaneOffset(shot.Generation, key, lane, !shot.Competitive && shot.MinimalGreen ? MinimalGreenSeedMs : 0);
         return shot.MinimalGreen ? MinimalGreenOffset(shot.Generation, key)
             : shot.Moving ? MovingOffset(shot.Generation, key) : 0;
     }
@@ -100,7 +125,7 @@ internal sealed class NbaShotTiming
         if (old?.Generation != receipt.SessionGeneration || old.Key != receipt.ConfigurationKey ||
             old.Shared != receipt.CorrectionMs) old = null;
         var variants = old?.Variants;
-        if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Variant is { } lane && (minimalGreen ?? moving) is { } value)
+        if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane && (minimalGreen ?? moving) is { } value)
         {
             // Do not publish mutable state to the capture thread.
             variants = variants is null ? [] : new(variants);

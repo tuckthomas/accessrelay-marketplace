@@ -22,6 +22,8 @@ internal sealed class MeterShotReplay
         public string? ForecastGroup { get; set; }
         public NbaGather? GatherPose { get; set; }
         public string? PoseGroup { get; set; }
+        public string? CalibrationGroup { get; set; }
+        public NbaMovement? Movement { get; set; }
         public double? AnchorLatenessMs { get; set; }
         public double? GroupOffsetMs { get; set; }
         public double? GreenRatio { get; set; }
@@ -63,7 +65,7 @@ internal sealed class MeterShotReplay
             priorKey?.Length == 64 && config.Results.Any(r => r.TuningContextKey == priorKey);
     }
 
-    internal MeterShotReplay(string directory, JsonElement manifest, NbaMeterEvidence evidence, double target)
+    internal MeterShotReplay(string directory, JsonElement manifest, NbaMeterEvidence evidence, double target, RecordedMovement movement)
     {
         _evidence = evidence;
         if (manifest.GetProperty("stopwatchFrequency").GetInt64() != Stopwatch.Frequency)
@@ -74,6 +76,7 @@ internal sealed class MeterShotReplay
             long press = clip.GetProperty("pressTicks").GetInt64();
             using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, $"shot-{n:D5}.json")));
             var report = file.RootElement;
+            movement.Load(press, report);
             var receipt = report.GetProperty("attempt").Deserialize<VisionActionReceipt>(NbaMeterSettings.Json);
             _shots.Add(press, new(n, press, receipt));
             if (receipt is null || report.GetProperty("feedback") is not { ValueKind: JsonValueKind.Object } feedback) continue;
@@ -125,7 +128,7 @@ internal sealed class MeterShotReplay
                 _history.Dequeue();
                 continue;
             }
-            if (opening?.MinimalGreen != true && opening?.Variant is null &&
+            if (opening?.MinimalGreen != true && opening?.Lane is null &&
                 !(opening?.Moving ?? NbaShotTiming.Moving(simulated.TriggerSample)) &&
                 !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
             _history.Dequeue();
@@ -155,6 +158,8 @@ internal sealed class MeterShotReplay
         var opening = _evidence.Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         shot.GatherPose ??= opening?.Gather;
         shot.PoseGroup ??= opening?.Variant;
+        shot.CalibrationGroup ??= opening?.Lane;
+        shot.Movement ??= opening?.Movement;
         shot.AnchorLatenessMs = receipt.AnchorLatenessMs;
         shot.GreenRatio ??= opening?.GreenRatio;
         shot.GreenRatioSamples ??= opening?.Ratios;

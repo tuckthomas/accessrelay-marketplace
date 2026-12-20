@@ -110,6 +110,23 @@ internal static class ShotFeedbackAnalysis
         if (timingGrades.Distinct().Count() != 1 || tempoGrades.Distinct().Count() > 1) return null;
         string grade = timingGrades[0], speed = tempoGrades.FirstOrDefault() ?? "none";
         if (!rhythm && speed != "none") return null;
+
+        // The Theater banner places DISTANCE beyond the timing column's search
+        // radius. Follow the aligned COVERAGE heading to that third column only
+        // after grading, so unrelated HUD text cannot supply a timing result.
+        static bool NextColumn(VisionCrop a, VisionCrop b) => b.Left >= a.Left + a.Width
+            && b.Left <= a.Left + a.Width + .25 && Math.Abs(a.Top - b.Top) <= Math.Max(a.Height, b.Height);
+        var coverageHeads = local.Where(l => Has(l.Match, "COVERAGE") && NextColumn(root.Bounds, l.Bounds)).ToArray();
+        if (coverageHeads.Length == 1)
+        {
+            var distanceHeads = lines.Where(l => Has(l.Match, "DISTANCE") && NextColumn(coverageHeads[0].Bounds, l.Bounds)).ToArray();
+            if (distanceHeads.Length == 1)
+            {
+                var heading = distanceHeads[0];
+                local = lines.Where(l => Nearby(root.Bounds, l.Bounds) || l == heading
+                    || UnderHeading(heading.Bounds, l.Bounds) && ExtractDistanceToken(l.Raw, true) is not null).ToArray();
+            }
+        }
         var feedback = local.Where(l => IsFeedbackToken(l.Match, l.Raw)).ToArray();
         var (distance, coverage) = ExtractShotContext(local);
         double left = feedback.Min(l => l.Bounds.Left), top = feedback.Min(l => l.Bounds.Top);
@@ -292,18 +309,27 @@ internal static class ShotFeedbackAnalysis
 
     private static bool IsFeedbackToken(string matchLine, string rawLine) =>
         matchLine.Contains("RHYTHM", StringComparison.Ordinal) || matchLine.Contains("TIMING", StringComparison.Ordinal)
-        || matchLine.Contains("TEMPO", StringComparison.Ordinal) || matchLine.Contains("DISTANCE", StringComparison.Ordinal)
+        || matchLine.Contains("TEMPO", StringComparison.Ordinal) || matchLine.Contains("COVERAGE", StringComparison.Ordinal)
+        || matchLine.Contains("DISTANCE", StringComparison.Ordinal)
         || ParseTiming(matchLine) is not null || ParseTempo(matchLine) is not null
         || ParseCoverage(matchLine) is not null || ExtractDistanceToken(rawLine) is not null;
+
+    private static bool UnderHeading(VisionCrop heading, VisionCrop value) =>
+        value.Top > heading.Top && value.Top - heading.Top <= 2.5 * Math.Max(heading.Height, value.Height)
+        && Math.Abs(value.Left + value.Width / 2 - heading.Left - heading.Width / 2) <= heading.Width / 2;
 
     private static (string? Distance, string? Coverage) ExtractShotContext((string Raw, string Match, VisionCrop Bounds)[] lines)
     {
         string? distance = null, coverage = null;
-        for (int i = 0; i < lines.Length; i++)
+        foreach (var line in lines)
         {
-            coverage ??= ParseCoverage(lines[i].Match);
-            bool afterLabel = i > 0 && ContainsKeyword(lines[i - 1].Match, "DISTANCE");
-            distance ??= ExtractDistanceToken(lines[i].Raw, allowBareNumber: ContainsKeyword(lines[i].Match, "DISTANCE") || afterLabel);
+            coverage ??= ParseCoverage(line.Match);
+            // Bare feet may appear beside a label or beneath it. OCR sort order
+            // alone also places unrelated numbers immediately after DISTANCE.
+            distance ??= ExtractDistanceToken(line.Raw, allowBareNumber: ContainsKeyword(line.Match, "DISTANCE")
+                || lines.Any(l => ContainsKeyword(l.Match, "DISTANCE") && (UnderHeading(l.Bounds, line.Bounds)
+                    || Math.Abs(line.Bounds.Top - l.Bounds.Top) <= l.Bounds.Height / 2
+                    && line.Bounds.Left >= l.Bounds.Left && line.Bounds.Left <= l.Bounds.Left + l.Bounds.Width + .05)));
         }
         return (distance, coverage);
     }
@@ -343,6 +369,8 @@ internal static class ShotFeedbackAnalysis
     {
         if (text.Contains("WIDE OPEN", StringComparison.Ordinal) || text.Contains("WIDEOPEN", StringComparison.Ordinal)) return "Wide Open";
         if (text.Contains("SEMI OPEN", StringComparison.Ordinal) || text.Contains("SEMIOPEN", StringComparison.Ordinal)) return "Semi Open";
+        if (text.Contains("SOLID CONTEST", StringComparison.Ordinal) || text.Contains("SOLIDCONTEST", StringComparison.Ordinal)) return "Solid Contest";
+        if (text.Contains("LIGHT CONTEST", StringComparison.Ordinal) || text.Contains("LIGHTCONTEST", StringComparison.Ordinal)) return "Light Contest";
         if (text.Contains("HEAVY CONTEST", StringComparison.Ordinal)) return "Heavy Contest";
         if (text.Contains("LIGHTLY CONTESTED", StringComparison.Ordinal)) return "Lightly Contested";
         if (text.Contains("SMOTHERED", StringComparison.Ordinal)) return "Smothered";

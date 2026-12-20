@@ -193,6 +193,13 @@ internal sealed partial class NbaMeterDetector
                 BilinearLuma(pixels, width, height, stride, x - dx, y + k * dx)) / 4;
         }
 
+        private bool InnerRails(Arc arc, double y, out double darker)
+        {
+            double left = Cross(arc, y, -.37), right = Cross(arc, y, .37);
+            darker = Math.Min(left, right);
+            return darker <= 135 && Math.Max(left, right) <= 164;
+        }
+
         internal double? Foot(Arc arc, double guess)
         {
             // At the lower rim the white core ends between the two gray rails.
@@ -209,12 +216,30 @@ internal sealed partial class NbaMeterDetector
                 if (inner < 152 || Pixel(pixels, width, height, stride, arc.Center(y - 2), y - 2).Chroma > 44) continue;
                 double a = Strip(arc, y), b = Strip(arc, y + 1);
                 if (a < 148 || b >= 148 || a - b < 4) continue;
-                double left = Cross(arc, y - 3, -.37), right = Cross(arc, y - 3, .37);
-                if (Math.Min(left, right) > 135 || Math.Max(left, right) > 164) continue;
+                if (!InnerRails(arc, y - 3, out _)) continue;
                 double score = Math.Min(50, inner - b) - Math.Abs(j) * 24 / radius;
                 if (score > best) { best = score; foot = y + (a - 148) / (a - b); }
             }
-            return foot;
+            return foot ?? BrightFloorFoot(arc, guess, radius);
+        }
+
+        private double? BrightFloorFoot(Arc arc, double guess, int radius)
+        {
+            // Over bright hardwood the core can stay above 148 all the way
+            // into the court. Find the first tilted cross-section where both
+            // gray rails end and the neutral core gives way to colored floor.
+            for (int j = -radius; j <= radius; j++)
+            {
+                double y = Math.Round(guess) + j;
+                if (y >= height - 2 || !InnerRails(arc, y - 3, out double darker)) continue;
+                double end = Math.Min(Cross(arc, y, -.37), Cross(arc, y, .37));
+                if (end <= 135 || end - darker < 22) continue;
+                var inside = Pixel(pixels, width, height, stride, arc.Center(y - 2), y - 2);
+                var outside = Pixel(pixels, width, height, stride, arc.Center(y + 2), y + 2);
+                if (inside.Chroma <= 44 && Strip(arc, y - 2) >= 152 &&
+                    outside.Chroma > 44 && outside.Luma >= 148) return y;
+            }
+            return null;
         }
 
         internal double? Leading(Arc arc, double top, double foot)
