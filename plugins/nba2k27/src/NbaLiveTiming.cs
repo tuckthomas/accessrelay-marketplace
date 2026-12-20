@@ -10,10 +10,11 @@ internal sealed class NbaLiveTiming(bool coverage)
 
     // Switching layouts or a rejected host update breaks a run of misses.
     // Retain only a setting that produced two Excellent grades on this layout.
-    internal void Restart()
+    internal void Restart(bool resetBaseline = false)
     {
         _early = _late = ExpectedCorrection = null;
         _pending = _lastFullPair = null;
+        if (resetBaseline) _established = null;
     }
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped)
@@ -46,7 +47,6 @@ internal sealed class NbaLiveTiming(bool coverage)
         double? opposite = direction > 0 ? _late : _early;
         bool repeated = _lastFullPair == timing;
         _lastFullPair = strongPair ? timing : null;
-        if (_established == current) _established = null;
         if (direction > 0) _early = current;
         else _late = current;
         if (opposite is { } stale && direction * (stale - current) <= 0)
@@ -76,8 +76,14 @@ internal sealed class NbaLiveTiming(bool coverage)
             next = current + direction * magnitude;
         }
 
+        // A run of misses cannot erase a verified setting. Move the center
+        // only after another two verified finishes or an explicit adjustment.
+        if (_established is { } center)
+            next = Math.Clamp(next, center - 8, center + 8);
         next = Math.Clamp(next, Math.Min(current, -100), Math.Max(current, 100));
         ExpectedCorrection = next;
+        if (next == current)
+            return new(current, current, 0, "Timing held at the limit around the last verified setting.");
         if (next == step.NextCorrectionMs) return step;
         return new(current, next, next - current,
             $"Two {timing} grades moved the correction from {current:+0.#;-0.#;0} to {next:+0.#;-0.#;0} ms.");

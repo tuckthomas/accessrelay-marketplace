@@ -59,7 +59,8 @@ internal static class DiagnosticFrames
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true,
             ArgumentList = { "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", "mov",
-                "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1" }
+                "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-enc_time_base", "1:1000000",
+                "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1" }
         };
         return Process.Start(options) ?? throw new IOException("Install FFmpeg to replay compressed diagnostic pixels.");
     }

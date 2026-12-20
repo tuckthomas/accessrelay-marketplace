@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.30**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.33**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -25,17 +25,37 @@ matching JSON report for each shooting input. It includes up to 300 ms before th
 press, then continues through feedback plus 500 ms or four seconds without feedback.
 Use **Open diagnostic folder** after stopping to review missed detections too.
 
-Version 2.1.26 requires Studio runtime contract 10. When an assigned rhythm shot
-has a measured rising fill but the live forecast is still uncertain, Studio can
-reserve the last verified top finish for that setup. A timely live forecast can
-replace it until the stroke starts. A reversal can withdraw it. Shots completed
-on backup timing are excluded from calibration.
+With fresh video, a rhythm shot can use backup timing only after its rising fill
+crosses the same point as a verified top finish. The point is 40% of the
+prediction target, or 30% fill for a 75% target. This accounts for changes in
+the time between pressing the button and the meter starting to rise.
+The live forecast takes priority until the upstroke starts.
 
-On a delay in the same video
-stream, assistance stays enabled. For an active assigned rhythm shot, Studio
+Version 2.1.33 checks left-stick travel when you press the rhythm control.
+At half travel or more, Studio allows at least 1,500 ms for a pull-up meter to
+appear. A standing shot keeps its configured acquisition window. The plugin
+tracks a rising Curve meter through a change from a colored tip to a gray rim.
+One missing reading can leave a fresh stroke deadline in place. It cannot
+extend that deadline or make an old frame fresh.
+
+Moving shots learn their own timing and backup references for the session.
+They start with the current correction. Shots reported at 35 feet or farther
+are logged separately because distance arrives after release. They cannot
+change the ordinary correction or supply a new backup. Two verified top
+finishes at the same correction limit subsequent automatic changes to 8 ms
+either way until another setting is verified.
+
+Backup shots leave live timing unchanged. Two matching, measured short stops
+or reversals can adjust the aligned backup by 2 ms, up to 8 ms in either
+direction for the current setup and session. A video gap, an inferred cap or
+unverified controller output cannot supply that adjustment.
+
+During a pause in the same video stream, assistance stays enabled.
+For an active assigned rhythm shot, Studio
 keeps an existing release deadline. If one is still needed, the add-on can use
 the last verified top finish from this session and setup. It aligns the timing
-to the measured rise when available and otherwise uses the original press.
+to the measured rise when available. Only a video gap permits the original
+button-to-stroke delay when there is no matching fill measurement.
 A fresh forecast can replace the backup before the stroke starts. The backup
 requires enough time for the stroke. It cannot start a shot, survive Stop All,
 or override a released hold, a controller disconnect or a setup change.
@@ -59,7 +79,8 @@ delivery and compares P4 upstroke timing with CPU and GPU color conversion.
 Keep the curved meter visible as you play. Studio measures the bright fill against the gray sides
 of the meter. If two meters appear before tracking starts, the add-on keeps looking
 for a single meter. It can learn a sweep that first becomes visible partway up,
-using the fill positions it sees. The detector saves those measurements automatically.
+using the fill positions it sees. With automatic feedback enabled, the detector
+waits for a matching result before saving an ordinary rhythm sweep.
 Assistance can use them on the first shot after
 a restart with the same profile, capture source, and resolution. A live forecast
 requires matching meter movement. Backup timing is kept only for the current session.
@@ -75,8 +96,9 @@ separate timing evidence for rhythm shots with **Distance** and **Coverage** ban
 It can identify a change only after 2K displays the new result. Two matching early
 or late grades at the same setting can adjust the next shot. With Distance feedback,
 two full Early or Late grades can move timing by 4 ms. Another matching pair at the new
-setting can move it by 8 ms. Coverage uses 8 ms and 16 ms respectively. Opposite
-grades narrow the adjustment. Cancelled attempts,
+setting can move it by 8 ms. Coverage uses 8 ms and 16 ms respectively. The
+8 ms limit around verified timing takes precedence. Opposite grades narrow
+the adjustment. Cancelled attempts,
 unverified controller timing and unstable streams cannot change it. The add-on
 preserves the configured stick motion.
 

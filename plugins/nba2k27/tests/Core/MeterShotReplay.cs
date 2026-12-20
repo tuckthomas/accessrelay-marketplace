@@ -1,0 +1,145 @@
+using System.Diagnostics;
+using System.Text.Json;
+using EliteScriptStudio.Core;
+using EliteScriptStudio.Packs.Nba2K27;
+
+// Replay the inputs and images, restoring only the original session's past feedback.
+// A changed output cannot change the pixels or the game grade in an existing video.
+internal sealed class MeterShotReplay
+{
+    private sealed class Shot(int number, long press, VisionActionReceipt? original)
+    {
+        public int Number { get; } = number;
+        public long Press { get; } = press;
+        public double? OriginalStartMs => original is { } a ? Ms(a.StartedTimestamp) : null;
+        public bool? OriginalBackup => original?.UsedTimingBackup;
+        public double? FirstForecastMs { get; set; }
+        public double? StartMs { get; set; }
+        public bool? Backup { get; set; }
+        public string? Cancellation { get; set; }
+        public string? ObservedFinish { get; set; }
+        public double? ObservedGapPx { get; set; }
+        public double? ClosestPx { get; set; }
+        public double? FillRetreatPx { get; set; }
+        public int? WhiteLineSamples { get; set; }
+        public double? FirstWhiteLinePx { get; set; }
+        public double? LastWhiteLinePx { get; set; }
+        public double? ClosestWhiteLinePx { get; set; }
+        public double? WhiteLineClosestMs { get; set; }
+        public double Ms(long t) => Stopwatch.GetElapsedTime(Press, t).TotalMilliseconds;
+    }
+
+    private readonly Dictionary<long, Shot> _shots = [];
+    private readonly Queue<(long Time, VisionActionReceipt Receipt, double Correction, long? Landmark, bool Deep)> _history = new();
+    private readonly NbaMeterEvidence _evidence;
+    private int _frames;
+
+    // Only for offline comparison across the legacy Curve naming change. Require
+    // both the old calibration record and identical settings under the current key.
+    internal static bool SameCurveCalibration(string priorRecording, string key, string? priorKey, DateTimeOffset before)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(priorRecording, "diagnostic.json")));
+        var context = doc.RootElement.GetProperty("context");
+        var prior = context.GetProperty("selection").GetProperty("profile").Deserialize<Nba2K27ShotProfile>(NbaMeterSettings.Json)!;
+        var settings = context.GetProperty("settings").Deserialize<VisionSettings>(NbaMeterSettings.Json)!;
+        var config = NbaMeterSettings.Read(settings);
+        return doc.RootElement.GetProperty("createdAtUtc").GetDateTimeOffset() < before &&
+            settings.PluginAssistance is { } raw && raw.TryGetProperty("style", out var style) && style.GetString() == "curved" &&
+            config.ShotMeterGraphic == "Curve" && config.TuningContextKey(prior, settings) == key &&
+            priorKey?.Length == 64 && config.Results.Any(r => r.TuningContextKey == priorKey);
+    }
+
+    internal MeterShotReplay(string directory, JsonElement manifest, NbaMeterEvidence evidence, double target)
+    {
+        _evidence = evidence;
+        if (manifest.GetProperty("stopwatchFrequency").GetInt64() != Stopwatch.Frequency)
+            throw new InvalidDataException("Recorded and replay clocks must use the same frequency.");
+        foreach (var clip in manifest.GetProperty("clips").EnumerateArray().OrderBy(c => c.GetProperty("pressTicks").GetInt64()))
+        {
+            int n = clip.GetProperty("number").GetInt32();
+            long press = clip.GetProperty("pressTicks").GetInt64();
+            using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, $"shot-{n:D5}.json")));
+            var report = file.RootElement;
+            var receipt = report.GetProperty("attempt").Deserialize<VisionActionReceipt>(NbaMeterSettings.Json);
+            _shots.Add(press, new(n, press, receipt));
+            if (receipt is null || report.GetProperty("feedback") is not { ValueKind: JsonValueKind.Object } feedback) continue;
+            long? landmark = null;
+            bool deep = feedback.TryGetProperty("distance", out var distance) && NbaShotTiming.Deep(distance.GetString());
+            if (!deep && feedback.GetProperty("meterFinish").GetString() == "top" && receipt.EligibleForFeedback &&
+                feedback.GetProperty("timing").GetString() == "excellent" && feedback.GetProperty("shotType").GetString() == "rhythm" &&
+                feedback.GetProperty("feedbackEligible").GetBoolean() && !feedback.GetProperty("strokeClamped").GetBoolean() &&
+                (!feedback.TryGetProperty("inferredMeterCap", out var gray) || gray.ValueKind == JsonValueKind.False))
+            {
+                double marker = target * .40, last = 0;
+                long prior = 0;
+                foreach (var frame in report.GetProperty("frames").EnumerateArray())
+                {
+                    if (frame.GetProperty("physicalContext").GetProperty("shotToken").GetInt64() != receipt.ShotToken) continue;
+                    var signal = frame.GetProperty("signal");
+                    if (!signal.GetProperty("acquired").GetBoolean()) continue;
+                    double fill = signal.GetProperty("progress").GetDouble();
+                    long ticks = frame.GetProperty("captureTicks").GetInt64();
+                    if (prior > 0 && last < marker && fill >= marker)
+                    {
+                        landmark = prior + (long)Math.Round((ticks - prior) * (marker - last) / (fill - last));
+                        break;
+                    }
+                    prior = ticks;
+                    last = fill;
+                }
+            }
+            _history.Enqueue((feedback.GetProperty("captureTicks").GetInt64(), receipt,
+                feedback.GetProperty("nextCorrectionMs").GetDouble(), landmark, deep));
+        }
+    }
+
+    internal void Advance(long ticks, ControllerOutputArbiter arbiter)
+    {
+        while (_history.TryPeek(out var grade) && grade.Time < ticks)
+        {
+            // A banner from the previous clip may land during a new press.
+            // Never change the timing of the shot already in flight.
+            if (arbiter.Status.ShotToken != 0) return;
+            if (!grade.Deep && !NbaShotTiming.Moving(grade.Receipt.TriggerSample) &&
+                !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
+            _history.Dequeue();
+            if (arbiter.LastAttempt is { } simulated && simulated.TriggerSample?.Timestamp == grade.Receipt.TriggerSample?.Timestamp &&
+                grade.Receipt.Outcome == VisionActionOutcome.Completed)
+                _evidence.Timing.Classify(simulated, grade.Deep);
+            if (grade.Landmark is not { } crossing) continue;
+            var reference = grade.Receipt with { SessionGeneration = arbiter.Status.SessionGeneration };
+            _evidence.Remember(reference, new(reference.SessionGeneration, reference.ShotToken,
+                reference.AnchorTimestamp, crossing, "top", 0, 0, 0, 0));
+        }
+    }
+
+    internal void Record(long now, ControllerOutputArbiter arbiter, long press, VisionSignalObservation? signal, bool accepted)
+    {
+        _frames++;
+        if (_shots.TryGetValue(press, out var pending) && accepted && signal?.TimeToTargetMs is not null)
+            pending.FirstForecastMs ??= pending.Ms(now);
+        if (arbiter.LastAttempt is not { TriggerSample: { } trigger } receipt || !_shots.TryGetValue(trigger.Timestamp, out var shot)) return;
+        shot.Cancellation = receipt.CancellationReason;
+        if (receipt.Outcome != VisionActionOutcome.Completed) return;
+        shot.StartMs = shot.Ms(receipt.StartedTimestamp);
+        shot.Backup = receipt.UsedTimingBackup;
+        if (_evidence.Match(receipt) is not { } finish) return;
+        shot.ObservedFinish = finish.Position;
+        shot.ObservedGapPx = finish.StoppedPx;
+        shot.ClosestPx = finish.ClosestPx;
+        shot.FillRetreatPx = finish.FillRetreatPx;
+        shot.WhiteLineSamples = finish.WhiteLineSamples;
+        shot.FirstWhiteLinePx = finish.FirstWhiteLinePx;
+        shot.LastWhiteLinePx = finish.LastWhiteLinePx;
+        shot.ClosestWhiteLinePx = finish.ClosestWhiteLinePx;
+        shot.WhiteLineClosestMs = finish.WhiteLineClosestMs;
+    }
+
+    internal void Save(string output)
+    {
+        File.WriteAllText(output, JsonSerializer.Serialize(new {
+            scope = "Simulated output with historical stationary corrections. Finishes describe the recorded pixels only.", frames = _frames, shots = _shots.Values
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        Console.WriteLine($"SUCCESS Replayed {_frames} frames across {_shots.Count} clips without controller output.");
+    }
+}

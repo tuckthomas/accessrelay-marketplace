@@ -9,6 +9,8 @@ internal static class MeterContinuityChecks
         HoldUsesPhysicalTransition();
         ShortAndExpiredIdentity();
         RailOnlyGrace();
+        SingleMissingReading();
+        MovementWindow();
         FailedForecastCannotRevive();
         AnchoredCompletionIsExplicit();
         HostRejectsHiddenFailures();
@@ -141,6 +143,47 @@ internal static class MeterContinuityChecks
             f.HostStart = Fixture.Ticks(f.Time + 10);
             Check(!f.At(f.Time + 20, .2).InvalidateAttempt, "A verified new physical hold could not reset a cancelled attempt.");
         }
+    }
+
+    private static void SingleMissingReading()
+    {
+        foreach (string next in new[] { "rise", "missing", "reverse", "ambiguous", "stale" })
+        {
+            using var f = new Fixture();
+            for (int i = 0; i < 4; i++)
+            {
+                var signal = f.At(i * 20, .2 + i * .06, height: 640, measured: true);
+                if (i == 3) Check(signal.TimeToTargetMs.HasValue, "No rising forecast for the dropout fixture.");
+            }
+            var skipped = f.At(80, null);
+            Check(!skipped.Acquired && !skipped.HasDecision && skipped.Samples == 4,
+                "One missing measurement replaced, refreshed or cancelled the pending deadline.");
+            var result = f.At(100, next == "missing" ? null : next == "reverse" ? .34 : .50,
+                height: 640, measured: true, ambiguous: next == "ambiguous", inputMs: next == "stale" ? -100 : null);
+            Check(next switch {
+                "rise" => result.TimeToTargetMs.HasValue,
+                "missing" => result.ContinueCommittedAction && f.At(120, .56, height: 640, measured: true).InvalidateAttempt,
+                "reverse" => result.WithdrawPendingForecast,
+                _ => result.InvalidateAttempt
+            }, $"One missed reading hid a {next} result.");
+        }
+    }
+
+    private static void MovementWindow()
+    {
+        using var moving = new Fixture();
+        moving.Press = new(Fixture.Ticks(0), 0, 0, 12000, -12000);
+        Check(!moving.At(100, null).InvalidateAttempt, "Moving input could not start acquisition.");
+        moving.Press = null;
+        for (int t = 140; t <= 1460; t += 40)
+            Check(!moving.At(t, null).HasDecision, "Gather changed after the trigger poll or scheduled a phantom stroke.");
+        Check(moving.At(1500, .17, measured: true).Acquired, "Delayed pull-up meter was rejected.");
+        using var expired = new Fixture();
+        expired.Press = new(Fixture.Ticks(0), 0, 0, short.MinValue, short.MinValue);
+        Check(expired.At(1700, null).InvalidateAttempt, "Moving search never timed out.");
+        using var standing = new Fixture();
+        standing.Press = new(Fixture.Ticks(0), short.MaxValue, 0, 4000, 4000);
+        Check(standing.At(900, null).InvalidateAttempt, "A small composed stick movement extended stationary acquisition.");
     }
 
     private static void AnchoredCompletionIsExplicit()
@@ -477,6 +520,7 @@ internal static class MeterContinuityChecks
         private readonly byte[] _pixels = new byte[100 * 100 * 4];
         private long _sequence;
         internal long HostStart = Ticks(0), Anchor;
+        internal VisionTriggerSample? Press;
         internal int Time;
         internal Fixture(double holdMs = 0, double minimumConfidence = .65, double targetProgress = 1)
         {
@@ -494,7 +538,7 @@ internal static class MeterContinuityChecks
             long effectiveHoldStart = holdStart ?? HostStart;
             return _predictor.Observe(_pixels, 100, 100, 400, ++_sequence, 1, Ticks(ms),
                 new(new ControllerState { RightY = short.MinValue }, Ticks(inputMs ?? ms), 1, shotToken, effectiveHoldStart, armed)
-                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor, MinimumStrokeLeadMs = lead });
+                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor, MinimumStrokeLeadMs = lead, TriggerSample = Press });
         }
         internal void Ready()
         {

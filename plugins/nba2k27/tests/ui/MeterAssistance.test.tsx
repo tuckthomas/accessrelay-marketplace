@@ -185,6 +185,33 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
   });
+  it('distinguishes backup and gap timing and clears stale messages on the next press', () => {
+    const state = fixture(), command = vi.fn();
+    const lastAction = { ...liveResult().lastAction, eligibleForFeedback: false, usedTimingBackup: true,
+      actualAnchorTimestamp: 9000, anchorLatenessMs: 1.4 };
+    const status = { ...state.status, lastAction, lastAttempt: lastAction,
+      ocrFeedback: { receiptId: lastAction.id, runId: lastAction.runId, backupOutputValidated: true, message: 'Previous timing held.' } };
+    const view = render(<Workspace mode="live" state={state} status={status} command={command} />);
+    expect(screen.getByText('Backup timing was used. Live timing unchanged.')).toBeTruthy();
+    expect(screen.queryByText(/not validated/)).toBeNull();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      output: { armed: true, shotToken: 9 } }} command={command} />);
+    expect(screen.queryByText(/Backup timing was used|Previous timing held/)).toBeNull();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      lastAttempt: { ...lastAction, id: 9, usedCaptureGapTiming: true } }} command={command} />);
+    expect(screen.getByText(/Video paused during this shot/)).toBeTruthy();
+    expect(screen.queryByText(/Backup timing was used|Previous timing held/)).toBeNull();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      lastAttempt: { ...lastAction, id: 10 } }} command={command} />);
+    expect(screen.getByText('Backup timing was used.')).toBeTruthy();
+    expect(screen.queryByText(/not validated/)).toBeNull();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      lastAttempt: { ...lastAction, id: 10, actualStartedTimestamp: 9100 },
+      ocrFeedback: { ...status.ocrFeedback, receiptId: 10, backupOutputValidated: false } }} command={command} />);
+    expect(screen.getByText(/Local output timing was not validated/)).toBeTruthy();
+    expect(screen.queryByText(/Backup timing was used/)).toBeNull();
+    expect(command).not.toHaveBeenCalled();
+  });
   it('renders before settings arrive and adopts the first settings snapshot without configuring output', () => {
     const command = vi.fn(), state = fixture({ settings: undefined });
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);

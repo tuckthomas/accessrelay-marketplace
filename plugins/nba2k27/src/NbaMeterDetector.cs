@@ -12,6 +12,7 @@ internal interface INbaMeterDetector
         => Detect(pixels, width, height, stride);
     bool Ambiguous { get; }
     bool HasRailIdentity => false;
+    double? WhiteLineGapPx => null;
     NbaMeterRails? Rails => null;
     bool RailsChanged => false;
     void Reset();
@@ -20,7 +21,8 @@ internal interface INbaMeterDetector
     void ObserveIndicator(MeterPixels pixels, int width, int height, int stride, long captureTicks) { }
     void ObserveRails(MeterPixels pixels, int width, int height, int stride, NbaMeterDetector.Measurement meter) { }
     double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
-        ref double x, ref double y, double side, double bar) => null;
+        ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
+    { extent = null; return null; }
 }
 
 internal static class NbaMeterDetectorFactory
@@ -49,7 +51,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     private double _velocityX, _velocityY, _sessionHeight;
     private long _lastMeasurementTicks;
     private bool _sessionMeasuredFill;
-    private int _emptyOutlineStreak, _sessionShiftCount;
+    private int _sessionShiftCount;
     private readonly record struct Cap(double X, double Y, double Width, int Area, int Left, int Top, int Right, int Bottom);
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
@@ -59,7 +61,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         HasRailIdentity = _grayNeedsClear = Ambiguous = false;
         ConfirmedGrayOpening = null;
         _grayCandidateTicks = 0;
-        _localMisses = _railSamples = _caplessFrames = _emptyOutlineStreak = 0;
+        _localMisses = _railSamples = _caplessFrames = 0;
         _grayCandidate = _previous = null;
         _lastMeasurementTicks = 0;
         _velocityX = _velocityY = 0;
@@ -88,6 +90,11 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             ClearSearchHint();
         double dt = _lastMeasurementTicks > 0 && captureTicks > _lastMeasurementTicks
             ? (captureTicks - _lastMeasurementTicks) * 1000d / Stopwatch.Frequency : 0;
+        if (dt > 70 && _previous is { MeasuredFill: false })
+        {
+            _previous = null;
+            _lastMeasurementTicks = 0;
+        }
         // Velocities are normalized picture distances per millisecond. Never
         // extrapolate across a broken capture clock or beyond identity expiry.
         if (dt is < 1 or > 70) { _velocityX = _velocityY = 0; dt = 0; }
@@ -136,7 +143,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             result = Search(pixels, width, height, stride, settings.Viewport);
             // The predictor rejects an unrelated gray meter beyond its identity
             // limits. A new colorless candidate must also pass the global check.
-            grayArea = ClipToViewport(Expand(search, .8));
+            grayArea = _previous is { MeasuredFill: true } ? ClipToViewport(Expand(search, .8)) : viewport;
         }
         if (!followingGray && !HasRailIdentity && !Ambiguous && result is null)
             result = FindGrayMeter(pixels, width, height, stride, grayArea, captureTicks);
@@ -147,18 +154,13 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         if (result is { } found)
         {
             _localMisses = 0;
-            if (found.Progress <= .03 && found.Score < .75)
-                _emptyOutlineStreak++;
-            else
-                _emptyOutlineStreak = 0;
-
-            // Persistent weak empty outlines must not trap the search crop away from the real meter,
-            // while brief low-fill outlines (e.g., far-court shots) still retain localized tracking.
-            if (_emptyOutlineStreak >= 4)
+            // An empty outline is not a location measurement. Even a single
+            // transient HUD component must leave the next search open.
+            if (!found.MeasuredFill && found.Progress <= .03)
             {
                 _previous = null;
                 _velocityX = _velocityY = 0;
-                _emptyOutlineStreak = 0;
+                _lastMeasurementTicks = 0;
             }
             else
             {
@@ -338,6 +340,8 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             }
             if (candidate is null && !banner && tryOutline) candidate = FitOutline(pixels, width, height, stride, cap, hasReliablePrior);
             if(candidate is not { } value || value.Score<.55)continue;
+            if (!value.MeasuredFill && value.Score < .78 && !hasReliablePrior &&
+                Progress(pixels, width, height, stride, value) <= .03) continue;
             bool sameMeter = best is { } current && SameCap(value,current);
             if(best is null || value.Score>best.Value.Score){if(!sameMeter)second=best?.Score??0;best=value;}else if(!sameMeter)second=Math.Max(second,value.Score);
         }
@@ -594,6 +598,6 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     void INbaMeterDetector.ObserveRails(MeterPixels pixels, int width, int height, int stride, Measurement meter)
         => ObserveRails(pixels, width, height, stride, meter);
     double? INbaMeterDetector.ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
-        ref double x, ref double y, double side, double bar)
-        => ReadEndpoint(pixels, width, height, stride, ref x, ref y, side, bar);
+        ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
+        => ReadEndpoint(pixels, width, height, stride, ref x, ref y, side, bar, meterHeight, inferredCap, out extent);
 }

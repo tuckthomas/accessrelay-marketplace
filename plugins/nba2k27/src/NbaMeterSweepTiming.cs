@@ -1,3 +1,5 @@
+using EliteScriptStudio.Core;
+
 namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal sealed record NbaMeterSweep(double[] Levels, double[] Times)
@@ -31,8 +33,38 @@ internal sealed class NbaMeterSweepTiming(double target)
     private NbaMeterDetector.Measurement? _previous;
     // Gray meters can bootstrap from verified sweeps. Their own observations
     // stay local to this session and never replace a measured-cap reference.
-    private Queue<NbaMeterSweep> References => _gray && (_graySweeps.Count >= 2 || _completed.Count < 2)
-        ? _graySweeps : _completed;
+    internal NbaMeterSweepTiming? Bootstrap { get; init; }
+    private Queue<NbaMeterSweep> References =>
+        _gray && _graySweeps.Count >= 2 ? _graySweeps :
+        _completed.Count < 2 && Bootstrap?._completed.Count >= 2 ? Bootstrap._completed :
+        _gray && _completed.Count < 2 ? _graySweeps : _completed;
+    private (long Generation, long Token)? _awaitGrade;
+    private (long Generation, long Token, NbaMeterSweep Sweep, bool Gray)? _pending;
+
+    // Distance becomes observable only after the shot. Never expose a pending
+    // sweep to the next fit or saved cache before its own banner is available.
+    internal void StartShot(NbaShotTiming timing, VisionSignalContext context, bool awaitGrade)
+    {
+        Resolve(timing);
+        _pending = null;
+        _awaitGrade = awaitGrade ? (context.SessionGeneration, context.ShotToken) : null;
+        BeginHold();
+    }
+
+    internal void Resolve(NbaShotTiming timing)
+    {
+        if (_pending is not { } p || timing.IsDeep(p.Generation, p.Token) is not { } deep) return;
+        if (!deep) Add(p.Sweep, p.Gray);
+        _pending = null;
+    }
+
+    private void Add(NbaMeterSweep sweep, bool gray)
+    {
+        var completed = gray ? _graySweeps : _completed;
+        completed.Enqueue(sweep);
+        if (completed.Count > Capacity) completed.Dequeue();
+        if (!gray) HasNewSweeps = true;
+    }
     internal int CompletedSweeps => References.Count;
     internal bool HasNewSweeps { get; private set; }
     internal bool Finished => _finished;
@@ -50,6 +82,8 @@ internal sealed class NbaMeterSweepTiming(double target)
     internal void Reset()
     {
         BeginHold();
+        _awaitGrade = null;
+        _pending = null;
         _completed.Clear();
         _graySweeps.Clear();
         HasNewSweeps = false;
@@ -149,10 +183,8 @@ internal sealed class NbaMeterSweepTiming(double target)
                 var sweep = new NbaMeterSweep(_levels[.._crossingCount], times);
                 if (NbaMeterSweep.IsValid(sweep))
                 {
-                    var completed = _gray ? _graySweeps : _completed;
-                    completed.Enqueue(sweep);
-                    if (completed.Count > Capacity) completed.Dequeue();
-                    if (!_gray) HasNewSweeps = true;
+                    if (_awaitGrade is { } shot) _pending = (shot.Generation, shot.Token, sweep, _gray);
+                    else Add(sweep, _gray);
                 }
             }
             _finished = true;

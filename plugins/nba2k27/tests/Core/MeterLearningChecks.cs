@@ -12,6 +12,7 @@ internal static class MeterLearningChecks
         CheckWeakFrames();
         CheckGrayAcquisition();
         CheckGrayCourt();
+        CheckWhiteLine();
         CheckSearchAndMotion();
         CheckSampling();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
@@ -110,6 +111,33 @@ internal static class MeterLearningChecks
             Console.WriteLine($"SUCCESS two ambiguous openings and first fills above 15% learned from BGRA with an empty cache; a matching shot forecast {earliest:F1} ms ahead after reopening.");
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void CheckWhiteLine()
+    {
+        var pixels = new byte[Width * Height * 4];
+        var detector = new NbaMeterDetector(new());
+        foreach (int? marker in new int?[] { 21, 8, null })
+        {
+            Render(pixels, .52);
+            if (marker is { } location)
+            {
+                for (int y = 132; y < 185; y++)
+                for (int x = 225; x < 285; x++)
+                {
+                    double dx = x - 245, dy = y - 145;
+                    if (Math.Abs(.824 * dx - .568 * dy) > 13 ||
+                        Math.Abs(.568 * dx + .824 * dy - location) > 2) continue;
+                    pixels.AsSpan((y * Width + x) * 4, 3).Fill(224);
+                }
+            }
+            double cx = 245, cy = 145;
+            var gap = detector.ReadEndpoint(pixels, Width, Height, Width * 4, ref cx, ref cy, 1, 17, 139, false, out _);
+            if (gap is < 42 || (marker.HasValue
+                ? detector.WhiteLineGapPx is not { } line || Math.Abs(line - marker.Value) > 4
+                : detector.WhiteLineGapPx.HasValue))
+                throw new Exception($"Line {marker} was measured as {detector.WhiteLineGapPx} with fill gap {gap}.");
+        }
     }
 
     private static void CheckSampling()
@@ -219,6 +247,28 @@ internal static class MeterLearningChecks
         Render(pixels, .4, capVisible: false);
         if (Read() is not null || detector.HasRailIdentity)
             throw new Exception("A new shot inherited the old cap.");
+
+        // The fourth capless frame switches from the local ribbon to gray
+        // geometry. It already has three independent measurements of the rise.
+        detector.ResetSession();
+        for (int i = 0; i < 7; i++)
+        {
+            Render(pixels, .25 + i * .04, capVisible: i == 0, shift: i);
+            var observed = detector.Detect(pixels, Width, Height, Width * 4, Stopwatch.Frequency * (1000 + i * 17) / 1000);
+            if (observed is not { MeasuredFill: true } || i >= 4 && !observed.Value.InferredCap)
+                throw new Exception($"A continuous rising meter dropped during the color-to-gray handoff on frame {i}.");
+        }
+
+        detector.ResetSession();
+        Render(pixels, 0);
+        detector.Detect(pixels, Width, Height, Width * 4, Stopwatch.Frequency);
+        for (int i = 0; i < 2; i++)
+        {
+            Render(pixels, .14 + .08 * i, capVisible: false, shift: 420);
+            var observed = detector.Detect(pixels, Width, Height, Width * 4, Stopwatch.Frequency * (1500 + i * 17) / 1000);
+            if (i == 0 ? observed.HasValue : observed is not { MeasuredFill: true, InferredCap: true })
+                throw new Exception("An empty outline locked the search away from a new gray meter or skipped confirmation.");
+        }
     }
 
     private static void CheckGrayAcquisition()

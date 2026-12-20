@@ -7,7 +7,8 @@ using EliteScriptStudio.Packs.Nba2K27;
 internal static class MeterDiagnosticChecks
 {
     internal static void Inspect(string directory, string output, string? referenceFile = null, bool useLoggedSignals = false,
-        string? pixelReport = null, double? effectiveCorrection = null, bool preferImages = false)
+        string? pixelReport = null, double? effectiveCorrection = null, bool preferImages = false, bool replayShots = false,
+        string? referenceDiagnostic = null)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "diagnostic.json")));
         var root = document.RootElement; var context = root.GetProperty("context");
@@ -20,20 +21,26 @@ internal static class MeterDiagnosticChecks
             using var cache = JsonDocument.Parse(File.ReadAllBytes(referenceFile));
             string key = config.TuningContextKey(profile, settings);
             var rootRef = cache.RootElement;
-            if (rootRef.GetProperty("contextKey").GetString() != key) throw new InvalidDataException("Sweep references belong to another capture or calibration.");
+            string? referenceKey = rootRef.GetProperty("contextKey").GetString();
+            if (referenceKey != key && !(replayShots && referenceDiagnostic is not null &&
+                MeterShotReplay.SameCurveCalibration(referenceDiagnostic, key, referenceKey, root.GetProperty("createdAtUtc").GetDateTimeOffset())))
+                throw new InvalidDataException("Sweep references belong to another capture or calibration.");
             string dir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetFileName(output) + ".references");
             profile = profile with { MeterTimingDirectory = dir };
             var sweeps = rootRef.GetProperty("references").Deserialize<NbaMeterSweep[]>(NbaMeterSettings.Json)!;
             if (!sweeps.All(NbaMeterSweep.IsValid) || sweeps.Length is < 2 or > 5) throw new InvalidDataException("Invalid sweep references.");
-            new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(), rootRef.GetProperty("height").GetInt32(), sweeps);
+            var rails = rootRef.TryGetProperty("rails", out var savedRails) ? savedRails.Deserialize<NbaMeterRails?>(NbaMeterSettings.Json) : null;
+            new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(), rootRef.GetProperty("height").GetInt32(), sweeps, rails);
         }
         var detector = new NbaMeterDetector(config);
         using var pixelData = pixelReport is null or "-" ? null : JsonDocument.Parse(File.ReadAllBytes(pixelReport));
         var observations = pixelReport is null ? null : new RecordedMeterGeometry(pixelData?.RootElement.GetProperty("rows") ?? default, preferImages);
         using var predictor = new NbaMeterPredictor(profile, config, settings, observations);
         var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
+        if (replayShots) effectiveCorrection ??= settings.FeedbackCorrection(predictor.Action.ConfigurationKey, true);
         arbiter.Configure(effectiveCorrection.HasValue ? settings with { CorrectionMs = effectiveCorrection.Value } : settings, predictor.Action);
         arbiter.BeginSession();
+        var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress) : null;
         var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
         foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
@@ -42,6 +49,7 @@ internal static class MeterDiagnosticChecks
             var original = frame.GetProperty("physicalContext").Deserialize<VisionSignalContext>(NbaMeterSettings.Json);
             var physical = original.Physical ?? default;
             long now = Math.Max(frame.GetProperty("completedTicks").GetInt64(), Math.Max(ticks, original.InputTimestamp));
+            shots?.Advance(ticks, arbiter);
             if (frame.TryGetProperty("streamTelemetry", out var health) && health.ValueKind == JsonValueKind.Object &&
                 health.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object)
                 arbiter.ObserveStreamTelemetry(direct.Deserialize<DirectStreamMetrics>(NbaMeterSettings.Json)!);
@@ -100,10 +108,14 @@ internal static class MeterDiagnosticChecks
                         using var gzip = new GZipStream(File.OpenRead(Path.Combine(directory, filename)), CompressionMode.Decompress);
                         gzip.ReadExactly(pixels);
                     }
-                    long began = Stopwatch.GetTimestamp();
-                    found = detector.Detect(pixels, w, h, stride, ticks); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                    if (!replayShots)
+                    {
+                        long began = Stopwatch.GetTimestamp();
+                        found = detector.Detect(pixels, w, h, stride, ticks); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                    }
                 }
                 var simulated = original with { Armed = true, SessionGeneration = before.SessionGeneration, ShotToken = before.ShotToken,
+                    TriggerSample = original.TriggerSample ?? arbiter.TriggerSample,
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,
                     MinimumStrokeLeadMs = arbiter.MinimumStrokeLeadMs + Math.Max(0,
                         Stopwatch.GetElapsedTime(ticks, now).TotalMilliseconds - frame.GetProperty("processingMs").GetDouble()) };
@@ -115,12 +127,18 @@ internal static class MeterDiagnosticChecks
             if (before.ShotToken != 0 && signal is not null && submit)
                 accepted = arbiter.Submit(new(before.SessionGeneration, before.ShotToken, seq, ticks, now, signal.TimeToTargetMs ?? 0,
                     signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)
-                    { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
+                    { BackupAnchorTimestamp = signal.BackupAnchorTimestamp, WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
                         TrackingFailure = signal.InvalidateAttempt ? signal.Message : null }, now);
             if (accepted && arbiter.StrokeStartDue(now) && arbiter.TryAdvanceDeadline(now)) arbiter.RecordOutputSubmitted(arbiter.Output, now);
+            if (shots is not null)
+            {
+                shots.Record(now, arbiter, before.ShotStartedTimestamp, signal, accepted);
+                continue;
+            }
             rows.Add(new { seq, ticks, found, measuredFill = found?.MeasuredFill, leadingEdge = found?.FillTopFromCap, rail = detector.HasRailIdentity, ambiguous = detector.Ambiguous, detectorMs, signal, accepted,
                 state = arbiter.Status, rightY = arbiter.Output.RightY, receipt = arbiter.LastAction, attempt = arbiter.LastAttempt, file = filename });
         }
+        if (shots is not null) { shots.Save(output); return; }
         File.WriteAllText(output, JsonSerializer.Serialize(new { scope = preferImages ? "Retained image measurements, supplemented only by observed geometry on frames without pixels. No controller is connected." : observations is not null ? "Predictor and controller replay of logged fill and position. Retained rail geometry supplements the log. For a missing image, the rail is estimated from its bounds and the last measured cap thickness." : useLoggedSignals ? "Controller-only replay of all recorded predictor submissions. Output is simulated." : "Device-free replay of retained diagnostic images with recorded physical input. Missing images stay missing. Output is simulated, never sent to Xbox.", rows },
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
         Console.WriteLine($"SUCCESS Replayed {rows.Count} {(useLoggedSignals || observations is not null ? "logged observations" : "retained images")} without controller output: {output}");

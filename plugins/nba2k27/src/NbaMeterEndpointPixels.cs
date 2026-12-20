@@ -2,15 +2,20 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal sealed partial class NbaMeterDetector
 {
+    public double? WhiteLineGapPx { get; private set; }
+
     // The normal at the top of the same curve used by ReadRibbon. Measure the
     // distance to its outer edge in screen pixels, independently of green depth.
     internal double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
-        ref double x, ref double y, double side, double bar)
+        ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
     {
+        extent = null;
+        WhiteLineGapPx = null;
         const double slope = .76 - .07;
         double nx = 1 / Math.Sqrt(1 + slope * slope), ny = -side * slope * nx;
         double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
         int radius = Math.Clamp((int)Math.Ceiling(1.65 * bar), 12, 64);
+        pixels.Queue(x, y, radius + .27 * meterHeight, radius, Math.Max(radius, 1.25 * meterHeight));
         int rows = 2 * radius + 1;
         Span<double> left = stackalloc double[rows], right = stackalloc double[rows];
         Span<int> hits = stackalloc int[rows];
@@ -46,15 +51,37 @@ internal sealed partial class NbaMeterDetector
             double distance = mid * mid + (i - radius) * (i - radius);
             if (distance < bestDistance) { best = i; bestDistance = distance; center = mid; }
         }
-        if (best < 0) return null;
+        bool tipVisible = best >= 0 || inferredCap && GrayRim(pixels, width, height, stride, ref x, ref y, nx, ny, bar);
+        if (best < 0) best = radius;
         double tipX = x + nx * center - ny * (best - radius);
         double tipY = y + ny * center + nx * (best - radius);
         x = tipX; y = tipY;
         if (tipX < bar || tipX >= width - bar || tipY < bar || tipY >= height - 2 * bar) return null;
 
         static bool White((double Luma, int Chroma) v) => v.Luma >= 148 && v.Chroma <= 45;
+        // Measure the line across both rails separately from the narrow fill.
+        // Keep reading while the line obscures the tip. Never use a missing
+        // reading as zero, or a wide patch of floor as a transverse line.
+        int run = 0;
+        for (int d = -(int)(.6 * bar); d <= 2 * bar; d++)
+        {
+            double cx = tipX - ny * d, cy = tipY + nx * d;
+            if (White(Pixel(pixels, width, height, stride, cx - .44 * bar * nx, cy - .44 * bar * ny)) &&
+                White(Pixel(pixels, width, height, stride, cx + .44 * bar * nx, cy + .44 * bar * ny)) &&
+                White(Pixel(pixels, width, height, stride, cx, cy)))
+            {
+                run++;
+                continue;
+            }
+            if (run >= Math.Max(2, .08 * bar) && run <= .5 * bar)
+            {
+                WhiteLineGapPx = d - (run + 1) * .5;
+                break;
+            }
+            run = 0;
+        }
         int start = -1, count = 0, last = -1;
-        for (int d = 0; d <= 1.65 * bar; d++)
+        for (int d = 0; tipVisible && d <= 1.65 * bar; d++)
         {
             double cx = tipX - ny * d, cy = tipY + nx * d;
             bool a = White(Pixel(pixels, width, height, stride, cx - .39 * bar * nx, cy - .39 * bar * ny));
@@ -63,7 +90,7 @@ internal sealed partial class NbaMeterDetector
             // It cannot be the leading edge of the central fill.
             if (a && b)
             {
-                if (d <= .18 * bar) return null;
+                if (d <= .18 * bar) { tipVisible = false; break; }
                 continue;
             }
             int bright = 0;
@@ -74,6 +101,103 @@ internal sealed partial class NbaMeterDetector
             last = d;
             count++;
         }
-        return count >= Math.Max(4, .34 * bar) && last >= 1.15 * bar ? start : null;
+        if (tipVisible && count >= Math.Max(4, .34 * bar) && last >= 1.15 * bar)
+        {
+            extent = FillExtent(pixels, width, height, stride, tipX, tipY, side, bar, meterHeight, nx, ny, start);
+            return start;
+        }
+        // An early stroke can leave the entire fill below the narrow tip window.
+        // Follow the curved rails to the bottom-connected strip. Never use this
+        // coarser measurement to decide whether the last few pixels reached the top.
+        if (meterHeight <= 0 || tipY + 1.24 * meterHeight >= height) return null;
+        // ReadRibbon's origin is the center of the cap. The endpoint scan tracks
+        // its outer edge, so account for the depth of the cap and lateral jitter.
+        foreach (double depth in (ReadOnlySpan<double>)[.22, -.08])
+        foreach (double shift in (ReadOnlySpan<double>)[0, -.18, .18])
+        {
+            double cx = tipX + (shift * nx - depth * ny) * bar, cy = tipY + (shift * ny + depth * nx) * bar;
+            if (ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, meterHeight, false, out _)
+                is not { FillTopFromCap: { } edge } ribbon || edge < .8 * bar || ribbon.Height / meterHeight is < .9 or > 1.1)
+                continue;
+            double dx = cx - tipX + side * edge * (.76 * (1 - edge / meterHeight) - .07);
+            double dy = cy - tipY + edge;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+        return null;
+    }
+
+    // The transverse line can obscure the green edge without changing the fill.
+    // Follow the white strip to its foot in the already queued crop. Project the
+    // separation onto the direction of travel at the tip so camera pans cancel.
+    private static double? FillExtent(MeterPixels pixels, int width, int height, int stride,
+        double x, double y, double side, double bar, double h, double nx, double ny, int gap)
+    {
+        if (h <= 0 || y + 1.16 * h >= height) return null;
+        int radius = (int)Math.Ceiling(.65 * bar);
+        double cx = x - .22 * bar * ny, cy = y + .22 * bar * nx;
+        int last = 0, run = 0;
+        double footX = 0;
+        for (int py = (int)(y + .80 * h); py <= y + 1.16 * h; py++)
+        {
+            double t = (py - cy) / h;
+            int mid = (int)Math.Round(cx + side * h * (.76 * t * (1 - t) - .07 * t));
+            int first = mid + radius + 1, end = mid - radius - 1, hits = 0;
+            for (int px = mid - radius; px <= mid + radius; px++)
+            {
+                var p = Pixel(pixels, width, height, stride, px, py);
+                if (p.Luma < 155 || p.Chroma > 32) continue;
+                first = Math.Min(first, px);
+                end = px;
+                hits++;
+            }
+            if (hits < 2 || end - first + 1 > hits + 1 || hits > .95 * bar)
+            {
+                if (last > 0 && py - last >= 3) break;
+                continue;
+            }
+            run++;
+            last = py;
+            footX = (first + end) / 2d;
+        }
+        if (run < .09 * h || last < y + .90 * h || last > y + 1.10 * h) return null;
+        return nx * (last - y) - ny * (footX - x) - gap;
+    }
+
+    // When there is no colored target, the thin outer rim is the only visible
+    // reference for the top. Require both gray shoulders behind a narrow bright
+    // ridge. The wider moving tempo tick has no such shoulders or dark border.
+    private static bool GrayRim(MeterPixels pixels, int width, int height, int stride,
+        ref double x, ref double y, double nx, double ny, double bar)
+    {
+        double best = 0, bestX = x, bestY = y;
+        int range = (int)Math.Ceiling(.85 * bar);
+        for (int d = -range; d <= range; d++)
+        for (int u = -range; u <= range; u += 2)
+        {
+            double cx = x + nx * u - ny * d, cy = y + ny * u + nx * d;
+            double score = 0;
+            int supports = 0;
+            for (int k = -3; k <= 3; k++)
+            {
+                double px = cx + k * .12 * bar * nx, py = cy + k * .12 * bar * ny;
+                var rim = Pixel(pixels, width, height, stride, px, py);
+                if (rim.Chroma > 45 || rim.Luma is < 110 or > 182) continue;
+                var outside = Pixel(pixels, width, height, stride, px + 2 * ny, py - 2 * nx);
+                if (rim.Luma - outside.Luma < 16) continue;
+                if (Math.Abs(k) == 3)
+                {
+                    var rail = Pixel(pixels, width, height, stride, px - 3 * ny, py + 3 * nx);
+                    if (rail.Chroma > 36 || rail.Luma is < 60 or > 137 || rim.Luma - rail.Luma < 8) continue;
+                    supports++;
+                }
+                score++;
+            }
+            if (supports < 2 || score < 5) continue;
+            score -= .06 * (d * d + u * u) / bar;
+            if (score > best) { best = score; bestX = cx; bestY = cy; }
+        }
+        if (best <= 0) return false;
+        x = bestX; y = bestY;
+        return true;
     }
 }

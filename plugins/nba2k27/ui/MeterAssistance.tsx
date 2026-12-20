@@ -119,7 +119,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const working = !!busy || !!s.busy;
   const output = s.output ?? {};
   const calibration = state.assistance ?? {};
-  const receipt = s.lastAction;
+  const tracking = Number(output.shotToken) > 0;
+  const lastAttempt = tracking ? undefined : s.lastAttempt;
+  const receipt = tracking ? undefined : lastAttempt ?? s.lastAction;
   const savedCorrection = saved.feedbackTimingCorrections?.[calibration.key] ?? saved.correctionMs ?? 0;
   const strokeCorrection = session.running && session.modelReady && Number.isFinite(s.ocrEffectiveTimingMs) ? s.ocrEffectiveTimingMs : savedCorrection;
   const diagnostic = s.diagnosticRecording;
@@ -131,7 +133,10 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
   const inputMissing = s.controllerConnection?.inputConnected === false;
   const source = s.selectedSourceId ?? state.selectedSourceId;
-  const ocr = s.ocrFeedback;
+  const ocr = tracking || (receipt && s.ocrFeedback?.receiptId != null &&
+    (s.ocrFeedback.receiptId !== receipt.id || s.ocrFeedback.runId !== receipt.runId)) ? undefined : s.ocrFeedback;
+  const backupValidated = receipt && ocr?.receiptId === receipt.id && ocr?.runId === receipt.runId
+    ? ocr?.backupOutputValidated : undefined;
 
   useEffect(() => () => { profileEpoch.current++; cancelStart(); }, [profile?.id, source]);
 
@@ -361,11 +366,14 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             <MetricTile key={label} label={label} value={typeof value !== 'number' ? '—' : `${fmt(value)} ${unit}`} />
           ))}
         </MetricGrid>
-        {receipt?.eligibleForFeedback === false && s.lastAttempt?.outcome !== 'cancelled' && (
-          <Notice>Local output timing was not validated. This shot won’t change your timing.</Notice>
+        {receipt?.eligibleForFeedback === false && lastAttempt?.outcome !== 'cancelled' && (
+          <Notice>{receipt.usedCaptureGapTiming ? 'Video paused during this shot. Timing unchanged.'
+            : receipt.usedTimingBackup && backupValidated === true ? 'Backup timing was used. Live timing unchanged.'
+            : receipt.usedTimingBackup && backupValidated == null ? 'Backup timing was used.'
+            : 'Local output timing was not validated. This shot won’t change your timing.'}</Notice>
         )}
-        {s.lastAttempt?.outcome === 'cancelled' && (
-          <Notice>{cancellationMessage(s.lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
+        {lastAttempt?.outcome === 'cancelled' && (
+          <Notice>{cancellationMessage(lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
         )}
       </div>
     </Card>

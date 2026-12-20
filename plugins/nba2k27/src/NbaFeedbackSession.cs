@@ -9,9 +9,20 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 {
     private readonly ShotFeedbackBannerSequence _sequence = new();
     private readonly ShotFeedbackLearningGate _feedbackLearning = new();
-    private readonly NbaLiveTiming _distance = new(false), _coverage = new(true);
-    private NbaLiveTiming? _timing;
-    private int _consecutiveOcrDir, _consecutiveOcrTempoDir, _excellentOcrStreak, _misses;
+    private readonly History _standing = new(), _moving = new();
+    private int _misses;
+    private sealed class History
+    {
+        internal readonly NbaLiveTiming Distance = new(false), Coverage = new(true);
+        internal NbaLiveTiming? Track;
+        internal int Direction, TempoDirection, Excellent;
+        internal void Reset(NbaLiveTiming? track, bool resetBaseline = false)
+        {
+            Direction = TempoDirection = Excellent = 0;
+            Track = track;
+            track?.Restart(resetBaseline);
+        }
+    }
     private VisionCrop _primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(settings.TrainingCapture.FeedbackRegion);
 
     public bool Enabled { get; } = AutoRead(settings);
@@ -54,57 +65,95 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             result?.Timing ?? "none", result?.Tempo ?? "none", result?.RawText ?? "", context.CaptureTicks,
             context.ProcessingMs, result?.Distance, result?.Coverage, context.Disposition);
         var currentTiming = context.CurrentCorrectionMs;
+        var active = context.Settings;
+        bool rhythmMode = active.PluginAssistance is { } modeJson
+            && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
+        bool moving = rhythmMode && NbaShotTiming.Moving(latestReceipt.TriggerSample);
+        bool deep = NbaShotTiming.Deep(read.Distance);
+        var history = moving ? _moving : _standing;
+        double offset = moving ? evidence?.Timing.UsedOffset(latestReceipt) ?? 0 : 0;
+        double shotTiming = currentTiming + offset;
+        double? movingNext = null;
         var finish = evidence?.Match(latestReceipt);
         var effectiveTiming = read.Timing;
         var current = context.Current;
         var assignedTrigger = context.AssignedTrigger;
-        var active = context.Settings;
         bool autoAdjust = AutoRead(active);
-        bool rhythmMode = active.PluginAssistance is { } modeJson
-            && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
             ? Stopwatch.GetElapsedTime(latestReceipt.StartedTimestamp, latestReceipt.AnchorTimestamp).TotalMilliseconds : null;
         double? actualPreAnchorMs = latestReceipt.ActualStartedTimestamp > 0 && latestReceipt.ActualAnchorTimestamp >= latestReceipt.ActualStartedTimestamp
             ? Stopwatch.GetElapsedTime(latestReceipt.ActualStartedTimestamp, latestReceipt.ActualAnchorTimestamp).TotalMilliseconds
             : null;
         bool strokeClamped = expectedPreAnchorMs > 0 && actualPreAnchorMs + 2.5 < expectedPreAnchorMs;
+        int backupDelta = 0;
         string? learningBlocked = read.Disposition ?? (!current ? "A newer attempt or session superseded this grade."
             : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
-            : _feedbackLearning.Check(latestReceipt, read));
+            : _feedbackLearning.Check(latestReceipt, read, active.MaximumLatenessMs));
         if (learningBlocked is null && (latestReceipt.CorrectionMs != currentTiming || latestReceipt.TempoCorrectionMs != active.TempoCorrectionMs))
             learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
+        if (learningBlocked is null && moving && evidence is not null &&
+            offset != evidence.Timing.MovingOffset(latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey))
+            learningBlocked = "This moving shot used the previous timing. Waiting for the next result.";
+        bool classified = autoAdjust && learningBlocked is null && assignedTrigger && read.ShotType == "rhythm";
+        if (classified)
+        {
+            evidence?.Timing.Classify(latestReceipt, deep);
+            // Distance first becomes known in the result banner. Preserve that
+            // result in its own history without guessing the next shot's range.
+            if (deep) return Plan(null, "Deep shot recorded separately. Live timing unchanged.");
+        }
+        if (latestReceipt.UsedTimingBackup)
+        {
+            if (autoAdjust && learningBlocked is null && assignedTrigger && !strokeClamped && read.ShotType == "rhythm" &&
+                evidence is not null)
+                backupDelta = evidence.RefineBackup(latestReceipt, finish, read.Timing);
+            return Plan(null, learningBlocked ?? (backupDelta != 0
+                ? $"Backup timing adjusted by {backupDelta:+0;-0} ms. Live timing unchanged."
+                : "Backup timing was used. Live timing unchanged."));
+        }
         if (autoAdjust && learningBlocked is null && assignedTrigger)
         {
             // Only the result banner identifies the layout. A distance grade and a
             // coverage grade must never form a pair, even on the same controller profile.
             var track = read.ShotType != "rhythm" ? null :
-                read.Coverage is not null || read.RawText.Contains("COVERAGE", StringComparison.Ordinal) ? _coverage :
-                read.Distance is not null || read.RawText.Contains("DISTANCE", StringComparison.Ordinal) ? _distance : null;
-            if (_timing != track || track?.ExpectedCorrection is { } expected && expected != currentTiming)
+                read.Coverage is not null || read.RawText.Contains("COVERAGE", StringComparison.Ordinal) ? history.Coverage :
+                read.Distance is not null || read.RawText.Contains("DISTANCE", StringComparison.Ordinal) ? history.Distance : null;
+            bool changed = track?.ExpectedCorrection is { } expected && expected != shotTiming;
+            if (history.Track != track || changed)
             {
-                if (_timing is not null && _timing != track) evidence?.Forget();
-                _consecutiveOcrDir = _consecutiveOcrTempoDir = _excellentOcrStreak = 0;
-                _timing = track;
-                track?.Restart();
+                if (history.Track is not null) evidence?.Forget(moving);
+                history.Reset(track, changed);
+            }
+            if ((finish?.Position, read.Timing) is ("short", "late" or "slightlyLate") or ("reversed", "early" or "slightlyEarly"))
+            {
+                history.Reset(track);
+                effectiveTiming = "unresolved";
+                return Plan(null, "The measured finish and timing grade disagree. Timing held.");
             }
             if (read is { ShotType: "rhythm", Timing: "excellent" } && evidence is not null)
             {
-                if (finish?.Position == "top" && !strokeClamped) evidence.Remember(latestReceipt, finish);
-                else if (finish?.Position == "short") effectiveTiming = "slightlyEarly";
-                else if (finish?.Position == "reversed") effectiveTiming = "slightlyLate";
+                if (finish is { Position: "top", InferredCap: false } && !strokeClamped) evidence.Remember(latestReceipt, finish);
+                else if (finish is { Position: "short", InferredCap: false }) effectiveTiming = "slightlyEarly";
+                else if (finish is { Position: "reversed", InferredCap: false }) effectiveTiming = "slightlyLate";
                 else
                 {
-                    _consecutiveOcrDir = _consecutiveOcrTempoDir = _excellentOcrStreak = 0;
-                    track?.Restart();
+                    history.Reset(track);
                     effectiveTiming = "unresolved";
                     return Plan(null, "2K reported Excellent. The final fill position was unclear, so timing was held.");
                 }
             }
-            var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(currentTiming, active.TempoCorrectionMs,
-                read with { Timing = effectiveTiming }, strokeClamped, ref _consecutiveOcrDir, ref _consecutiveOcrTempoDir, ref _excellentOcrStreak,
+            var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
+                read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track);
             string note = effectiveTiming == read.Timing ? "" : finish?.Position == "short"
                 ? "2K reported Excellent. The fill stopped short. " : "2K reported Excellent. The fill backed away from the top. ";
+            if (moving)
+            {
+                if (evidence is null || !context.CanAdjust(step.Timing.NextCorrectionMs))
+                    return Plan(null, "Moving shot recorded. Timing held.");
+                movingNext = step.Timing.NextCorrectionMs;
+                return Plan(null, "Moving shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
+            }
             return Plan(step.Changed ? step.Timing.NextCorrectionMs : null, note + step.Message, step.SuggestedPracticeTempoMs);
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
@@ -117,16 +166,28 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             : $"OCR read: {read.ShotType.ToUpperInvariant()} · {read.Timing}{(read.Tempo is not ("none" or "") ? $" · {read.Tempo}" : "")}");
         return Plan(null, passiveMessage);
 
-        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null) =>
-            new(proposed, message, (applied, status) => BuildOcrEntry(context, read, latestReceipt,
-                expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
-                active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, effectiveTiming, suggestedTempo));
+        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null)
+        {
+            if (movingNext.HasValue)
+                evidence!.Timing.Applied(latestReceipt, currentTiming, movingNext);
+            return new(proposed, message, (applied, status) =>
+            {
+                if (proposed.HasValue && applied == proposed.Value)
+                    evidence?.Timing.Applied(latestReceipt, applied, null);
+                return BuildOcrEntry(context, read, latestReceipt,
+                    expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
+                    active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, effectiveTiming,
+                    evidence?.Adjustment(moving) ?? 0, backupDelta, moving, deep, offset, movingNext,
+                    learningBlocked is null, suggestedTempo);
+            });
+        }
     }
 
     private static object BuildOcrEntry(FeedbackContext context, OcrFeedbackRead read, VisionActionReceipt receipt,
         double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
         double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message,
-        NbaMeterFinish? finish, string effectiveTiming, double? suggestedPracticeTempoMs = null) => new
+        NbaMeterFinish? finish, string effectiveTiming, int backupAdjustmentMs, int backupDeltaMs,
+        bool moving, bool deep, double offset, double? movingNext, bool qualified, double? suggestedPracticeTempoMs = null) => new
     {
         timestampUtc = DateTimeOffset.UtcNow,
         profileId = context.ProfileId?.ToString() ?? "",
@@ -134,12 +195,21 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         read.ReceiptId, read.RunId, receipt.ShotToken, read.CaptureTicks, read.ShotType, read.Timing, read.Tempo, read.Distance, read.Coverage, read.RawText,
         effectiveTiming, meterFinish = finish?.Position, closestToTopPx = finish?.ClosestPx,
         stoppedFromTopPx = finish?.StoppedPx, meterCapWidthPx = finish?.CapWidthPx, meterSamples = finish?.Samples,
+        inferredMeterCap = finish?.InferredCap, fillRetreatPx = finish?.FillRetreatPx, backupAdjustmentMs, backupDeltaMs,
+        whiteLineSamples = finish?.WhiteLineSamples, firstWhiteLinePx = finish?.FirstWhiteLinePx,
+        lastWhiteLinePx = finish?.LastWhiteLinePx, closestWhiteLinePx = finish?.ClosestWhiteLinePx,
+        whiteLineClosestMs = finish?.WhiteLineClosestMs,
         receipt.UsedCaptureGapTiming, receipt.UsedTimingBackup,
+        backupOutputValidated = receipt.UsedTimingBackup
+            ? ShotFeedbackLearningGate.ValidBackupOutput(receipt, read.CaptureTicks, context.Settings.MaximumLatenessMs) : (bool?)null,
         receipt.Outcome, receipt.CancellationReason, receipt.ActualStartedTimestamp, receipt.ActualAnchorTimestamp,
         receipt.AnchorLatenessMs, receipt.EligibleForFeedback, receipt.StreamTelemetry,
         actionCorrectionMs = receipt.CorrectionMs, actionTempoCorrectionMs = receipt.TempoCorrectionMs,
-        feedbackEligible = read.Disposition is null && read.ShotType != "unrecognized" && effectiveTiming != "unresolved"
-            && receipt.EligibleForFeedback && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.CanAdapt == true,
+        timingGroup = deep ? "deep" : moving ? "moving" : "stationary", movingAtPress = moving,
+        movementOffsetMs = offset, effectiveCorrectionMs = receipt.CorrectionMs + offset, nextMovingCorrectionMs = movingNext,
+        feedbackEligible = qualified && !deep && read.Disposition is null && read.ShotType != "unrecognized" && effectiveTiming != "unresolved"
+            && !receipt.UsedTimingBackup && !receipt.UsedCaptureGapTiming && receipt.EligibleForFeedback
+            && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.CanAdapt == true,
         feedbackContext = string.Join(" / ", new[] { read.ShotType, read.Distance, read.Coverage }.OfType<string>()),
         read.Disposition,
         receipt.TriggerSample,

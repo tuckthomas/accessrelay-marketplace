@@ -7,14 +7,27 @@ internal static class VerifiedTimingChecks
     private sealed class Detector : INbaMeterDetector
     {
         public double Fill;
+        public double Gap;
+        public double? Extent { get; set; }
+        public double? WhiteLineGapPx { get; set; }
+        public double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
+            ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
+        { extent = Extent; return Gap; }
         public bool Ambiguous => false;
         public void Reset() { }
         public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride)
-            => new NbaMeterDetector.Measurement(new(.1, .1, .2, .6), Fill, .96, 170, 40, 40) { MeasuredFill = true };
+            => new NbaMeterDetector.Measurement(new(.1, .1, .2, .6), Fill, .96, 170, 40, 40, Thickness: 18) { MeasuredFill = true };
     }
 
     internal static void Run()
     {
+        DelayedGather();
+        BackupLearning();
+        VerifyEndpointMotion();
+        WhiteLineMotion();
+        SeparateShotHistories();
+        DeferredSweep();
+        VerifyBackupOutput();
         foreach (string reason in new[] { "Stroke missed", "Stroke missed.", "Stroke missed. " })
             if (NbaFeedbackSession.CancellationMessage(reason) != "Attempt cancelled: Stroke missed. Feedback is diagnostic only.")
                 throw new Exception("Cancellation punctuation changed.");
@@ -30,7 +43,6 @@ internal static class VerifiedTimingChecks
     private static void Check(string activation, string scenario)
     {
         // Simulated polling only. All times are relative to the current press.
-        static long At(int ms) => Stopwatch.Frequency * 2 + (long)Math.Round(ms * Stopwatch.Frequency / 1000d);
         var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Timing", 83, 91, "Base", "Upper 1", "Upper 2", true, "Push");
         var settings = VisionSettings.Default with { EstimatedVideoDelayMs = 70, EstimatedInputDelayMs = 14.3,
             CorrectionMs = -8.5, TempoCorrectionMs = 6, MaximumLatenessMs = 5, MaximumFrameAgeMs = 80,
@@ -48,7 +60,7 @@ internal static class VerifiedTimingChecks
         var previous = new VisionActionReceipt(1, host.Status.SessionGeneration, 3, At(-849), At(-803), At(-745),
             54, .85, predictor.Action.ConfigurationKey)
             { TriggerSample = new(At(-1500), 0, 0, 0, 0), EligibleForFeedback = true };
-        profile.MeterEvidence.Remember(previous, new(previous.SessionGeneration, 3, previous.AnchorTimestamp, 0,
+        profile.MeterEvidence.Remember(previous, new(previous.SessionGeneration, 3, previous.AnchorTimestamp, At(-905),
             scenario == "unverified" ? "short" : "top", 0, 0, 18, 13));
 
         bool up = false, reserved = false;
@@ -71,7 +83,7 @@ internal static class VerifiedTimingChecks
                 if (accepted != timely) throw new Exception("Wrong live forecast priority.");
             }
             if (ms is not (585 or 605) && !(ms == 625 && scenario == "reversed")) continue;
-            detector.Fill = ms == 585 || scenario == "stationary" ? .2 : ms == 625 ? .19 : .26;
+            detector.Fill = ms == 585 || scenario == "stationary" ? .27 : ms == 625 ? .30 : .33;
             var signal = predictor.Observe(pixels, 100, 100, 400, ms, 1, At(ms),
                 new(default(ControllerState), At(ms), status.SessionGeneration, status.ShotToken, status.ShotStartedTimestamp, true)
                 { HoldStartedTimestamp = host.HoldStartedTimestamp, HeldPaddles = paddle, MinimumStrokeLeadMs = host.MinimumStrokeLeadMs });
@@ -88,5 +100,215 @@ internal static class VerifiedTimingChecks
             receipt.UsedTimingBackup != (scenario == "late") || receipt.EligibleForFeedback != (scenario == "live") ||
             scenario == "late" && receipt.AnchorTimestamp != At(697)))
             throw new Exception($"Incorrect receipt for {scenario}.");
+    }
+
+    private static long At(int ms) => Stopwatch.Frequency * 2 + (long)Math.Round(ms * Stopwatch.Frequency / 1000d);
+
+    private static void VerifyEndpointMotion()
+    {
+        void Check(double? peak, double? settled, double gap, string expected, bool oneFrame = false, double bow = -32,
+            bool movingEdge = false)
+        {
+            var evidence = new NbaMeterEvidence();
+            var tracker = new NbaMeterEndpoint(evidence);
+            var detector = new Detector();
+            var context = new VisionSignalContext(default(ControllerState), At(0), 1, 1, At(0), true)
+                { StrokeAnchorTimestamp = At(0) };
+            tracker.Begin(context, new(default, .6, 1, 175, 50, 50, Bow: bow, Thickness: 18) { MeasuredFill = true }, 0, 0);
+            for (int i = 0; i < 38; i++)
+            {
+                detector.Gap = i < 10 ? 25 : i < 15 ? 0 : gap;
+                detector.Extent = i < 10 ? null : i < (oneFrame ? 11 : 15) ? peak : settled;
+                if (movingEdge && i is 15 or 16) detector.Extent = 136;
+                tracker.Observe(detector, default, 100, 100, 400, At(i * 16), context);
+            }
+            var finish = evidence.Match(new(1, 1, 1, At(-46), At(0), At(52), 54, .85, "key"));
+            if (finish?.Position != expected) throw new Exception($"Expected {expected} with retreat {finish?.FillRetreatPx}, got {finish?.Position}.");
+        }
+        Check(130, 132, 4, "unresolved"); // The tick uncovered the green edge.
+        Check(130, 132, 4, "unresolved", movingEdge: true);
+        Check(138, 130, 5, "unresolved", oneFrame: true);
+        Check(135, null, 5, "unresolved");
+        Check(135, 130, 5, "reversed");
+        Check(135, 130, 5, "reversed", bow: 32);
+        Check(130, 132, 1, "top");
+        Check(null, null, 6, "reversed", bow: 0); // Arrow 2 has no curved reference.
+    }
+
+    private static void VerifyBackupOutput()
+    {
+        var shot = new VisionActionReceipt(1, 1, 1, At(0), At(46), At(60), 54, .85, "key")
+            { UsedTimingBackup = true, ActualStartedTimestamp = At(1), ActualAnchorTimestamp = At(48), AnchorLatenessMs = 2 };
+        bool Valid(VisionActionReceipt receipt, int at = 60) => ShotFeedbackLearningGate.ValidBackupOutput(receipt, At(at), 5);
+        if (!Valid(shot) || Valid(shot, 59) || Valid(shot with { ActualStartedTimestamp = 0 }) ||
+            Valid(shot with { ActualStartedTimestamp = At(49) }) || Valid(shot with { CompletedTimestamp = At(47) }) ||
+            Valid(shot with { AnchorLatenessMs = double.NaN }) || Valid(shot with { AnchorLatenessMs = -6 }) ||
+            Valid(shot with { UsedCaptureGapTiming = true }) || Valid(shot with { Outcome = VisionActionOutcome.Cancelled }))
+            throw new Exception("Backup output validation disagreed with the controller timeline.");
+    }
+
+    private static void WhiteLineMotion()
+    {
+        var evidence = new NbaMeterEvidence();
+        var tracker = new NbaMeterEndpoint(evidence);
+        var detector = new Detector();
+        var context = new VisionSignalContext(default(ControllerState), At(0), 1, 2, At(0), true)
+            { StrokeAnchorTimestamp = At(0) };
+        tracker.Begin(context, new(default, .6, 1, 175, 50, 50, Bow: 32, Thickness: 18) { MeasuredFill = true }, 0, 0);
+        for (int i = 0; i < 38; i++)
+        {
+            detector.Gap = i < 10 ? 25 : 9;
+            detector.WhiteLineGapPx = i < 10 ? 20 - i * 2 : 9;
+            tracker.Observe(detector, default, 100, 100, 400, At(i * 16), context);
+        }
+        var finish = evidence.Match(new(1, 1, 2, At(-46), At(0), At(52), 54, .85, "key"));
+        if (finish is not { Position: "unresolved", StoppedPx: 9, WhiteLineSamples: 38, FirstWhiteLinePx: 20,
+            ClosestWhiteLinePx: 2, LastWhiteLinePx: 9, WhiteLineClosestMs: 144 })
+            throw new Exception($"The line became the measured finish or its trajectory was lost: {finish}.");
+    }
+
+    private static void SeparateShotHistories()
+    {
+        var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export() };
+        var evidence = new NbaMeterEvidence();
+        var session = new NbaFeedbackSession(settings, evidence);
+        double shared = -7.5;
+        int id = 0;
+        string Grade(string timing, string distance = "24'7", bool moving = false, string? finish = null)
+        {
+            int start = ++id * 2000;
+            var shot = new VisionActionReceipt(id, 1, id, At(start + 600), At(start + 646), At(start + 702), 54, .85, "key", "run")
+            {
+                TriggerSample = new(At(start), 0, 0, moving ? short.MinValue : (short)4000, 0),
+                CorrectionMs = shared, EligibleForFeedback = true, StreamTelemetry = new("stable", "", true, 1, null, 3)
+            };
+            if (finish is not null)
+                evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), finish, 0, 0, 18, 12));
+            var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null, distance);
+            var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, shared, true, true, null, null));
+            shared = decision.ProposedCorrectionMs ?? shared;
+            var entry = System.Text.Json.JsonSerializer.SerializeToElement(decision.Describe(shared, decision.Message));
+            return entry.GetProperty("timingGroup").GetString()!;
+        }
+        if (Grade("excellent", finish: "top") != "stationary" || Grade("excellent", finish: "top") != "stationary")
+            throw new Exception("Low stick drift was classified as movement.");
+        var press = new VisionSignalContext(default(ControllerState), At(6000), 1, 3, At(6000), true)
+            { TriggerSample = new(At(6000), 0, 0, 0, 24000) };
+        if (evidence.Backup(press, "key", At(6526), 0, out _) is not null ||
+            evidence.Backup(press with { TriggerSample = null }, "key", At(6526), 0, out _) != At(6646))
+            throw new Exception("A pull-up borrowed a stationary backup.");
+        if (Grade("early", moving: true) != "moving" || Grade("late", "35'0") != "deep" ||
+            Grade("late", "41 ft") != "deep" || Grade("early", moving: true) != "moving" ||
+            shared != -7.5 || evidence.Timing.MovingOffset(1, "key") != 4 || evidence.Timing.MovingOffset(2, "key") != 0)
+            throw new Exception("Deep or moving shots contaminated another timing group.");
+        Grade("late", moving: true, finish: "short");
+        Grade("late", moving: true);
+        if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
+        for (int i = 0; i < 12; i++) Grade("early");
+        if (shared != .5 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5)
+            throw new Exception("Established stationary timing drifted or changed the learned moving correction.");
+        if (!NbaShotTiming.Deep("35 ft") || NbaShotTiming.Deep("34'11") || NbaShotTiming.Deep(null))
+            throw new Exception("The deep-shot boundary changed.");
+    }
+
+    private static void DeferredSweep()
+    {
+        var timing = new NbaShotTiming();
+        var sweeps = new NbaMeterSweepTiming(.75);
+        for (int shot = 1; shot <= 3; shot++)
+        {
+            sweeps.StartShot(timing, new(default(ControllerState), 1, 1, shot, 1, true), true);
+            for (int i = 0; i <= 15; i++)
+                sweeps.Observe(new NbaMeterDetector.Measurement(default, .03 + .05 * i, .95, 175, 50, 50)
+                    { MeasuredFill = true }, false, i * 20, true);
+            if (sweeps.CompletedSweeps != 0) throw new Exception("An unclassified or deep sweep entered the saved curve.");
+            if (shot == 1) continue;
+            timing.Classify(new(shot, 1, shot, 1, 2, 3, 54, .85, "key"), shot == 2);
+            sweeps.Resolve(timing);
+        }
+        if (sweeps.Snapshot().Length != 1) throw new Exception("The classified ordinary sweep was lost.");
+    }
+
+    private static void DelayedGather()
+    {
+        var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Delayed", 83, 91, "Base", "A", "B", true, "Push");
+        var config = new NbaMeterSettings { Activation = "tap", TargetProgress = .75, StrokeDurationMs = 48, AnchorFraction = .85 };
+        var detector = new Detector { Gap = 54 };
+        using var predictor = new NbaMeterPredictor(profile, config, VisionSettings.Default with { TempoCorrectionMs = 6 }, detector);
+        var prior = new VisionActionReceipt(1, 1, 1, At(-902), At(-856), At(-799), 54, .85, predictor.Action.ConfigurationKey)
+            { EligibleForFeedback = true, TriggerSample = new(At(-1500), 0, 0, 0, 0) };
+        profile.MeterEvidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(-976), "top", 0, 0, 18, 12, At(-1050)));
+        var context = new VisionSignalContext(default(ControllerState), At(0), 1, 2, At(0), true);
+        byte[] pixels = new byte[40000];
+        VisionSignalObservation Frame(int ms, double fill, long anchor = 0, long token = 2)
+        {
+            detector.Fill = fill;
+            return predictor.Observe(pixels, 100, 100, 400, ms, 1, At(ms), context with {
+                InputTimestamp = At(ms), StrokeAnchorTimestamp = anchor, ShotToken = token });
+        }
+        Frame(563, .114);
+        if (Frame(580, .133).BackupAnchorTimestamp is not null || Frame(596, .16).BackupAnchorTimestamp is not null)
+            throw new Exception("The old button deadline fired ahead of the current rise.");
+        Frame(630, .22);
+        Frame(663, .28);
+        var aligned = Frame(681, .32);
+        if (aligned.BackupAnchorTimestamp != At(792))
+            throw new Exception($"The backup did not move with the current landmark: {aligned.Message}.");
+        // No live estimate is needed for passive endpoint tracking after the host starts a backup.
+        Frame(735, .37);
+        Frame(750, .39, At(792));
+        for (int ms = 766; ms < 1300; ms += 16) Frame(ms, .4, 0, 0);
+        var receipt = prior with { ShotToken = 2, AnchorTimestamp = At(792), UsedTimingBackup = true, EligibleForFeedback = false };
+        if (profile.MeterEvidence.Match(receipt) is not { Position: "short", StoppedPx: 54 })
+            throw new Exception("An early backup did not leave a passive finish measurement.");
+        if (predictor.OnCaptureGap(context with { ShotToken = 3, ShotStartedTimestamp = At(1500) }) != At(2144))
+            throw new Exception("A real gap lost the previous verified press time or carried another shot's rise.");
+        Frame(563, .11);
+        Frame(583, .19);
+        if (predictor.OnCaptureGap(context) != At(767)) throw new Exception("A gap ignored the early part of a delayed rise.");
+        if (predictor.OnCaptureGap(context with { SessionGeneration = 2 }) is not null)
+            throw new Exception("A timing backup crossed a session boundary.");
+    }
+
+    private static void BackupLearning()
+    {
+        var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export(), MaximumLatenessMs = 5 };
+        var evidence = new NbaMeterEvidence();
+        var session = new NbaFeedbackSession(settings, evidence);
+        var prior = new VisionActionReceipt(1, 1, 1, At(600), At(646), At(702), 54, .85, "key", "run")
+            { EligibleForFeedback = true, TriggerSample = new(At(0), 0, 0, 0, 0), StreamTelemetry = new("stable", "", true, 1, null, 3) };
+        evidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(526), "top", 0, 0, 18, 12));
+        void Grade(int id, string position, string timing, int late = 0, bool gap = false, bool inferred = false)
+        {
+            int start = id * 2000, adjust = evidence.BackupAdjustmentMs;
+            var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap,
+                EligibleForFeedback = false, TriggerSample = new(At(start), 0, 0, 0, 0),
+                StartedTimestamp = At(start + 600 + adjust), AnchorTimestamp = At(start + 646 + adjust),
+                CompletedTimestamp = At(start + 702 + adjust), ActualStartedTimestamp = At(start + 600 + adjust),
+                ActualAnchorTimestamp = At(start + 646 + adjust + late), AnchorLatenessMs = late };
+            evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position, 0, 5, 18, 12, InferredCap: inferred));
+            var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
+            var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null));
+            if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
+        }
+        Grade(2, "short", "early");
+        Grade(2, "short", "early");
+        Grade(3, "short", "early", late: 9);
+        Grade(4, "short", "early", gap: true);
+        Grade(5, "short", "early", inferred: true);
+        Grade(6, "short", "excellent");
+        if (evidence.BackupAdjustmentMs != 0) throw new Exception("Unverified or duplicate evidence adjusted a backup.");
+        Grade(7, "short", "early");
+        if (evidence.BackupAdjustmentMs != 2) throw new Exception("Matching short finishes did not adjust the backup.");
+        Grade(8, "reversed", "late");
+        Grade(9, "reversed", "excellent");
+        if (evidence.BackupAdjustmentMs != 0) throw new Exception("A reversed finish was treated as perfect.");
+        for (int n = 10; n < 24; n++) Grade(n, "short", "early");
+        var context = new VisionSignalContext(default(ControllerState), At(50000), 1, 24, At(50000), true);
+        if (evidence.BackupAdjustmentMs != 8 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50654) ||
+            !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
+            throw new Exception("Backup adjustments escaped their phase or exceeded the limit.");
+        for (int n = 24; n < 44; n++) Grade(n, "reversed", "late");
+        if (evidence.BackupAdjustmentMs != -8) throw new Exception("Negative backup correction exceeded its limit.");
     }
 }

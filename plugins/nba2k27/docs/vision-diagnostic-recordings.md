@@ -26,19 +26,64 @@ so small differences from the original detection are possible.
 
 ```powershell
 dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --meter-diagnostic $recording $report
+dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --meter-shot-replay $recording $shotReport $timingCache
 dotnet run --project plugins/nba2k27/tests/Windows/PluginWindowsVerification.csproj -c Release -- --shot-feedback-replay $installedPacks $recording $ocrReport
 ```
 
-## Reading a rhythm shot in 2.1.26
+The shot replay takes a matching sweep cache from the profile's `MeterTiming`
+directory. It copies the cache beside the output report and applies recorded
+stationary corrections only after their recorded timestamps. Moving and deep
+grades do not change the shared correction. To compare an older Curve cache, supply
+the earlier recording folder as a final argument. Its calibration history must
+include that cache and its settings must match under the current Curve key.
+Compare each simulated start with the original. The recorded video can only
+show the outcome of the original input.
+
+## Reading a rhythm shot in 2.1.33
 
 `timing` keeps the grade read from 2K. `effectiveTiming` shows the timing evidence
 used for adjustment. For an Excellent grade, check `meterFinish` for a top finish,
 a short stop or a reversal. An unresolved finish supplies no correction.
-`closestToTopPx` and `stoppedFromTopPx` are distances along the meter from its tip.
+`closestToTopPx` and `stoppedFromTopPx` are screen distances from the tip in pixels.
 `meterCapWidthPx` gives their scale. Missing measurements stay empty.
+For Curve, `fillRetreatPx` compares the white fill's near-top length with its
+settled length, measured from the foot of the moving meter. A positive value
+indicates retreat. If only the visible green edge moves as the white line
+passes, a larger apparent gap alone cannot establish a reversal.
+`inferredMeterCap` identifies a finish measured using the gray rim.
+Those measurements help diagnose timing but cannot establish a perfect reference.
+
+For Curve, `whiteLineSamples` counts readings of a bright line that spans both
+rails near the tip. `firstWhiteLinePx`, `closestWhiteLinePx` and `lastWhiteLinePx`
+track its center relative to the tip. Positive values are below the tip.
+`whiteLineClosestMs` gives the time of the closest sighting relative to the
+stroke anchor. These readings start when the host confirms the stroke has
+begun. They do not set the target. A line covering the settled edge on three
+of five readings makes a short stop uncertain. A Late grade with a short stop
+or an Early grade with a reversal also holds the timing correction.
+
+`timingGroup` is `stationary`, `moving` or `deep`. A rhythm press with at least
+half of full left-stick travel uses the moving history. `movingAtPress` records
+that decision even if the distance later qualifies as deep. At 35 feet or
+more, feedback stays in the diagnostic history. Studio cannot know that range
+from the result banner until the shot is over. With automatic feedback on,
+new rhythm sweeps wait for a matching result before entering the reference set.
+Moving sweeps can start with the saved curve until enough examples exist.
+
+`actionCorrectionMs` is Studio's shared correction. `movementOffsetMs` is the
+learned difference frozen at the press. Their sum, `effectiveCorrectionMs`,
+applies to live forecasts. `nextMovingCorrectionMs` records the moving setting
+for subsequent pull-ups in this session. Stationary shots keep their saved
+correction. A verified backup already includes its original timing.
 
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.
+Backup strokes cannot change the live correction. `backupAdjustmentMs` tracks
+the separate offset for aligned backups and `backupDeltaMs` records this
+shot's change. A positive offset delays the next aligned backup.
+`backupOutputValidated` records the plugin's check of local event order and
+timing tolerance for that specific backup. It does not qualify a backup to
+change live timing.
 `usedCaptureGapTiming` marks a stroke whose timing was protected during a video
 gap, including a previously scheduled stroke. These attempts cannot train timing
 or replace the last verified reference. Distance and Coverage results require

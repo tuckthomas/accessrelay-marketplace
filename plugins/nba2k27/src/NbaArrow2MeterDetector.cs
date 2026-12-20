@@ -199,12 +199,13 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     }
 
     public double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
-        ref double x, ref double y, double side, double bar)
+        ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
     {
+        extent = null;
         if (bar < 5 || x < bar || x >= width - bar || y < 0 || y >= height - 2 * bar) return null;
         double hue = NbaMeterDetector.Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
         int half = Math.Max(3, (int)Math.Round(bar * .35));
-        int maxDepth = Math.Clamp((int)Math.Ceiling(1.65 * bar), 12, 72);
+        int maxDepth = Math.Clamp((int)Math.Ceiling(Math.Max(1.65 * bar, .80 * meterHeight)), 12, height);
         int topY = Math.Max(0, (int)Math.Round(y));
         int start = -1, count = 0, last = -1;
         for (int d = 0; d <= maxDepth && topY + d < height; d++)

@@ -37,6 +37,25 @@ internal sealed partial class NbaMeterDetector
         _grayCandidate = found;
         _grayCandidateTicks = captureTicks;
         if (found is not { } current) { _grayNeedsClear = false; return null; }
+        // A tiny colored tip can disappear again while the same white strip
+        // keeps rising. A recent measured strip can confirm the first gray
+        // frame, but an outline, a jump or an implausible rise cannot.
+        if (prior is null && _previous is { MeasuredFill: true } strip && _lastMeasurementTicks > 0)
+        {
+            double elapsed = (captureTicks - _lastMeasurementTicks) * 1000d / Stopwatch.Frequency;
+            double rise = current.Progress - strip.Progress;
+            if (elapsed is > 0 and <= 70 && strip.Score >= .65 && current.Score >= .80 &&
+                Math.Sign(strip.Bow) == Math.Sign(current.Bow) && current.Height / strip.Height is >= .85 and <= 1.18 &&
+                current.Thickness / strip.Thickness is >= .75 and <= 1.35 &&
+                Math.Abs(current.TargetX - strip.TargetX) <= .35 * strip.Height &&
+                Math.Abs(current.TargetY - strip.TargetY) <= .30 * strip.Height &&
+                rise >= 1 / strip.Height && rise <= .006 * elapsed + 2 / strip.Height)
+            {
+                HasRailIdentity = true;
+                _grayNeedsClear = false;
+                return current;
+            }
+        }
         if (prior is not { } last || Math.Sign(current.Bow) != Math.Sign(last.Bow) ||
             current.Height / last.Height is < .85 or > 1.18)
         {

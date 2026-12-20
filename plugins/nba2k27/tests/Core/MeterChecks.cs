@@ -310,11 +310,12 @@ internal static class MeterChecks
         ClassifiedMeterFrame.Check(new NbaArrow2MeterDetector(arrowSettings), arrowSettings, frame, w, h, found);
         if (!found.MeasuredFill || found.Bow != 0 || found.Progress is < 0.42 or > 0.56)
             throw new Exception($"Arrow 2 fill measurement was unexpected: {found}");
-        // ReadEndpoint checks the near-top finish zone (within 1.65 * width of the tip).
+        double ex = found.TargetX, ey = found.TargetY;
+        var early = detector.ReadEndpoint(frame, w, h, stride, ref ex, ref ey, 0, found.Thickness, found.Height, false, out _);
+        if (early is not (>= 101 and <= 109)) throw new Exception($"Arrow 2 mistook a tempo tick for a short finish: {early}.");
         fillTop = topY + 24;
         DrawArrow2(greenCap: true, withTick: true);
-        double ex = found.TargetX, ey = found.TargetY;
-        var gap = detector.ReadEndpoint(frame, w, h, stride, ref ex, ref ey, 0, found.Thickness);
+        var gap = detector.ReadEndpoint(frame, w, h, stride, ref ex, ref ey, 0, found.Thickness, found.Height, false, out _);
         if (gap is not { } g || g < 20 || g > 28)
             throw new Exception($"Arrow 2 vertical endpoint check returned an unexpected gap: {gap}.");
         fillTop = topY + (int)(meterH * 0.50);
