@@ -348,6 +348,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             }
             if (candidate is null && !banner && tryOutline) candidate = FitOutline(pixels, width, height, stride, cap, hasReliablePrior);
             if(candidate is not { } value || value.Score<.55)continue;
+            if (_shell.HasValue && _shellTicks == _lastMeasurementTicks && UnrelatedOutline(value, _previous)) continue;
             if (!value.MeasuredFill && value.Score < .78 && !hasReliablePrior &&
                 Progress(pixels, width, height, stride, value) <= .03) continue;
             bool sameMeter = best is { } current && SameCap(value,current);

@@ -32,7 +32,8 @@ internal static class MeterDiagnosticChecks
             var rails = rootRef.TryGetProperty("rails", out var savedRails) ? savedRails.Deserialize<NbaMeterRails?>(NbaMeterSettings.Json) : null;
             NbaMeterSweep[] ReadGroup(string name)
             {
-                if (!rootRef.TryGetProperty("version", out var version) || version.GetInt32() != 4 ||
+                if (!rootRef.TryGetProperty("version", out var version) || version.GetInt32() is not (4 or 5) ||
+                    name == "minimalGreen" && version.GetInt32() != 5 ||
                     !rootRef.TryGetProperty(name, out var group)) return [];
                 var curves = group.Deserialize<NbaMeterSweep[]>(NbaMeterSettings.Json);
                 if (curves is null || curves.Length > NbaMeterSweepTiming.Capacity || !curves.All(NbaMeterSweep.IsValid))
@@ -40,7 +41,7 @@ internal static class MeterDiagnosticChecks
                 return curves;
             }
             new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(),
-                rootRef.GetProperty("height").GetInt32(), sweeps, rails, ReadGroup("moving"), ReadGroup("deep"));
+                rootRef.GetProperty("height").GetInt32(), sweeps, rails, ReadGroup("moving"), ReadGroup("minimalGreen"));
         }
         var detector = new NbaMeterDetector(config);
         using var pixelData = pixelReport is null or "-" ? null : JsonDocument.Parse(File.ReadAllBytes(pixelReport));

@@ -14,7 +14,7 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
 {
     private sealed record Document(int Version, string ContextKey, int Width, int Height,
         double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null,
-        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? Deep = null);
+        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? MinimalGreen = null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private string PathFor(int width, int height) => Path.Combine(profileDirectory, "MeterTiming",
@@ -26,10 +26,10 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         => Load(width, height, out rails, out _, out _);
 
     internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
-        out NbaMeterSweep[] moving, out NbaMeterSweep[] deep)
+        out NbaMeterSweep[] moving, out NbaMeterSweep[] minimalGreen)
     {
         rails = null;
-        moving = deep = [];
+        moving = minimalGreen = [];
         try
         {
             using var input = new FileStream(PathFor(width, height), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -40,14 +40,14 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             {
                 { Version: 1, Sweeps.Length: > 0 and <= NbaMeterSweepTiming.Capacity } =>
                     doc.Sweeps.Select(NbaMeterSweep.FromLegacy).ToArray(),
-                { Version: 2 or 3 or 4, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
+                { Version: 2 or 3 or 4 or 5, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
                 _ => []
             };
-            if (doc.Version is 3 or 4 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
-            if (doc.Version == 4)
+            if (doc.Version is 3 or 4 or 5 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
+            if (doc.Version is 4 or 5)
             {
                 if (Valid(doc.Moving)) moving = doc.Moving!;
-                if (Valid(doc.Deep)) deep = doc.Deep!;
+                if (doc.Version == 5 && Valid(doc.MinimalGreen)) minimalGreen = doc.MinimalGreen!;
             }
             return references.All(NbaMeterSweep.IsValid) ? references : [];
         }
@@ -58,18 +58,18 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         curves is { Length: <= NbaMeterSweepTiming.Capacity } && curves.All(NbaMeterSweep.IsValid);
 
     internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null,
-        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? deep = null)
+        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? minimalGreen = null)
     {
         if (rails is { } saved && !saved.ValidFor(height)) rails = null;
         moving ??= [];
-        deep ??= [];
-        if (sweeps.Length + moving.Length + deep.Length == 0 && rails is null ||
-            !Valid(sweeps) || !Valid(moving) || !Valid(deep)) return;
+        minimalGreen ??= [];
+        if (sweeps.Length + moving.Length + minimalGreen.Length == 0 && rails is null ||
+            !Valid(sweeps) || !Valid(moving) || !Valid(minimalGreen)) return;
         try
         {
             string path = PathFor(width, height);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var document = new Document(4, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving, Deep: deep);
+            var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving, MinimalGreen: minimalGreen);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }

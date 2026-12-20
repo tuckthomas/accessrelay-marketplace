@@ -46,8 +46,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     private (long Generation, long Token)? _awaitGrade;
     private (long Generation, long Token, NbaMeterSweep Sweep, bool Gray)? _pending;
 
-    // Distance becomes observable only after the shot. Never expose a pending
-    // sweep to the next fit or saved cache before its own banner is available.
+    // Only keep a pending sweep once the host accepts its own feedback.
     internal void StartShot(NbaShotTiming timing, VisionSignalContext context, bool awaitGrade)
     {
         Resolve(timing);
@@ -56,12 +55,35 @@ internal sealed class NbaMeterSweepTiming(double target)
         BeginHold();
     }
 
-    internal void Resolve(NbaShotTiming timing, NbaMeterSweepTiming? deepSweeps = null, bool expectedDeep = false)
+    internal void Resolve(NbaShotTiming timing)
     {
-        if (_pending is not { } p || timing.IsDeep(p.Generation, p.Token) is not { } deep) return;
-        if (deep) deepSweeps?.Add(p.Sweep, p.Gray);
-        else if (!expectedDeep) Add(p.Sweep, p.Gray);
+        if (_pending is not { } p || !timing.Confirmed(p.Generation, p.Token)) return;
+        Add(p.Sweep, p.Gray);
         _pending = null;
+    }
+
+    // Selection can happen after a confirmed gray opening or the first
+    // landmark. Retain all of this rise without sharing either group's cache.
+    internal void AdoptOpening(NbaMeterSweepTiming source)
+    {
+        _pending = null;
+        _awaitGrade = source._awaitGrade;
+        _previous = source._previous;
+        _crossingCount = source._crossingCount;
+        _nextLevel = source._nextLevel;
+        _sampleCount = source._sampleCount;
+        _readingCount = source._readingCount;
+        _finished = source._finished;
+        _canLearn = source._canLearn;
+        _useOpeningCrossing = source._useOpeningCrossing;
+        _gray = source._gray;
+        _highTime = source._highTime;
+        _highProgress = source._highProgress;
+        _lastTime = source._lastTime;
+        _openingHeight = source._openingHeight;
+        source._levels.CopyTo(_levels, 0);
+        source._crossings.CopyTo(_crossings, 0);
+        source._samples.CopyTo(_samples, 0);
     }
 
     private void Add(NbaMeterSweep sweep, bool gray)

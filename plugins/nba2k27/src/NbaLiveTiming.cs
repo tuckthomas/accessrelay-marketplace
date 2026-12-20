@@ -2,7 +2,7 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 // One track per HUD layout for the current assistance session. The host still
 // validates every change and is the only owner of the active correction.
-internal sealed class NbaLiveTiming(bool coverage, bool deep = false)
+internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 {
     private double? _established, _early, _late, _initial;
     private string? _pending, _lastFullPair;
@@ -57,7 +57,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool deep = false)
             opposite = null;
         }
         double next = step.NextCorrectionMs;
-        if (opposite is { } bound)
+        if (minimalGreen)
+        {
+            // Each confirmed pair buys one millisecond, even on a repeated
+            // miss or a change of direction. Never jump to a previous bracket.
+            next = current + direction;
+        }
+        else if (opposite is { } bound)
         {
             // Stay in the bracket, including when the endpoints are only half
             // a millisecond apart. A small miss never increases the base step.
@@ -79,10 +85,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool deep = false)
 
         // A run of misses cannot erase a verified setting. Move the center
         // only after another two verified finishes or an explicit adjustment.
-        // Range is known only at feedback time. Take small steps even for
-        // repeated misses and keep an initial bound until a finish is verified.
-        if (deep) next = Math.Clamp(next, current - 2, current + 2);
-        if ((_established ?? (deep ? _initial : null)) is { } center)
+        if ((_established ?? (minimalGreen ? _initial : null)) is { } center)
             next = Math.Clamp(next, center - 8, center + 8);
         next = Math.Clamp(next, Math.Min(current, -100), Math.Max(current, 100));
         ExpectedCorrection = next;

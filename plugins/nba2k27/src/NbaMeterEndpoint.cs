@@ -15,7 +15,7 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
 internal sealed class NbaMeterEvidence
 {
     private volatile NbaMeterFinish? _finish;
-    private volatile Reference? _reference, _movingReference, _deepReference;
+    private volatile Reference? _reference, _movingReference, _minimalGreenReference;
     internal NbaShotTiming Timing { get; } = new();
     private sealed record Reference(long Generation, string Key, long PressToAnchor, long LandmarkToAnchor,
         long EarlyToAnchor, int AdjustmentMs = 0, int PendingDirection = 0);
@@ -25,15 +25,15 @@ internal sealed class NbaMeterEvidence
         _finish is { } result && result.Generation == receipt.SessionGeneration &&
         result.Token == receipt.ShotToken && result.Anchor == receipt.AnchorTimestamp ? result : null;
 
-    private Reference? Get(bool moving, bool deep = false) => deep ? _deepReference : moving ? _movingReference : _reference;
-    private void Set(bool moving, Reference? value, bool deep = false)
+    private Reference? Get(bool moving, bool minimalGreen = false) => minimalGreen ? _minimalGreenReference : moving ? _movingReference : _reference;
+    private void Set(bool moving, Reference? value, bool minimalGreen = false)
     {
-        if (deep) _deepReference = value;
+        if (minimalGreen) _minimalGreenReference = value;
         else if (moving) _movingReference = value;
         else _reference = value;
     }
-    internal void Forget(bool moving = false, bool deep = false) => Set(moving, null, deep);
-    internal int Adjustment(bool moving, bool deep = false) => Get(moving, deep)?.AdjustmentMs ?? 0;
+    internal void Forget(bool moving = false, bool minimalGreen = false) => Set(moving, null, minimalGreen);
+    internal int Adjustment(bool moving, bool minimalGreen = false) => Get(moving, minimalGreen)?.AdjustmentMs ?? 0;
     internal int BackupAdjustmentMs => _reference?.AdjustmentMs ?? 0;
 
     // Only the feedback worker writes this immutable reference. A backup can
@@ -41,8 +41,8 @@ internal sealed class NbaMeterEvidence
     internal int RefineBackup(VisionActionReceipt receipt, NbaMeterFinish? finish, string timing)
     {
         bool moving = NbaShotTiming.Moving(receipt.TriggerSample);
-        bool deep = Timing.UsedDeep(receipt.SessionGeneration, receipt.ShotToken);
-        var prior = Get(moving, deep);
+        bool minimalGreen = Timing.Find(receipt.SessionGeneration, receipt.ShotToken)?.MinimalGreen == true;
+        var prior = Get(moving, minimalGreen);
         if (prior is null || prior.Generation != receipt.SessionGeneration || prior.Key != receipt.ConfigurationKey ||
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
@@ -57,8 +57,8 @@ internal sealed class NbaMeterEvidence
             };
         }
         bool pair = direction != 0 && direction == prior.PendingDirection;
-        int next = pair ? Math.Clamp(prior.AdjustmentMs + 2 * direction, -8, 8) : prior.AdjustmentMs;
-        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, deep);
+        int next = pair ? Math.Clamp(prior.AdjustmentMs + (minimalGreen ? 1 : 2) * direction, -8, 8) : prior.AdjustmentMs;
+        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, minimalGreen);
         return next - prior.AdjustmentMs;
     }
 
@@ -76,17 +76,17 @@ internal sealed class NbaMeterEvidence
         long fromEarly = finish.EarlyLandmark > press.Timestamp && finish.EarlyLandmark < finish.Anchor
             ? finish.Anchor - finish.EarlyLandmark : 0;
         bool moving = NbaShotTiming.Moving(press);
-        bool deep = Timing.IsDeep(receipt.SessionGeneration, receipt.ShotToken) == true;
-        var prior = Get(moving, deep);
+        bool minimalGreen = Timing.Find(receipt.SessionGeneration, receipt.ShotToken)?.MinimalGreen == true;
+        var prior = Get(moving, minimalGreen);
         int adjustment = prior?.Generation == receipt.SessionGeneration && prior.Key == receipt.ConfigurationKey
             ? prior.AdjustmentMs : 0;
-        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment), deep);
+        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment), minimalGreen);
     }
 
     internal long? Backup(VisionSignalContext context, string key, long landmark, long earlyLandmark, out bool aligned)
     {
         aligned = false;
-        var prior = Get(NbaShotTiming.Moving(context.TriggerSample), Timing.UsedDeep(context.SessionGeneration, context.ShotToken));
+        var prior = Get(NbaShotTiming.Moving(context.TriggerSample), Timing.Find(context.SessionGeneration, context.ShotToken)?.MinimalGreen == true);
         if (prior is null || !context.Armed || context.ShotToken <= 0 || prior.Key != key ||
             context.ShotStartedTimestamp <= 0 || prior.Generation != context.SessionGeneration) return null;
         aligned = landmark >= context.ShotStartedTimestamp && prior.LandmarkToAnchor > 0;

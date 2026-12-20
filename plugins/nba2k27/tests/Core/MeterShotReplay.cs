@@ -18,6 +18,8 @@ internal sealed class MeterShotReplay
         public bool? Backup { get; set; }
         public string? ForecastGroup { get; set; }
         public double? GroupOffsetMs { get; set; }
+        public double? GreenRatio { get; set; }
+        public double[]? GreenRatioSamples { get; set; }
         public string? Cancellation { get; set; }
         public string? ObservedFinish { get; set; }
         public double? ObservedGapPx { get; set; }
@@ -32,7 +34,7 @@ internal sealed class MeterShotReplay
     }
 
     private readonly Dictionary<long, Shot> _shots = [];
-    private readonly Queue<(long Time, VisionActionReceipt Receipt, double Correction, long? Landmark, bool Deep)> _history = new();
+    private readonly Queue<(long Time, VisionActionReceipt Receipt, double Correction, long? Landmark)> _history = new();
     private readonly NbaMeterEvidence _evidence;
     private int _frames;
 
@@ -66,8 +68,7 @@ internal sealed class MeterShotReplay
             _shots.Add(press, new(n, press, receipt));
             if (receipt is null || report.GetProperty("feedback") is not { ValueKind: JsonValueKind.Object } feedback) continue;
             long? landmark = null;
-            bool deep = feedback.TryGetProperty("distance", out var distance) && NbaShotTiming.Deep(distance.GetString());
-            if (!deep && feedback.GetProperty("meterFinish").GetString() == "top" && receipt.EligibleForFeedback &&
+            if (feedback.GetProperty("meterFinish").GetString() == "top" && receipt.EligibleForFeedback &&
                 feedback.GetProperty("timing").GetString() == "excellent" && feedback.GetProperty("shotType").GetString() == "rhythm" &&
                 feedback.GetProperty("feedbackEligible").GetBoolean() && !feedback.GetProperty("strokeClamped").GetBoolean() &&
                 (!feedback.TryGetProperty("inferredMeterCap", out var gray) || gray.ValueKind == JsonValueKind.False))
@@ -91,7 +92,7 @@ internal sealed class MeterShotReplay
                 }
             }
             _history.Enqueue((feedback.GetProperty("captureTicks").GetInt64(), receipt,
-                feedback.GetProperty("nextCorrectionMs").GetDouble(), landmark, deep));
+                feedback.GetProperty("nextCorrectionMs").GetDouble(), landmark));
         }
     }
 
@@ -102,14 +103,24 @@ internal sealed class MeterShotReplay
             // A banner from the previous clip may land during a new press.
             // Never change the timing of the shot already in flight.
             if (arbiter.Status.ShotToken != 0) return;
-            if (!grade.Deep && !NbaShotTiming.Moving(grade.Receipt.TriggerSample) &&
+            if (arbiter.LastAttempt is not { } simulated || simulated.TriggerSample?.Timestamp != grade.Receipt.TriggerSample?.Timestamp ||
+                simulated.Outcome != VisionActionOutcome.Completed || grade.Receipt.Outcome != VisionActionOutcome.Completed)
+            {
+                _history.Dequeue();
+                continue;
+            }
+            var opening = _evidence.Timing.Find(simulated.SessionGeneration, simulated.ShotToken);
+            if (opening?.AwaitingGreen == true)
+            {
+                _history.Dequeue();
+                continue;
+            }
+            if (opening?.MinimalGreen != true && !NbaShotTiming.Moving(simulated.TriggerSample) &&
                 !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
             _history.Dequeue();
-            if (arbiter.LastAttempt is { } simulated && simulated.TriggerSample?.Timestamp == grade.Receipt.TriggerSample?.Timestamp &&
-                grade.Receipt.Outcome == VisionActionOutcome.Completed)
-                _evidence.Timing.Classify(simulated, grade.Deep);
+            _evidence.Timing.Confirm(simulated);
             if (grade.Landmark is not { } crossing) continue;
-            var reference = grade.Receipt with { SessionGeneration = arbiter.Status.SessionGeneration };
+            var reference = grade.Receipt with { SessionGeneration = simulated.SessionGeneration, ShotToken = simulated.ShotToken };
             _evidence.Remember(reference, new(reference.SessionGeneration, reference.ShotToken,
                 reference.AnchorTimestamp, crossing, "top", 0, 0, 0, 0));
         }
@@ -122,12 +133,15 @@ internal sealed class MeterShotReplay
             pending.FirstForecastMs ??= pending.Ms(now);
         if (arbiter.LastAttempt is not { TriggerSample: { } trigger } receipt || !_shots.TryGetValue(trigger.Timestamp, out var shot)) return;
         shot.Cancellation = receipt.CancellationReason;
+        var opening = _evidence.Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
+        shot.GreenRatio ??= opening?.GreenRatio;
+        shot.GreenRatioSamples ??= opening?.Ratios;
         if (receipt.Outcome != VisionActionOutcome.Completed) return;
         shot.StartMs = shot.Ms(receipt.StartedTimestamp);
         shot.Backup = receipt.UsedTimingBackup;
-        shot.ForecastGroup ??= _evidence.Timing.UsedDeep(receipt.SessionGeneration, receipt.ShotToken) ? "deep" :
+        shot.ForecastGroup ??= opening?.MinimalGreen == true ? "minimalGreen" :
             NbaShotTiming.Moving(receipt.TriggerSample) ? "moving" : "stationary";
-        shot.GroupOffsetMs ??= _evidence.Timing.UsedOffset(receipt);
+        shot.GroupOffsetMs ??= opening?.Offset ?? 0;
         if (_evidence.Match(receipt) is not { } finish) return;
         shot.ObservedFinish = finish.Position;
         shot.ObservedGapPx = finish.StoppedPx;

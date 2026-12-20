@@ -32,14 +32,14 @@ dotnet run --project plugins/nba2k27/tests/Windows/PluginWindowsVerification.csp
 
 The shot replay takes a matching sweep cache from the profile's `MeterTiming`
 directory. It copies the cache beside the output report and applies recorded
-stationary corrections only after their recorded timestamps. Moving and deep
+stationary corrections only after their recorded timestamps. Moving and minimal-green
 grades do not change the shared correction. To compare an older Curve cache, supply
 the earlier recording folder as a final argument. Its calibration history must
 include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.34
+## Reading a rhythm shot in 2.1.35
 
 Curve progress uses the leading edge of the white strip connected to the
 bottom of the shell. Studio fits both rails again in each picture and checks
@@ -80,26 +80,36 @@ begun. They do not set the target. A line covering the settled edge on three
 of five readings makes a short stop uncertain. A Late grade with a short stop
 or an Early grade with a reversal also holds the timing correction.
 
-`forecastGroup` records the choice before scheduling. `timingGroup` records
-the classification after feedback. At half left-stick travel or more,
-`movingAtPress` selects the moving history. The result banner confirms a
-deep shot at 35 feet or more. A stationary repeat can use the deep history
-on the next press within 15 seconds when the meter faces the same way, its
-scale changes by at most 8%, and the opening rim is within 36% of its prior
-height in screen distance. Camera movement can make this estimate uncertain.
-A closer result after a deep forecast or a moving deep shot holds the
-corrections. Green visibility has no role in that decision.
+`forecastGroup` and `timingGroup` use the same selection for prediction and
+learning. On Curve rhythm shots with automatic timing enabled, the plugin
+samples the cap color on the first three tracked fill readings at or above
+8% progress that pass the confidence check. Each reading uses the fitted
+shell to scale and orient a patch at the tip. `greenRatioSamples` contains
+the fraction of native pixels matching the selected color in each patch.
+`greenRatio` is the median of the three fractions. A missing measurement
+is distinct from zero matching pixels. An incomplete opening can still use
+the normal forecast, but its feedback cannot train a timing group.
 
-`actionCorrectionMs` is Studio's shared correction. Adding `movementOffsetMs`
-or `deepOffsetMs` gives `effectiveCorrectionMs`. Check `nextMovingCorrectionMs`,
-`nextDeepCorrectionMs` and `deepDeltaMs` for session adjustments. Deep timing
-requires matching feedback at the same correction. Steps are limited to 2 ms
-and stay within 8 ms of the initial or subsequently verified setting.
-Backup references and offsets stay separate by group for this session.
-The three groups save independent sweep curves per profile, capture setup
-and resolution. Moving and deep groups can start from a snapshot of the
-standing curve until they have two sweeps. With automatic feedback on, new
-rhythm sweeps wait for the matching result before entering the saved set.
+If at least two samples are at or below `greenRatioThreshold`, the shot
+uses `minimalGreen`. The selection stays fixed through a contest, a zoom or
+a later change in the green zone. `movingAtPress` still gives a pull-up its
+longer acquisition window. A normal opening uses `moving` at half left-stick
+travel or more and `stationary` otherwise. The distance on the banner is
+diagnostic only.
+
+Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
+`minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Minimal-green timing
+starts at the current normal correction minus 2 ms. Two matching eligible
+grades at the same setting change it by 1 ms, within 8 ms of its initial or
+verified setting. Check `nextMovingCorrectionMs`, `nextMinimalGreenCorrectionMs`
+and `minimalGreenDeltaMs` for session adjustments.
+
+Each group has its own backup references and saved sweep curves. The moving
+and minimal-green groups can use a snapshot of the standing curves until
+they have two of their own. Live velocity estimates remain available on the
+first shot. The plugin retains existing normal and moving curves and ignores
+old distance-based curves. With automatic feedback on, new rhythm sweeps
+wait for the matching result before entering the saved set.
 
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.

@@ -27,6 +27,29 @@ internal sealed partial class NbaMeterDetector
         };
     }
 
+    // Only the timing group uses color. Measure native pixels in a patch
+    // tangent to the fitted tip, scaled with the shell, on either meter side.
+    internal double? OpeningGreen(MeterPixels pixels, int width, int height, int stride, Measurement meter)
+    {
+        if (meter.Geometry is not { Span: >= 48 } shell || meter.Bow == 0) return null;
+        double scale = shell.Span / 171, half = 11.5 * scale, above = 9.5 * scale, below = 11.5 * scale;
+        double nx = 1 / Math.Sqrt(1 + .69 * .69), ny = -Math.Sign(meter.Bow) * .69 * nx;
+        double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
+        double cx = meter.TargetX, cy = meter.TargetY;
+        int radius = (int)Math.Ceiling(half * Math.Sqrt(2));
+        if (cx < radius || cy < radius || cx + radius >= width || cy + radius >= height) return null;
+        int total = 0, matches = 0;
+        for (int y = (int)cy - radius; y <= (int)cy + radius; y++)
+        for (int x = (int)cx - radius; x <= (int)cx + radius; x++)
+        {
+            double dx = x - cx, dy = y - cy, d = nx * dy - ny * dx;
+            if (d < -above || d >= below || Math.Abs(nx * dx + ny * dy) >= half) continue;
+            total++;
+            if (MatchesCap(pixels, y * stride + x * 4, hue)) matches++;
+        }
+        return total > 0 ? (double)matches / total : null;
+    }
+
     private Shell? _shell;
     private double? _lineFraction;
     private bool _lineMoved;

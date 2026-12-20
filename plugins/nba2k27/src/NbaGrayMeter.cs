@@ -53,8 +53,7 @@ internal sealed partial class NbaMeterDetector
             if (elapsed is > 0 and <= 70 && strip.Score >= .65 && current.Score >= .80 &&
                 Math.Sign(strip.Bow) == Math.Sign(current.Bow) && current.Height / strip.Height is >= .85 and <= 1.18 &&
                 current.Thickness / strip.Thickness is >= .75 and <= 1.35 &&
-                Math.Abs(current.TargetX - strip.TargetX) <= .35 * strip.Height &&
-                Math.Abs(current.TargetY - strip.TargetY) <= .30 * strip.Height &&
+                NearStrip(current, strip) &&
                 rise >= 1 / strip.Height && rise <= .006 * elapsed + 2 / strip.Height)
             {
                 HasRailIdentity = true;
@@ -105,6 +104,17 @@ internal sealed partial class NbaMeterDetector
         HasRailIdentity = true;
         return current;
     }
+
+    private static bool NearStrip(Measurement candidate, Measurement strip) =>
+        Math.Abs(candidate.TargetX - strip.TargetX) <= .35 * strip.Height &&
+        Math.Abs(candidate.TargetY - strip.TargetY) <= .30 * strip.Height;
+
+    // A pair of weak, empty color outlines outside an established gray strip
+    // cannot identify a second meter. Still check every measured fill.
+    internal static bool UnrelatedOutline(Measurement candidate, Measurement? previous) =>
+        !candidate.MeasuredFill && candidate.Score < .65 &&
+        previous is { MeasuredFill: true, InferredCap: true, Score: >= .80, Progress: >= .15 } strip &&
+        !NearStrip(candidate, strip);
 
     // Two searches of the same frame can fit different heights to a fading
     // tip. Require BOTH ends of the measured white strip to coincide in the
