@@ -16,6 +16,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal int FullMissRun { get; private set; }
     internal bool AtLimit { get; private set; }
     private bool _mixed;
+    private int _lastAdjustment;
+    private double _fineStep;
+    internal int RequiredCount => _mixed ? 3 : 2;
     internal void StopAcceleration() => FullMissRun = 0;
 
     // Switching layouts or a rejected host update breaks a run of misses.
@@ -27,6 +30,8 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         _pendingError = null;
         _lastTopProgress = null;
         FullMissRun = 0;
+        _lastAdjustment = 0;
+        _fineStep = 0;
         AtLimit = _mixed = false;
         if (resetBaseline)
         {
@@ -49,6 +54,20 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         };
     }
 
+    // Only the independent, visible strip may narrow a minimal-green step.
+    // A masked stop alone carries no directional or distance information.
+    private static double? StripError(string timing, NbaMeterFinish? finish)
+    {
+        if (finish is not { CapWidthPx: >= 5, Fill: { Reliable: true } f }) return null;
+        var gap = (f.Position, timing) switch
+        {
+            ("short", "early" or "slightlyEarly") => f.PeakGapPx,
+            ("reversed", "late" or "slightlyLate") => f.RetreatPx,
+            _ => null
+        };
+        return gap is > 0 && double.IsFinite(gap.Value) ? gap / finish.CapWidthPx : null;
+    }
+
     // A stroke already farther along than a pair of verified top finishes
     // is weak evidence for a large move later. Use the same check in reverse.
     private bool OpposesPhase(string timing, NbaMeterFinish? finish) =>
@@ -65,7 +84,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             (timing == "early" ? _late : _early) is null;
     }
 
-    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, NbaMeterFinish? finish = null)
+    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int confirmations, NbaMeterFinish? finish = null)
     {
         double current = step.PreviousCorrectionMs;
         _limitCenter ??= current;
@@ -93,10 +112,11 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (minimalGreen)
         {
             int full = FullDirection(timing);
-            // Conflicting observations at one setting are weak evidence,
-            // even if the next two eventually agree.
+            // Re-check a disputed correction, including a previously tested
+            // edge of a very narrow bracket. A single reversal is not a vote.
             if ((_pending is "early" or "slightlyEarly" or "late" or "slightlyLate") &&
-                (_pending is "early" or "slightlyEarly") != (timing is "early" or "slightlyEarly"))
+                (_pending is "early" or "slightlyEarly") != (timing is "early" or "slightlyEarly") ||
+                (timing is "early" or "slightlyEarly" ? _late : _early) == current)
                 _mixed = true;
             FullMissRun = full != 0 && Math.Sign(FullMissRun) == full ? FullMissRun + full : full;
         }
@@ -118,9 +138,19 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             ExpectedCorrection = current;
             _pending = null;
             _pendingError = null;
-            return new(current, current, 0, $"Timing held at the {current:+0.#;-0.#;0} ms limit.");
+            return new(current, current, 0, $"Timing held at the {current:+0.###;-0.###;0} ms limit.");
         }
-        var measured = Error(timing, finish);
+        var measured = minimalGreen ? StripError(timing, finish) : Error(timing, finish);
+        if (_mixed && confirmations < RequiredCount)
+        {
+            if (confirmations > 1 && _pendingError is { } previous)
+                measured = Math.Min(previous, measured ?? previous);
+            _pending = timing;
+            _pendingError = measured;
+            ExpectedCorrection = current;
+            return new(current, current, 0, $"Mixed grades at {current:+0.###;-0.###;0} ms. " +
+                $"{confirmations} of {RequiredCount} matching {(earlier ? "Late" : "Early")} grades.");
+        }
         ExpectedCorrection = step.NextCorrectionMs;
         if (step.DeltaMs == 0)
         {
@@ -157,28 +187,36 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (slight || OpposesPhase(timing, finish)) magnitude = Math.Min(2, magnitude);
         if (minimalGreen)
         {
-            // Only uninterrupted full misses can accelerate. A reversed
-            // direction needs a new pair and never jumps past the other bound.
-            magnitude = _mixed ? .5 : slight || opposite.HasValue ? 1 :
+            // Reduce the step on confirmed reversals. When a sustained run
+            // invalidates the opposite bound, let the coarse search resume.
+            bool reversal = _lastAdjustment == -direction;
+            if (_mixed || reversal) _fineStep = _fineStep == 0 ? .5 : Math.Max(.125, _fineStep / 2);
+            else if (!opposite.HasValue) _fineStep = 0;
+            _lastAdjustment = direction;
+            magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
                 Math.Abs(FullMissRun) switch { <= 2 => 1, 3 => 2, _ => 4 };
+            // Width fractions are a ceiling, never a conversion to milliseconds.
+            // Retain the faster coarse search for large or unmeasurable misses.
+            magnitude = Math.Min(magnitude, measured switch { < .18 => .25, < .35 => .5, < .60 => 1, _ => 4 });
             if (_mixed || slight) FullMissRun = 0;
             _mixed = false;
         }
         if (opposite is { } bound)
         {
-            // Stay in the bracket, including when the endpoints are only half
-            // a millisecond apart. A small miss never increases the base step.
+            // Bisect a half-millisecond bracket instead of bouncing between
+            // its endpoints. Preserve the original grid for other groups.
             double gap = Math.Abs(bound - current);
-            double half = Math.Min(gap, Math.Max(.5, Math.Round(gap) / 2));
+            double quantum = minimalGreen ? .125 : .5;
+            double half = Math.Min(gap, Math.Max(quantum, Math.Round(gap / (2 * quantum)) * quantum));
             magnitude = Math.Min(half, magnitude);
         }
         double next = Math.Clamp(current + direction * magnitude, lower, upper);
         ExpectedCorrection = next;
         AtLimit = direction < 0 ? next <= lower : next >= upper;
         if (next == current)
-            return new(current, current, 0, $"Timing held at the {current:+0.#;-0.#;0} ms limit.");
+            return new(current, current, 0, $"Timing held at the {current:+0.###;-0.###;0} ms limit.");
         if (next == step.NextCorrectionMs) return step;
         return new(current, next, next - current,
-            $"{(coverage ? "Coverage" : "Distance")} feedback moved the correction from {current:+0.#;-0.#;0} to {next:+0.#;-0.#;0} ms.");
+            $"{(coverage ? "Coverage" : "Distance")} feedback moved the correction from {current:+0.###;-0.###;0} to {next:+0.###;-0.###;0} ms.");
     }
 }

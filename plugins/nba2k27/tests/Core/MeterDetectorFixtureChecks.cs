@@ -106,7 +106,7 @@ internal static class MeterDetectorFixtureChecks
         Blit(x0 + separation);
         var detector = new NbaMeterDetector(new());
         Check(detector.Detect(combined, width, height, stride) is null && detector.Ambiguous,
-            "Two distinct, unoccluded nearby meters were merged as cap fragments.");
+            "A false match was merged into the cap.");
         void Blit(int x)
         {
             for (int y = 0; y < ph; y++) Buffer.BlockCopy(source, (top + y) * stride + left * 4, combined, (y0 + y) * stride + x * 4, pw * 4);

@@ -18,12 +18,14 @@ type Entry = {
   profileId: string;
   receiptId: number;
   shotToken: number;
-  timingGroup: 'stationary' | 'minimalGreen' | 'moving';
+  timingGroup: 'stationary' | 'minimalGreen' | 'moving' | 'pose';
+  poseGroup?: string;
   effectiveTiming: string;
   adjustedTiming: boolean;
   effectiveCorrectionMs: number;
   nextCorrectionMs: number;
   nextMinimalGreenCorrectionMs?: number;
+  nextMovingCorrectionMs?: number;
   normalTiming?: Timing;
   minimalGreenTiming?: Timing;
 };
@@ -31,6 +33,19 @@ type Entry = {
 const grade = (value: string) => ({
   early: 'Early', late: 'Late', slightlyEarly: 'Slightly early', slightlyLate: 'Slightly late',
 } as Record<string, string>)[value] ?? value;
+
+const milliseconds = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1, maximumFractionDigits: 3, useGrouping: false,
+}).format;
+
+function groupName(entry: Entry) {
+  const labels: Record<string, string> = {
+    minimalGreen: 'Minimal green', stationary: 'Stationary', pullUp: 'Pull-up',
+    fadeaway: 'Fadeaway', catch: 'Catch', contest: 'Possible contest',
+  };
+  return entry.poseGroup?.split('.').map(part => labels[part]).filter(Boolean).join(' · ')
+    || (entry.timingGroup === 'minimalGreen' ? 'Minimal green' : 'Normal');
+}
 
 function detail(timing?: Timing) {
   if (!timing) return 'Starting correction';
@@ -56,19 +71,20 @@ export function TimingFeedback({ latest, history, profileId, configurationKey, g
     if (!entry.adjustedTiming || !current(entry) || entry.runId !== active?.runId || entry.timingGroup === 'moving') return [];
     const deep = entry.timingGroup === 'minimalGreen';
     const before = entry.effectiveCorrectionMs;
-    const after = deep ? entry.nextMinimalGreenCorrectionMs : entry.nextCorrectionMs;
+    const after = deep ? entry.nextMinimalGreenCorrectionMs
+      : entry.timingGroup === 'pose' ? entry.nextMovingCorrectionMs : entry.nextCorrectionMs;
     if (!Number.isFinite(before) || after == null || !Number.isFinite(after) || before === after) return [];
     return [{
       key: String(entry.receiptId),
-      cells: [`#${entry.shotToken}`, deep ? 'Minimal green' : 'Normal', grade(entry.effectiveTiming),
-        `${before.toFixed(1)} → ${after.toFixed(1)} ms`],
+      cells: [`#${entry.shotToken}`, groupName(entry), grade(entry.effectiveTiming),
+        `${milliseconds(before)} → ${milliseconds(after)} ms`],
     }];
   }).reverse();
 
   return <>
     <MetricGrid columns={2}>
       <MetricTile label="Normal timing" value={normalMs.toFixed(1)} unit="ms" detail={detail(active?.normalTiming)} />
-      <MetricTile label="Minimal-green timing" value={(minimal?.correctionMs ?? normalMs + seedMs).toFixed(1)}
+      <MetricTile label="Minimal-green timing" value={milliseconds(minimal?.correctionMs ?? normalMs + seedMs)}
         unit="ms" detail={detail(minimal)} />
     </MetricGrid>
     {changes.length > 0 && (

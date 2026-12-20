@@ -4,11 +4,17 @@ using System.Text.Json;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.Packs.Nba2K27;
 
+internal interface IMeterReplayPose
+{
+    VisionPoseSample? Take(VisionSignalContext shot, long ticks);
+    void Offer(byte[] pixels, int width, int height, long ticks, VisionSignalContext shot, VisionPoseRequest? request);
+}
+
 internal static class MeterDiagnosticChecks
 {
     internal static void Inspect(string directory, string output, string? referenceFile = null, bool useLoggedSignals = false,
         string? pixelReport = null, double? effectiveCorrection = null, bool preferImages = false, bool replayShots = false,
-        string? referenceDiagnostic = null)
+        string? referenceDiagnostic = null, IMeterReplayPose? poses = null)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "diagnostic.json")));
         var root = document.RootElement; var context = root.GetProperty("context");
@@ -72,6 +78,8 @@ internal static class MeterDiagnosticChecks
             long step = Math.Max(1, Stopwatch.Frequency / 500);
             while (timeline + step < now)
             {
+                if (replayShots && arbiter.DeadlineTimestamp is { } due && due > timeline && due < timeline + step &&
+                    arbiter.TryAdvanceDeadline(due)) arbiter.RecordOutputSubmitted(arbiter.Output, due);
                 timeline += step;
                 bool newHold = original.HoldStartedTimestamp > 0 && timeline >= original.HoldStartedTimestamp;
                 var polled = newHold ? physical : previous;
@@ -79,6 +87,8 @@ internal static class MeterDiagnosticChecks
                     newHold ? original.HeldPaddles : previousPaddles);
                 arbiter.RecordOutputSubmitted(arbiter.Output, timeline);
             }
+            if (replayShots && arbiter.DeadlineTimestamp is { } final && final > timeline && final < now &&
+                arbiter.TryAdvanceDeadline(final)) arbiter.RecordOutputSubmitted(arbiter.Output, final);
             timeline = now; arbiter.Sample(physical, physical, true, true, false, now,
                 original.HoldStartedTimestamp > 0 ? original.HoldStartedTimestamp : original.InputTimestamp, original.HeldPaddles);
             arbiter.RecordOutputSubmitted(arbiter.Output, now);
@@ -130,7 +140,9 @@ internal static class MeterDiagnosticChecks
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,
                     MinimumStrokeLeadMs = arbiter.MinimumStrokeLeadMs + Math.Max(0,
                         Stopwatch.GetElapsedTime(ticks, now).TotalMilliseconds - frame.GetProperty("processingMs").GetDouble()) };
+                if (poses is not null) simulated = simulated with { Pose = poses.Take(simulated, ticks) };
                 signal = predictor.Observe(pixels, w, h, stride, seq, frame.GetProperty("sourceGeneration").GetInt64(), ticks, simulated);
+                poses?.Offer(pixels, w, h, ticks, simulated, signal.HasDecision ? null : predictor.PoseRequest);
                 submit = signal.HasDecision;
             }
             bool accepted = false;

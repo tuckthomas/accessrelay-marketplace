@@ -1,5 +1,11 @@
 using EliteScriptStudio.Vision;
 
+if (args is ["--pose-meter-replay", var root, var captureModels, var clips, var timing, var output, var backend])
+{ PoseMeterReplay.Run(root, captureModels, clips, timing, output, backend); return; }
+
+if (args is ["--pose-worker-check", var host, var modelDirectory, var engine])
+{ PoseMeterReplay.CheckWorker(host, modelDirectory, engine); return; }
+
 if (args is ["--shot-feedback-replay", var library, var recording, var feedbackReport])
 { ShotFeedbackReplayChecks.Run(library, recording, feedbackReport); return; }
 

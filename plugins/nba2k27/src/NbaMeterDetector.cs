@@ -7,12 +7,15 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal interface INbaMeterDetector
 {
+    (double X, double Y)? PlayerIndicator => null;
+    void Prioritize(VisionCrop? torso) { }
     NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride);
     NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride, long captureTicks)
         => Detect(pixels, width, height, stride);
     bool Ambiguous { get; }
     bool HasRailIdentity => false;
     double? WhiteLineGapPx => null;
+    NbaFillEdge FillEdge => default;
     (int Split, int Solid) CapRows => default;
     NbaMeterRails? Rails => null;
     bool RailsChanged => false;
@@ -58,9 +61,13 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
     private int _caplessFrames;
+    private VisionCrop? _poseArea;
+    public (double X, double Y)? PlayerIndicator => _indicator;
+    public void Prioritize(VisionCrop? torso) => _poseArea = torso.HasValue ? ClipToViewport(torso.Value) : null;
     public void Reset()
     {
         ClearShell();
+        _poseArea = null;
         HasRailIdentity = _grayNeedsClear = Ambiguous = false;
         ConfirmedGrayOpening = null;
         _grayCandidateTicks = 0;
@@ -104,27 +111,29 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         double dx = Math.Clamp(_velocityX * dt, -.06, .06);
         double dy = Math.Clamp(_velocityY * dt, -.06, .06);
         var search = _previous is { } last ? ClipToViewport(Expand(ShiftPredicted(last.Bounds, dx, dy), .6))
-            : AcquisitionArea ?? viewport;
+            : _poseArea ?? AcquisitionArea ?? viewport;
         bool hinted = _previous is null && search != viewport;
         VisionCrop grayArea = search;
         var result = Search(pixels, width, height, stride, search);
         if (hinted && !Ambiguous)
         {
-            // Check the configured viewport before locking a hinted candidate. A
-            // second plausible meter must not disappear just because we cropped.
-            if (result is { } local)
+            // A confirmed torso gives priority to a measured local ribbon.
+            // A HUD-only hint still needs a viewport-wide ambiguity check.
+            if (result is { } local && (_poseArea is null || !local.MeasuredFill))
             {
                 var wide = Search(pixels, width, height, stride, viewport);
                 if (wide is { } other && !SameCap(local, other) && other.Score >= local.Score - .06)
                     Ambiguous = true;
                 if (Ambiguous) return null;
             }
-            else if (++_localMisses % 3 == 0)
+            else if (result is null && ++_localMisses % 3 == 0)
             {
                 // Inspect the whole viewport for colored meters. Widen gray
                 // search in stages, including a full retry on persistent misses.
-                grayArea = _localMisses % 9 == 0 ? viewport : ClipToViewport(Expand(search, .4));
+                var fallback = AcquisitionArea ?? viewport;
+                grayArea = _localMisses % 9 == 0 ? viewport : ClipToViewport(Expand(fallback, .4));
                 result = Search(pixels, width, height, stride, viewport);
+                if (_poseArea.HasValue && result is { MeasuredFill: false }) result = null;
             }
         }
         bool followingGray = _grayCandidate.HasValue && !Ambiguous && result is not { MeasuredFill: true };
@@ -255,6 +264,8 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         // components at reduced resolution and refine each cap at native scale.
         int step = search.Width * width * search.Height * height <= 48000 ? 1 : Math.Max(1, height / 720);
         int left = Math.Min(width - 1, (int)(search.Left * width)), top = Math.Min(height - 1, (int)(search.Top * height));
+        if (_previous is null && _poseArea == search && search != settings.Viewport)
+            AlignSeeds(AcquisitionArea ?? settings.Viewport, width, height, step, ref left, ref top);
         int columns = Math.Max(1, Math.Min(width - left, (int)(search.Width * width)) / step);
         int rows = Math.Max(1, Math.Min(height - top, (int)(search.Height * height)) / step);
         int count = checked(columns * rows);

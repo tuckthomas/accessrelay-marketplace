@@ -3,6 +3,7 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 internal sealed partial class NbaMeterDetector
 {
     public double? WhiteLineGapPx { get; private set; }
+    public NbaFillEdge FillEdge { get; private set; }
     public (int Split, int Solid) CapRows { get; private set; }
 
     // The normal at the top of the same curve used by ReadRibbon. Measure the
@@ -12,6 +13,7 @@ internal sealed partial class NbaMeterDetector
     {
         extent = null;
         WhiteLineGapPx = null;
+        FillEdge = default;
         CapRows = default;
         const double slope = .76 - .07;
         double nx = 1 / Math.Sqrt(1 + slope * slope), ny = -side * slope * nx;
@@ -108,6 +110,8 @@ internal sealed partial class NbaMeterDetector
             }
             run = 0;
         }
+        if (tipVisible && side != 0)
+            FillEdge = ReadFillEdge(pixels, width, height, stride, tipX, tipY, nx, ny, bar);
         int start = -1, count = 0, last = -1;
         for (int d = 0; tipVisible && d <= 1.65 * bar; d++)
         {

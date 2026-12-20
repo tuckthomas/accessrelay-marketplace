@@ -21,7 +21,8 @@ internal static class AdaptiveSessionChecks
 
         internal FeedbackDecision Shot(string grade, string position, double gap = 0, int seconds = 2,
             bool changing = false, double stream = 0, long generation = 1, bool accepted = true, double bar = 18,
-            bool minimal = false, bool coverage = false)
+            bool minimal = false, bool coverage = false, NbaFillTrajectory? fill = null, bool inferred = false,
+            NbaGather? gather = null)
         {
             _clock += seconds * Stopwatch.Frequency;
             long tick = Stopwatch.Frequency / 1000;
@@ -35,9 +36,10 @@ internal static class AdaptiveSessionChecks
                 StreamTelemetry = new("stable", "", true, 0, null, 3)
             };
             var opening = _evidence.Timing.Begin(new(default(ControllerState), _clock, generation, id, _clock, true), "key", false);
+            if (gather is not null) opening = _evidence.Timing.LockGather(opening, "key", gather);
             for (int i = 0; i < 3; i++) opening = _evidence.Timing.ObserveGreen(opening, "key", minimal ? 0 : .3);
             _evidence.Publish(new(generation, id, receipt.AnchorTimestamp, _clock - 90 * tick, position,
-                position == "short" ? gap : 0, gap, bar, 25));
+                position == "short" ? gap : 0, gap, bar, 25, InferredCap: inferred, Fill: fill));
             var result = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, "none", "RHYTHM", null,
                 coverage ? null : "25'0", coverage ? "Open" : null);
             var context = new FeedbackContext(receipt, result, _clock + Stopwatch.Frequency, 0, null,
@@ -52,7 +54,8 @@ internal static class AdaptiveSessionChecks
             var entry = Entry = JsonSerializer.SerializeToElement(plan.Describe(Current, plan.Message), NbaMeterSettings.Json);
             if (entry.GetProperty("nextCorrectionMs").GetDouble() != Current ||
                 entry.GetProperty("normalTiming").GetProperty("correctionMs").GetDouble() != Current ||
-                MinimalMs != Current + _evidence.Timing.MinimalGreenOffset(generation, "key") ||
+                MinimalMs != Current + (minimal ? _evidence.Timing.Offset(opening, "key") :
+                    _evidence.Timing.MinimalGreenOffset(generation, "key")) ||
                 entry.GetProperty("sessionGeneration").GetInt64() != generation ||
                 entry.GetProperty("configurationKey").GetString() != "key" ||
                 entry.GetProperty("sessionOffsetMs").GetDouble() != receipt.CorrectionMs - entry.GetProperty("savedCorrectionBeforeMs").GetDouble())
@@ -61,8 +64,66 @@ internal static class AdaptiveSessionChecks
         }
     }
 
+    private static void StripEvidence()
+    {
+        foreach (string grade in new[] { "early", "late" })
+        foreach (var (gap, cap) in new[] { (3, .25), (5, .5), (8, 1d), (16, 4d) })
+        {
+            var f = new Fixture();
+            bool shortShot = grade == "early";
+            int sign = shortShot ? 1 : -1;
+            var strip = new NbaFillTrajectory(shortShot ? gap : 0, 113, gap, shortShot ? 0 : gap, 17, 1,
+                shortShot ? "short" : "reversed", true);
+            for (int i = 0; i < 4; i++)
+                f.Shot(grade, "unresolved", minimal: true, fill: strip, inferred: true);
+            if (f.Current != 0 || f.MinimalMs != -2 + sign * (Math.Min(cap, 1) + Math.Min(cap, 2) + cap) ||
+                !f.Entry.GetProperty("fillTrajectory").GetProperty("reliable").GetBoolean())
+                throw new Exception("The independent fill did not bound a minimal-green step.");
+            var normal = new Fixture();
+            var baseline = new Fixture();
+            for (int i = 0; i < 2; i++)
+            {
+                normal.Shot(grade, "unresolved", fill: strip);
+                baseline.Shot(grade, "unresolved");
+            }
+            if (normal.Current != baseline.Current) throw new Exception("The strip changed normal-shot calibration.");
+        }
+        var mixed = new Fixture();
+        mixed.Shot("late", "short", 9, minimal: true, inferred: true);
+        mixed.Shot("late", "short", 9, minimal: true, inferred: true);
+        if (mixed.MinimalMs != -3) throw new Exception("An ambiguous gray marker overrode the timing grade.");
+        mixed.Shot("late", "unresolved", minimal: true, inferred: true,
+            fill: new(5, 113, 5, 0, 15, 0, "short", true));
+        if (mixed.MinimalMs != -3) throw new Exception("A verified conflicting finish adjusted timing.");
+    }
+
+    private static void PoseHistory()
+    {
+        var f = new Fixture();
+        var contest = PoseGatherChecks.Analyze("contest");
+        var fade = PoseGatherChecks.Analyze("fade");
+        f.Shot("late", "unresolved", minimal: true, gather: contest);
+        f.Shot("late", "unresolved", minimal: true);
+        f.Shot("late", "unresolved", minimal: true, gather: fade);
+        if (f.MinimalMs != -2) throw new Exception("Pose groups shared pending grades.");
+        f.Shot("late", "unresolved", minimal: true, gather: contest);
+        if (f.MinimalMs != -3 || f.Entry.GetProperty("poseGroup").GetString() != "minimalGreen.stationary.contest" ||
+            !f.Entry.GetProperty("poseLabelVerified").GetBoolean() ||
+            f.Entry.GetProperty("gatherPose").GetProperty("samples").GetArrayLength() != 6)
+            throw new Exception("A verified gather lost its shot label, samples or calibration.");
+        f.Shot("early", "unresolved", gather: fade);
+        f.Shot("early", "unresolved", gather: fade);
+        if (f.Current != 0 || f.MinimalMs != -2 || f.Entry.GetProperty("timingGroup").GetString() != "pose" ||
+            f.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() <= 0)
+            throw new Exception("A fadeaway moved the ordinary standing or minimal-green correction.");
+        f.Shot("late", "unresolved", minimal: true, changing: true, gather: contest);
+        if (f.Entry.GetProperty("poseLabelVerified").GetBoolean()) throw new Exception("Labeled an unvalidated release.");
+    }
+
     internal static void Run()
     {
+        StripEvidence();
+        PoseHistory();
         MinimalGreenRuns();
         var s = new Fixture();
         s.Shot("excellent", "reversed", 11);
@@ -171,6 +232,21 @@ internal static class AdaptiveSessionChecks
         if (f.MinimalMs != -2.5) throw new Exception("Opposing grades did not bisect the 1 ms interval.");
         Shot("early"); Shot("late"); Shot("early"); Shot("late");
         if (f.MinimalMs != -2.5) throw new Exception("Alternating single grades moved the correction.");
+        Shot("late");
+        if (f.MinimalMs != -2.5 || f.Minimal.GetProperty("pendingCount").GetInt32() != 2 ||
+            f.Minimal.GetProperty("requiredCount").GetInt32() != 3 ||
+            !f.Entry.GetProperty("message").GetString()!.Contains("2 of 3"))
+            throw new Exception("A disputed correction requires three consecutive confirmations.");
+        Shot("late");
+        if (f.MinimalMs != -2.75 || f.Minimal.GetProperty("pendingCount").GetInt32() != 0)
+            throw new Exception("A half-millisecond bracket failed to narrow.");
+        Shot("early"); Shot("early");
+        if (f.MinimalMs != -2.625 || !f.Entry.GetProperty("message").GetString()!.Contains("-2.625"))
+            throw new Exception("A repeated reversal failed to resolve or report eighth-millisecond precision.");
+        Shot("early"); Shot("late"); Shot("early"); Shot("late"); Shot("late");
+        if (f.MinimalMs != -2.625) throw new Exception("Mixed evidence moved an eighth-millisecond setting.");
+        for (int n = 0; n < 8; n++) Shot("late");
+        if (f.MinimalMs > -6 || f.Current != 0) throw new Exception("Persistent misses failed to escape a stale bracket.");
         f = new();
         Shot("late"); Shot("late"); Shot("slightlyLate");
         if (f.MinimalMs != -3) throw new Exception("A slight miss used full-miss acceleration.");

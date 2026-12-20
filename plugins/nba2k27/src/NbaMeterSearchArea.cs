@@ -10,6 +10,20 @@ internal sealed partial class NbaMeterDetector
     private int _localMisses;
     internal VisionCrop? AcquisitionArea { get; private set; }
 
+    // Cropping must not shift the detector's subsampling grid. A one-pixel
+    // change at the foot of a gray ribbon can delay acquisition by a frame.
+    internal static void AlignSeeds(VisionCrop origin, int width, int height, int step, ref int left, ref int top)
+    {
+        if (step <= 1) return;
+        left = Align(left, (int)(origin.Left * width), width);
+        top = Align(top, (int)(origin.Top * height), height);
+        int Align(int start, int reference, int size)
+        {
+            int shift = ((reference - start) % step + step) % step;
+            return start + shift < size ? start + shift : start;
+        }
+    }
+
     private void ClearSearchHint()
     {
         _lastIndicatorScan = _lastIndicatorSeen = 0;

@@ -106,9 +106,9 @@ internal static class MeterChecks
             if(found is null || found.Value.Progress<.35)throw new Exception($"An edge-translated/mirrored real meter was lost (mirror={mirror}, patch={pw}x{ph}, found={found}).");
             Blit(frame,mirror?0:w-pw,y0,mirror);
             var duplicate = new NbaMeterDetector(new());
-            if(duplicate.Detect(frame,w,h,stride) is not null || !duplicate.Ambiguous)throw new Exception("Two identical meters did not explicitly reject ambiguous acquisition.");
+            if(duplicate.Detect(frame,w,h,stride) is not null || !duplicate.Ambiguous)throw new Exception("Synthetic clutter passed an uncertain match.");
         }
-        Console.WriteLine("SUCCESS Real-frame augmentations: left/right viewport edges, mirrored curve and ambiguous duplicate meter.");
+        Console.WriteLine("SUCCESS Synthetic tests for viewport edges, mirrored curve and false matches.");
         void Blit(byte[] frame,int x0,int y0,bool mirror)
         {for(int y=0;y<ph;y++)for(int x=0;x<pw;x++)Buffer.BlockCopy(patch,(y*pw+(mirror?pw-x-1:x))*4,frame,(y0+y)*stride+(x0+x)*4,4);}
     }

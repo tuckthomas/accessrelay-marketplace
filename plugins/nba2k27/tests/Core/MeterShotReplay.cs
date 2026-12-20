@@ -14,9 +14,15 @@ internal sealed class MeterShotReplay
         public double? OriginalStartMs => original is { } a ? Ms(a.StartedTimestamp) : null;
         public bool? OriginalBackup => original?.UsedTimingBackup;
         public double? FirstForecastMs { get; set; }
+        public double? FirstAcquiredMs { get; set; }
+        public double? OpeningProgress { get; set; }
+        public double? LastProgress { get; set; }
         public double? StartMs { get; set; }
         public bool? Backup { get; set; }
         public string? ForecastGroup { get; set; }
+        public NbaGather? GatherPose { get; set; }
+        public string? PoseGroup { get; set; }
+        public double? AnchorLatenessMs { get; set; }
         public double? GroupOffsetMs { get; set; }
         public double? GreenRatio { get; set; }
         public double[]? GreenRatioSamples { get; set; }
@@ -25,6 +31,7 @@ internal sealed class MeterShotReplay
         public double? ObservedGapPx { get; set; }
         public double? ClosestPx { get; set; }
         public double? FillRetreatPx { get; set; }
+        public NbaFillTrajectory? FillTrajectory { get; set; }
         public int PeakSplitRows { get; set; }
         public int SettledSolidRows { get; set; }
         public bool CapRetreat { get; set; }
@@ -118,7 +125,8 @@ internal sealed class MeterShotReplay
                 _history.Dequeue();
                 continue;
             }
-            if (opening?.MinimalGreen != true && !NbaShotTiming.Moving(simulated.TriggerSample) &&
+            if (opening?.MinimalGreen != true && opening?.Variant is null &&
+                !(opening?.Moving ?? NbaShotTiming.Moving(simulated.TriggerSample)) &&
                 !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
             _history.Dequeue();
             _evidence.Timing.Confirm(simulated);
@@ -132,24 +140,36 @@ internal sealed class MeterShotReplay
     internal void Record(long now, ControllerOutputArbiter arbiter, long press, VisionSignalObservation? signal, bool accepted)
     {
         _frames++;
-        if (_shots.TryGetValue(press, out var pending) && accepted && signal?.TimeToTargetMs is not null)
-            pending.FirstForecastMs ??= pending.Ms(now);
+        if (_shots.TryGetValue(press, out var pending))
+        {
+            if (accepted && signal?.TimeToTargetMs is not null) pending.FirstForecastMs ??= pending.Ms(now);
+            if (signal is { Acquired: true })
+            {
+                pending.FirstAcquiredMs ??= pending.Ms(signal.CaptureTimestamp);
+                pending.OpeningProgress ??= signal.Progress;
+                pending.LastProgress = signal.Progress;
+            }
+        }
         if (arbiter.LastAttempt is not { TriggerSample: { } trigger } receipt || !_shots.TryGetValue(trigger.Timestamp, out var shot)) return;
         shot.Cancellation = receipt.CancellationReason;
         var opening = _evidence.Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
+        shot.GatherPose ??= opening?.Gather;
+        shot.PoseGroup ??= opening?.Variant;
+        shot.AnchorLatenessMs = receipt.AnchorLatenessMs;
         shot.GreenRatio ??= opening?.GreenRatio;
         shot.GreenRatioSamples ??= opening?.Ratios;
         if (receipt.Outcome != VisionActionOutcome.Completed) return;
         shot.StartMs = shot.Ms(receipt.StartedTimestamp);
         shot.Backup = receipt.UsedTimingBackup;
-        shot.ForecastGroup ??= opening?.MinimalGreen == true ? "minimalGreen" :
-            NbaShotTiming.Moving(receipt.TriggerSample) ? "moving" : "stationary";
+        shot.ForecastGroup ??= opening?.MinimalGreen == true ? "minimalGreen" : opening?.Variant is not null ? "pose" :
+            (opening?.Moving ?? NbaShotTiming.Moving(receipt.TriggerSample)) ? "moving" : "stationary";
         shot.GroupOffsetMs ??= opening?.Offset ?? 0;
         if (_evidence.Match(receipt) is not { } finish) return;
         shot.ObservedFinish = finish.Position;
         shot.ObservedGapPx = finish.StoppedPx;
         shot.ClosestPx = finish.ClosestPx;
         shot.FillRetreatPx = finish.FillRetreatPx;
+        shot.FillTrajectory = finish.Fill;
         shot.PeakSplitRows = finish.PeakSplitRows;
         shot.SettledSolidRows = finish.SettledSolidRows;
         shot.CapRetreat = finish.CapRetreat;

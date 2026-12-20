@@ -80,7 +80,7 @@ internal static class AutomaticCaptureModelChecks
             models: set => new VisionAnalysisModels(set, VisionExecutionProvider.Cuda, assets));
         Console.WriteLine("Prepared recorded gameplay: " + prepared);
     }
-    internal static void ProbeFrame(string runtimeRoot, string assets, string imagePath, string outputPath)
+    internal static void LoadRuntime(string runtimeRoot)
     {
         runtimeRoot = Path.GetFullPath(runtimeRoot);
         string runtime = Path.Combine(runtimeRoot, "onnxruntime.dll");
@@ -89,6 +89,10 @@ internal static class AutomaticCaptureModelChecks
         Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator, paths) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         OrtEnv.DisableDllImportResolver = true;
         NativeLibrary.SetDllImportResolver(typeof(OrtEnv).Assembly, (name, _, _) => name is "onnxruntime" or "onnxruntime.dll" ? NativeLibrary.Load(runtime) : 0);
+    }
+    internal static void ProbeFrame(string runtimeRoot, string assets, string imagePath, string outputPath)
+    {
+        LoadRuntime(runtimeRoot);
         var bmp = File.ReadAllBytes(imagePath); int width = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(18)), sh = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(22));
         int height = Math.Abs(sh), offset = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(10));
         if (BinaryPrimitives.ReadInt16LittleEndian(bmp.AsSpan(28)) != 32) throw new InvalidDataException("Use a native BGRA diagnostic bitmap.");
@@ -102,13 +106,8 @@ internal static class AutomaticCaptureModelChecks
     }
     internal static void Run(string runtimeRoot, string assets, string directory, string provider)
     {
-        runtimeRoot = Path.GetFullPath(runtimeRoot); directory = Path.GetFullPath(directory);
-        string runtime = Path.Combine(runtimeRoot, "onnxruntime.dll");
-        var paths = new[] { runtimeRoot }.Concat(Directory.EnumerateFiles(Path.Combine(runtimeRoot, "CudaRuntime"), "*.dll", SearchOption.AllDirectories)
-            .Select(Path.GetDirectoryName).OfType<string>().Distinct());
-        Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator, paths) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
-        OrtEnv.DisableDllImportResolver = true;
-        NativeLibrary.SetDllImportResolver(typeof(OrtEnv).Assembly, (name, _, _) => name is "onnxruntime" or "onnxruntime.dll" ? NativeLibrary.Load(runtime) : 0);
+        directory = Path.GetFullPath(directory);
+        LoadRuntime(runtimeRoot);
         using var models = new VisionAnalysisModels(Nba2K27AutomaticCapture.Models,
             provider == "cuda" ? VisionExecutionProvider.Cuda : VisionExecutionProvider.Cpu, assets);
         (byte[] Pixels, int Width, int Height) Read(string file)

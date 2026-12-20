@@ -32,8 +32,8 @@ shots, at 1280×720 saved resolution from a 2560×1440 capture source. Native CP
 input-gated detector/predictor processing measured 1.62/1.68 ms median and
 1.81/1.93 ms p95 on the two clips. These are offline processing costs, not live
 capture throughput, applied Xbox timing, native-1440p costs or shot accuracy.
-Real-frame augmentations passed at both viewport edges, with a mirrored curve,
-and rejected two identical competing meters. Calibration provenance/resolution
+Synthetic tests using recorded pixels passed at both viewport edges, with a
+mirrored curve and with injected visual clutter. Calibration provenance/resolution
 and scheduler qualification, anchor, refresh, neutral and cancellation checks pass.
 
 Original physical-input replay produced five accepted-quality forecast frames in

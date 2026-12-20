@@ -188,7 +188,7 @@ internal static class MeterLearningChecks
             detector.Detect(pixels, Width, Height, Width * 4, time + Stopwatch.Frequency * ms / 1000);
 
         // A single gold line is not a confirmed indicator. Two hits can only
-        // narrow acquisition, even if another meter is outside the suggested crop.
+        // narrow acquisition. Background clutter can still fool a location hint.
         for (int y = 336; y <= 338; y++)
         for (int x = 210; x < 280; x++)
         {
@@ -202,8 +202,17 @@ internal static class MeterLearningChecks
             throw new Exception("The idle hint was lost or acquired a meter without rails.");
         detector.Reset();
         Render(pixels, .3, twoMeters: true);
-        if (Read(80) is not null || !detector.Ambiguous) throw new Exception("The crop hid a competing meter.");
+        if (Read(80) is not null || !detector.Ambiguous) throw new Exception("A weak hint hid an uncertain match.");
         detector.Reset();
+        detector.Prioritize(new(.2, .18, .2, .4));
+        if (Read(85) is not { MeasuredFill: true, TargetX: > 240 and < 250 } || detector.Ambiguous)
+            throw new Exception("A distant false match overruled the shooter's measured ribbon.");
+        detector.Reset();
+        detector.Prioritize(new(.18, .18, .6, .4));
+        if (Read(90) is not null || !detector.Ambiguous)
+            throw new Exception("A pose crop accepted an uncertain local match.");
+        detector.Reset();
+        detector.Prioritize(new(.2, .18, .2, .4));
         Render(pixels, .25, shift: 280);
         if (Read(100) is not null || Read(116) is not null || Read(132) is not { MeasuredFill: true })
             throw new Exception("A stale search hint prevented wider acquisition.");
@@ -292,7 +301,7 @@ internal static class MeterLearningChecks
             detector.Reset();
             Read(.15, two: true);
             if (Read(.25, two: true) is not null || !detector.Ambiguous)
-                throw new Exception("Two gray meters passed as one rising meter.");
+                throw new Exception("Ambiguous gray pixels passed the rising fill check.");
             detector.Reset();
             if (Read(.9) is not null || Read(.94) is not null || Read(.39) is not null || Read(.45) is not null)
                 throw new Exception("A previous shot's nearly full gray meter acquired a new shot.");
@@ -346,7 +355,7 @@ internal static class MeterLearningChecks
             detector.Reset();
             Read(700, .14, duplicate: true);
             if (Read(732, .23, duplicate: true) is not null || !detector.Ambiguous)
-                throw new Exception("Two low-contrast meters were mistaken for one.");
+                throw new Exception("Low-contrast clutter gave a false match.");
         }
     }
 

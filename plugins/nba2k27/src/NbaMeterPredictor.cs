@@ -5,16 +5,32 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 /// <summary>Causal meter progression; the protruding, input-driven tempo tick is never the clock.</summary>
 internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSettings configuration, VisionSettings settings,
-    INbaMeterDetector? detector = null) : IVisionClassifiedPredictor, IVisionCaptureGapTiming
+    INbaMeterDetector? detector = null) : IVisionClassifiedPredictor, IVisionCaptureGapTiming, IVisionPosePredictor
 {
     private readonly INbaMeterDetector _detector = detector ?? NbaMeterDetectorFactory.Create(configuration);
+    internal const string Searching = "Searching for the shot meter.";
+    internal const string UncertainMatch = "Waiting for a clearer view of the shot meter.";
+    internal const string LostMatch = "Could not confirm the shot meter's position. Return to neutral.";
     private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
     private long _landmark, _earlyLandmark;
     private readonly NbaMeterSweepTiming _standingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _movingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _minimalGreenSweeps = new(configuration.TargetProgress);
-    private NbaMeterSweepTiming _sweepTiming => _opening?.MinimalGreen == true
-        ? _minimalGreenSweeps : _moving ? _movingSweeps : _standingSweeps;
+    private readonly Dictionary<string, NbaMeterSweepTiming> _poseSweeps = [];
+    private readonly NbaPoseGather _gather = new();
+    public VisionCaptureModelSet PoseModels => Nba2K27AutomaticCapture.Models;
+    public VisionPoseRequest? PoseRequest { get; private set; }
+    private NbaMeterSweepTiming _sweepTiming
+    {
+        get
+        {
+            if (_opening?.Variant is not { } lane)
+                return _opening?.MinimalGreen == true ? _minimalGreenSweeps : _moving ? _movingSweeps : _standingSweeps;
+            if (!_poseSweeps.TryGetValue(lane, out var timing))
+                _poseSweeps[lane] = timing = new(configuration.TargetProgress);
+            return timing;
+        }
+    }
     private NbaShotTiming.Attempt? _opening;
     private readonly NbaMeterTimingStore? _timingStore = profile.MeterTimingDirectory is { } directory
         ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings)) : null;
@@ -79,6 +95,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         long sequence, long generation, long captureTicks, VisionSignalContext context)
     {
         long began = Stopwatch.GetTimestamp();
+        PoseRequest = null;
         if (width <= 0 || height <= 0 || stride < width * 4 || bgra.Length < checked(stride * height))
             throw new InvalidDataException("The meter predictor needs a complete BGRA frame.");
         if (_generation != generation || _width != width || _height != height)
@@ -156,6 +173,19 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         double heldMs = Math.Max(0, (captureTicks - _holdStart) * 1000d / Stopwatch.Frequency);
         if (!_acquired && context.Armed && _attemptFailure is null)
             _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
+        if (captureTicks >= _holdStart && heldMs <= settings.MaximumShotDurationMs &&
+            _attemptFailure is null && !_acquired && context.Armed && _opening is not null && assigned &&
+            Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0)
+        {
+            var mark = _detector.PlayerIndicator;
+            if (!_gather.Locked)
+            {
+                _gather.Observe(context, captureTicks, width, height, mark);
+                if (heldMs >= NbaPoseGather.WindowMs) LockGather();
+                else PoseRequest = new(NbaPoseGather.ModelCrop(mark), _holdStart + Stopwatch.Frequency * NbaPoseGather.WindowMs / 1000);
+            }
+            _detector.Prioritize(_gather.Area(captureTicks, mark));
+        }
         if (captureTicks < _holdStart || heldMs < Action.HoldQualificationMs)
             return Observation(tap ? "Waiting for a frame captured after the shot started." : "Qualifying the shot trigger hold.");
         if (heldMs > settings.MaximumShotDurationMs) return Fail("Shot expired. Release the shot trigger before the next shot.");
@@ -180,8 +210,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (_detector.Ambiguous)
         {
             _sweepTiming.Observe(null, true, sampleMs, _acquired || _forecasted);
-            return _acquired || _forecasted ? Fail("Multiple meters made tracking ambiguous. Return to neutral.")
-                : Observation("Searching for one unambiguous meter.");
+            return _acquired || _forecasted ? Fail(LostMatch) : Observation(UncertainMatch);
         }
         if (_last is { MeasuredFill:true } && measured is { MeasuredFill:false }) measured=null;
         if (measured is not { } meter)
@@ -214,7 +243,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     return Fail("Meter identity expired while detection was missing. Return to neutral.");
                 ClearWeakCandidate();
             }
-            return Observation(_last is null ? "Searching the gameplay viewport for one unambiguous meter."
+            return Observation(_last is null ? Searching
                 : "Meter temporarily missing; retaining identity without a timing forecast.");
         }
         _missedReading = false;
@@ -274,7 +303,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 {
                     ClearWeakCandidate();
                     if (backward && meter.Score < .80)
-                        return Observation("Searching the gameplay viewport for one unambiguous meter.");
+                        return Observation(Searching);
                     if (PriorFill())
                         return Observation("Waiting for a newly appearing meter, rather than a prior shot's result.");
                 }
@@ -286,6 +315,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     return Fail($"Meter fill moved backward by {(previous.Progress - meter.Progress) * 100:F1} percentage points. Return to neutral.", meter);
             }
         }
+        if (!_gather.Locked && _opening is not null) LockGather();
         if (_opening is { AwaitingGreen: true } shot && !_forecasted && !_backupOffered &&
             meter.MeasuredFill && meter.Progress >= .08 && meter.Score >= Math.Max(.65, settings.MinimumConfidence) &&
             _detector is NbaMeterDetector curve && curve.OpeningGreen(bgra, width, height, stride, meter) is { } ratio)
@@ -294,8 +324,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, Action.ConfigurationKey, ratio, meter.Progress);
             if (_opening.MinimalGreen)
             {
-                _minimalGreenSweeps.SeedFrom(_standingSweeps);
-                _minimalGreenSweeps.AdoptOpening(currentSweep);
+                _sweepTiming.SeedFrom(_standingSweeps);
+                _sweepTiming.AdoptOpening(currentSweep);
             }
         }
         // Only learn scale after the current shot passed identity and prior-fill checks.
@@ -317,6 +347,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _last = opening.Meter;
             _lastDetection = opening.Ticks;
         }
+        if (!_acquired) _detector.Prioritize(null);
         _acquired = true;
         // Align fallback to the same rising fill level when the gather or
         // catch animation took a different amount of time on this shot.
@@ -415,6 +446,21 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _lastForecast = captureTicks;
         return Observation("Meter fill forecast ready.", meter, velocity, confidence, uncertainty, tau);
 
+        void LockGather()
+        {
+            PoseRequest = null;
+            var gather = _gather.Lock(captureTicks, _detector.PlayerIndicator, _moving);
+            if (gather is null || _opening is null) return;
+            var previousSweep = _sweepTiming;
+            _opening = profile.MeterEvidence.Timing.LockGather(_opening, Action.ConfigurationKey, gather);
+            _moving = _opening.Moving;
+            if (!ReferenceEquals(_sweepTiming, previousSweep))
+            {
+                _sweepTiming.SeedFrom(_standingSweeps);
+                _sweepTiming.AdoptOpening(previousSweep);
+            }
+        }
+
         VisionSignalObservation ContinueStroke(string message, NbaMeterDetector.Measurement? current = null)
             => Observation(message, current, uncertainty: 1000) with { ContinueCommittedAction = true };
 
@@ -476,6 +522,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     }
     private void ClearAttempt()
     {
+        _gather.Reset();
+        PoseRequest = null;
         MaximumGapMs = IdentityGraceMs;
         _lastForecast = 0;
         _opening = null;
@@ -495,6 +543,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _standingSweeps.Resolve(timing);
         _movingSweeps.Resolve(timing);
         _minimalGreenSweeps.Resolve(timing);
+        foreach (var group in _poseSweeps.Values) group.Resolve(timing);
     }
 
     public void Reset()
@@ -508,6 +557,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _standingSweeps.Reset();
         _movingSweeps.Reset();
         _minimalGreenSweeps.Reset();
+        _poseSweeps.Clear();
         _held = false;
         _holdStart = _hostHoldStart = 0;
         _generation = -1;

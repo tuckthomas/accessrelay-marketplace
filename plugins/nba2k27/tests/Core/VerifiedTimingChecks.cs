@@ -26,6 +26,8 @@ internal static class VerifiedTimingChecks
         BackupLearning();
         VerifyEndpointMotion();
         WhiteLineMotion();
+        FillTrajectoryChecks.Run();
+        PoseGatherChecks.Run();
         SeparateShotHistories();
         AdaptiveSessionChecks.Run();
         MeterShellChecks.Run();
@@ -237,6 +239,9 @@ internal static class VerifiedTimingChecks
         Grade("early", minimal: true);
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
             throw new Exception("Alternating results moved minimal-green timing.");
+        Grade("early", minimal: true);
+        if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
+            throw new Exception("Two matching grades moved a disputed setting.");
         Grade("early", minimal: true);
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -2.5 || Grade("excellent", "38 ft", finish: "top") != "stationary")
             throw new Exception("Alternating grades did not halve the return step or distance changed the opening selection.");

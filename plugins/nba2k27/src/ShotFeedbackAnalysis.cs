@@ -188,7 +188,7 @@ internal static class ShotFeedbackAnalysis
         }
 
         if (liveAssistance && liveTiming is not null)
-            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, finish);
+            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir), finish);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;
@@ -256,7 +256,7 @@ internal static class ShotFeedbackAnalysis
         return new(current, next, next - current, stepReason(current, next));
     }
 
-    private static string FormatMs(double value) => value.ToString("+0.#;-0.#;0");
+    private static string FormatMs(double value) => value.ToString("+0.###;-0.###;0");
 
     internal static string CleanOcrLine(string raw)
     {

@@ -19,7 +19,10 @@ internal sealed partial class NbaMeterDetector
         var found = SearchGray(pixels, width, height, stride, area);
         if (found is { } local && prior is null && initial != settings.Viewport)
         {
-            var wide = SearchGray(pixels, width, height, stride, settings.Viewport);
+            // Retain the second sampling alignment for a partially filled
+            // ribbon. A known torso only needs the second pass inside its box.
+            var wide = SearchGray(pixels, width, height, stride,
+                _poseArea.HasValue ? initial : settings.Viewport, viewportGrid: true);
             if (wide is { } other && !SameCap(local, other))
             {
                 if (!SameStrip(local, other)) Ambiguous = true;
@@ -109,8 +112,8 @@ internal sealed partial class NbaMeterDetector
         Math.Abs(candidate.TargetX - strip.TargetX) <= .35 * strip.Height &&
         Math.Abs(candidate.TargetY - strip.TargetY) <= .30 * strip.Height;
 
-    // A pair of weak, empty color outlines outside an established gray strip
-    // cannot identify a second meter. Still check every measured fill.
+    // Ignore weak color clutter outside the known strip. Still check
+    // measured fill against the tracked rails.
     internal static bool UnrelatedOutline(Measurement candidate, Measurement? previous) =>
         !candidate.MeasuredFill && candidate.Score < .65 &&
         previous is { MeasuredFill: true, InferredCap: true, Score: >= .80, Progress: >= .15 } strip &&
@@ -154,12 +157,17 @@ internal sealed partial class NbaMeterDetector
 
     private readonly List<(double X, double Y, int Height, double MeanWidth)> _graySeeds = [];
 
-    private Measurement? SearchGray(MeterPixels pixels, int width, int height, int stride, VisionCrop area)
+    private Measurement? SearchGray(MeterPixels pixels, int width, int height, int stride, VisionCrop area,
+        bool viewportGrid = false)
     {
         var viewport = settings.Viewport;
         int step = Math.Max(1, height / 420);
         int left = (int)(Math.Max(viewport.Left, area.Left) * width);
         int top = (int)(Math.Max(viewport.Top, area.Top) * height);
+        if (viewportGrid && area != viewport)
+            AlignSeeds(viewport, width, height, step, ref left, ref top);
+        else if (_previous is null && _grayCandidate is null && _poseArea == area && area != viewport)
+            AlignSeeds(AcquisitionArea ?? viewport, width, height, step, ref left, ref top);
         int right = (int)(Math.Min(viewport.Left + viewport.Width, area.Left + area.Width) * width);
         int bottom = (int)(Math.Min(viewport.Top + viewport.Height, area.Top + area.Height) * height);
         int cols = (right - left) / step, rows = (bottom - top) / step;

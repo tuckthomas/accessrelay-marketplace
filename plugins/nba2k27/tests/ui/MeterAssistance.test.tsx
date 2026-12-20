@@ -484,6 +484,17 @@ describe('live meter assistance', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('#12Minimal greenLate-4.5 → -6.5 ms');
     expect(rows[1].textContent).toContain('#11NormalEarly-3.5 → -1.5 ms');
+    const fine = { ...pending, correctionMs: -14.625, pendingDirection: 'late', pendingCount: 2, requiredCount: 3 };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...status,
+      ocrHistory: [{ ...deep, effectiveCorrectionMs: -14.75, nextMinimalGreenCorrectionMs: -14.625,
+        poseGroup: 'minimalGreen.pullUp.contest' }, { ...change, timingGroup: 'pose', poseGroup: 'fadeaway.catch',
+        nextMovingCorrectionMs: -2.5 }],
+      ocrFeedback: { ...latest, minimalGreenTiming: fine } }} command={command} />);
+    expect(tile('Minimal-green timing')).toContain('-14.625 ms');
+    expect(tile('Minimal-green timing')).toContain('Late · 2 of 3 confirmations');
+    expect(screen.getByRole('table', { name: /Timing changes this session/ }).textContent).toContain('-14.75 → -14.625 ms');
+    expect(screen.getByText('Minimal green · Pull-up · Possible contest')).toBeTruthy();
+    expect(screen.getByText('Fadeaway · Catch').closest('tr')!.textContent).toContain('-3.5 → -2.5 ms');
     const expired = { ...pending, pendingDirection: 'early', evidenceExpiresUtc: new Date(0).toISOString() };
     const running = { ...pending, correctionMs: -14.5, atLimit: false, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,

@@ -27,6 +27,7 @@ so small differences from the original detection are possible.
 ```powershell
 dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --meter-diagnostic $recording $report
 dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --meter-shot-replay $recording $shotReport $timingCache
+dotnet run --project plugins/nba2k27/tests/Windows/PluginWindowsVerification.csproj -c Release -- --pose-meter-replay $studioRoot $captureModels $recording $timingCache $poseReport Cuda
 dotnet run --project plugins/nba2k27/tests/Windows/PluginWindowsVerification.csproj -c Release -- --shot-feedback-replay $installedPacks $recording $ocrReport
 ```
 
@@ -39,7 +40,13 @@ include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.38
+For the pose comparison, point `$studioRoot` to the installed application
+and `$captureModels` to the package's `capture-models` directory. Use `Cpu`
+or `Cuda`. The replay holds each result until its measured inference time has
+passed on the recording clock. It simulates controller output. Reported
+starts cannot predict how the game would have graded a different stroke.
+
+## Reading a rhythm shot in 2.1.39
 
 ### Timing during play
 
@@ -60,6 +67,11 @@ already carries its own anchor and gets no second adjustment.
 before group correction. `closestFromAnchorMs` gives the first closest
 approach in the video relative to the scheduled anchor.
 
+Studio schedules the configured travel point separately from the regular
+2 ms stick updates. At 85% of a linear 54 ms stroke it is due at 45.9 ms.
+`anchorLatenessMs` measures the local handoff. An adjustment of 0.125 ms
+does not guarantee that the console observes a change of that size.
+
 On normal and moving shots, a clear Early or Late miss of at least one channel width can move session
 timing by up to 8 ms immediately. Smaller errors need agreement, with
 1–2 ms steps near the top. Opposing results narrow the range. An unclear
@@ -75,6 +87,15 @@ the request. Studio validates the receipt before saving. The next shot's
 baseline confirms a successful save.
 
 ### Reading the meter
+
+The Curve reader also follows the central strip independently of the
+transverse marker. `fillTrajectory` records the smallest visible gap
+(`peakGapPx`), when it occurred, the settled gap and the amount of retreat.
+`visibleSamples` and `maskedSamples` describe the evidence. A covered tip,
+an unconfirmed peak or an unstable stop can leave the result unresolved.
+Only a corroborated rise and finish agreeing with the grade can reduce a
+minimal-green step. Gaps and reversals are scaled by channel width. They
+have no fixed conversion to milliseconds.
 
 Curve progress uses the leading edge of the white strip connected to the
 bottom of the shell. Studio fits both rails again in each picture and checks
@@ -134,9 +155,8 @@ the normal forecast, but its feedback cannot train a timing group.
 If at least two samples are at or below `greenRatioThreshold`, the shot
 uses `minimalGreen`. The selection stays fixed through a contest, a zoom or
 a later change in the green zone. `movingAtPress` still gives a pull-up its
-longer acquisition window. A normal opening uses `moving` at half left-stick
-travel or more and `stationary` otherwise. The distance on the banner is
-diagnostic only.
+longer acquisition window. A measured stride can also qualify a pull-up.
+The distance on the banner is diagnostic only.
 
 Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
 `minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Minimal-green timing
@@ -146,9 +166,12 @@ Late grade waits for confirmation. The second moves timing 1 ms, the third
 starting correction sets no limit on total travel. Minimal-green
 `atLimit` indicates the absolute automatic boundary of −100 or +100 ms
 in the direction of the grade. Slight misses still need a pair.
-A reversal requires confirmation and limits the next
-step to at most 1 ms. Confirmed Early and Late settings bound further
-changes. Alternating grades at one setting reduce the next step to 0.5 ms.
+Confirmed reversals reduce the step to 0.5, then 0.25, then 0.125 ms.
+Opposite grades at the same correction require three consecutive matching
+results before moving. Opposing bounds further limit each step. A verified
+shortfall or retreat under 18%, 35% or 60% of a channel width limits the
+step to 0.25, 0.5 or 1 ms respectively. A sustained run of full misses
+can resume the faster search when a previous bound stops holding.
 
 Each entry includes `normalTiming` and `minimalGreenTiming` after the decision.
 Each has a `correctionMs`, a pending direction and count, the required count,
@@ -162,12 +185,37 @@ adjustments table uses the current profile and session in Studio's latest
 still refer to the normal correction. Check `nextMovingCorrectionMs`,
 `nextMinimalGreenCorrectionMs` and `minimalGreenDeltaMs` for group changes.
 
-Each group has its own backup references and saved sweep curves. The moving
+Each group has its own backup references and sweep curves. The moving
 and minimal-green groups can use a snapshot of the standing curves until
 they have two of their own. Live velocity estimates remain available on the
 first shot. The plugin retains existing normal and moving curves and ignores
 old distance-based curves. With automatic feedback on, new rhythm sweeps
 wait for the matching result before entering the saved set.
+
+### Pre-meter pose evidence
+
+For an armed rhythm shot, the existing 17-keypoint model can supply one
+sample at a time until meter acquisition or 350 ms after the press,
+whichever comes first. The torso guides the search. A missing or ambiguous
+pose leaves meter detection available. A wider retry handles camera changes.
+The predictor never waits for the model to produce a forecast.
+
+`gatherPose` in the feedback log contains normalized hip and foot travel,
+stance, torso and optional head lean, knee flexion, wrist height and lift,
+and nearby-player evidence. Velocities use player heights per second.
+At least three complete poses spanning 160 ms are needed for a motion label.
+Joint motion and proximity estimate a catch, pull-up, fadeaway or possible
+contest. They cannot establish possession, team membership or actual coverage.
+Raw skeletons and other players' identities are excluded from this log.
+
+Use `poseLabelVerified` to select reliable gathers paired with an accepted
+rhythm grade, a measured meter and validated live controller timing. It
+validates the association, not the accuracy of an inferred movement class.
+Join on run, session generation and shot token. `poseGroup` identifies a
+separate session correction and sweep history when needed. A minimal-green
+pull-up stays isolated from both ordinary moving shots and stationary
+minimal-green shots. The plugin keeps ordinary stationary calibration intact.
+The feedback log records these features without starting a video recording.
 
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.

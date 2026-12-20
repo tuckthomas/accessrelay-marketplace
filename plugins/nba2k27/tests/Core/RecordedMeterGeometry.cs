@@ -40,9 +40,12 @@ internal sealed class RecordedMeterGeometry(JsonElement rows, bool preferImages 
         if (live?.Region is not { } b)
         {
             if (live?.Message.Contains("rails tracked", StringComparison.OrdinalIgnoreCase) == true) HasRailIdentity = true;
-            if (live?.Message.Contains("ambiguous", StringComparison.OrdinalIgnoreCase) == true && !live.Message.Contains("unambiguous")) Ambiguous = true;
+            if (live?.Message is NbaMeterPredictor.UncertainMatch or NbaMeterPredictor.LostMatch ||
+                live?.Message.Contains("ambiguous", StringComparison.OrdinalIgnoreCase) == true && !live.Message.Contains("unambiguous"))
+                Ambiguous = true;
             // A logged empty search is still a detector frame when the image writer skipped its pixels.
-            HasObservation |= Ambiguous || HasRailIdentity || live?.Message == "Searching the gameplay viewport for one unambiguous meter.";
+            HasObservation |= Ambiguous || HasRailIdentity || live?.Message == NbaMeterPredictor.Searching ||
+                live?.Message.StartsWith("Searching the gameplay viewport", StringComparison.Ordinal) == true;
             return;
         }
         HasObservation = true;

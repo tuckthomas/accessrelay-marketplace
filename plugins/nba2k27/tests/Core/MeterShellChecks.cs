@@ -52,7 +52,7 @@ internal static class MeterShellChecks
                 NbaMeterDetector.UnrelatedOutline(outline with { TargetX = 265, TargetY = 620 }, strip) ||
                 NbaMeterDetector.UnrelatedOutline(outline, strip with { InferredCap = false }) ||
                 NbaMeterDetector.UnrelatedOutline(outline, null))
-                throw new Exception("Weak color clutter displaced the gray strip or hid a competing meter.");
+                throw new Exception("Weak color clutter displaced the gray strip or hid a false match.");
         }
     }
 

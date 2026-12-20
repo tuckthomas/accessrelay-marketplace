@@ -31,6 +31,9 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     private double _velocityX, _velocityY, _sessionHeight;
     private long _lastMeasurementTicks, _lastIndicatorScan, _lastIndicatorSeen;
     private (double X, double Y)? _indicator;
+    private VisionCrop? _poseArea;
+    public (double X, double Y)? PlayerIndicator => _indicator;
+    public void Prioritize(VisionCrop? torso) => _poseArea = torso.HasValue ? ClipToViewport(torso.Value) : null;
     private VisionCrop? _acquisitionArea;
     private int _localMisses, _railSamples;
     private NbaMeterRails _candidateRails;
@@ -43,6 +46,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
 
     public void Reset()
     {
+        _poseArea = null;
         Ambiguous = false;
         HasRailIdentity = false;
         _previous = null;
@@ -123,12 +127,12 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         double dx = Math.Clamp(_velocityX * dt, -.06, .06);
         double dy = Math.Clamp(_velocityY * dt, -.06, .06);
         var search = _previous is { } last ? ClipToViewport(NbaMeterDetector.Expand(NbaMeterDetector.ShiftPredicted(last.Bounds, dx, dy), .6))
-            : _acquisitionArea ?? viewport;
+            : _poseArea ?? _acquisitionArea ?? viewport;
         bool hinted = _previous is null && search != viewport;
         var result = SearchColored(pixels, width, height, stride, search);
         if (hinted && !Ambiguous)
         {
-            if (result is { } local)
+            if (result is { } local && (_poseArea is null || !local.MeasuredFill))
             {
                 var wide = SearchColored(pixels, width, height, stride, viewport);
                 if (wide is { } other && !SameShaft(local, other) && other.Score >= local.Score - .06)
@@ -137,7 +141,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
                     return null;
                 }
             }
-            else if (++_localMisses % 3 == 0)
+            else if (result is null && ++_localMisses % 3 == 0)
             {
                 result = SearchColored(pixels, width, height, stride, viewport);
             }
@@ -243,6 +247,8 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         int step = area.Width * width * area.Height * height <= 48000 ? 1 : Math.Max(1, height / 720);
         int left = Math.Min(width - 1, (int)(area.Left * width));
         int top = Math.Min(height - 1, (int)(area.Top * height));
+        if (_previous is null && _poseArea == area && area != settings.Viewport)
+            NbaMeterDetector.AlignSeeds(_acquisitionArea ?? settings.Viewport, width, height, step, ref left, ref top);
         int cols = Math.Max(1, Math.Min(width - left, (int)(area.Width * width)) / step);
         int rows = Math.Max(1, Math.Min(height - top, (int)(area.Height * height)) / step);
         int count = checked(cols * rows);
@@ -288,6 +294,8 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     {
         int step = Math.Max(1, height / 420);
         int left = (int)(area.Left * width), top = (int)(area.Top * height);
+        if (_previous is null && _poseArea == area && area != settings.Viewport)
+            NbaMeterDetector.AlignSeeds(_acquisitionArea ?? settings.Viewport, width, height, step, ref left, ref top);
         int right = (int)((area.Left + area.Width) * width), bottom = (int)((area.Top + area.Height) * height);
         int cols = (right - left) / step, rows = (bottom - top) / step;
         if (cols < 2 || rows < 2) return null;

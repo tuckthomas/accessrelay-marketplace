@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to **1.9.0-beta.55** or another build supporting runtime contract 13, then open **Add-Ons → NBA 2K27** and install or update to **2.1.38**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to **1.9.0-beta.56** or another build supporting runtime contract 14, then open **Add-Ons → NBA 2K27** and install or update to **2.1.39**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -20,7 +20,7 @@ With **Settings → Direct Xbox Remote Play → Capture color conversion → Aut
 
 The search can follow camera movement and look outside earlier locations. If the GPU cannot score a batch, the detector uses the ordinary pixel checks for that batch. Studio keeps full-frame CPU detection available on other systems and when **CPU** is selected. Reconnect Xbox after changing that setting. Live detection operates on individual frames. Saving a video still requires **Record diagnostics**.
 
-In 2.1.27 with the updated Studio host, **Record diagnostics** saves an MP4 and a
+**Record diagnostics** saves an MP4 and a
 matching JSON report for each shooting input. It includes up to 300 ms before the
 press, then continues through feedback plus 500 ms or four seconds without feedback.
 Use **Open diagnostic folder** after stopping to review missed detections too.
@@ -36,24 +36,32 @@ Studio follows the white fill up from the foot as the camera moves or zooms.
 The green area can shrink or disappear without resetting progress. A parked
 white line helps locate the rim while it stays still.
 
-Studio checks left-stick travel when you press the rhythm control.
-At half travel or more, Studio allows at least 1,500 ms for a pull-up meter to
-appear. A standing shot keeps its configured acquisition window. The plugin
-tracks a rising Curve meter through a change from a colored tip to a gray rim.
+For the first 350 ms after a rhythm press, Studio can use the installed pose
+model to locate the shooter's shoulders and hips. It stops requesting poses
+as soon as the meter is acquired. An ambiguous or stale pose leaves the
+ordinary meter search available. The meter alone sets the forecast.
+
+Half left-stick travel or a clear stride allows at least 1,500 ms for a
+pull-up meter to appear. A standing shot keeps its configured window.
+The plugin tracks a rising Curve meter as a colored tip turns gray.
 One missing reading can leave a fresh stroke deadline in place. It cannot
 extend that deadline or make an old frame fresh.
 
 With automatic timing enabled, the Curve meter uses the first three clear
 fill readings to select a timing history. If at least two show very little
 green, the shot uses its own minimal-green timing, even on a pull-up.
-Otherwise, the usual stationary or moving timing applies. A later contest
-cannot switch the selection. Distance remains available in the feedback log.
+Ordinary standing and moving shots keep separate timing. Reliable signs of a
+fadeaway, a catch or a possible contest get separate session history within
+the selected group. A later contest cannot switch the selection. Distance
+remains available in the feedback log.
 
 Minimal-green timing starts 2 ms earlier than your current normal correction.
 Two matching Late grades advance it by 1 ms. A third advances it another
 2 ms, then each additional Late can advance it by up to 4 ms. Early grades
 move it later by the same amounts. A change in direction requires a fresh
-pair. Mixed results narrow the step to as little as 0.5 ms. Repeated
+pair. Opposite grades at one setting require three consecutive agreeing
+grades. Repeated reversals narrow the step to 0.5, 0.25 and 0.125 ms.
+A clearly visible near miss can also limit the step. Repeated
 misses can move this correction more than 8 ms from its starting value,
 up to the automatic timing range of −100 to +100 ms. Normal and moving
 timing keep their own limits and corrections.
@@ -88,16 +96,16 @@ Version 2.1.18 introduced checks for the time needed for a complete stick stroke
 
 Choose **Shot activation** in Shot meter to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
 
-While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector checks for competing meters and widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
+While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
 
 The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape helps the detector recognize the meter on the next shot.
 
 The [Windows shot meter replay](../../docs/nba2k27-meter-color-replay.md) measures full-frame
 delivery and compares P4 upstroke timing with CPU and GPU color conversion.
 
-Keep the curved meter visible as you play. Studio measures the bright fill against the gray sides
-of the meter. If two meters appear before tracking starts, the add-on keeps looking
-for a single meter. It can learn a sweep that first becomes visible partway up,
+NBA 2K shows one shot meter. Studio measures the bright fill against its gray
+sides and uses the rails to rule out false matches in the background.
+It can learn a sweep that first becomes visible partway up,
 using the fill positions it sees. With automatic feedback enabled, the detector
 waits for a matching result before saving an ordinary rhythm sweep.
 Assistance can use them on the first shot after
@@ -234,7 +242,7 @@ saved clips and prior calibration receipts are preserved.
 Version 1.2.5 anchors hold qualification and acquisition timeouts to the host's
 physical input transition, including presses between video frames. One short
 missing detection retains the meter identity for at most 70 ms and clears the fit
-history. Identity changes, ambiguous meters, expired identity, broken cadence and
+history. A lost or uncertain match, broken cadence and
 loss of tracking after a forecast cancel the attempt until neutral or a verified
 new physical press. Armed assistance requires the host's actual hold timestamp.
 
@@ -289,7 +297,7 @@ and game timing still require practice validation.
 
 Physical input passes through immediately. A configurable hold qualifies
 acquisition; it is a heuristic, not a guarantee that a movement is a shot.
-Acquisition expires if no new meter appears; ambiguous meters, identity jumps,
+Acquisition expires when the shot meter stays hidden. Uncertain matches, location jumps,
 backward progression and broken cadence invalidate the attempt. Rolling
 past/present-only fits report velocity, forecast and uncertainty. Noisy fits
 withhold updates; they cannot refresh the host's valid-forecast deadline.
