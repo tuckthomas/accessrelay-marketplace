@@ -39,7 +39,42 @@ include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.35
+## Reading a rhythm shot in 2.1.36
+
+### Timing during play
+
+Studio starts a capture session with the saved correction for the selected
+configuration. `savedCorrectionBeforeMs` and `sessionOffsetMs` add up to
+`actionCorrectionMs`. A new capture session starts without the temporary
+offset. Timing learned on a moving or minimal-green shot stays in its group.
+
+For a live prediction, `combinedCorrectionMs` includes the selected group's
+offset and the local decoder saving, less any additional measured stream
+delay. Studio freezes that delay on the press. A positive stream delay moves
+the output earlier. While it changes, learning pauses for that shot. A backup
+already carries its own anchor and gets no second adjustment.
+
+`openingProgress` is the first fill reading used for color sampling.
+`strokeProgress` measures the last fitted shell before stroke confirmation.
+`forecastTargetFromPressMs` gives the predicted target relative to the press,
+before group correction. `closestFromAnchorMs` gives the first closest
+approach in the video relative to the scheduled anchor.
+
+A clear Early or Late miss of at least one channel width can move session
+timing by up to 8 ms immediately. Smaller errors need agreement, with
+1–2 ms steps near the top. Opposing results narrow the range. An unclear
+Excellent result contributes no direction. One such reading can separate
+two matching observations within ten seconds on the same layout, setting
+and stream conditions. Contradictions and a second unclear reading break
+the pair.
+
+Only four verified stationary Excellent top finishes at the same correction
+can promote it to the profile, with no temporary stream adjustment.
+`verifiedTops` counts the evidence and `baselinePromotionRequested` records
+the request. Studio validates the receipt before saving. The next shot's
+baseline confirms a successful save.
+
+### Reading the meter
 
 Curve progress uses the leading edge of the white strip connected to the
 bottom of the shell. Studio fits both rails again in each picture and checks
@@ -68,6 +103,11 @@ For Curve, `fillRetreatPx` compares the white fill's near-top length with its
 settled length, measured from the foot of the moving meter. A positive value
 indicates retreat. If only the visible green edge moves as the white line
 passes, a larger apparent gap alone cannot establish a reversal.
+For a one-frame peak, `peakSplitRows` counts narrow white rows between
+colored shoulders. `settledSolidRows` measures how much of the center returns
+to the cap color over the last five valid readings. `capRetreat` requires
+both signals and a sustained increase in the gap. The wide white line
+cannot supply the two colored shoulders.
 `inferredMeterCap` identifies a finish measured using the gray rim.
 Those measurements help diagnose timing but cannot establish a perfect reference.
 

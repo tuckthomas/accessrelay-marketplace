@@ -13,7 +13,8 @@ internal sealed class NbaShotTiming
     // Fraction of the tip patch occupied by the selected cap color. The
     // reference patch measured 23 x 21 pixels at a rim-to-foot span of 171.
     internal const double GreenThreshold = 15d / (23 * 21);
-    internal sealed record Attempt(long Generation, long Token, double Offset, bool MeasureGreen, double[] Ratios, double? GreenRatio = null)
+    internal sealed record Attempt(long Generation, long Token, double Offset, bool MeasureGreen, double[] Ratios, double? GreenRatio = null,
+        double? OpeningProgress = null)
     {
         internal bool AwaitingGreen => MeasureGreen && !GreenRatio.HasValue;
         internal bool MinimalGreen => GreenRatio is <= GreenThreshold;
@@ -52,12 +53,13 @@ internal sealed class NbaShotTiming
         Publish(new(context.SessionGeneration, context.ShotToken, moving ? MovingOffset(context.SessionGeneration, key) : 0,
             measureGreen, []));
 
-    internal Attempt RestartOpening(Attempt shot) => shot.AwaitingGreen ? Publish(shot with { Ratios = [] }) : shot;
+    internal Attempt RestartOpening(Attempt shot) => shot.AwaitingGreen ? Publish(shot with { Ratios = [], OpeningProgress = null }) : shot;
 
-    internal Attempt ObserveGreen(Attempt shot, string key, double ratio)
+    internal Attempt ObserveGreen(Attempt shot, string key, double ratio, double? progress = null)
     {
         if (!shot.AwaitingGreen || !double.IsFinite(ratio) || ratio is < 0 or > 1) return shot;
         double[] samples = [.. shot.Ratios, ratio];
+        if (samples.Length == 1) shot = shot with { OpeningProgress = progress };
         if (samples.Length < 3) return Publish(shot with { Ratios = samples });
 
         // The median implements two votes out of three, including equality.

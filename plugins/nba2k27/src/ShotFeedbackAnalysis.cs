@@ -150,7 +150,7 @@ internal static class ShotFeedbackAnalysis
 
     internal static AdaptiveFeedbackResult ComputeAdaptiveFeedback(double currentCorrectionMs, double currentTempoCorrectionMs,
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
-        bool liveAssistance = false, NbaLiveTiming? liveTiming = null)
+        bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
@@ -169,7 +169,8 @@ internal static class ShotFeedbackAnalysis
         else
         {
             var candidateStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
-            if ((excellentStreak >= 2 || liveAssistance) && Math.Abs(consecutiveTimingDir) == 1 && candidateStep.DeltaMs != 0)
+            if ((excellentStreak >= 2 || liveAssistance) && Math.Abs(consecutiveTimingDir) == 1 && candidateStep.DeltaMs != 0 &&
+                !(liveAssistance && liveTiming?.ClearMiss(read.Timing, finish) == true))
             {
                 heldAfterExcellent = true;
                 timingStep = new(currentCorrectionMs, currentCorrectionMs, 0,
@@ -184,7 +185,7 @@ internal static class ShotFeedbackAnalysis
         }
 
         if (liveAssistance && liveTiming is not null)
-            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped);
+            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, finish);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;

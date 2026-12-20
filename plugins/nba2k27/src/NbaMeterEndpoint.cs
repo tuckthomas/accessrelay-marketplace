@@ -8,7 +8,8 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
     long EarlyLandmark = 0, bool InferredCap = false, double? FillRetreatPx = null,
     int WhiteLineSamples = 0, double? FirstWhiteLinePx = null, double? LastWhiteLinePx = null,
     double? WhiteLineClosestMs = null, double? ClosestWhiteLinePx = null,
-    NbaMeterDetector.Shell? StrokeShell = null);
+    NbaMeterDetector.Shell? StrokeShell = null,
+    int PeakSplitRows = 0, int SettledSolidRows = 0, bool CapRetreat = false, double? ClosestFromAnchorMs = null);
 
 // Shared by the capture and feedback workers for just the selected shot profile.
 // A banner can arrive more than a second after the stick returned to neutral.
@@ -105,6 +106,9 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
     private readonly double[] _recent = new double[5];
     private readonly double?[] _extents = new double?[5];
     private readonly bool[] _masked = new bool[5];
+    private readonly int[] _solid = new int[5];
+    private int _split;
+    private long _splitAt;
     private double? _firstLine, _lastLine, _closestLine, _lineAt;
     private int _lineSamples;
     private double? _priorExtent, _peakExtent;
@@ -139,6 +143,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _firstLine = _lastLine = _closestLine = _lineAt = null;
         _lineSamples = 0;
         _peakAt = 0;
+        _splitAt = 0; _split = 0;
         _closest = double.PositiveInfinity;
         _approached = meter.Progress < .75;
         _continuous = true;
@@ -176,6 +181,13 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         if (_lastRead == 0 && gap < .70 * _bar) _continuous = false;
         if (gap < _closest) { _closest = gap; _closestAt = ticks; }
         double tolerance = Math.Max(1.5, .09 * _bar);
+        if (!_inferredCap && _side != 0 && _approached && gap <= tolerance &&
+            detector.CapRows.Split > _split)
+        {
+            _split = detector.CapRows.Split;
+            _splitAt = ticks;
+        }
+        _solid[_samples % _solid.Length] = detector.CapRows.Solid;
         // The apparent cap can shift by several pixels when the tick clears.
         // Require a repeatable near-top fill length before inferring any retreat.
         if (gap <= tolerance && _priorExtent is { } previous && extent is { } current && Math.Abs(previous - current) <= tolerance &&
@@ -199,6 +211,12 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         if (settled[3] - settled[1] > tolerance) return;
         double stop = settled[2];
         double retreatThreshold = Math.Max(2.5, .14 * _bar);
+        Span<int> solid = stackalloc int[5];
+        _solid.CopyTo(solid);
+        solid.Sort();
+        bool capRetreat = _splitAt > 0 && (ticks - _splitAt) * 1000d / Stopwatch.Frequency >= 50 &&
+            _split >= Math.Max(3, .20 * _bar) && solid[2] >= Math.Max(4, .32 * _bar) &&
+            stop - _closest >= retreatThreshold;
         double? retreat = null;
         if (_peakExtent is { } peak && (ticks - _peakAt) * 1000d / Stopwatch.Frequency >= 50)
         {
@@ -217,13 +235,14 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         bool distant = _closest >= _bar && stop - _closest <= .65 * _bar;
         string position = stop <= tolerance ? "top"
             : stop - _closest >= retreatThreshold && _closest < .40 * _bar &&
-                (_side == 0 || retreat >= retreatThreshold) &&
+                (_side == 0 || retreat >= retreatThreshold || capRetreat) &&
                 (ticks - _closestAt) * 1000d / Stopwatch.Frequency >= 50 ? "reversed"
             : _continuous && stop >= tolerance + 1 && (distant || stop - _closest <= tolerance) &&
                 _masked.AsSpan().Count(true) < 3 ? "short"
             : "unresolved";
         evidence.Publish(new(_generation, _token, _anchor, _landmark, position, _closest, stop, _bar, _samples,
-            _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine, _strokeShell));
+            _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine, _strokeShell,
+            _split, solid[2], capRetreat, Stopwatch.GetElapsedTime(_anchor, _closestAt).TotalMilliseconds));
         if (position != "unresolved") Reset();
     }
 }

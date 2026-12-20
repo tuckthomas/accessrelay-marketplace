@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.35**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to **1.9.0-beta.55** or another build supporting runtime contract 13, then open **Add-Ons → NBA 2K27** and install or update to **2.1.36**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 

@@ -32,6 +32,7 @@ internal sealed class ShotFeedbackLearningGate
         }
         else if (!receipt.EligibleForFeedback) return "Local output timing was not validated. Timing unchanged.";
         if (read.ShotType == "unrecognized") return "Feedback was not recognized reliably; timing unchanged.";
+        if (receipt.StreamDelayChanging) return "Stream delay is settling. Waiting for a stable shot before tuning.";
         if (receipt.StreamTelemetry?.CanAdapt != true)
             return receipt.StreamTelemetry?.Message ?? "No stream-health evidence for this shot; automatic tuning is paused.";
         return null;

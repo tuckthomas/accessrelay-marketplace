@@ -13,6 +13,7 @@ internal interface INbaMeterDetector
     bool Ambiguous { get; }
     bool HasRailIdentity => false;
     double? WhiteLineGapPx => null;
+    (int Split, int Solid) CapRows => default;
     NbaMeterRails? Rails => null;
     bool RailsChanged => false;
     void Reset();

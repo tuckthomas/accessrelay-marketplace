@@ -25,6 +25,9 @@ internal sealed class MeterShotReplay
         public double? ObservedGapPx { get; set; }
         public double? ClosestPx { get; set; }
         public double? FillRetreatPx { get; set; }
+        public int PeakSplitRows { get; set; }
+        public int SettledSolidRows { get; set; }
+        public bool CapRetreat { get; set; }
         public int? WhiteLineSamples { get; set; }
         public double? FirstWhiteLinePx { get; set; }
         public double? LastWhiteLinePx { get; set; }
@@ -147,6 +150,9 @@ internal sealed class MeterShotReplay
         shot.ObservedGapPx = finish.StoppedPx;
         shot.ClosestPx = finish.ClosestPx;
         shot.FillRetreatPx = finish.FillRetreatPx;
+        shot.PeakSplitRows = finish.PeakSplitRows;
+        shot.SettledSolidRows = finish.SettledSolidRows;
+        shot.CapRetreat = finish.CapRetreat;
         shot.WhiteLineSamples = finish.WhiteLineSamples;
         shot.FirstWhiteLinePx = finish.FirstWhiteLinePx;
         shot.LastWhiteLinePx = finish.LastWhiteLinePx;

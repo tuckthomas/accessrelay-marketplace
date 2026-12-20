@@ -291,7 +291,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _detector is NbaMeterDetector curve && curve.OpeningGreen(bgra, width, height, stride, meter) is { } ratio)
         {
             var currentSweep = _sweepTiming;
-            _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, Action.ConfigurationKey, ratio);
+            _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, Action.ConfigurationKey, ratio, meter.Progress);
             if (_opening.MinimalGreen)
             {
                 _minimalGreenSweeps.SeedFrom(_standingSweeps);

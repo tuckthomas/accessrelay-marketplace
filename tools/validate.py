@@ -65,7 +65,7 @@ for item in catalog['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+        assert runtime['contractVersion'] in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         for key, kind in [('assembly','runtime'), ('uiEntry','ui'), ('trainingEntry','workflow'), ('auditEntry','workflow'), ('experimentsEntry','workflow')]:
             assert declared[runtime[key]] == kind

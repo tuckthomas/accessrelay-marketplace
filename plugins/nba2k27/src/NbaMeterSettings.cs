@@ -126,6 +126,7 @@ internal sealed record NbaMeterSettings
             : Trigger == "physicalStick" && Activation == "tap" ? StickDirection.RightDown : null,
         ContinueAfterTriggerRelease = Activation == "tap",
         HoldQualificationMs = Activation == "tap" ? 0 : HoldMs,
+        AdaptStreamDelay = true,
         StrokeDurationMs = StrokeDurationMs, AnchorFraction = AnchorFraction, EndHoldMs = UpHoldMs,
         Curve = SmoothStroke ? VisionStrokeCurve.Smoothstep : VisionStrokeCurve.Linear, ConfigurationKey = Key(profile, settings)
     };

@@ -3,6 +3,7 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 internal sealed partial class NbaMeterDetector
 {
     public double? WhiteLineGapPx { get; private set; }
+    public (int Split, int Solid) CapRows { get; private set; }
 
     // The normal at the top of the same curve used by ReadRibbon. Measure the
     // distance to its outer edge in screen pixels, independently of green depth.
@@ -11,6 +12,7 @@ internal sealed partial class NbaMeterDetector
     {
         extent = null;
         WhiteLineGapPx = null;
+        CapRows = default;
         const double slope = .76 - .07;
         double nx = 1 / Math.Sqrt(1 + slope * slope), ny = -side * slope * nx;
         double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
@@ -59,6 +61,32 @@ internal sealed partial class NbaMeterDetector
         if (tipX < bar || tipX >= width - bar || tipY < bar || tipY >= height - 2 * bar) return null;
 
         static bool White((double Luma, int Chroma) v) => v.Luma >= 148 && v.Chroma <= 45;
+        // At the peak the narrow fill cuts through the colored tip. When the
+        // fill retracts the center returns to the same color as both shoulders.
+        // The transverse white marker cannot satisfy the shoulder test.
+        if (tipVisible && !inferredCap && side != 0)
+        {
+            int split = 0, solid = 0;
+            for (int d = 0; d < .90 * bar; d++)
+            {
+                double cx = tipX - ny * d, cy = tipY + nx * d;
+                bool ColorAt(MeterPixels frame, double offset)
+                {
+                    int px = (int)Math.Round(cx + offset * bar * nx), py = (int)Math.Round(cy + offset * bar * ny);
+                    return (uint)px < (uint)width && (uint)py < (uint)height && MatchesCap(frame, py * stride + px * 4, hue);
+                }
+                if ((!ColorAt(pixels, -.39) && !ColorAt(pixels, -.46)) || (!ColorAt(pixels, .39) && !ColorAt(pixels, .46))) continue;
+                int white = 0, colored = 0;
+                for (int k = -1; k <= 1; k++)
+                {
+                    if (ColorAt(pixels, k * .10)) colored++;
+                    else if (White(Pixel(pixels, width, height, stride, cx + k * .10 * bar * nx, cy + k * .10 * bar * ny))) white++;
+                }
+                if (white >= 2) split++;
+                if (colored >= 2) solid++;
+            }
+            CapRows = (split, solid);
+        }
         // Measure the line across both rails separately from the narrow fill.
         // Keep reading while the line obscures the tip. Never use a missing
         // reading as zero, or a wide patch of floor as a transverse line.

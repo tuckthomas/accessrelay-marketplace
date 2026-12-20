@@ -10,6 +10,7 @@ internal static class VerifiedTimingChecks
         public double Gap;
         public double? Extent { get; set; }
         public double? WhiteLineGapPx { get; set; }
+        public (int Split, int Solid) CapRows { get; set; }
         public double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
             ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
         { extent = Extent; return Gap; }
@@ -26,6 +27,7 @@ internal static class VerifiedTimingChecks
         VerifyEndpointMotion();
         WhiteLineMotion();
         SeparateShotHistories();
+        AdaptiveSessionChecks.Run();
         MeterShellChecks.Run();
         DeferredSweep();
         VerifyBackupOutput();
@@ -108,7 +110,7 @@ internal static class VerifiedTimingChecks
     private static void VerifyEndpointMotion()
     {
         void Check(double? peak, double? settled, double gap, string expected, bool oneFrame = false, double bow = -32,
-            bool movingEdge = false)
+            bool movingEdge = false, int split = 0, int solid = 0)
         {
             var evidence = new NbaMeterEvidence();
             var tracker = new NbaMeterEndpoint(evidence);
@@ -120,6 +122,7 @@ internal static class VerifiedTimingChecks
             {
                 detector.Gap = i < 10 ? 25 : i < 15 ? 0 : gap;
                 detector.Extent = i < 10 ? null : i < (oneFrame ? 11 : 15) ? peak : settled;
+                detector.CapRows = (i == 10 ? split : 0, i >= 15 ? solid : 0);
                 if (movingEdge && i is 15 or 16) detector.Extent = 136;
                 tracker.Observe(detector, default, 100, 100, 400, At(i * 16), context);
             }
@@ -129,6 +132,10 @@ internal static class VerifiedTimingChecks
         Check(130, 132, 4, "unresolved"); // The tick uncovered the green edge.
         Check(130, 132, 4, "unresolved", movingEdge: true);
         Check(138, 130, 5, "unresolved", oneFrame: true);
+        Check(null, null, 11, "reversed", oneFrame: true, split: 6, solid: 10);
+        Check(null, null, 11, "unresolved", oneFrame: true, split: 1, solid: 10);
+        Check(null, null, 11, "unresolved", oneFrame: true, split: 6, solid: 1);
+        Check(null, null, 0, "top", oneFrame: true, split: 6, solid: 0);
         Check(135, null, 5, "unresolved");
         Check(135, 130, 5, "reversed");
         Check(135, 130, 5, "reversed", bow: 32);
