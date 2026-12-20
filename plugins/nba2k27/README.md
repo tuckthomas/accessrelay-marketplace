@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.33**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
+Update Studio to a build supporting runtime contract 12, then open **Add-Ons → NBA 2K27** and install or update to **2.1.34**. The package owns the live feedback reader’s game vocabulary, banner search and matching, live timing corrections, controller presets, recording instructions and replay calibration. Studio owns camera capture, generic OCR inference, controller scheduling and local persistence.
 
 Shot profiles save player height, three-point rating, base and both upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
@@ -31,17 +31,23 @@ prediction target, or 30% fill for a 75% target. This accounts for changes in
 the time between pressing the button and the meter starting to rise.
 The live forecast takes priority until the upstroke starts.
 
-Version 2.1.33 checks left-stick travel when you press the rhythm control.
+Version 2.1.34 measures the Curve meter from the two side rails, top rim and foot.
+Studio follows the white fill up from the foot as the camera moves or zooms.
+The green area can shrink or disappear without resetting progress. A parked
+white line helps locate the rim while it stays still.
+
+Studio checks left-stick travel when you press the rhythm control.
 At half travel or more, Studio allows at least 1,500 ms for a pull-up meter to
 appear. A standing shot keeps its configured acquisition window. The plugin
 tracks a rising Curve meter through a change from a colored tip to a gray rim.
 One missing reading can leave a fresh stroke deadline in place. It cannot
 extend that deadline or make an old frame fresh.
 
-Moving shots learn their own timing and backup references for the session.
-They start with the current correction. Shots reported at 35 feet or farther
-are logged separately because distance arrives after release. They cannot
-change the ordinary correction or supply a new backup. Two verified top
+Stationary shots, pull-ups and deep shots have independent timing histories.
+The result banner confirms distance after release. After a stationary shot
+of at least 35 feet, the next shot from a similar position can use the deep
+correction. Two matching misses can move that correction by up to 2 ms.
+Changing the green area during a shot cannot switch timing groups. Two verified top
 finishes at the same correction limit subsequent automatic changes to 8 ms
 either way until another setting is verified.
 

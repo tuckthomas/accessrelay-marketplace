@@ -2,9 +2,9 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 // One track per HUD layout for the current assistance session. The host still
 // validates every change and is the only owner of the active correction.
-internal sealed class NbaLiveTiming(bool coverage)
+internal sealed class NbaLiveTiming(bool coverage, bool deep = false)
 {
-    private double? _established, _early, _late;
+    private double? _established, _early, _late, _initial;
     private string? _pending, _lastFullPair;
     internal double? ExpectedCorrection { get; private set; }
 
@@ -14,12 +14,13 @@ internal sealed class NbaLiveTiming(bool coverage)
     {
         _early = _late = ExpectedCorrection = null;
         _pending = _lastFullPair = null;
-        if (resetBaseline) _established = null;
+        if (resetBaseline) _initial = _established = null;
     }
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped)
     {
         double current = step.PreviousCorrectionMs;
+        _initial ??= current;
         if (clamped || timing == "excellent")
         {
             bool confirmed = _pending == "excellent" && ExpectedCorrection == current;
@@ -78,7 +79,10 @@ internal sealed class NbaLiveTiming(bool coverage)
 
         // A run of misses cannot erase a verified setting. Move the center
         // only after another two verified finishes or an explicit adjustment.
-        if (_established is { } center)
+        // Range is known only at feedback time. Take small steps even for
+        // repeated misses and keep an initial bound until a finish is verified.
+        if (deep) next = Math.Clamp(next, current - 2, current + 2);
+        if ((_established ?? (deep ? _initial : null)) is { } center)
             next = Math.Clamp(next, center - 8, center + 8);
         next = Math.Clamp(next, Math.Min(current, -100), Math.Max(current, 100));
         ExpectedCorrection = next;

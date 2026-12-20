@@ -39,7 +39,25 @@ include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
 show the outcome of the original input.
 
-## Reading a rhythm shot in 2.1.33
+## Reading a rhythm shot in 2.1.34
+
+Curve progress uses the leading edge of the white strip connected to the
+bottom of the shell. Studio fits both rails again in each picture and checks
+the physical rim and foot. A white line that stays at the same relative height
+can corroborate the rim. A moving line cannot set a release deadline. If the
+artwork lacks a measurable ridge, the original strip reader remains available
+until a physical fit succeeds. Once locked, a missing fit counts as a missing
+reading. The normal one-frame continuity check still applies.
+
+The 75% forecast landmark is about 70% of the outside shell span above the
+foot. The conversion preserves the six saved sweep landmarks so existing
+Curve calibrations remain usable. Arrow 2 uses its own geometry.
+
+For a shot with endpoint evidence, `strokeRimY`, `strokeFootY`, `strokeFillY`
+and `strokeParkedLineY` describe the last tracked picture when Studio confirmed
+the stroke. Values are vertical pixel coordinates in the captured frame.
+`strokeRailWidthPx` and `strokeCurvature` describe the channel. A missing
+parked line leaves its coordinate empty.
 
 `timing` keeps the grade read from 2K. `effectiveTiming` shows the timing evidence
 used for adjustment. For an Excellent grade, check `meterFinish` for a top finish,
@@ -62,19 +80,26 @@ begun. They do not set the target. A line covering the settled edge on three
 of five readings makes a short stop uncertain. A Late grade with a short stop
 or an Early grade with a reversal also holds the timing correction.
 
-`timingGroup` is `stationary`, `moving` or `deep`. A rhythm press with at least
-half of full left-stick travel uses the moving history. `movingAtPress` records
-that decision even if the distance later qualifies as deep. At 35 feet or
-more, feedback stays in the diagnostic history. Studio cannot know that range
-from the result banner until the shot is over. With automatic feedback on,
-new rhythm sweeps wait for a matching result before entering the reference set.
-Moving sweeps can start with the saved curve until enough examples exist.
+`forecastGroup` records the choice before scheduling. `timingGroup` records
+the classification after feedback. At half left-stick travel or more,
+`movingAtPress` selects the moving history. The result banner confirms a
+deep shot at 35 feet or more. A stationary repeat can use the deep history
+on the next press within 15 seconds when the meter faces the same way, its
+scale changes by at most 8%, and the opening rim is within 36% of its prior
+height in screen distance. Camera movement can make this estimate uncertain.
+A closer result after a deep forecast or a moving deep shot holds the
+corrections. Green visibility has no role in that decision.
 
-`actionCorrectionMs` is Studio's shared correction. `movementOffsetMs` is the
-learned difference frozen at the press. Their sum, `effectiveCorrectionMs`,
-applies to live forecasts. `nextMovingCorrectionMs` records the moving setting
-for subsequent pull-ups in this session. Stationary shots keep their saved
-correction. A verified backup already includes its original timing.
+`actionCorrectionMs` is Studio's shared correction. Adding `movementOffsetMs`
+or `deepOffsetMs` gives `effectiveCorrectionMs`. Check `nextMovingCorrectionMs`,
+`nextDeepCorrectionMs` and `deepDeltaMs` for session adjustments. Deep timing
+requires matching feedback at the same correction. Steps are limited to 2 ms
+and stay within 8 ms of the initial or subsequently verified setting.
+Backup references and offsets stay separate by group for this session.
+The three groups save independent sweep curves per profile, capture setup
+and resolution. Moving and deep groups can start from a snapshot of the
+standing curve until they have two sweeps. With automatic feedback on, new
+rhythm sweeps wait for the matching result before entering the saved set.
 
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.

@@ -11,10 +11,10 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
     private long _landmark, _earlyLandmark;
     private readonly NbaMeterSweepTiming _standingSweeps = new(configuration.TargetProgress);
-    private NbaMeterSweepTiming? _movingSweeps;
-    private NbaMeterSweepTiming _sweepTiming => _moving
-        ? _movingSweeps ??= new(configuration.TargetProgress) { Bootstrap = _standingSweeps } : _standingSweeps;
-    private double _movementOffset;
+    private readonly NbaMeterSweepTiming _movingSweeps = new(configuration.TargetProgress);
+    private readonly NbaMeterSweepTiming _deepSweeps = new(configuration.TargetProgress);
+    private NbaMeterSweepTiming _sweepTiming => _moving ? _movingSweeps : _deep ? _deepSweeps : _standingSweeps;
+    private double _groupOffset;
     private readonly NbaMeterTimingStore? _timingStore = profile.MeterTimingDirectory is { } directory
         ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings)) : null;
     private readonly (double Time, double Progress)[] _history = new (double, double)[8];
@@ -26,7 +26,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
     private bool _held, _forecasted, _awaitingStrokeConfirmation;
-    private bool _moving, _missedReading;
+    private bool _moving, _deep, _missedReading;
     private long _lastForecast;
     private bool _backupOffered, _riseReversed;
     private bool _acquired;
@@ -88,7 +88,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _height = height;
             if (_timingStore is not null)
             {
-                _standingSweeps.Restore(_timingStore.Load(width, height, out var rails));
+                _standingSweeps.Restore(_timingStore.Load(width, height, out var rails, out var moving, out var deep));
+                _movingSweeps.Restore(moving);
+                _deepSweeps.Restore(deep);
                 _detector.RestoreRails(rails);
             }
         }
@@ -139,9 +141,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _hostShotToken = context.ShotToken;
             _moving = Action.Kind == VisionActionKind.RightStickStroke && NbaShotTiming.Moving(context.TriggerSample);
             var timing = profile.MeterEvidence.Timing;
-            if (_moving) _standingSweeps.Resolve(timing);
-            else _movingSweeps?.Resolve(timing);
-            _movementOffset = _moving ? timing.BeginMoving(context, Action.ConfigurationKey) : 0;
+            ResolveSweeps();
+            if (_moving) _movingSweeps.SeedFrom(_standingSweeps);
+            _groupOffset = timing.Begin(context, Action.ConfigurationKey, _moving);
             _sweepTiming.StartShot(timing, context, context.Armed && Action.HasAssignedTrigger &&
                 configuration.AutoOcrTiming && settings.PluginAssistance.HasValue);
         }
@@ -281,6 +283,16 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     return Fail($"Meter fill moved backward by {(previous.Progress - meter.Progress) * 100:F1} percentage points. Return to neutral.", meter);
             }
         }
+        if (!_moving && !_forecasted && !_backupOffered && _count == 0 && _last is not { MeasuredFill: true } &&
+            context.Armed && configuration.AutoOcrTiming && Action.Kind == VisionActionKind.RightStickStroke &&
+            meter.Geometry is { } shell && meter.Score >= settings.MinimumConfidence &&
+            profile.MeterEvidence.Timing.LockOpening(context, Action.ConfigurationKey, shell, out double offset))
+        {
+            _deep = true;
+            _groupOffset = offset;
+            _deepSweeps.SeedFrom(_standingSweeps);
+            _deepSweeps.StartShot(profile.MeterEvidence.Timing, context, awaitGrade: true);
+        }
         // Only learn scale after the current shot passed identity and prior-fill checks.
         if (!_detector.HasRailIdentity)
             _detector.ObserveRails(bgra, width, height, stride, meter);
@@ -371,9 +383,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return Observation(message, meter, velocity, confidence, uncertainty);
         }
         // The host adds the shared saved correction once. Apply only the learned
-        // difference for this moving shot, frozen on the original press. A
+        // difference for the group selected before the first forecast. A
         // backup already includes the correction of its verified reference.
-        tau += _movementOffset;
+        tau += _groupOffset;
         if (tau < 0) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
         // An accelerating fit can briefly put the target in the past while the fill
         // is still near the bottom. Sending that estimate would cancel the physical
@@ -458,8 +470,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     {
         MaximumGapMs = IdentityGraceMs;
         _lastForecast = 0;
-        _movementOffset = 0;
-        _missedReading = _moving = false;
+        _groupOffset = 0;
+        _missedReading = _moving = _deep = false;
         _backupOffered = _riseReversed = false;
         _landmark = _earlyLandmark = 0;
         _sweepTiming.BeginHold();
@@ -469,15 +481,25 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();
     }
+    private void ResolveSweeps()
+    {
+        var timing = profile.MeterEvidence.Timing;
+        _standingSweeps.Resolve(timing, _deepSweeps);
+        _movingSweeps.Resolve(timing);
+        _deepSweeps.Resolve(timing, _deepSweeps, expectedDeep: true);
+    }
+
     public void Reset()
     {
         _endpoint.Reset();
-        _standingSweeps.Resolve(profile.MeterEvidence.Timing);
-        if (_standingSweeps.HasNewSweeps || _detector.RailsChanged)
-            _timingStore?.Save(_width, _height, _standingSweeps.Snapshot(), _detector.Rails);
+        ResolveSweeps();
+        if (_standingSweeps.HasNewSweeps || _movingSweeps.HasNewSweeps || _deepSweeps.HasNewSweeps || _detector.RailsChanged)
+            _timingStore?.Save(_width, _height, _standingSweeps.Snapshot(), _detector.Rails,
+                _movingSweeps.Snapshot(), _deepSweeps.Snapshot());
         ClearAttempt();
         _standingSweeps.Reset();
-        _movingSweeps?.Reset();
+        _movingSweeps.Reset();
+        _deepSweeps.Reset();
         _held = false;
         _holdStart = _hostHoldStart = 0;
         _generation = -1;

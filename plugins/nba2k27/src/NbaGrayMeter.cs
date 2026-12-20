@@ -20,7 +20,11 @@ internal sealed partial class NbaMeterDetector
         if (found is { } local && prior is null && initial != settings.Viewport)
         {
             var wide = SearchGray(pixels, width, height, stride, settings.Viewport);
-            if (wide is { } other && !SameCap(local, other)) Ambiguous = true;
+            if (wide is { } other && !SameCap(local, other))
+            {
+                if (!SameStrip(local, other)) Ambiguous = true;
+                else if (other.Score > local.Score) found = other;
+            }
             if (Ambiguous) found = null;
         }
         if (found is null && !Ambiguous && prior.HasValue)
@@ -32,6 +36,8 @@ internal sealed partial class NbaMeterDetector
         {
             double verifiedHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
             found = AlignGrayFill(gray, verifiedHeight, height);
+            if (ReadShell(pixels, width, height, stride, found.Value, captureTicks) is { } shell)
+                found = found.Value with { Geometry = shell };
         }
         long priorTicks = _grayCandidateTicks;
         _grayCandidate = found;
@@ -95,9 +101,23 @@ internal sealed partial class NbaMeterDetector
         // Release the opening measurement only once the next frame has
         // confirmed both the same rails and a rising fill.
         if (!continuing && priorTicks > 0 && priorTicks < captureTicks)
-            ConfirmedGrayOpening = (priorTicks, last);
+            ConfirmedGrayOpening = (priorTicks, last.Geometry is { } geometry ? Project(last, geometry) : last);
         HasRailIdentity = true;
         return current;
+    }
+
+    // Two searches of the same frame can fit different heights to a fading
+    // tip. Require BOTH ends of the measured white strip to coincide in the
+    // image before treating these as duplicate fits. Never bridge frames here.
+    internal static bool SameStrip(Measurement a, Measurement b)
+    {
+        if (!a.MeasuredFill || !b.MeasuredFill || a.FillTopFromCap is not { } edgeA ||
+            b.FillTopFromCap is not { } edgeB || Math.Sign(a.Bow) != Math.Sign(b.Bow) ||
+            Math.Min(a.Height, b.Height) < .85 * Math.Max(a.Height, b.Height)) return false;
+        double radius = .3 * Math.Min(a.Thickness, b.Thickness);
+        static double X(Measurement m, double t) => m.TargetX + 4 * m.Bow * t * (1 - t) + m.End * t;
+        return double.Hypot(X(a, .96) - X(b, .96), a.TargetY - b.TargetY + .96 * (a.Height - b.Height)) <= radius &&
+            double.Hypot(X(a, edgeA / a.Height) - X(b, edgeB / b.Height), a.TargetY - b.TargetY + edgeA - edgeB) <= radius;
     }
 
     // Gray detection starts at the foot of the lit strip. Keep both observed ends of
@@ -207,7 +227,8 @@ internal sealed partial class NbaMeterDetector
             if (candidate is not { } meter) continue;
             if (meter.TargetX < viewport.Left * width || meter.TargetX >= (viewport.Left + viewport.Width) * width ||
                 meter.TargetY < viewport.Top * height) continue;
-            if (best is { } other && !SameCap(meter, other)) { Ambiguous = true; return null; }
+            if (best is { } other && !SameCap(meter, other) && !SameStrip(meter, other))
+            { Ambiguous = true; return null; }
             if (best is null || meter.Score > best.Value.Score) best = meter;
         }
         return best;

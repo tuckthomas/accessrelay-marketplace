@@ -16,6 +16,8 @@ internal sealed class MeterShotReplay
         public double? FirstForecastMs { get; set; }
         public double? StartMs { get; set; }
         public bool? Backup { get; set; }
+        public string? ForecastGroup { get; set; }
+        public double? GroupOffsetMs { get; set; }
         public string? Cancellation { get; set; }
         public string? ObservedFinish { get; set; }
         public double? ObservedGapPx { get; set; }
@@ -123,6 +125,9 @@ internal sealed class MeterShotReplay
         if (receipt.Outcome != VisionActionOutcome.Completed) return;
         shot.StartMs = shot.Ms(receipt.StartedTimestamp);
         shot.Backup = receipt.UsedTimingBackup;
+        shot.ForecastGroup ??= _evidence.Timing.UsedDeep(receipt.SessionGeneration, receipt.ShotToken) ? "deep" :
+            NbaShotTiming.Moving(receipt.TriggerSample) ? "moving" : "stationary";
+        shot.GroupOffsetMs ??= _evidence.Timing.UsedOffset(receipt);
         if (_evidence.Match(receipt) is not { } finish) return;
         shot.ObservedFinish = finish.Position;
         shot.ObservedGapPx = finish.StoppedPx;

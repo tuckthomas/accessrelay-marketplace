@@ -30,7 +30,17 @@ internal static class MeterDiagnosticChecks
             var sweeps = rootRef.GetProperty("references").Deserialize<NbaMeterSweep[]>(NbaMeterSettings.Json)!;
             if (!sweeps.All(NbaMeterSweep.IsValid) || sweeps.Length is < 2 or > 5) throw new InvalidDataException("Invalid sweep references.");
             var rails = rootRef.TryGetProperty("rails", out var savedRails) ? savedRails.Deserialize<NbaMeterRails?>(NbaMeterSettings.Json) : null;
-            new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(), rootRef.GetProperty("height").GetInt32(), sweeps, rails);
+            NbaMeterSweep[] ReadGroup(string name)
+            {
+                if (!rootRef.TryGetProperty("version", out var version) || version.GetInt32() != 4 ||
+                    !rootRef.TryGetProperty(name, out var group)) return [];
+                var curves = group.Deserialize<NbaMeterSweep[]>(NbaMeterSettings.Json);
+                if (curves is null || curves.Length > NbaMeterSweepTiming.Capacity || !curves.All(NbaMeterSweep.IsValid))
+                    throw new InvalidDataException($"Invalid {name} sweep references.");
+                return curves;
+            }
+            new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(),
+                rootRef.GetProperty("height").GetInt32(), sweeps, rails, ReadGroup("moving"), ReadGroup("deep"));
         }
         var detector = new NbaMeterDetector(config);
         using var pixelData = pixelReport is null or "-" ? null : JsonDocument.Parse(File.ReadAllBytes(pixelReport));

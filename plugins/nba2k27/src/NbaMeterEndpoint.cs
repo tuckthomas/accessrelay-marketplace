@@ -7,14 +7,15 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
     string Position, double ClosestPx, double StoppedPx, double CapWidthPx, int Samples,
     long EarlyLandmark = 0, bool InferredCap = false, double? FillRetreatPx = null,
     int WhiteLineSamples = 0, double? FirstWhiteLinePx = null, double? LastWhiteLinePx = null,
-    double? WhiteLineClosestMs = null, double? ClosestWhiteLinePx = null);
+    double? WhiteLineClosestMs = null, double? ClosestWhiteLinePx = null,
+    NbaMeterDetector.Shell? StrokeShell = null);
 
 // Shared by the capture and feedback workers for just the selected shot profile.
 // A banner can arrive more than a second after the stick returned to neutral.
 internal sealed class NbaMeterEvidence
 {
     private volatile NbaMeterFinish? _finish;
-    private volatile Reference? _reference, _movingReference;
+    private volatile Reference? _reference, _movingReference, _deepReference;
     internal NbaShotTiming Timing { get; } = new();
     private sealed record Reference(long Generation, string Key, long PressToAnchor, long LandmarkToAnchor,
         long EarlyToAnchor, int AdjustmentMs = 0, int PendingDirection = 0);
@@ -24,14 +25,15 @@ internal sealed class NbaMeterEvidence
         _finish is { } result && result.Generation == receipt.SessionGeneration &&
         result.Token == receipt.ShotToken && result.Anchor == receipt.AnchorTimestamp ? result : null;
 
-    private Reference? Get(bool moving) => moving ? _movingReference : _reference;
-    private void Set(bool moving, Reference? value)
+    private Reference? Get(bool moving, bool deep = false) => deep ? _deepReference : moving ? _movingReference : _reference;
+    private void Set(bool moving, Reference? value, bool deep = false)
     {
-        if (moving) _movingReference = value;
+        if (deep) _deepReference = value;
+        else if (moving) _movingReference = value;
         else _reference = value;
     }
-    internal void Forget(bool moving = false) => Set(moving, null);
-    internal int Adjustment(bool moving) => Get(moving)?.AdjustmentMs ?? 0;
+    internal void Forget(bool moving = false, bool deep = false) => Set(moving, null, deep);
+    internal int Adjustment(bool moving, bool deep = false) => Get(moving, deep)?.AdjustmentMs ?? 0;
     internal int BackupAdjustmentMs => _reference?.AdjustmentMs ?? 0;
 
     // Only the feedback worker writes this immutable reference. A backup can
@@ -39,7 +41,8 @@ internal sealed class NbaMeterEvidence
     internal int RefineBackup(VisionActionReceipt receipt, NbaMeterFinish? finish, string timing)
     {
         bool moving = NbaShotTiming.Moving(receipt.TriggerSample);
-        var prior = Get(moving);
+        bool deep = Timing.UsedDeep(receipt.SessionGeneration, receipt.ShotToken);
+        var prior = Get(moving, deep);
         if (prior is null || prior.Generation != receipt.SessionGeneration || prior.Key != receipt.ConfigurationKey ||
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
@@ -55,7 +58,7 @@ internal sealed class NbaMeterEvidence
         }
         bool pair = direction != 0 && direction == prior.PendingDirection;
         int next = pair ? Math.Clamp(prior.AdjustmentMs + 2 * direction, -8, 8) : prior.AdjustmentMs;
-        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction });
+        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, deep);
         return next - prior.AdjustmentMs;
     }
 
@@ -73,16 +76,17 @@ internal sealed class NbaMeterEvidence
         long fromEarly = finish.EarlyLandmark > press.Timestamp && finish.EarlyLandmark < finish.Anchor
             ? finish.Anchor - finish.EarlyLandmark : 0;
         bool moving = NbaShotTiming.Moving(press);
-        var prior = Get(moving);
+        bool deep = Timing.IsDeep(receipt.SessionGeneration, receipt.ShotToken) == true;
+        var prior = Get(moving, deep);
         int adjustment = prior?.Generation == receipt.SessionGeneration && prior.Key == receipt.ConfigurationKey
             ? prior.AdjustmentMs : 0;
-        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment));
+        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment), deep);
     }
 
     internal long? Backup(VisionSignalContext context, string key, long landmark, long earlyLandmark, out bool aligned)
     {
         aligned = false;
-        var prior = Get(NbaShotTiming.Moving(context.TriggerSample));
+        var prior = Get(NbaShotTiming.Moving(context.TriggerSample), Timing.UsedDeep(context.SessionGeneration, context.ShotToken));
         if (prior is null || !context.Armed || context.ShotToken <= 0 || prior.Key != key ||
             context.ShotStartedTimestamp <= 0 || prior.Generation != context.SessionGeneration) return null;
         aligned = landmark >= context.ShotStartedTimestamp && prior.LandmarkToAnchor > 0;
@@ -104,6 +108,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
     private double? _firstLine, _lastLine, _closestLine, _lineAt;
     private int _lineSamples;
     private double? _priorExtent, _peakExtent;
+    private NbaMeterDetector.Shell? _strokeShell;
     private long _peakAt;
     private long _generation, _token, _anchor, _landmark, _earlyLandmark, _lastRead, _closestAt;
     private double _x, _y, _bar, _height, _closest, _side;
@@ -123,6 +128,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _landmark = landmark;
         _earlyLandmark = earlyLandmark;
         _inferredCap = meter.InferredCap;
+        _strokeShell = meter.Geometry;
         _height = meter.Height;
         _x = meter.TargetX; _y = meter.TargetY;
         _bar = meter.Thickness;
@@ -217,7 +223,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
                 _masked.AsSpan().Count(true) < 3 ? "short"
             : "unresolved";
         evidence.Publish(new(_generation, _token, _anchor, _landmark, position, _closest, stop, _bar, _samples,
-            _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine));
+            _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine, _strokeShell));
         if (position != "unresolved") Reset();
     }
 }

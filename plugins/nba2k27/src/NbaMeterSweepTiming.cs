@@ -33,10 +33,15 @@ internal sealed class NbaMeterSweepTiming(double target)
     private NbaMeterDetector.Measurement? _previous;
     // Gray meters can bootstrap from verified sweeps. Their own observations
     // stay local to this session and never replace a measured-cap reference.
-    internal NbaMeterSweepTiming? Bootstrap { get; init; }
+    private readonly Queue<NbaMeterSweep> _baseline = new();
+    internal void SeedFrom(NbaMeterSweepTiming source)
+    {
+        if (_baseline.Count > 0 || source._completed.Count < 2) return;
+        foreach (var curve in source._completed) _baseline.Enqueue(curve);
+    }
     private Queue<NbaMeterSweep> References =>
         _gray && _graySweeps.Count >= 2 ? _graySweeps :
-        _completed.Count < 2 && Bootstrap?._completed.Count >= 2 ? Bootstrap._completed :
+        _completed.Count < 2 && _baseline.Count >= 2 ? _baseline :
         _gray && _completed.Count < 2 ? _graySweeps : _completed;
     private (long Generation, long Token)? _awaitGrade;
     private (long Generation, long Token, NbaMeterSweep Sweep, bool Gray)? _pending;
@@ -51,10 +56,11 @@ internal sealed class NbaMeterSweepTiming(double target)
         BeginHold();
     }
 
-    internal void Resolve(NbaShotTiming timing)
+    internal void Resolve(NbaShotTiming timing, NbaMeterSweepTiming? deepSweeps = null, bool expectedDeep = false)
     {
         if (_pending is not { } p || timing.IsDeep(p.Generation, p.Token) is not { } deep) return;
-        if (!deep) Add(p.Sweep, p.Gray);
+        if (deep) deepSweeps?.Add(p.Sweep, p.Gray);
+        else if (!expectedDeep) Add(p.Sweep, p.Gray);
         _pending = null;
     }
 
@@ -85,6 +91,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         _awaitGrade = null;
         _pending = null;
         _completed.Clear();
+        _baseline.Clear();
         _graySweeps.Clear();
         HasNewSweeps = false;
     }
@@ -122,8 +129,11 @@ internal sealed class NbaMeterSweepTiming(double target)
             time > _lastTime && time - _lastTime <= 70 && meter.Height / opening.Height is >= .8 and <= 1.25 &&
             Math.Abs(meter.Bounds.Left - opening.Bounds.Left) <= .08 && Math.Abs(meter.Bounds.Top - opening.Bounds.Top) <= .08)
             BeginHold(learn: false);
-        if (_readingCount == 0) _gray = meter.InferredCap;
-        else if (meter.InferredCap != _gray) _canLearn = false;
+        // A physical sweep uses the same units with or without a colored cap.
+        // Only legacy readings depend on the inferred tip.
+        bool gray = meter.InferredCap && !meter.Geometry.HasValue;
+        if (_readingCount == 0) _gray = gray;
+        else if (gray != _gray) _canLearn = false;
         _readingCount++;
         if (_previous is not { } previous)
         {

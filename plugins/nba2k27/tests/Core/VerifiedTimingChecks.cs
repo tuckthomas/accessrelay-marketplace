@@ -26,6 +26,7 @@ internal static class VerifiedTimingChecks
         VerifyEndpointMotion();
         WhiteLineMotion();
         SeparateShotHistories();
+        MeterShellChecks.Run();
         DeferredSweep();
         VerifyBackupOutput();
         foreach (string reason in new[] { "Stroke missed", "Stroke missed.", "Stroke missed. " })
@@ -199,13 +200,15 @@ internal static class VerifiedTimingChecks
             throw new Exception("A pull-up borrowed a stationary backup.");
         if (Grade("early", moving: true) != "moving" || Grade("late", "35'0") != "deep" ||
             Grade("late", "41 ft") != "deep" || Grade("early", moving: true) != "moving" ||
-            shared != -7.5 || evidence.Timing.MovingOffset(1, "key") != 4 || evidence.Timing.MovingOffset(2, "key") != 0)
+            shared != -7.5 || evidence.Timing.MovingOffset(1, "key") != 4 || evidence.Timing.MovingOffset(2, "key") != 0 ||
+            evidence.Timing.DeepOffset(1, "key") != -2 || evidence.Timing.DeepOffset(2, "key") != 0)
             throw new Exception("Deep or moving shots contaminated another timing group.");
         Grade("late", moving: true, finish: "short");
         Grade("late", moving: true);
         if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
-        if (shared != .5 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5)
+        if (shared != .5 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
+            shared + evidence.Timing.DeepOffset(1, "key") != -9.5)
             throw new Exception("Established stationary timing drifted or changed the learned moving correction.");
         if (!NbaShotTiming.Deep("35 ft") || NbaShotTiming.Deep("34'11") || NbaShotTiming.Deep(null))
             throw new Exception("The deep-shot boundary changed.");

@@ -13,7 +13,8 @@ internal readonly record struct NbaMeterRails(double HeightPx, double ThicknessP
 internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileId, string contextKey)
 {
     private sealed record Document(int Version, string ContextKey, int Width, int Height,
-        double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null);
+        double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null,
+        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? Deep = null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private string PathFor(int width, int height) => Path.Combine(profileDirectory, "MeterTiming",
@@ -22,8 +23,13 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
     internal NbaMeterSweep[] Load(int width, int height) => Load(width, height, out _);
 
     internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails)
+        => Load(width, height, out rails, out _, out _);
+
+    internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
+        out NbaMeterSweep[] moving, out NbaMeterSweep[] deep)
     {
         rails = null;
+        moving = deep = [];
         try
         {
             using var input = new FileStream(PathFor(width, height), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -34,25 +40,36 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             {
                 { Version: 1, Sweeps.Length: > 0 and <= NbaMeterSweepTiming.Capacity } =>
                     doc.Sweeps.Select(NbaMeterSweep.FromLegacy).ToArray(),
-                { Version: 2 or 3, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
+                { Version: 2 or 3 or 4, References.Length: > 0 and <= NbaMeterSweepTiming.Capacity } => doc.References,
                 _ => []
             };
-            if (doc.Version == 3 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
+            if (doc.Version is 3 or 4 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
+            if (doc.Version == 4)
+            {
+                if (Valid(doc.Moving)) moving = doc.Moving!;
+                if (Valid(doc.Deep)) deep = doc.Deep!;
+            }
             return references.All(NbaMeterSweep.IsValid) ? references : [];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
-    internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null)
+    private static bool Valid(NbaMeterSweep[]? curves) =>
+        curves is { Length: <= NbaMeterSweepTiming.Capacity } && curves.All(NbaMeterSweep.IsValid);
+
+    internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null,
+        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? deep = null)
     {
         if (rails is { } saved && !saved.ValidFor(height)) rails = null;
-        if ((sweeps.Length == 0 && rails is null) || sweeps.Length > NbaMeterSweepTiming.Capacity ||
-            !sweeps.All(NbaMeterSweep.IsValid)) return;
+        moving ??= [];
+        deep ??= [];
+        if (sweeps.Length + moving.Length + deep.Length == 0 && rails is null ||
+            !Valid(sweeps) || !Valid(moving) || !Valid(deep)) return;
         try
         {
             string path = PathFor(width, height);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var document = new Document(rails.HasValue ? 3 : 2, contextKey, width, height, References: sweeps, Rails: rails);
+            var document = new Document(4, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving, Deep: deep);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }

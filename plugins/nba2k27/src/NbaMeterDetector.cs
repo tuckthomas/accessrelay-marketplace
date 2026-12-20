@@ -44,6 +44,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         internal bool InferredCap { get; init; }
         internal bool ConfirmedRelocation { get; init; }
         internal double? FillTopFromCap { get; init; }
+        internal Shell? Geometry { get; init; }
     }
     private bool[] _mask = [];
     private int[] _queue = [];
@@ -58,6 +59,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     private int _caplessFrames;
     public void Reset()
     {
+        ClearShell();
         HasRailIdentity = _grayNeedsClear = Ambiguous = false;
         ConfirmedGrayOpening = null;
         _grayCandidateTicks = 0;
@@ -199,7 +201,13 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 }
             }
         }
-        return result;
+        if (result is not { MeasuredFill: true } located) return result;
+        if (located.Geometry is { } grayShell) return Project(located, grayShell);
+        if (ReadShell(pixels, width, height, stride, located, captureTicks) is { } shell)
+            return Project(located, shell);
+        // Flat meter artwork can lack a physical ridge. Never switch an established
+        // physical sweep back to centroid-relative readings during a dropout.
+        return _shell.HasValue ? null : located;
     }
     private Measurement? TrackRibbon(MeterPixels pixels, int width, int height, int stride,
         Measurement prior, Measurement? tip, double dx, double dy, double elapsedMs)

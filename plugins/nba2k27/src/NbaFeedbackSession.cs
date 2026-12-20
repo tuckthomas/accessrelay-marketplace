@@ -9,11 +9,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 {
     private readonly ShotFeedbackBannerSequence _sequence = new();
     private readonly ShotFeedbackLearningGate _feedbackLearning = new();
-    private readonly History _standing = new(), _moving = new();
+    private readonly History _standing = new(), _moving = new(), _deep = new(true);
     private int _misses;
-    private sealed class History
+    private sealed class History(bool deep = false)
     {
-        internal readonly NbaLiveTiming Distance = new(false), Coverage = new(true);
+        internal readonly NbaLiveTiming Distance = new(false, deep), Coverage = new(true, deep);
         internal NbaLiveTiming? Track;
         internal int Direction, TempoDirection, Excellent;
         internal void Reset(NbaLiveTiming? track, bool resetBaseline = false)
@@ -70,10 +70,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
         bool moving = rhythmMode && NbaShotTiming.Moving(latestReceipt.TriggerSample);
         bool deep = NbaShotTiming.Deep(read.Distance);
-        var history = moving ? _moving : _standing;
-        double offset = moving ? evidence?.Timing.UsedOffset(latestReceipt) ?? 0 : 0;
+        var history = deep ? _deep : moving ? _moving : _standing;
+        bool usedDeep = evidence?.Timing.UsedDeep(latestReceipt.SessionGeneration, latestReceipt.ShotToken) == true;
+        double offset = moving || usedDeep ? evidence?.Timing.UsedOffset(latestReceipt) ?? 0 : 0;
         double shotTiming = currentTiming + offset;
-        double? movingNext = null;
+        double? movingNext = null, deepNext = null;
         var finish = evidence?.Match(latestReceipt);
         var effectiveTiming = read.Timing;
         var current = context.Current;
@@ -98,9 +99,13 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (classified)
         {
             evidence?.Timing.Classify(latestReceipt, deep);
-            // Distance first becomes known in the result banner. Preserve that
-            // result in its own history without guessing the next shot's range.
-            if (deep) return Plan(null, "Deep shot recorded separately. Live timing unchanged.");
+            // Do not attribute the wrong correction to a normal shot when the
+            // player stepped in, or pool a moving three with a deep spot-up.
+            if (usedDeep && !deep || moving && deep || latestReceipt.UsedTimingBackup && deep != usedDeep)
+                learningBlocked = "Shot range or movement changed. Timing held.";
+            else if (deep && evidence is not null && offset !=
+                evidence.Timing.DeepOffset(latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey))
+                learningBlocked = "Deep shot recorded at a different correction. Timing held.";
         }
         if (latestReceipt.UsedTimingBackup)
         {
@@ -121,7 +126,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             bool changed = track?.ExpectedCorrection is { } expected && expected != shotTiming;
             if (history.Track != track || changed)
             {
-                if (history.Track is not null) evidence?.Forget(moving);
+                if (history.Track is not null) evidence?.Forget(moving, deep);
                 history.Reset(track, changed);
             }
             if ((finish?.Position, read.Timing) is ("short", "late" or "slightlyLate") or ("reversed", "early" or "slightlyEarly"))
@@ -147,12 +152,14 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 liveAssistance: true, liveTiming: track);
             string note = effectiveTiming == read.Timing ? "" : finish?.Position == "short"
                 ? "2K reported Excellent. The fill stopped short. " : "2K reported Excellent. The fill backed away from the top. ";
-            if (moving)
+            if (moving || deep)
             {
+                string group = deep ? "Deep" : "Moving";
                 if (evidence is null || !context.CanAdjust(step.Timing.NextCorrectionMs))
-                    return Plan(null, "Moving shot recorded. Timing held.");
-                movingNext = step.Timing.NextCorrectionMs;
-                return Plan(null, "Moving shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
+                    return Plan(null, group + " shot recorded. Timing held.");
+                if (deep) deepNext = step.Timing.NextCorrectionMs;
+                else movingNext = step.Timing.NextCorrectionMs;
+                return Plan(null, group + " shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
             }
             return Plan(step.Changed ? step.Timing.NextCorrectionMs : null, note + step.Message, step.SuggestedPracticeTempoMs);
         }
@@ -168,8 +175,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 
         FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null)
         {
-            if (movingNext.HasValue)
-                evidence!.Timing.Applied(latestReceipt, currentTiming, movingNext);
+            if (movingNext.HasValue || deepNext.HasValue)
+                evidence!.Timing.Applied(latestReceipt, currentTiming, movingNext, deepNext);
             return new(proposed, message, (applied, status) =>
             {
                 if (proposed.HasValue && applied == proposed.Value)
@@ -177,7 +184,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 return BuildOcrEntry(context, read, latestReceipt,
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
                     active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, effectiveTiming,
-                    evidence?.Adjustment(moving) ?? 0, backupDelta, moving, deep, offset, movingNext,
+                    evidence?.Adjustment(moving, deep) ?? 0, backupDelta, moving, deep, usedDeep, offset, movingNext, deepNext,
                     learningBlocked is null, suggestedTempo);
             });
         }
@@ -187,7 +194,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
         double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message,
         NbaMeterFinish? finish, string effectiveTiming, int backupAdjustmentMs, int backupDeltaMs,
-        bool moving, bool deep, double offset, double? movingNext, bool qualified, double? suggestedPracticeTempoMs = null) => new
+        bool moving, bool deep, bool usedDeep, double offset, double? movingNext, double? deepNext,
+        bool qualified, double? suggestedPracticeTempoMs = null) => new
     {
         timestampUtc = DateTimeOffset.UtcNow,
         profileId = context.ProfileId?.ToString() ?? "",
@@ -199,6 +207,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         whiteLineSamples = finish?.WhiteLineSamples, firstWhiteLinePx = finish?.FirstWhiteLinePx,
         lastWhiteLinePx = finish?.LastWhiteLinePx, closestWhiteLinePx = finish?.ClosestWhiteLinePx,
         whiteLineClosestMs = finish?.WhiteLineClosestMs,
+        strokeRimY = finish?.StrokeShell?.Rim, strokeFootY = finish?.StrokeShell?.Foot,
+        strokeRailWidthPx = finish?.StrokeShell?.Width, strokeCurvature = finish?.StrokeShell?.Curvature,
+        strokeFillY = finish?.StrokeShell?.LeadingEdge, strokeParkedLineY = finish?.StrokeShell?.ParkedLine,
         receipt.UsedCaptureGapTiming, receipt.UsedTimingBackup,
         backupOutputValidated = receipt.UsedTimingBackup
             ? ShotFeedbackLearningGate.ValidBackupOutput(receipt, read.CaptureTicks, context.Settings.MaximumLatenessMs) : (bool?)null,
@@ -206,8 +217,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         receipt.AnchorLatenessMs, receipt.EligibleForFeedback, receipt.StreamTelemetry,
         actionCorrectionMs = receipt.CorrectionMs, actionTempoCorrectionMs = receipt.TempoCorrectionMs,
         timingGroup = deep ? "deep" : moving ? "moving" : "stationary", movingAtPress = moving,
-        movementOffsetMs = offset, effectiveCorrectionMs = receipt.CorrectionMs + offset, nextMovingCorrectionMs = movingNext,
-        feedbackEligible = qualified && !deep && read.Disposition is null && read.ShotType != "unrecognized" && effectiveTiming != "unresolved"
+        forecastGroup = usedDeep ? "deep" : moving ? "moving" : "stationary",
+        movementOffsetMs = moving ? offset : 0, deepOffsetMs = usedDeep ? offset : 0,
+        effectiveCorrectionMs = receipt.CorrectionMs + offset, nextMovingCorrectionMs = movingNext,
+        nextDeepCorrectionMs = deepNext, deepDeltaMs = deepNext - (receipt.CorrectionMs + offset),
+        feedbackEligible = qualified && read.Disposition is null && read.ShotType != "unrecognized" && effectiveTiming != "unresolved"
             && !receipt.UsedTimingBackup && !receipt.UsedCaptureGapTiming && receipt.EligibleForFeedback
             && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.CanAdapt == true,
         feedbackContext = string.Join(" / ", new[] { read.ShotType, read.Distance, read.Coverage }.OfType<string>()),
