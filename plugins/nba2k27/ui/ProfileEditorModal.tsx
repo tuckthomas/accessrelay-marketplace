@@ -1,26 +1,47 @@
 import {
-  React, useState, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
+  React, useRef, useState, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
   Select, SelectOption, Slider, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
 import {
-  MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES,
-  formatFeetInches, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
+  DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES,
+  findGoatBuild, formatFeetInches, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
   paddleTriggers, parseFeetInches, shootButtons, splitFeetInches, suggestedCopyName, triggerLabels,
+  type BuildType,
 } from './ShotProfile.js';
+
+function normalizeBuildType(value: unknown): BuildType {
+  return value === 'goat' ? 'goat' : 'custom';
+}
 
 export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
   profile: any; isSaved: boolean; fingerprint: string; settings?: any; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
 }) {
-  const fallbackHeight = typeof profile.heightInches === 'number' && Number.isFinite(profile.heightInches)
-    ? profile.heightInches
-    : 78;
+  const initialBuildType = normalizeBuildType(profile.buildType);
+  const initialGoatPreset = initialBuildType === 'goat'
+    ? (findGoatBuild(profile.goatBuild) ?? GOAT_BUILDS[0])
+    : undefined;
+  const fallbackHeight = initialGoatPreset?.heightInches
+    ?? (typeof profile.heightInches === 'number' && Number.isFinite(profile.heightInches) ? profile.heightInches : 78);
   const defaultCopyName = suggestedCopyName(profile.name);
   const initialHeight = splitFeetInches(fallbackHeight);
-  const initialWingspanValue = typeof profile.wingspanInches === 'number' && Number.isFinite(profile.wingspanInches)
-    ? profile.wingspanInches
-    : fallbackHeight;
+  const initialWingspanValue = initialGoatPreset?.wingspanInches
+    ?? (typeof profile.wingspanInches === 'number' && Number.isFinite(profile.wingspanInches) ? profile.wingspanInches : fallbackHeight);
   const initialWingspan = splitFeetInches(initialWingspanValue);
+  const baselineProfile = {
+    ...profile,
+    isOnline: !!profile.isOnline,
+    buildType: initialBuildType,
+    goatBuild: initialGoatPreset?.id ?? '',
+    ...(initialGoatPreset ? {
+      heightInches: initialGoatPreset.heightInches,
+      wingspanInches: initialGoatPreset.wingspanInches,
+      base: initialGoatPreset.base,
+      upperRelease1: initialGoatPreset.upperRelease1,
+      upperRelease2: initialGoatPreset.upperRelease2,
+      release1Percent: initialGoatPreset.release1Percent,
+    } : {}),
+  };
   // A new player starts with the defaults, never the selected player's calibration.
   const source = isSaved ? settings : undefined;
   const baseConfig = initialConfig(source, assistance);
@@ -32,7 +53,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     shootButton: baseTiming.shootButton ?? 'x',
   };
 
-  const [p, setP] = useState({ ...profile, isOnline: !!profile.isOnline });
+  const [p, setP] = useState(baselineProfile);
   const [operation, setOperation] = useState<'edit' | 'copy' | 'delete'>('edit');
   const [copyName, setCopyName] = useState(defaultCopyName);
   const [feet, setFeet] = useState(initialHeight.feet);
@@ -42,10 +63,26 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const [controls, setControls] = useState(initialControls);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
+  const lastGoatId = useRef(initialGoatPreset?.id ?? DEFAULT_GOAT_BUILD_ID);
+  const customDraft = useRef<{
+    feet: string; inches: string; wingspanFeet: string; wingspanInches: string;
+    threePointRating: number; shotSpeed: number; base: string; upperRelease1: string; upperRelease2: string; release1Percent: number;
+  }>({
+    feet: initialBuildType === 'custom' ? initialHeight.feet : '6',
+    inches: initialBuildType === 'custom' ? initialHeight.inches : '6',
+    wingspanFeet: initialBuildType === 'custom' ? initialWingspan.feet : '6',
+    wingspanInches: initialBuildType === 'custom' ? initialWingspan.inches : '6',
+    threePointRating: initialBuildType === 'custom' ? (profile.threePointRating ?? 80) : 80,
+    shotSpeed: profile.shotSpeed ?? 4,
+    base: initialBuildType === 'custom' ? (profile.base ?? '') : '',
+    upperRelease1: initialBuildType === 'custom' ? (profile.upperRelease1 ?? '') : '',
+    upperRelease2: initialBuildType === 'custom' ? (profile.upperRelease2 ?? '') : '',
+    release1Percent: initialBuildType === 'custom' ? (profile.release1Percent ?? 50) : 50,
+  });
 
   const controlsChanged = JSON.stringify(controls) !== JSON.stringify(initialControls);
   const profileChanged = !isSaved
-    || JSON.stringify(p) !== JSON.stringify({ ...profile, isOnline: !!profile.isOnline })
+    || JSON.stringify(p) !== JSON.stringify(baselineProfile)
     || feet !== initialHeight.feet
     || inches !== initialHeight.inches
     || wingspanFeet !== initialWingspan.feet
@@ -63,7 +100,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     else action();
   };
   const reset = () => {
-    setP({ ...profile, isOnline: !!profile.isOnline });
+    setP(baselineProfile);
     setFeet(initialHeight.feet);
     setInches(initialHeight.inches);
     setWingspanFeet(initialWingspan.feet);
@@ -75,13 +112,79 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const editControl = (key: keyof typeof initialControls, value: string) =>
     setControls(old => ({ ...old, [key]: value }));
 
+  const isGoat = normalizeBuildType(p.buildType) === 'goat';
+  const activeGoat = isGoat ? (findGoatBuild(p.goatBuild) ?? GOAT_BUILDS[0]) : undefined;
+
+  function applyGoatPreset(id: string) {
+    const preset = findGoatBuild(id) ?? GOAT_BUILDS[0];
+    lastGoatId.current = preset.id;
+    const nextHeight = splitFeetInches(preset.heightInches);
+    const nextWingspan = splitFeetInches(preset.wingspanInches);
+    setFeet(nextHeight.feet);
+    setInches(nextHeight.inches);
+    setWingspanFeet(nextWingspan.feet);
+    setWingspanInches(nextWingspan.inches);
+    setP((old: any) => ({
+      ...old,
+      buildType: 'goat',
+      goatBuild: preset.id,
+      heightInches: preset.heightInches,
+      wingspanInches: preset.wingspanInches,
+      threePointRating: preset.threePointRating,
+      shotSpeed: preset.defaultShotSpeed,
+      base: preset.base,
+      upperRelease1: preset.upperRelease1,
+      upperRelease2: preset.upperRelease2,
+      release1Percent: preset.release1Percent,
+    }));
+  }
+
+  function selectBuildType(nextType: BuildType) {
+    if (nextType === (isGoat ? 'goat' : 'custom')) return;
+    if (nextType === 'goat') {
+      customDraft.current = {
+        feet, inches, wingspanFeet, wingspanInches,
+        threePointRating: p.threePointRating,
+        shotSpeed: p.shotSpeed,
+        base: p.base,
+        upperRelease1: p.upperRelease1,
+        upperRelease2: p.upperRelease2,
+        release1Percent: p.release1Percent,
+      };
+      applyGoatPreset(lastGoatId.current);
+      return;
+    }
+    if (p.goatBuild) lastGoatId.current = p.goatBuild;
+    const savedCustom = customDraft.current;
+    const h = parseFeetInches(savedCustom.feet, savedCustom.inches);
+    const w = parseFeetInches(savedCustom.wingspanFeet, savedCustom.wingspanInches);
+    setFeet(savedCustom.feet);
+    setInches(savedCustom.inches);
+    setWingspanFeet(savedCustom.wingspanFeet);
+    setWingspanInches(savedCustom.wingspanInches);
+    setP((old: any) => ({
+      ...old,
+      buildType: 'custom',
+      goatBuild: '',
+      heightInches: Number.isFinite(h) ? h : 78,
+      wingspanInches: Number.isFinite(w) ? w : 78,
+      threePointRating: savedCustom.threePointRating,
+      shotSpeed: savedCustom.shotSpeed,
+      base: savedCustom.base,
+      upperRelease1: savedCustom.upperRelease1,
+      upperRelease2: savedCustom.upperRelease2,
+      release1Percent: savedCustom.release1Percent,
+    }));
+  }
+
   const parsedHeight = parseFeetInches(feet, inches);
   const validHeight = Number.isFinite(parsedHeight) && parsedHeight >= MIN_HEIGHT_INCHES && parsedHeight <= MAX_HEIGHT_INCHES;
-  const activeHeight = validHeight ? parsedHeight : fallbackHeight;
-  const minWingspan = activeHeight;
-  const maxWingspan = activeHeight + MAX_WINGSPAN_OFFSET_INCHES;
+  const activeHeight = activeGoat?.heightInches ?? (validHeight ? parsedHeight : fallbackHeight);
+  const minWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight;
+  const maxWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight + MAX_WINGSPAN_OFFSET_INCHES;
 
   function syncWingspanToHeight(nextFeet: string, nextInches: string) {
+    if (isGoat) return;
     const h = parseFeetInches(nextFeet, nextInches);
     if (!Number.isFinite(h) || h < MIN_HEIGHT_INCHES || h > MAX_HEIGHT_INCHES) return;
     const w = parseFeetInches(wingspanFeet, wingspanInches);
@@ -110,22 +213,30 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
       ...meterArguments(nextConfig, nextTiming), initialize: nextConfig.enabled && !source?.pluginAssistance,
     };
     const configureControls = () => run('signalConfigure', {
-      ...binding, restart: false, controlsOnly: true, profileId: p.id,
+      ...binding, restart: false, stopDetection: true, controlsOnly: true, profileId: p.id,
     }, close);
     const nextHeight = parseFeetInches(feet, inches);
     const nextWingspan = parseFeetInches(wingspanFeet, wingspanInches);
     const nextProfile = {
       ...p,
       isOnline: !!p.isOnline,
-      heightInches: Number.isFinite(nextHeight) ? nextHeight : null,
-      wingspanInches: Number.isFinite(nextWingspan) ? nextWingspan : null,
+      buildType: isGoat ? 'goat' : 'custom',
+      goatBuild: isGoat && activeGoat ? activeGoat.id : '',
+      heightInches: isGoat && activeGoat ? activeGoat.heightInches : (Number.isFinite(nextHeight) ? nextHeight : null),
+      wingspanInches: isGoat && activeGoat ? activeGoat.wingspanInches : (Number.isFinite(nextWingspan) ? nextWingspan : null),
+      ...(isGoat && activeGoat ? {
+        base: activeGoat.base,
+        upperRelease1: activeGoat.upperRelease1,
+        upperRelease2: activeGoat.upperRelease2,
+        release1Percent: activeGoat.release1Percent,
+      } : {}),
     };
     const draft = JSON.stringify(nextProfile);
     if (shouldSaveControls && (!profileChanged || savedDraft === draft)) {
       void configureControls();
       return;
     }
-    const args = { profile: nextProfile, expectedFingerprint: fingerprint };
+    const args = { profile: nextProfile, expectedFingerprint: fingerprint, stopDetection: true };
     if (!shouldSaveControls || supportsProfileControls) {
       void run('profileSave', shouldSaveControls ? { ...args, controls: binding } : args, close);
       return;
@@ -149,7 +260,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
         <Button disabled={busy} onClick={() => leave(close)}>{operation === 'delete' ? 'Keep profile' : 'Cancel'}</Button>
         <Button variant={operation === 'delete' ? 'danger' : 'primary'} disabled={busy || locked} onClick={() => {
           if (locked) return;
-          if (operation === 'delete') void run('profileDelete', { id: p.id }, close);
+          if (operation === 'delete') void run('profileDelete', { id: p.id, stopDetection: true }, close);
           else if (operation === 'copy') void run('profileDuplicate', { id: p.id, name: copyName }, close);
           else saveProfile();
         }}>
@@ -160,15 +271,44 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
       <div className="stack">
         {error && <Notice tone="danger">{error}</Notice>}
         {savedDraft && error && <Notice tone="warning">The profile was saved. Save again to retry the shooting controls.</Notice>}
-        {locked && <Notice tone="warning">Stop detection and any active recording before saving shot profile or shooting control changes.</Notice>}
+        {locked && <Notice tone="warning">Wait for any active recording or shutdown to finish before saving shot profile or shooting control changes.</Notice>}
         {operation === 'delete' ? (
           <p>Delete <strong>{profile.name}</strong> from AccessRelay Studio?</p>
         ) : operation === 'copy' ? (
           <Field label="Copy name"><Input maxLength={80} value={copyName} onChange={e => setCopyName(e.target.value)} /></Field>
         ) : (
           <>
+            <Field label="Build Type">
+              <div className="nba-build-type-switch" role="group" aria-label="Build Type">
+                <Button
+                  variant={!isGoat ? 'primary' : 'ghost'}
+                  aria-pressed={!isGoat}
+                  onClick={() => selectBuildType('custom')}
+                >
+                  Custom
+                </Button>
+                <Button
+                  variant={isGoat ? 'primary' : 'ghost'}
+                  aria-pressed={isGoat}
+                  onClick={() => selectBuildType('goat')}
+                >
+                  GOAT
+                </Button>
+              </div>
+            </Field>
+            {isGoat && activeGoat && (
+              <Field label="GOAT Build">
+                <Select value={activeGoat.id} onValueChange={applyGoatPreset}>
+                  {GOAT_BUILDS.map(build => (
+                    <SelectOption key={build.id} value={build.id}>
+                      {build.position} · {build.name} ({formatFeetInches(build.heightInches)} · {formatFeetInches(build.wingspanInches)} wingspan)
+                    </SelectOption>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label="Shot profile name">
-              <Input value={p.name} maxLength={80} autoFocus placeholder="For example, Stretch Big" onChange={e => edit('name', e.target.value)} />
+              <Input value={p.name} maxLength={80} autoFocus placeholder={activeGoat ? `For example, ${activeGoat.name}` : 'For example, Stretch Big'} onChange={e => edit('name', e.target.value)} />
             </Field>
             <Toggle
               label="Online gameplay"
@@ -221,34 +361,44 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
                   <div className="vision-height-group">
                     <div className="vision-height-fields">
                       <Field label="Height feet">
-                        <Input type="number" min={5} max={7} step={1} value={feet}
+                        <Input type="number" min={5} max={isGoat ? 9 : 7} step={1} value={feet} disabled={isGoat}
                           onChange={e => { setFeet(e.target.value); syncWingspanToHeight(e.target.value, inches); }} />
                       </Field>
                       <Field label="Height inches">
-                        <Input type="number" min={0} max={11} step={1} value={inches}
+                        <Input type="number" min={0} max={11} step={1} value={inches} disabled={isGoat}
                           onChange={e => { setInches(e.target.value); syncWingspanToHeight(feet, e.target.value); }} />
                       </Field>
                     </div>
-                    <p className="field-hint">NBA 2K27 MyPLAYER range: {formatFeetInches(MIN_HEIGHT_INCHES)}–{formatFeetInches(MAX_HEIGHT_INCHES)}.</p>
+                    <p className="field-hint">
+                      {activeGoat
+                        ? `Fixed to ${activeGoat.name} GOAT build (${formatFeetInches(activeGoat.heightInches)} · expands past Custom limits).`
+                        : `NBA 2K27 MyPLAYER range: ${formatFeetInches(MIN_HEIGHT_INCHES)}–${formatFeetInches(MAX_HEIGHT_INCHES)}.`}
+                    </p>
                   </div>
                   <div className="vision-height-group">
                     <div className="vision-height-fields">
                       <Field label="Wingspan feet">
-                        <Input type="number" min={Math.floor(minWingspan / 12)} max={Math.floor(maxWingspan / 12)} step={1} value={wingspanFeet}
+                        <Input type="number" min={Math.floor(minWingspan / 12)} max={isGoat ? 10 : Math.floor(maxWingspan / 12)} step={1} value={wingspanFeet} disabled={isGoat}
                           onChange={e => setWingspanFeet(e.target.value)} />
                       </Field>
                       <Field label="Wingspan inches">
-                        <Input type="number" min={0} max={11} step={1} value={wingspanInches}
+                        <Input type="number" min={0} max={11} step={1} value={wingspanInches} disabled={isGoat}
                           onChange={e => setWingspanInches(e.target.value)} />
                       </Field>
                     </div>
-                    <p className="field-hint">Range for {formatFeetInches(activeHeight)}: {formatFeetInches(minWingspan)}–{formatFeetInches(maxWingspan)}.</p>
+                    <p className="field-hint">
+                      {activeGoat
+                        ? `Fixed to ${activeGoat.name} GOAT build (${formatFeetInches(activeGoat.wingspanInches)}).`
+                        : `Range for ${formatFeetInches(activeHeight)}: ${formatFeetInches(minWingspan)}–${formatFeetInches(maxWingspan)}.`}
+                    </p>
                   </div>
                   <NumberField label="Three-point rating" min={0} max={100} value={p.threePointRating} onChange={v => edit('threePointRating', v)} />
                   <Field label="Release Speed">
                     <Select value={p.shotSpeed} onValueChange={v => edit('shotSpeed', +v)}>
-                      {[1, 2, 3, 4].map(speed => (
-                        <SelectOption key={speed} value={speed}>{speed} / 4{speed === 1 ? ' · slowest' : speed === 4 ? ' · fastest' : ''}</SelectOption>
+                      {[0, 1, 2, 3, 4].map(speed => (
+                        <SelectOption key={speed} value={speed}>
+                          {speed} / 4 ({speed * 25}%){speed === 0 ? ' · slowest' : speed === 4 ? ' · fastest' : ''}
+                        </SelectOption>
                       ))}
                     </Select>
                   </Field>
@@ -259,11 +409,11 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
                     </Field>
                   )}
                   {([['base', 'Base'], ['upperRelease1', 'Upper Release 1'], ['upperRelease2', 'Upper Release 2']] as const).map(([key, label]) => (
-                    <Field label={label} key={key}><Input value={p[key]} maxLength={120} onChange={e => edit(key, e.target.value)} /></Field>
+                    <Field label={label} key={key}><Input value={p[key]} maxLength={120} disabled={isGoat} onChange={e => edit(key, e.target.value)} /></Field>
                   ))}
                   <Field label="Animation Blending" valueText={`${p.release1Percent}% / ${100 - p.release1Percent}%`}>
                     <div className="vision-blend"><span>{p.release1Percent}% release 1</span><span>{100 - p.release1Percent}% release 2</span></div>
-                    <Slider aria-label="Upper release 1 allocation" min={0} max={100} value={p.release1Percent}
+                    <Slider aria-label="Upper release 1 allocation" min={0} max={100} value={p.release1Percent} disabled={isGoat}
                       onChange={e => edit('release1Percent', +e.target.value)} />
                   </Field>
                 </div>

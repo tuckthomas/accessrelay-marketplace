@@ -16,7 +16,7 @@ type Entry = {
   profileId: string;
   receiptId: number;
   shotToken: number;
-  timingGroup: 'stationary' | 'minimalGreen' | 'moving' | 'pose';
+  timingGroup: 'stationary' | 'minimalGreen' | 'moving' | 'pose' | 'postFade';
   poseGroup?: string;
   calibrationGroup?: string;
   effectiveTiming: string;
@@ -44,6 +44,7 @@ function groupName(entry: Entry) {
   };
   if (entry.calibrationGroup === 'match.quickStop') return 'Quick stop';
   if (entry.calibrationGroup === 'match.sprintRelease') return 'Sprint release';
+  if (entry.timingGroup === 'postFade') return 'Post fade';
   if (entry.timingGroup === 'moving') return 'Moving';
   return entry.poseGroup?.split('.').map(part => labels[part]).filter(Boolean).join(' · ')
     || (entry.timingGroup === 'minimalGreen' ? 'Minimal green' : 'Normal');
@@ -73,7 +74,7 @@ export function TimingFeedback({ latest, history, profileId, configurationKey, g
     const deep = entry.timingGroup === 'minimalGreen';
     const before = entry.effectiveCorrectionMs;
     const after = deep ? entry.nextMinimalGreenCorrectionMs
-      : entry.timingGroup === 'pose' || entry.timingGroup === 'moving' ? entry.nextMovingCorrectionMs : entry.nextCorrectionMs;
+      : entry.timingGroup === 'stationary' ? entry.nextCorrectionMs : entry.nextMovingCorrectionMs;
     if (!Number.isFinite(before) || after == null || !Number.isFinite(after) || before === after) return [];
     return [{
       key: String(entry.receiptId),

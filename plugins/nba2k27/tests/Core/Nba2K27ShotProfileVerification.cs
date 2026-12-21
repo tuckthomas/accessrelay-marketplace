@@ -15,6 +15,7 @@ internal static class Nba2K27ShotProfileVerification
         ProfileMigrationChecks.Run();
         PluginOwnsProfileData();
         SharedGameSettingsAcrossProfiles();
+        GoatBuildValidationAndPersistence();
     }
 
     private static void PluginOwnsProfileData() => WithDirectory(directory =>
@@ -79,7 +80,7 @@ internal static class Nba2K27ShotProfileVerification
             profile with { ThreePointRating = 101 }, profile with { Base = "bad\nbase" },
             profile with { Base = "\ud800" },
             profile with { UsesShotMeter = true, MeterReleaseType = "bad\nrelease" },
-            profile with { ShotSpeed = 0 }, profile with { ShotSpeed = 5 },
+            profile with { ShotSpeed = -1 }, profile with { ShotSpeed = 5 },
             profile with { Release1Percent = -1 }, profile with { Release1Percent = 101 },
             profile with { CameraView = "" }, profile with { CameraView = "2k" },
             profile with { CameraView = "2K low" }, profile with { CameraView = " 2K" },
@@ -112,7 +113,7 @@ internal static class Nba2K27ShotProfileVerification
                 blend.Validate();
                 Equal(100, blend.Release1Percent + blend.Release2Percent);
             }
-            foreach (int speed in new[] { 1, 2, 3, 4 }) (profile with { ShotSpeed = speed }).Validate();
+            foreach (int speed in new[] { 0, 1, 2, 3, 4 }) (profile with { ShotSpeed = speed }).Validate();
             var off = profile with { UsesShotMeter = false, MeterReleaseType = "Ignored old meter setting" };
             store.Save(off);
             Equal("", store.Load(off.Id).MeterReleaseType);
@@ -267,6 +268,42 @@ internal static class Nba2K27ShotProfileVerification
         Check(((IVisionCaptureProfile)activeB).PrepareAutomaticCapture(updatedSettings).TrainingCapture.PluginConfiguration!.Value.GetProperty("gamertag").GetString() == "DrakulaVlad2",
             "Expected shared gamertag in automatic capture configuration.");
         _ = auto;
+    });
+
+    private static void GoatBuildValidationAndPersistence() => WithDirectory(directory =>
+    {
+        Equal(29, Nba2K27GoatBuilds.All.Count);
+        foreach (var preset in Nba2K27GoatBuilds.All)
+        {
+            var sample = new Nba2K27ShotProfile(Guid.NewGuid(), preset.Name, preset.HeightInches, preset.ThreePointRating,
+                preset.Base, preset.UpperRelease1, preset.UpperRelease2, UsesShotMeter: true, MeterReleaseType: "Push",
+                ShotSpeed: preset.DefaultShotSpeed, Release1Percent: preset.Release1Percent, WingspanInches: preset.WingspanInches,
+                BuildType: "goat", GoatBuild: preset.Id);
+            sample.Validate();
+        }
+
+        var wilt = Nba2K27GoatBuilds.Find("wilt-chamberlain")!;
+        var wiltProfile = new Nba2K27ShotProfile(Guid.NewGuid(), "Wilt GOAT", wilt.HeightInches, wilt.ThreePointRating,
+            wilt.Base, wilt.UpperRelease1, wilt.UpperRelease2, UsesShotMeter: true, MeterReleaseType: "Release",
+            ShotSpeed: 4, Release1Percent: wilt.Release1Percent, WingspanInches: wilt.WingspanInches,
+            BuildType: "goat", GoatBuild: wilt.Id);
+        var store = new Nba2K27ShotProfileStore(directory);
+        store.Save(wiltProfile);
+        var loaded = store.Load(wiltProfile.Id);
+        Equal(wiltProfile, loaded);
+        Equal(96, loaded.EffectiveWingspanInches);
+        Equal("Release", loaded.MeterReleaseType);
+        Equal(4, loaded.ShotSpeed);
+
+        Expect<InvalidDataException>(() => (wiltProfile with { GoatBuild = "unknown-goat" }).Validate());
+        Expect<InvalidDataException>(() => (wiltProfile with { HeightInches = 86 }).Validate());
+        Expect<InvalidDataException>(() => (wiltProfile with { WingspanInches = 90 }).Validate());
+        Expect<InvalidDataException>(() => (wiltProfile with { Base = "Jump Shot 3" }).Validate());
+        Expect<InvalidDataException>(() => (wiltProfile with { UpperRelease1 = "Kobe Bryant" }).Validate());
+        Expect<InvalidDataException>(() => (wiltProfile with { Release1Percent = 60 }).Validate());
+
+        var custom = Complete();
+        Check(custom.ConfigurationFingerprint != wiltProfile.ConfigurationFingerprint, "GOAT profile fingerprint should differ from custom.");
     });
 
     private static void WithDirectory(Action<string> action)

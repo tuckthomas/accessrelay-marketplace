@@ -7,21 +7,25 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 // The feedback worker owns one response per timing group and HUD layout.
 // Signed finish error is positive for a short fill and negative for a reversal.
-// Store it in meter widths so pixel resolution cannot change the units of a fit.
+// Fit signed travel times separately from the normalized width fallback.
 internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncertainty, bool ExcellentGrade,
     double? ActualAnchorFromHalfMs, double? MsPerWidth, int ResponsePairs,
     double? SuccessfulLowMs, double? SuccessfulHighMs, double? RecoveryMs, int Successes,
-    bool TurnSupported, bool ReliableFinish)
+    bool TurnSupported, bool ReliableFinish, double? TravelGain = null, int TravelPairs = 0)
 {
     internal NbaLiveTiming.FillAdjustment Scale(NbaLiveTiming.FillAdjustment reading)
     {
-        // Before two distinguishable input settings have been observed, use
-        // the existing one-width step as a proportional starting estimate.
+        // A measured millisecond of travel is the initial estimate. Learn
+        // how much the controller handoff actually has to move per travel ms.
+        // Retain raw travel for the log and a width estimate for mixed pairs.
         double gap = ExcellentGrade ? Math.Max(0, reading.GapPx - UncertaintyPx) : reading.GapPx;
-        double change = gap / reading.BarPx * (MsPerWidth ?? ShotFeedbackAnalysis.RepeatedMissMs);
+        double widthMs = gap / reading.BarPx * (MsPerWidth ?? ShotFeedbackAnalysis.RepeatedMissMs);
+        double change = reading.TravelMs is { } ms && reading.GapPx > 0
+            ? ms * (gap / reading.GapPx) * (TravelGain ?? 1) : widthMs;
         return reading with
         {
-            TravelMs = null, SpeedSource = null, WidthMagnitudeMs = change,
+            WidthMagnitudeMs = widthMs, LearnedWidth = MsPerWidth.HasValue,
+            LearnedTravel = TravelGain.HasValue,
             CalculatedDeltaMs = Math.CopySign(change, reading.CalculatedDeltaMs)
         };
     }
@@ -33,7 +37,8 @@ internal sealed class NbaReleaseResponse
     // Only for recovering old history when the profile has no saved timing.
     private const int HistoryRecoveryCount = 4;
     private sealed record Point(double Correction, double? AnchorMs, double? Error, double Noise,
-        double? NearTop, bool Success, bool Miss, int Epoch, bool? Settled = null);
+        double? NearTop, bool Success, bool Miss, int Epoch, bool? Settled = null,
+        double? Travel = null, double? TravelNoise = null);
     private sealed record Setting(double Correction, double Anchor, double Error, double Noise, int Epoch, int Count);
     private readonly List<Point> _points = [];
     private string? _key, _path;
@@ -161,11 +166,15 @@ internal sealed class NbaReleaseResponse
         string direction = excellent ? reversed ? "slightlyLate" : "slightlyEarly" : grade;
         var measurement = NbaLiveTiming.Measure(direction, finish, out bool resolved);
         bool early = direction is "early" or "slightlyEarly";
+        // Measure already checks the independent strip or a stable, distant
+        // ribbon when the tip is inferred. A hidden cap alone cannot veto it.
         bool clear = !finish.DiscontinuousRise && finish.Samples >= 6 &&
-            (!finish.InferredCap || finish.Fill is { Reliable: true });
-        bool reliable = clear && resolved && measurement.HasValue &&
-            (!excellent || position is "short" or "reversed") &&
-            (early || turn || finish.Fill is { Reliable: true, Position: "reversed" } ||
+            (!finish.InferredCap || resolved || finish.Fill is { Reliable: true });
+        bool reliable = finish.Samples >= 6 && resolved && measurement.HasValue &&
+            (!excellent || clear && position is ("short" or "reversed")) &&
+            (early || turn || measurement.Value.TravelMs.HasValue ||
+                !excellent && (finish.InferredCap || finish.Position == "unresolved") ||
+                finish.Fill is { Reliable: true, Position: "reversed" } ||
                 finish.CapRetreat || finish.FillRetreatPx >= Math.Max(2.5, .14 * width));
         bool near = excellent && finish.SettledWithin(uncertainty);
         bool quiet = near || excellent && clear && !reversed && reliable && measurement?.GapPx <= uncertainty;
@@ -174,12 +183,26 @@ internal sealed class NbaReleaseResponse
         // rise makes its timing unsuitable for learning a response slope.
         double? error = !clear ? null : success ? 0 : reliable && measurement is { } reading
             ? (early ? 1 : -1) * reading.GapPx / width : null;
+        double? travel = null, travelNoise = null;
+        if (error.HasValue && measurement is { TravelMs: { } duration, GapPx: > 0 } timed)
+        {
+            travel = success ? 0 : early ? duration : -duration;
+            travelNoise = duration * uncertainty / timed.GapPx;
+        }
+        else if (error == 0 && (finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs) is { } speed &&
+            speed > 0 && double.IsFinite(uncertainty / speed))
+        {
+            travel = 0;
+            travelNoise = uncertainty / speed;
+        }
         if (success || error.HasValue || !excellent)
             Remember(new(correction, anchor, error, uncertainty / width,
                 near || finish.VerifiedTop && success ? finish.StoppedPx / width : null,
-                success, !excellent, _epoch, eligibleForStart && success && (near || finish.VerifiedTop)));
+                success, !excellent, _epoch, eligibleForStart && success && (near || finish.VerifiedTop),
+                travel, travelNoise));
 
-        var (slope, pairs) = Fit();
+        var (slope, pairs) = Fit(travel: false);
+        var (gain, travelPairs) = Fit(travel: true);
         // An Excellent at the edge can still be refined. Return to a proven
         // setting only after real misses in the direction of that setting.
         var proven = _points.GroupBy(p => p.Correction)
@@ -208,17 +231,20 @@ internal sealed class NbaReleaseResponse
         }
         return new(uncertainty, quiet, excellent, anchor, slope, pairs,
             proven.Min(p => (double?)p.Value), proven.Max(p => (double?)p.Value),
-            recovery, best?.Wins ?? 0, turn, reliable);
+            recovery, best?.Wins ?? 0, turn, reliable, gain, travelPairs);
     }
 
-    private (double? Slope, int Pairs) Fit()
+    private (double? Slope, int Pairs) Fit(bool travel)
     {
         // One vote per distinct setting, even after a long successful run.
         // Only compare observed handoffs against the same half-fill landmark.
-        var levels = _points.Where(p => p.Error.HasValue && p.AnchorMs.HasValue)
+        // Earlier caches only have widths. Never treat them as travel times.
+        var levels = _points.Where(p => p.Error.HasValue && p.AnchorMs.HasValue &&
+                (!travel || p.Travel.HasValue && p.TravelNoise > 0))
             .GroupBy(p => (p.Epoch, p.Correction))
             .Select(g => new Setting(g.Key.Correction, Median(g.Select(p => p.AnchorMs!.Value)),
-                Median(g.Select(p => p.Error!.Value)), Median(g.Select(p => p.Noise)), g.Key.Epoch, g.Count()))
+                Median(g.Select(p => travel ? p.Travel!.Value : p.Error!.Value)),
+                Median(g.Select(p => travel ? p.TravelNoise!.Value : p.Noise)), g.Key.Epoch, g.Count()))
             .ToArray();
         var ratios = new List<double>();
         bool replicated = false;

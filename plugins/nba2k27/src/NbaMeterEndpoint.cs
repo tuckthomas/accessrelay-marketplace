@@ -125,21 +125,24 @@ internal sealed class NbaMeterEvidence
         if (prior is null || prior.Generation != receipt.SessionGeneration || prior.Key != receipt.ConfigurationKey ||
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
-        if (finish is { InferredCap: false, Landmark: > 0 } && finish == Match(receipt) &&
+        if (finish is { Landmark: > 0, Conflicting: false } && finish == Match(receipt) &&
             AlignedAnchor(prior, finish.Landmark) == receipt.AnchorTimestamp)
         {
-            direction = (finish.MeasuredPosition, timing) switch
+            string position = finish.MeasuredPosition;
+            if (position == "unresolved" && timing != "excellent" &&
+                NbaLiveTiming.Measure(timing, finish, out bool resolved) is not null && resolved)
+                position = timing is "early" or "slightlyEarly" ? "short" : "reversed";
+            direction = (position, timing) switch
             {
                 ("short", "early" or "slightlyEarly" or "excellent") => 1,
                 ("reversed", "late" or "slightlyLate" or "excellent") => -1,
                 _ => 0
             };
-            if (!minimalGreen && shot?.GreenRatio is not <= NbaShotTiming.GreenThreshold &&
-                finish.CapWidthPx >= 5 && double.IsFinite(finish.CapWidthPx + finish.ClosestPx + finish.StoppedPx) &&
-                !finish.Conflicting && (direction != 0 || timing == "excellent" && finish.VerifiedTop))
+            if (finish.CapWidthPx >= 5 && double.IsFinite(finish.CapWidthPx + finish.ClosestPx + finish.StoppedPx) &&
+                (direction != 0 || timing == "excellent" && finish.VerifiedTop))
             {
                 response = prior.Response.Observe(prior.AdjustmentMs, receipt.AnchorLatenessMs,
-                    timing, finish.MeasuredPosition, finish);
+                    timing, position, finish);
                 if (response.WithinUncertainty || !response.ReliableFinish) direction = 0;
             }
         }
@@ -162,15 +165,12 @@ internal sealed class NbaMeterEvidence
             {
                 var decision = observations.Select(required > 1 && count == required ? 2 : 1);
                 method = decision.Method;
-                if (response?.RecoveryMs is { } successful)
+                if (decision.Magnitude is { } amount)
+                    next += direction * NbaLiveTiming.RoundedMagnitude(amount);
+                else if (response?.RecoveryMs is { } successful)
                 {
                     method = "recovery";
                     next = successful;
-                }
-                else if (decision.Magnitude is { } amount)
-                {
-                    if (response is not null) method = response.MsPerWidth.HasValue ? "learned" : "proportional";
-                    next += direction * NbaLiveTiming.RoundedMagnitude(amount);
                 }
             }
         }
@@ -414,7 +414,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
             ?? _ribbonRetraction.Measure(startGap, endGap, _bar);
         var turn = _inferredCap ? null : _turn.Measure(_closest, stop, _bar, position, fill, _speed.Discontinuous);
         if (position == "unresolved" && turn is { Reliable: true } &&
-            evidence.Timing.Find(_generation, _token) is { GreenRatio: > NbaShotTiming.GreenThreshold })
+            evidence.Timing.Find(_generation, _token) is { VisibleGreen: true })
             position = "reversed";
         evidence.Publish(new(_generation, _token, _anchor, _landmark, position, _closest, stop, _bar, _samples,
             _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine, _strokeShell,

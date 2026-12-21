@@ -15,6 +15,17 @@ Choose **Stop diagnostic recording** and **Open diagnostic folder**. Pair each M
 file of the same name for its exact trigger time, detector observations, output receipt and feedback.
 The video is compressed. Use the recorded observations to check what the detector actually saw.
 
+## Identifying post fades
+
+`leftTriggerHeld` records whether LT was pressed at least halfway on the trigger poll.
+At the default 75% target, the plugin checks the time from 15% to 24% fill when
+available and confirms the slower rise from 24% to 34.5%. A matching attempt
+reports `postFade: true`, with `forecastGroup` and `timingGroup` set to `postFade`.
+The calibration group is `postFade` or `match.postFade`. Pose settings do not
+determine this classification. The initial curves come from four observed
+rises. Accepted sweeps for the selected setup take over once two are available.
+Cancelled attempts cannot teach a release correction or create a backup.
+
 ### Offline replay
 
 The meter and feedback replay commands take the recording folder containing `diagnostic.json`.
@@ -33,8 +44,7 @@ dotnet run --project plugins/nba2k27/tests/Windows/PluginWindowsVerification.csp
 
 The shot replay takes a matching sweep cache from the profile's `MeterTiming`
 directory. It copies the cache beside the output report and applies recorded
-stationary corrections only after their recorded timestamps. Moving and minimal-green
-grades do not change the shared correction. To compare an older Curve cache, supply
+shared corrections only after their recorded timestamps. To compare an older Curve cache, supply
 the earlier recording folder as a final argument. Its calibration history must
 include that cache and its settings must match under the current Curve key.
 Compare each simulated start with the original. The recorded video can only
@@ -196,7 +206,11 @@ On online profiles the Theater scoreboard at the press or a preceding Coverage b
 the current configuration sets `competitive`. In a match, `calibrationGroup`
 distinguishes a moving pull-up, sprint release and quick stop. Movement
 takes priority over low green. For a stationary shot, two readings at or
-below `greenRatioThreshold` select `match.minimalGreen`. The selection
+below `greenRatioThreshold - greenRatioMargin` select `match.minimalGreen`.
+Two readings above the threshold plus the margin confirm visible green.
+The margin corresponds to two matching pixels at the capture scale.
+`greenEvidence` records `Unknown`, `Minimal`, `Ambiguous` or `Visible`.
+An ambiguous opening retains its stationary or movement group. The selection
 stays fixed through a contest, a zoom or a later change in the green zone. `movingAtPress` still gives a pull-up its
 longer acquisition window. A measured stride can also qualify a pull-up.
 The distance on the banner is diagnostic only.
@@ -214,6 +228,22 @@ minimal-green groups start at the current normal correction. Outside a
 match the minimal-green seed remains 2 ms earlier. Offline profiles retain
 their own timing groups even when the game shows a Coverage banner.
 
+Practice and competitive stationary timing share one saved value. A measured
+competitive stationary miss moves that value and carries the change to match
+groups while preserving the offsets each has learned. For a measured miss
+in a specialized group, the full correction applies to that group. A change
+opposing its existing offset first reduces the offset. The tuner divides the
+remaining change equally between shared timing and the group's offset,
+rounding the shared part to 0.125 ms. A settled stationary finish at the
+active timing keeps the whole adjustment local to the specialized group.
+Only confirmed speed-based misses spread to other groups. Backup timing
+and confirmation counts stay specific to each shot type.
+
+The first updates to older profiles account for delay already learned by
+each independent group. As shared timing catches up, only the remaining
+difference carries over. `sharedDeltaMs` reports movement of the shared
+value. `nextGroupOffsetMs` is the shot-specific difference after applying it.
+
 In online matches, online practice and offline play, `fillErrorPx` measures
 the closest shortfall on an Early result or travel back down from the
 observed peak on a Late result. The marker can obscure part of the path.
@@ -221,7 +251,7 @@ Only visible edges contribute positions and velocities. The tracker also
 checks the connected fill from the bottom of the meter to confirm a visible
 peak when the return is covered. A gray cap alone cannot establish a reversal.
 
-### Visible-green timing in 2.1.48
+### Measured timing in 2.1.49
 
 `anchorFromHalfMs` measures the actual controller handoff relative to the
 interpolated 50% crossing. It stays empty if adjacent rising readings did
@@ -239,6 +269,7 @@ and `retractionSpeedPxPerMs` describe the visible animation.
 | `uncertaintyPx`, `withinUncertainty` | The rim tolerance includes pixel rounding and the spread of previous near-top finishes. A small Excellent gap can hold timing without qualifying as a verified top. |
 | `turnSupported`, `reliableFinish` | The frames support a reversal and the finish supplies usable error evidence, respectively. |
 | `responsePairs`, `msPerWidth` | Count of usable comparisons and the median change in handoff time per meter width of signed finish error. Each comparison uses two different settings within one stable stream. A single pair needs repeated observations at both settings. |
+| `travelPairs`, `travelGain` | Comparisons with usable directional speed and the median change in handoff time per millisecond of signed fill travel. |
 | `successfulLowMs`, `successfulHighMs`, `recoveryMs` | Lowest and highest supported successful corrections and the proposed recovery target. Only observed settings can be recovery targets. |
 
 `bracketDecision` records how earlier grades affected a measured adjustment.
@@ -253,13 +284,18 @@ shot group. An aligned backup uses its own history for the lifetime of its
 verified reference. Neither history carries pending confirmation counts into
 a new session.
 
-`calculatedFillDeltaMs` records this shot's signed estimate before
-confirmation. `proportional` uses 4 ms per meter width of error until the
-response is known. `learned` uses the measured sensitivity. `uncertainty`
-holds timing. `recovery` returns to a previously successful correction in
-the direction supported by the grades. A visible-green adjustment leaves
-`fillTravelMs` empty. Minimal-green shots retain their existing `travel`,
-`width` and grade rules, including the separate count of `timedShots`.
+`fillTravelMs` is the raw gap divided by the same shot's rise speed for an
+Early grade, or the retreat divided by its return speed for a Late grade.
+`travel` uses that time directly. `learnedTravel` multiplies it by the
+measured `travelGain`. For an Excellent finish, only the error outside
+the learned rim uncertainty contributes. `calculatedFillDeltaMs` records
+the signed estimate before confirmation and rounding.
+
+`timedShots` counts observations with usable speed. When there are enough
+gaps but too few velocities, `proportional` uses 4 ms per meter width of
+error and `learned` uses the measured width sensitivity. If measurements
+are insufficient, `recovery` can return to a successful setting in the
+direction supported by the grades. `uncertainty` holds timing.
 
 `measuredShots` counts usable gaps at the current correction. At count 1,
 the first eligible miss can change timing. At higher counts, the initial
@@ -326,7 +362,7 @@ rhythm grade, a measured meter and validated live controller timing. It
 validates the association, not the accuracy of an inferred movement class.
 Join on run, session generation and shot token. `poseGroup` identifies a
 separate session correction and sweep history when needed. Competitive
-pull-ups retain their movement group when the green zone disappears. The plugin keeps ordinary stationary calibration intact.
+pull-ups retain their movement group when the green zone disappears.
 The feedback log records these features without starting a video recording.
 
 ### Backup timing

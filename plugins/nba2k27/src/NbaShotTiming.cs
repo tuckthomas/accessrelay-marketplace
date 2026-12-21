@@ -2,13 +2,17 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Packs.Nba2K27;
 
-// Normal timing is saved by Studio under the same action key. Keep the
-// other groups absolute so a later normal adjustment cannot shift them.
+// Studio stores one normal timing per action. Group values remain absolute
+// in the profile, including profiles written before competitive sharing.
 internal sealed record NbaTimingPreset(double? Moving, double? MinimalGreen, Dictionary<string, double>? Variants)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SharedMatchGroups { get; init; }
     private static bool ValidTime(double? value) => value is null ||
         double.IsFinite(value.Value) && Math.Abs(value.Value) * System.Diagnostics.Stopwatch.Frequency / 1000 < long.MaxValue;
     internal bool Valid => ValidTime(Moving) && ValidTime(MinimalGreen) &&
+        SharedMatchGroups?.Any(name => name is null || !name.StartsWith("match.", StringComparison.Ordinal) ||
+            Variants?.ContainsKey(name) != true) != true &&
         Variants?.Any(v => v.Key.Length is 0 or > 128 || !ValidTime(v.Value)) != true;
 }
 
@@ -20,24 +24,50 @@ internal sealed class NbaShotTiming
         sample is { Timestamp: > 0 } p &&
         (long)p.ComposedLeftX * p.ComposedLeftX + (long)p.ComposedLeftY * p.ComposedLeftY >= 16384L * 16384;
 
+    // The history ends with the composed poll that started this shot. Earlier
+    // LT presses and later changes during the gather cannot establish a hold.
+    internal static bool LeftTriggerAtPress(VisionSignalContext context) =>
+        context.TriggerSample is { Timestamp: > 0, MovementHistory: { Count: > 0 } polls } press &&
+        press.Timestamp == context.ShotStartedTimestamp && polls[^1].Timestamp == press.Timestamp &&
+        polls[^1].ComposedLeftTrigger >= 128;
+
     // Fraction of the tip patch occupied by the selected cap color. The
     // reference patch measured 23 x 21 pixels at a rim-to-foot span of 171.
-    internal const double GreenThreshold = 15d / (23 * 21);
+    private const int GreenPatchPixels = 23 * 21;
+    internal const double GreenThreshold = 15d / GreenPatchPixels;
+    internal enum GreenEvidence { Unknown, Minimal, Ambiguous, Visible }
+
+    // Allow one pixel each for placement of the rotated patch and for
+    // color matching. A zero count remains usable even on a small capture.
+    private static double GreenUncertainty(int width, int height)
+    {
+        double scale = width > 0 && height > 0 ? Math.Min(width / 2560d, height / 1440d) : 1;
+        return Math.Min(GreenThreshold, 2d / (GreenPatchPixels * scale * scale));
+    }
+
     internal const double MinimalGreenSeedMs = -2;
     internal sealed record Attempt(long Generation, long Token, double Offset, bool MeasureGreen, double[] Ratios, double? GreenRatio = null,
         double? OpeningProgress = null)
     {
-        internal bool AwaitingGreen => MeasureGreen && !GreenRatio.HasValue;
+        internal bool AwaitingGreen => !PostFade && MeasureGreen && !GreenRatio.HasValue;
         internal double? StartingCorrectionMs { get; init; }
         internal bool Competitive { get; init; }
         internal NbaMovement? Movement { get; init; }
-        internal bool MinimalGreen => GreenRatio is <= GreenThreshold && !(Competitive && Moving);
+        internal GreenEvidence GreenEvidence { get; init; }
+        internal double? GreenMargin { get; init; }
+        internal bool VisibleGreen => GreenEvidence == GreenEvidence.Visible;
+        internal bool LeftTriggerHeld { get; init; }
+        internal bool PostFade { get; init; }
+        internal string ForecastGroup => PostFade ? "postFade" : MinimalGreen ? "minimalGreen" :
+            Variant is not null ? "pose" : Moving ? "moving" : "stationary";
+        internal bool MinimalGreen => !PostFade && GreenEvidence == GreenEvidence.Minimal && !(Competitive && Moving);
         internal NbaGather? Gather { get; init; }
         internal NbaPoseOptions Pose { get; init; } = new();
         internal bool MovingAtPress { get; init; }
-        internal bool Moving => MovingAtPress || Movement?.QuickStop == true ||
-            Pose.ShotGrouping && Gather?.Motion is "pullUp" or "fadeaway";
-        internal string? Variant => Pose.ShotGrouping ? Gather?.Variant(Moving, MinimalGreen) : null;
+        internal bool Moving => !PostFade && (MovingAtPress || Movement?.QuickStop == true ||
+            Pose.ShotGrouping && Gather?.Motion is "pullUp" or "fadeaway");
+        internal string? Variant => PostFade ? "postFade" :
+            Pose.ShotGrouping ? Gather?.Variant(Moving, MinimalGreen) : null;
         internal string? Lane => !Competitive ? Variant :
             Variant is { } pose ? "match." + pose :
             Movement?.QuickStop == true ? "match.quickStop" :
@@ -49,8 +79,7 @@ internal sealed class NbaShotTiming
     // Only the capture worker writes an attempt, and each snapshot is immutable.
     private const int HistorySize = 8;
     private readonly Attempt?[] _attempts = new Attempt?[HistorySize];
-    private sealed record Calibration(long Generation, string Key, double Shared, double? Moving, double? MinimalGreen,
-        Dictionary<string, double>? Variants);
+    private sealed record Calibration(long Generation, string Key, double Shared, NbaTimingPreset Preset);
     internal const string MatchMinimal = "match.minimalGreen";
     private sealed record Layout(long Generation, string Key, long Token, bool Coverage);
     private volatile Layout? _layout;
@@ -70,7 +99,7 @@ internal sealed class NbaShotTiming
         _layout = null;
         Array.Clear(_attempts);
         _calibration = meter.TimingPresets?.GetValueOrDefault(key) is { } preset
-            ? new(0, key, settings.FeedbackCorrection(key, true), preset.Moving, preset.MinimalGreen, preset.Variants)
+            ? new(0, key, settings.FeedbackCorrection(key, true), preset)
             : null;
         _starting = null;
         if (profile is null || !meter.AutoOcrTiming || meter.InputMode != "rhythm" ||
@@ -85,7 +114,7 @@ internal sealed class NbaShotTiming
     internal NbaTimingPreset? Snapshot(string key, long generation, double shared) =>
         _calibration is { } live && live.Key == key && live.Shared == shared &&
             (live.Generation == generation || _predictorKey == key && live.Generation < generation)
-            ? new(live.Moving, live.MinimalGreen, live.Variants) : null;
+            ? live.Preset : null;
 
     internal Attempt? Find(long generation, long token)
     {
@@ -100,12 +129,12 @@ internal sealed class NbaShotTiming
     }
 
     internal double MovingOffset(long generation, string key) =>
-        _calibration is { Moving: { } moving } c && c.Generation == generation && c.Key == key ? moving - c.Shared : 0;
+        _calibration is { Preset.Moving: { } moving } c && c.Generation == generation && c.Key == key ? moving - c.Shared : 0;
 
     // Studio applies the normal correction once. Seed relative to that value,
     // then preserve the learned absolute correction when normal timing moves.
     internal double MinimalGreenOffset(long generation, string key) =>
-        _calibration is { MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key
+        _calibration is { Preset.MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key
             ? minimal - c.Shared : MinimalGreenSeedMs;
 
     internal void ObserveLayout(VisionActionReceipt receipt, bool coverage)
@@ -127,6 +156,7 @@ internal sealed class NbaShotTiming
             layout.Generation == context.SessionGeneration && layout.Key == key && layout.Token < context.ShotToken);
         var shot = new Attempt(context.SessionGeneration, context.ShotToken, 0, measureGreen, [])
         {
+            LeftTriggerHeld = LeftTriggerAtPress(context),
             MovingAtPress = moving, Competitive = match, Pose = pose ?? PoseOptions ?? new(),
             Movement = match ? NbaMovement.Read(context.TriggerSample) : null
         };
@@ -134,7 +164,7 @@ internal sealed class NbaShotTiming
     }
 
     internal double LaneOffset(long generation, string key, string lane, double seed = 0) =>
-        _calibration is { Variants: { } learned } c && c.Generation == generation && c.Key == key &&
+        _calibration is { Preset.Variants: { } learned } c && c.Generation == generation && c.Key == key &&
             learned.TryGetValue(lane, out double correction) ? correction - c.Shared : seed;
 
     internal double Offset(Attempt shot, string key)
@@ -143,6 +173,15 @@ internal sealed class NbaShotTiming
             return LaneOffset(shot.Generation, key, lane, !shot.Competitive && shot.MinimalGreen ? MinimalGreenSeedMs : 0);
         return shot.MinimalGreen ? MinimalGreenOffset(shot.Generation, key)
             : shot.Moving ? MovingOffset(shot.Generation, key) : 0;
+    }
+
+    // LT alone can accompany an ordinary jumper. The predictor confirms
+    // the slower rise before switching away from the provisional timing.
+    internal Attempt LockPostFade(Attempt shot, string key)
+    {
+        if (shot.PostFade) return shot;
+        shot = shot with { PostFade = true, StartingCorrectionMs = null };
+        return Publish(shot with { Offset = Offset(shot, key) });
     }
 
     internal Attempt LockGather(Attempt shot, string key, NbaGather gather)
@@ -162,37 +201,82 @@ internal sealed class NbaShotTiming
         if (samples.Length == 1) shot = shot with { OpeningProgress = progress };
         if (samples.Length < 3) return Publish(shot with { Ratios = samples });
 
-        // The median implements two votes out of three, including equality.
+        // The median must clear the uncertainty band for two of the three
+        // readings to support the same conclusion. An ambiguous opening
+        // keeps the existing movement or stationary timing for this shot.
         double a = samples[0], b = samples[1];
         double median = Math.Clamp(ratio, Math.Min(a, b), Math.Max(a, b));
-        shot = shot with { Ratios = samples, GreenRatio = median };
+        double margin = GreenUncertainty(width, height);
+        var evidence = median <= GreenThreshold - margin ? GreenEvidence.Minimal
+            : median > GreenThreshold + margin ? GreenEvidence.Visible : GreenEvidence.Ambiguous;
+        shot = shot with { Ratios = samples, GreenRatio = median, GreenEvidence = evidence, GreenMargin = margin };
         // Apply only the difference from Studio's starting correction, after
         // movement, layout and the actual visible green window are known.
-        if (median > GreenThreshold && !shot.Moving && shot.Lane is null && key == _predictorKey &&
+        if (shot.VisibleGreen && !shot.Moving && shot.Lane is null && key == _predictorKey &&
             _starting is { } start && start.Width == width && start.Height == height &&
             (shot.Competitive ? start.Coverage : start.Distance) is { } value && value != start.Shared)
             return Publish(shot with { StartingCorrectionMs = value, Offset = value - start.Shared });
         return Publish(shot.MinimalGreen ? shot with { Offset = Offset(shot, key) } : shot);
     }
 
-    internal void Applied(VisionActionReceipt receipt, double shared, double? moving, double? minimalGreen = null)
+    // Prepare a single profile snapshot without publishing an unaccepted host
+    // change to the capture worker. Only measured match changes shift siblings.
+    internal NbaTimingPreset Project(VisionActionReceipt receipt, double shared, double? moving,
+        double? minimalGreen, bool shareMatch)
     {
-        if (moving is null && minimalGreen is null && _predictorKey == receipt.ConfigurationKey)
-            ClearStartingValues();
-        var old = _calibration;
-        if (old?.Generation != receipt.SessionGeneration || old.Key != receipt.ConfigurationKey ||
-            old.Shared != receipt.CorrectionMs) old = null;
-        var variants = old?.Variants;
+        var old = Snapshot(receipt.ConfigurationKey, receipt.SessionGeneration, receipt.CorrectionMs)
+            ?? new NbaTimingPreset(null, null, null);
+        var variants = old.Variants;
+        var sharedGroups = old.SharedMatchGroups;
+        void Track(string name)
+        {
+            if (sharedGroups is null) sharedGroups = [name];
+            else if (!sharedGroups.Contains(name)) sharedGroups = [.. sharedGroups, name];
+        }
+        if (shareMatch && variants is not null)
+        {
+            double shift = shared - receipt.CorrectionMs;
+            var prior = variants;
+            variants = new(prior);
+            foreach (var (name, absolute) in prior)
+            {
+                if (!name.StartsWith("match.", StringComparison.Ordinal)) continue;
+                double residual = absolute - receipt.CorrectionMs;
+                // Legacy groups may have already learned part or all of this
+                // same delay independently. Absorb the overlap on conversion.
+                if (sharedGroups?.Contains(name) != true && Math.Sign(shift) == Math.Sign(residual))
+                    residual -= Math.CopySign(Math.Min(Math.Abs(residual), Math.Abs(shift)), shift);
+                variants[name] = shared + residual;
+                if (residual == 0) Track(name);
+            }
+        }
         if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane && (minimalGreen ?? moving) is { } value)
         {
-            // Do not publish mutable state to the capture thread.
-            variants = variants is null ? [] : new(variants);
+            if (variants is null) variants = [];
+            else if (variants == old.Variants) variants = new(variants);
+            // The triggering group gets its full target exactly once.
+            if (lane.StartsWith("match.", StringComparison.Ordinal) &&
+                (shareMatch || !variants.TryGetValue(lane, out var previous) || previous != value || value == shared))
+                Track(lane);
             variants[lane] = value;
             minimalGreen = moving = null;
         }
-        _calibration = new(receipt.SessionGeneration, receipt.ConfigurationKey, shared,
-            moving ?? old?.Moving, minimalGreen ?? old?.MinimalGreen, variants);
+        return new(moving ?? old.Moving, minimalGreen ?? old.MinimalGreen, variants)
+        {
+            SharedMatchGroups = sharedGroups
+        };
     }
+
+    internal void PublishTiming(VisionActionReceipt receipt, double shared, NbaTimingPreset preset)
+    {
+        if (_predictorKey == receipt.ConfigurationKey && (shared != receipt.CorrectionMs ||
+            Find(receipt.SessionGeneration, receipt.ShotToken)?.StartingCorrectionMs.HasValue == true))
+            ClearStartingValues();
+        _calibration = new(receipt.SessionGeneration, receipt.ConfigurationKey, shared, preset);
+    }
+
+    internal void Applied(VisionActionReceipt receipt, double shared, double? moving, double? minimalGreen = null) =>
+        PublishTiming(receipt, shared, Project(receipt, shared, moving, minimalGreen, shareMatch: false));
 
     internal void Confirm(VisionActionReceipt receipt) => _confirmed = receipt;
     internal bool Confirmed(long generation, long token) =>

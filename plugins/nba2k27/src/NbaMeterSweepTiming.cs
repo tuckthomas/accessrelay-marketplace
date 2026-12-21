@@ -35,6 +35,46 @@ internal sealed class NbaMeterSweepTiming(double target)
     // stay local to this session and never replace a measured-cap reference.
     private readonly Queue<NbaMeterSweep> _baseline = new();
     private bool _baselineSeeded;
+    // Four independent measured rises at the default 75% prediction target.
+    // These are elapsed times at the standard fill landmarks, never press
+    // deadlines, success labels or saved calibration for a particular player.
+    private static readonly Queue<NbaMeterSweep> PostFadeReferences = new(new[]
+    {
+        NbaMeterSweep.FromLegacy([0, 83.2, 157.4, 234.3, 299.0, 367.7]),
+        NbaMeterSweep.FromLegacy([0, 81.1, 156.4, 237.1, 292.7, 367.1]),
+        NbaMeterSweep.FromLegacy([0, 83.3, 155.4, 232.8, 296.9, 367.6]),
+        NbaMeterSweep.FromLegacy([0, 81.6, 155.4, 235.2, 296.5, 368.4])
+    });
+    internal const double PostFadeTarget = .75;
+    private bool _postFade;
+    private const double MinPace = .92, MaxPace = 1.08;
+
+    // Null means we are still measuring the opening. A fast first interval
+    // releases a normal LT-held jumper before its first forecast. The second
+    // interval also covers late acquisition between 15% and 24% fill.
+    internal bool? IsPostFadeOpening(double progress)
+    {
+        if (_finished || target != PostFadeTarget) return false;
+        if (progress < .32 * target) return null;
+        int lower = Array.IndexOf(_levels, .32, 0, _crossingCount);
+        if (lower < 0) return false;
+        if (lower > 0 && _levels[lower - 1] == .20 &&
+            !Fits(_crossings[lower] - _crossings[lower - 1], 1)) return false;
+        if (progress < .46 * target) return null;
+        int upper = lower + 1;
+        return _sampleCount >= 5 && upper < _crossingCount && _levels[upper] == .46 &&
+            Fits(_crossings[upper] - _crossings[lower], 2);
+
+        static bool Fits(double elapsed, int end)
+        {
+            foreach (var curve in PostFadeReferences)
+            {
+                double interval = curve.Times[end] - curve.Times[end - 1];
+                if (elapsed >= interval * MinPace && elapsed <= interval * MaxPace) return true;
+            }
+            return false;
+        }
+    }
     internal void SeedFrom(NbaMeterSweepTiming source)
     {
         var seed = source._completed.Count >= 2 ? source._completed : source._baseline;
@@ -51,6 +91,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     private Queue<NbaMeterSweep> References =>
         _gray && _graySweeps.Count >= 2 ? _graySweeps :
         _completed.Count < 2 && _baseline.Count >= 2 ? _baseline :
+        _postFade && _completed.Count < 2 ? PostFadeReferences :
         _gray && _completed.Count < 2 ? _graySweeps : _completed;
     private (long Generation, long Token)? _awaitGrade;
     private (long Generation, long Token, NbaMeterSweep Sweep, bool Gray)? _pending;
@@ -114,6 +155,16 @@ internal sealed class NbaMeterSweepTiming(double target)
         source._samples.CopyTo(_samples, 0);
     }
 
+    internal NbaMeterForecast.Estimate? AdoptPostFade(NbaMeterSweepTiming opening,
+        NbaMeterDetector.Measurement meter, double time)
+    {
+        // The current reading is already included. Re-evaluate that sample
+        // with the new references without advancing the detector twice.
+        AdoptOpening(opening);
+        _postFade = true;
+        return Estimate(meter, time);
+    }
+
     private void Add(NbaMeterSweep sweep, bool gray)
     {
         var completed = gray ? _graySweeps : _completed;
@@ -143,6 +194,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         _completed.Clear();
         _baseline.Clear();
         _baselineSeeded = false;
+        _postFade = false;
         _graySweeps.Clear();
         HasNewSweeps = false;
     }
@@ -259,6 +311,11 @@ internal sealed class NbaMeterSweepTiming(double target)
         }
         if (_sampleCount == 0) _openingHeight = meter.Height;
         _samples[_sampleCount++] = (time, meter.Progress);
+        return Estimate(meter, time);
+    }
+
+    private NbaMeterForecast.Estimate? Estimate(NbaMeterDetector.Measurement meter, double time)
+    {
         if (CompletedSweeps < 2) return null;
         // The confirmed opening can straddle the first saved landmark.
         // Its crossing requires observations on both sides of that mark.
@@ -274,7 +331,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     // Keep the whole surviving interval, including disagreement between reference sweeps.
     private NbaMeterForecast.Estimate? MatchPace(NbaMeterDetector.Measurement meter, double time)
     {
-        const double minScale = .92, maxScale = 1.08;
+        const double minScale = MinPace, maxScale = MaxPace;
         double earliest = double.PositiveInfinity, latest = double.NegativeInfinity;
         double velocitySum = 0;
         int references = 0;

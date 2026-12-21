@@ -199,19 +199,43 @@ internal static class MeterShellChecks
         var context = new VisionSignalContext(default(ControllerState), 1, 5, 1, 1, true);
         var shot = timing.Begin(context, "key", false);
         shot = timing.ObserveGreen(shot, "key", double.NaN);
-        shot = timing.ObserveGreen(shot, "key", NbaShotTiming.GreenThreshold);
+        shot = timing.ObserveGreen(shot, "key", .01);
         shot = timing.ObserveGreen(shot, "key", .4);
-        if (shot.Ratios.Length != 2 || shot.GreenRatio.HasValue || shot.Offset != 0)
+        if (shot.Ratios.Length != 2 || shot.GreenRatio.HasValue || shot.Offset != 0 ||
+            shot.GreenEvidence != NbaShotTiming.GreenEvidence.Unknown)
             throw new Exception("Opening classified without three usable readings.");
         shot = timing.ObserveGreen(shot, "key", 0);
-        if (!shot.MinimalGreen || shot.Offset != -2 || shot.GreenRatio != NbaShotTiming.GreenThreshold ||
+        if (!shot.MinimalGreen || shot.Offset != -2 || shot.GreenRatio != .01 ||
             timing.ObserveGreen(shot, "key", .8) != shot)
             throw new Exception("The first shot missed the minimal-green seed or changed groups.");
         var next = timing.Begin(context with { ShotToken = 2 }, "key", false);
         foreach (double color in new[] { .1, 0, .2, 0, 0 }) next = timing.ObserveGreen(next, "key", color);
-        if (next.MinimalGreen || next.GreenRatio != .1 || next.Offset != 0 ||
+        if (next.MinimalGreen || !next.VisibleGreen || next.GreenRatio != .1 || next.Offset != 0 ||
             timing.Find(5, 1) != shot || timing.Find(6, 1) != null)
             throw new Exception("A prior shot, late contest or stale generation changed the meter group.");
+
+        int token = 2;
+        NbaShotTiming.Attempt Match(bool moving, int width, int height, params double[] ratios)
+        {
+            var opening = timing.Begin(context with { ShotToken = ++token }, "key", moving, scoreboard: true);
+            foreach (double sample in ratios)
+                opening = timing.ObserveGreen(opening, "key", sample, .2, width, height);
+            return opening;
+        }
+        // Theater opening with a one-pixel variation either side of its median.
+        foreach (int matches in new[] { 15, 16, 17 })
+        {
+            var borderline = Match(false, W, H, 17d / 484, matches / 484d, 6d / 483);
+            if (borderline.GreenEvidence != NbaShotTiming.GreenEvidence.Ambiguous ||
+                borderline.GreenRatio != matches / 484d || borderline.MinimalGreen || borderline.VisibleGreen ||
+                borderline.Offset != 0 || timing.ObserveGreen(borderline, "key", 0) != borderline)
+                throw new Exception("One uncertain color pixel selected a new timing group.");
+        }
+        var movingBorderline = Match(true, 1920, 1080, 8d / 272, 9d / 272, 3d / 272);
+        if (movingBorderline.GreenEvidence != NbaShotTiming.GreenEvidence.Ambiguous ||
+            movingBorderline.Lane != "match.pullUp" || Match(true, W, H, 0, 0, 0).Lane != "match.pullUp" ||
+            Match(false, W, H, 0, .01, .2).Lane != NbaShotTiming.MatchMinimal)
+            throw new Exception("Green classification lost capture scale or competitive movement priority.");
     }
 
     private static void Curves()

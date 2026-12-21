@@ -125,7 +125,7 @@ describe('live meter assistance', () => {
     fireEvent.change(input, { target: { value: '1' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Apply settings' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      restart: true, configuration: expect.objectContaining({ consecutiveMissesRequired: 1, autoOcrTiming: true }),
+      restart: false, stopDetection: true, configuration: expect.objectContaining({ consecutiveMissesRequired: 1, autoOcrTiming: true }),
     })));
   });
 
@@ -462,17 +462,24 @@ describe('live meter assistance', () => {
     expect(command.mock.calls.map(([action]) => action)).toEqual(['profileSave', 'signalConfigure', 'signalConfigure']);
   });
 
-  it('prevents saving inside the profile editor while detection is active so profile and controls never save partially', () => {
+  it('allows saving inside the profile editor while detection is active (force-stopping detection) and only blocks during an active recording', async () => {
     const state = fixture();
     const command = vi.fn().mockResolvedValue(null);
-    render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
+    const view = render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Create shot profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Create a shot profile' });
-    expect(within(dialog).getByText(/Stop detection and any active recording/)).toBeTruthy();
     const saveButton = within(dialog).getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true }, diagnosticRecording: { isRecording: true, isFinalized: false } }} command={command} />);
+    expect(within(dialog).getByText(/Wait for any active recording/)).toBeTruthy();
     expect(saveButton.disabled).toBe(true);
+
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Force stop build' } });
     fireEvent.click(saveButton);
-    expect(command).not.toHaveBeenCalled();
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ stopDetection: true })));
   });
   it('shows feedback from the shot HUD without asking for a distance or configuring output', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();

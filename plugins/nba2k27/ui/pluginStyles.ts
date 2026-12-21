@@ -8,6 +8,8 @@ export const nbaPluginStyles = `
 .meter-copy-row { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .meter-game-actions { margin-top: var(--space-3); }
 .meter-profile-summary { margin-top: var(--space-3); }
+.nba-build-type-switch { display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); background: var(--surface-inset); border: 1px solid var(--line); border-radius: var(--radius-md); width: fit-content; min-width: 220px; }
+.nba-build-type-switch > button { width: 100%; justify-content: center; min-height: 36px; }
 .meter-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.85fr); gap: var(--space-5); align-items: start; }
 .meter-layout > * { min-width: 0; }
 .meter-layout.meter-direct { grid-template-columns: minmax(0, 1fr); }

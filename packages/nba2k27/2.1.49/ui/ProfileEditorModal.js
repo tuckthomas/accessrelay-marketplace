@@ -1,0 +1,344 @@
+import { React, useRef, useState, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice, Select, SelectOption, Slider, Toggle, useUnsavedChanges, } from './host.js';
+import { NumberField } from './VisionShared.js';
+import { DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, findGoatBuild, formatFeetInches, initialConfig, initialTiming, isDirectionalTrigger, meterArguments, paddleTriggers, parseFeetInches, shootButtons, splitFeetInches, suggestedCopyName, triggerLabels, } from './ShotProfile.js';
+function normalizeBuildType(value) {
+    return value === 'goat' ? 'goat' : 'custom';
+}
+export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }) {
+    const initialBuildType = normalizeBuildType(profile.buildType);
+    const initialGoatPreset = initialBuildType === 'goat'
+        ? (findGoatBuild(profile.goatBuild) ?? GOAT_BUILDS[0])
+        : undefined;
+    const fallbackHeight = initialGoatPreset?.heightInches
+        ?? (typeof profile.heightInches === 'number' && Number.isFinite(profile.heightInches) ? profile.heightInches : 78);
+    const defaultCopyName = suggestedCopyName(profile.name);
+    const initialHeight = splitFeetInches(fallbackHeight);
+    const initialWingspanValue = initialGoatPreset?.wingspanInches
+        ?? (typeof profile.wingspanInches === 'number' && Number.isFinite(profile.wingspanInches) ? profile.wingspanInches : fallbackHeight);
+    const initialWingspan = splitFeetInches(initialWingspanValue);
+    const baselineProfile = {
+        ...profile,
+        isOnline: !!profile.isOnline,
+        buildType: initialBuildType,
+        goatBuild: initialGoatPreset?.id ?? '',
+        ...(initialGoatPreset ? {
+            heightInches: initialGoatPreset.heightInches,
+            wingspanInches: initialGoatPreset.wingspanInches,
+            base: initialGoatPreset.base,
+            upperRelease1: initialGoatPreset.upperRelease1,
+            upperRelease2: initialGoatPreset.upperRelease2,
+            release1Percent: initialGoatPreset.release1Percent,
+        } : {}),
+    };
+    // A new player starts with the defaults, never the selected player's calibration.
+    const source = isSaved ? settings : undefined;
+    const baseConfig = initialConfig(source, assistance);
+    const baseTiming = initialTiming(source);
+    const initialControls = {
+        inputMode: baseConfig.inputMode ?? 'rhythm',
+        trigger: baseConfig.trigger ?? 'largeRight',
+        activation: baseConfig.activation ?? 'hold',
+        shootButton: baseTiming.shootButton ?? 'x',
+    };
+    const [p, setP] = useState(baselineProfile);
+    const [operation, setOperation] = useState('edit');
+    const [copyName, setCopyName] = useState(defaultCopyName);
+    const [feet, setFeet] = useState(initialHeight.feet);
+    const [inches, setInches] = useState(initialHeight.inches);
+    const [wingspanFeet, setWingspanFeet] = useState(initialWingspan.feet);
+    const [wingspanInches, setWingspanInches] = useState(initialWingspan.inches);
+    const [controls, setControls] = useState(initialControls);
+    const [pending, setPending] = useState(null);
+    const [savedDraft, setSavedDraft] = useState('');
+    const lastGoatId = useRef(initialGoatPreset?.id ?? DEFAULT_GOAT_BUILD_ID);
+    const customDraft = useRef({
+        feet: initialBuildType === 'custom' ? initialHeight.feet : '6',
+        inches: initialBuildType === 'custom' ? initialHeight.inches : '6',
+        wingspanFeet: initialBuildType === 'custom' ? initialWingspan.feet : '6',
+        wingspanInches: initialBuildType === 'custom' ? initialWingspan.inches : '6',
+        threePointRating: initialBuildType === 'custom' ? (profile.threePointRating ?? 80) : 80,
+        shotSpeed: profile.shotSpeed ?? 4,
+        base: initialBuildType === 'custom' ? (profile.base ?? '') : '',
+        upperRelease1: initialBuildType === 'custom' ? (profile.upperRelease1 ?? '') : '',
+        upperRelease2: initialBuildType === 'custom' ? (profile.upperRelease2 ?? '') : '',
+        release1Percent: initialBuildType === 'custom' ? (profile.release1Percent ?? 50) : 50,
+    });
+    const controlsChanged = JSON.stringify(controls) !== JSON.stringify(initialControls);
+    const profileChanged = !isSaved
+        || JSON.stringify(p) !== JSON.stringify(baselineProfile)
+        || feet !== initialHeight.feet
+        || inches !== initialHeight.inches
+        || wingspanFeet !== initialWingspan.feet
+        || wingspanInches !== initialWingspan.inches;
+    const shouldSaveControls = controlsChanged || (!isSaved && saveControlsOnCreate)
+        || (!p.usesShotMeter && !!source?.pluginAssistance?.enabled) || !!savedDraft;
+    const changed = profileChanged
+        || controlsChanged
+        || (operation === 'copy' && copyName !== defaultCopyName);
+    useUnsavedChanges(changed);
+    const leave = (action) => {
+        if (busy)
+            return;
+        if (changed)
+            setPending(() => action);
+        else
+            action();
+    };
+    const reset = () => {
+        setP(baselineProfile);
+        setFeet(initialHeight.feet);
+        setInches(initialHeight.inches);
+        setWingspanFeet(initialWingspan.feet);
+        setWingspanInches(initialWingspan.inches);
+        setControls(initialControls);
+        setCopyName(defaultCopyName);
+    };
+    const edit = (key, value) => setP((old) => ({ ...old, [key]: value }));
+    const editControl = (key, value) => setControls(old => ({ ...old, [key]: value }));
+    const isGoat = normalizeBuildType(p.buildType) === 'goat';
+    const activeGoat = isGoat ? (findGoatBuild(p.goatBuild) ?? GOAT_BUILDS[0]) : undefined;
+    function applyGoatPreset(id) {
+        const preset = findGoatBuild(id) ?? GOAT_BUILDS[0];
+        lastGoatId.current = preset.id;
+        const nextHeight = splitFeetInches(preset.heightInches);
+        const nextWingspan = splitFeetInches(preset.wingspanInches);
+        setFeet(nextHeight.feet);
+        setInches(nextHeight.inches);
+        setWingspanFeet(nextWingspan.feet);
+        setWingspanInches(nextWingspan.inches);
+        setP((old) => ({
+            ...old,
+            buildType: 'goat',
+            goatBuild: preset.id,
+            heightInches: preset.heightInches,
+            wingspanInches: preset.wingspanInches,
+            threePointRating: preset.threePointRating,
+            shotSpeed: preset.defaultShotSpeed,
+            base: preset.base,
+            upperRelease1: preset.upperRelease1,
+            upperRelease2: preset.upperRelease2,
+            release1Percent: preset.release1Percent,
+        }));
+    }
+    function selectBuildType(nextType) {
+        if (nextType === (isGoat ? 'goat' : 'custom'))
+            return;
+        if (nextType === 'goat') {
+            customDraft.current = {
+                feet, inches, wingspanFeet, wingspanInches,
+                threePointRating: p.threePointRating,
+                shotSpeed: p.shotSpeed,
+                base: p.base,
+                upperRelease1: p.upperRelease1,
+                upperRelease2: p.upperRelease2,
+                release1Percent: p.release1Percent,
+            };
+            applyGoatPreset(lastGoatId.current);
+            return;
+        }
+        if (p.goatBuild)
+            lastGoatId.current = p.goatBuild;
+        const savedCustom = customDraft.current;
+        const h = parseFeetInches(savedCustom.feet, savedCustom.inches);
+        const w = parseFeetInches(savedCustom.wingspanFeet, savedCustom.wingspanInches);
+        setFeet(savedCustom.feet);
+        setInches(savedCustom.inches);
+        setWingspanFeet(savedCustom.wingspanFeet);
+        setWingspanInches(savedCustom.wingspanInches);
+        setP((old) => ({
+            ...old,
+            buildType: 'custom',
+            goatBuild: '',
+            heightInches: Number.isFinite(h) ? h : 78,
+            wingspanInches: Number.isFinite(w) ? w : 78,
+            threePointRating: savedCustom.threePointRating,
+            shotSpeed: savedCustom.shotSpeed,
+            base: savedCustom.base,
+            upperRelease1: savedCustom.upperRelease1,
+            upperRelease2: savedCustom.upperRelease2,
+            release1Percent: savedCustom.release1Percent,
+        }));
+    }
+    const parsedHeight = parseFeetInches(feet, inches);
+    const validHeight = Number.isFinite(parsedHeight) && parsedHeight >= MIN_HEIGHT_INCHES && parsedHeight <= MAX_HEIGHT_INCHES;
+    const activeHeight = activeGoat?.heightInches ?? (validHeight ? parsedHeight : fallbackHeight);
+    const minWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight;
+    const maxWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight + MAX_WINGSPAN_OFFSET_INCHES;
+    function syncWingspanToHeight(nextFeet, nextInches) {
+        if (isGoat)
+            return;
+        const h = parseFeetInches(nextFeet, nextInches);
+        if (!Number.isFinite(h) || h < MIN_HEIGHT_INCHES || h > MAX_HEIGHT_INCHES)
+            return;
+        const w = parseFeetInches(wingspanFeet, wingspanInches);
+        if (!Number.isFinite(w))
+            return;
+        const clamped = Math.min(h + MAX_WINGSPAN_OFFSET_INCHES, Math.max(h, w));
+        if (clamped !== w) {
+            const split = splitFeetInches(clamped);
+            setWingspanFeet(split.feet);
+            setWingspanInches(split.inches);
+        }
+    }
+    const directional = isDirectionalTrigger(controls.inputMode, controls.trigger);
+    function saveProfile() {
+        if (locked || busy)
+            return;
+        const nextConfig = {
+            ...baseConfig,
+            enabled: !!p.usesShotMeter && (saveControlsOnCreate || !!source?.pluginAssistance?.enabled),
+            inputMode: controls.inputMode,
+            trigger: controls.trigger,
+            activation: controls.activation,
+        };
+        const nextTiming = { ...baseTiming, shootButton: controls.shootButton };
+        const binding = {
+            ...meterArguments(nextConfig, nextTiming), initialize: nextConfig.enabled && !source?.pluginAssistance,
+        };
+        const configureControls = () => run('signalConfigure', {
+            ...binding, restart: false, stopDetection: true, controlsOnly: true, profileId: p.id,
+        }, close);
+        const nextHeight = parseFeetInches(feet, inches);
+        const nextWingspan = parseFeetInches(wingspanFeet, wingspanInches);
+        const nextProfile = {
+            ...p,
+            isOnline: !!p.isOnline,
+            buildType: isGoat ? 'goat' : 'custom',
+            goatBuild: isGoat && activeGoat ? activeGoat.id : '',
+            heightInches: isGoat && activeGoat ? activeGoat.heightInches : (Number.isFinite(nextHeight) ? nextHeight : null),
+            wingspanInches: isGoat && activeGoat ? activeGoat.wingspanInches : (Number.isFinite(nextWingspan) ? nextWingspan : null),
+            ...(isGoat && activeGoat ? {
+                base: activeGoat.base,
+                upperRelease1: activeGoat.upperRelease1,
+                upperRelease2: activeGoat.upperRelease2,
+                release1Percent: activeGoat.release1Percent,
+            } : {}),
+        };
+        const draft = JSON.stringify(nextProfile);
+        if (shouldSaveControls && (!profileChanged || savedDraft === draft)) {
+            void configureControls();
+            return;
+        }
+        const args = { profile: nextProfile, expectedFingerprint: fingerprint, stopDetection: true };
+        if (!shouldSaveControls || supportsProfileControls) {
+            void run('profileSave', shouldSaveControls ? { ...args, controls: binding } : args, close);
+            return;
+        }
+        // Older Studio builds save these separately. Keep the dialog busy through
+        // both commands and retry just the controls if the second command fails.
+        void run('profileSave', args, async () => {
+            setSavedDraft(draft);
+            await configureControls();
+        });
+    }
+    return React.createElement(React.Fragment, null,
+        React.createElement(Modal, { open: true, title: operation === 'delete' ? 'Delete this shot profile?' : operation === 'copy' ? 'Duplicate shot profile' : isSaved ? 'Edit shot profile' : 'Create a shot profile', onClose: () => leave(close), wide: operation === 'edit', description: operation === 'delete' ? 'The saved shot profile will be removed. Recorded clips remain on disk.' : 'Match the player build, shooting controls, and jump shot you use in NBA 2K27.', footer: React.createElement(React.Fragment, null,
+                React.createElement(Button, { disabled: busy, onClick: () => leave(close) }, operation === 'delete' ? 'Keep profile' : 'Cancel'),
+                React.createElement(Button, { variant: operation === 'delete' ? 'danger' : 'primary', disabled: busy || locked, onClick: () => {
+                        if (locked)
+                            return;
+                        if (operation === 'delete')
+                            void run('profileDelete', { id: p.id, stopDetection: true }, close);
+                        else if (operation === 'copy')
+                            void run('profileDuplicate', { id: p.id, name: copyName }, close);
+                        else
+                            saveProfile();
+                    } }, operation === 'delete' ? 'Delete profile' : operation === 'copy' ? 'Create copy' : 'Save shot profile')) },
+            React.createElement("div", { className: "stack" },
+                error && React.createElement(Notice, { tone: "danger" }, error),
+                savedDraft && error && React.createElement(Notice, { tone: "warning" }, "The profile was saved. Save again to retry the shooting controls."),
+                locked && React.createElement(Notice, { tone: "warning" }, "Wait for any active recording or shutdown to finish before saving shot profile or shooting control changes."),
+                operation === 'delete' ? (React.createElement("p", null,
+                    "Delete ",
+                    React.createElement("strong", null, profile.name),
+                    " from AccessRelay Studio?")) : operation === 'copy' ? (React.createElement(Field, { label: "Copy name" },
+                    React.createElement(Input, { maxLength: 80, value: copyName, onChange: e => setCopyName(e.target.value) }))) : (React.createElement(React.Fragment, null,
+                    React.createElement(Field, { label: "Build Type" },
+                        React.createElement("div", { className: "nba-build-type-switch", role: "group", "aria-label": "Build Type" },
+                            React.createElement(Button, { variant: !isGoat ? 'primary' : 'ghost', "aria-pressed": !isGoat, onClick: () => selectBuildType('custom') }, "Custom"),
+                            React.createElement(Button, { variant: isGoat ? 'primary' : 'ghost', "aria-pressed": isGoat, onClick: () => selectBuildType('goat') }, "GOAT"))),
+                    isGoat && activeGoat && (React.createElement(Field, { label: "GOAT Build" },
+                        React.createElement(Select, { value: activeGoat.id, onValueChange: applyGoatPreset }, GOAT_BUILDS.map(build => (React.createElement(SelectOption, { key: build.id, value: build.id },
+                            build.position,
+                            " \u00B7 ",
+                            build.name,
+                            " (",
+                            formatFeetInches(build.heightInches),
+                            " \u00B7 ",
+                            formatFeetInches(build.wingspanInches),
+                            " wingspan)")))))),
+                    React.createElement(Field, { label: "Shot profile name" },
+                        React.createElement(Input, { value: p.name, maxLength: 80, autoFocus: true, placeholder: activeGoat ? `For example, ${activeGoat.name}` : 'For example, Stretch Big', onChange: e => edit('name', e.target.value) })),
+                    React.createElement(Toggle, { label: "Online gameplay", description: "Turn on for online modes (Park, Theater, Rec, Pro-Am, CrewHQ). Turn off for offline MyCAREER and practice.", checked: !!p.isOnline, onChange: value => edit('isOnline', value) }),
+                    React.createElement(Toggle, { label: "Visibility for Shots (shot meter on)", description: "Live meter assistance requires the shot meter enabled in NBA 2K27. Meter-off evaluation has a separate capture purpose.", checked: p.usesShotMeter, onChange: value => { edit('usesShotMeter', value); if (!value)
+                            edit('meterReleaseType', ''); } }),
+                    React.createElement("div", { className: "form-grid" },
+                        React.createElement(Field, { label: "Shooting input" },
+                            React.createElement(Select, { value: controls.inputMode, onValueChange: v => editControl('inputMode', v) },
+                                React.createElement(SelectOption, { value: "rhythm" }, "Rhythm \u00B7 right stick"),
+                                React.createElement(SelectOption, { value: "button" }, "Shoot button"))),
+                        controls.inputMode === 'rhythm' ? (React.createElement(Field, { label: "Shot trigger", info: paddleTriggers.includes(controls.trigger) ? 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.' : undefined },
+                            React.createElement(Select, { value: controls.trigger, onValueChange: v => editControl('trigger', v) }, Object.entries(triggerLabels).map(([value, label]) => React.createElement(SelectOption, { key: value, value: value }, label))))) : (React.createElement(Field, { label: "Shoot button" },
+                            React.createElement(Select, { value: controls.shootButton, onValueChange: v => editControl('shootButton', v) }, shootButtons.map(([value, label]) => React.createElement(SelectOption, { key: value, value: value }, label))))),
+                        React.createElement(Field, { label: "Shot activation" },
+                            React.createElement(Select, { value: controls.activation, onValueChange: v => editControl('activation', v) },
+                                React.createElement(SelectOption, { value: "tap" }, directional ? 'Push once' : 'Tap once'),
+                                React.createElement(SelectOption, { value: "hold" }, "Hold through shot"))),
+                        React.createElement(Field, { label: "Camera" },
+                            React.createElement(Select, { value: p.cameraView, onValueChange: v => edit('cameraView', v) }, ['2K', '2K Low', '2K Legacy'].map(camera => React.createElement(SelectOption, { key: camera, value: camera }, camera))))),
+                    React.createElement(Disclosure, { title: "Player & jump shot details (optional)" },
+                        React.createElement("div", { className: "stack" },
+                            React.createElement("div", { className: "form-grid" },
+                                React.createElement("div", { className: "vision-height-group" },
+                                    React.createElement("div", { className: "vision-height-fields" },
+                                        React.createElement(Field, { label: "Height feet" },
+                                            React.createElement(Input, { type: "number", min: 5, max: isGoat ? 9 : 7, step: 1, value: feet, disabled: isGoat, onChange: e => { setFeet(e.target.value); syncWingspanToHeight(e.target.value, inches); } })),
+                                        React.createElement(Field, { label: "Height inches" },
+                                            React.createElement(Input, { type: "number", min: 0, max: 11, step: 1, value: inches, disabled: isGoat, onChange: e => { setInches(e.target.value); syncWingspanToHeight(feet, e.target.value); } }))),
+                                    React.createElement("p", { className: "field-hint" }, activeGoat
+                                        ? `Fixed to ${activeGoat.name} GOAT build (${formatFeetInches(activeGoat.heightInches)} · expands past Custom limits).`
+                                        : `NBA 2K27 MyPLAYER range: ${formatFeetInches(MIN_HEIGHT_INCHES)}–${formatFeetInches(MAX_HEIGHT_INCHES)}.`)),
+                                React.createElement("div", { className: "vision-height-group" },
+                                    React.createElement("div", { className: "vision-height-fields" },
+                                        React.createElement(Field, { label: "Wingspan feet" },
+                                            React.createElement(Input, { type: "number", min: Math.floor(minWingspan / 12), max: isGoat ? 10 : Math.floor(maxWingspan / 12), step: 1, value: wingspanFeet, disabled: isGoat, onChange: e => setWingspanFeet(e.target.value) })),
+                                        React.createElement(Field, { label: "Wingspan inches" },
+                                            React.createElement(Input, { type: "number", min: 0, max: 11, step: 1, value: wingspanInches, disabled: isGoat, onChange: e => setWingspanInches(e.target.value) }))),
+                                    React.createElement("p", { className: "field-hint" }, activeGoat
+                                        ? `Fixed to ${activeGoat.name} GOAT build (${formatFeetInches(activeGoat.wingspanInches)}).`
+                                        : `Range for ${formatFeetInches(activeHeight)}: ${formatFeetInches(minWingspan)}–${formatFeetInches(maxWingspan)}.`)),
+                                React.createElement(NumberField, { label: "Three-point rating", min: 0, max: 100, value: p.threePointRating, onChange: v => edit('threePointRating', v) }),
+                                React.createElement(Field, { label: "Release Speed" },
+                                    React.createElement(Select, { value: p.shotSpeed, onValueChange: v => edit('shotSpeed', +v) }, [0, 1, 2, 3, 4].map(speed => (React.createElement(SelectOption, { key: speed, value: speed },
+                                        speed,
+                                        " / 4 (",
+                                        speed * 25,
+                                        "%)",
+                                        speed === 0 ? ' · slowest' : speed === 4 ? ' · fastest' : ''))))),
+                                p.usesShotMeter && (React.createElement(Field, { label: "Shot Timing Visual Cue" },
+                                    React.createElement(Input, { value: p.meterReleaseType, maxLength: 120, placeholder: "Optional (e.g., Push, Set Point, Release)", onChange: e => edit('meterReleaseType', e.target.value) }))),
+                                [['base', 'Base'], ['upperRelease1', 'Upper Release 1'], ['upperRelease2', 'Upper Release 2']].map(([key, label]) => (React.createElement(Field, { label: label, key: key },
+                                    React.createElement(Input, { value: p[key], maxLength: 120, disabled: isGoat, onChange: e => edit(key, e.target.value) })))),
+                                React.createElement(Field, { label: "Animation Blending", valueText: `${p.release1Percent}% / ${100 - p.release1Percent}%` },
+                                    React.createElement("div", { className: "vision-blend" },
+                                        React.createElement("span", null,
+                                            p.release1Percent,
+                                            "% release 1"),
+                                        React.createElement("span", null,
+                                            100 - p.release1Percent,
+                                            "% release 2")),
+                                    React.createElement(Slider, { "aria-label": "Upper release 1 allocation", min: 0, max: 100, value: p.release1Percent, disabled: isGoat, onChange: e => edit('release1Percent', +e.target.value) }))))),
+                    isSaved && (React.createElement("div", { className: "vision-profile-tools" },
+                        React.createElement(Button, { variant: "ghost", disabled: busy, onClick: () => leave(() => setOperation('copy')) },
+                            React.createElement(Icon, { name: "copy", size: 16 }),
+                            "Duplicate saved profile"),
+                        React.createElement(Button, { variant: "danger", disabled: busy, onClick: () => leave(() => setOperation('delete')) },
+                            React.createElement(Icon, { name: "trash", size: 16 }),
+                            "Delete saved profile"))))))),
+        React.createElement(DiscardDialog, { open: pending !== null, onKeep: () => setPending(null), onDiscard: () => {
+                const action = pending;
+                setPending(null);
+                reset();
+                action?.();
+            } }));
+}

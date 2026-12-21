@@ -16,7 +16,7 @@ internal sealed record NbaLegacySetup(bool IsOnline, int HeightInches);
 internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches, int ThreePointRating,
     string Base, string UpperRelease1, string UpperRelease2, bool UsesShotMeter = false,
     string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "",
-    bool IsOnline = false, int? WingspanInches = null) : IVisionCaptureProfile
+    bool IsOnline = false, int? WingspanInches = null, string BuildType = "custom", string GoatBuild = "") : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
@@ -24,12 +24,19 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NbaLegacySetup? LegacySetup { get; init; }
     internal bool UsesOriginalMode => LegacySetup?.IsOnline == IsOnline;
+    internal string EffectiveBuildType => string.IsNullOrWhiteSpace(BuildType) ? "custom" : BuildType.Trim().ToLowerInvariant();
+    internal string EffectiveGoatBuild => (GoatBuild ?? "").Trim().ToLowerInvariant();
+    internal bool IsGoatBuild => EffectiveBuildType == "goat";
 
     public const int MaximumProfiles = 64;
     // NBA 2K27 MyPLAYER Builder height (5' 9"–7' 4") and wingspan (height to height + 6", up to 7' 10").
     public const int MinimumHeightInches = 69;
     public const int MaximumHeightInches = 88;
     public const int MaximumWingspanOffsetInches = 6;
+    // GOAT builds bypass standard Custom physical caps (e.g., Wilt 8' 0" wingspan).
+    public const int GoatMinimumHeightInches = 60;
+    public const int GoatMaximumHeightInches = 108;
+    public const int GoatMaximumWingspanInches = 120;
     public static IReadOnlyList<string> CameraViews { get; } = Array.AsReadOnly(new[] { "2K", "2K Low", "2K Legacy" });
 
     // An incomplete draft can be displayed and edited, but cannot be persisted or selected.
@@ -39,11 +46,32 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         if (Id == Guid.Empty) throw new InvalidDataException("A shot profile needs an ID.");
         CheckLabel(Name, 80, "Shot profile name");
-        if (HeightInches is < MinimumHeightInches or > MaximumHeightInches &&
-            !(HeightInches is >= 36 and <= 108 && LegacySetup?.HeightInches == HeightInches))
-            throw new InvalidDataException($"Player height must be between {FormatHeight(MinimumHeightInches)} ({MinimumHeightInches} in) and {FormatHeight(MaximumHeightInches)} ({MaximumHeightInches} in).");
-        if (WingspanInches is { } wingspan && (wingspan < HeightInches || wingspan > HeightInches + MaximumWingspanOffsetInches))
-            throw new InvalidDataException($"Player wingspan must be between {FormatHeight(HeightInches)} and {FormatHeight(HeightInches + MaximumWingspanOffsetInches)} for this height.");
+        if (EffectiveBuildType is not ("custom" or "goat"))
+            throw new InvalidDataException("Build Type must be Custom or GOAT.");
+        if (IsGoatBuild)
+        {
+            var preset = Nba2K27GoatBuilds.Find(EffectiveGoatBuild)
+                ?? throw new InvalidDataException("Choose a GOAT build.");
+            if (HeightInches is < GoatMinimumHeightInches or > GoatMaximumHeightInches
+                || EffectiveWingspanInches is < GoatMinimumHeightInches or > GoatMaximumWingspanInches
+                || EffectiveWingspanInches < HeightInches)
+                throw new InvalidDataException($"Player dimensions for {preset.Name} are out of range.");
+            if (HeightInches != preset.HeightInches
+                || EffectiveWingspanInches != preset.WingspanInches
+                || Normalize(Base ?? "") != preset.Base
+                || Normalize(UpperRelease1 ?? "") != preset.UpperRelease1
+                || Normalize(UpperRelease2 ?? "") != preset.UpperRelease2
+                || Release1Percent != preset.Release1Percent)
+                throw new InvalidDataException($"Height, wingspan, and shot types are fixed for the {preset.Name} GOAT build.");
+        }
+        else
+        {
+            if (HeightInches is < MinimumHeightInches or > MaximumHeightInches &&
+                !(HeightInches is >= 36 and <= 108 && LegacySetup?.HeightInches == HeightInches))
+                throw new InvalidDataException($"Player height must be between {FormatHeight(MinimumHeightInches)} ({MinimumHeightInches} in) and {FormatHeight(MaximumHeightInches)} ({MaximumHeightInches} in).");
+            if (WingspanInches is { } wingspan && (wingspan < HeightInches || wingspan > HeightInches + MaximumWingspanOffsetInches))
+                throw new InvalidDataException($"Player wingspan must be between {FormatHeight(HeightInches)} and {FormatHeight(HeightInches + MaximumWingspanOffsetInches)} for this height.");
+        }
         if (ThreePointRating is < 0 or > 100)
             throw new InvalidDataException("The three-point rating must be between 0 and 100.");
         if (CameraView is not ("2K" or "2K Low" or "2K Legacy"))
@@ -52,8 +80,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         CheckOptionalLabel(UpperRelease1, 120, "Upper Release 1");
         CheckOptionalLabel(UpperRelease2, 120, "Upper Release 2");
         if (UsesShotMeter) CheckOptionalLabel(MeterReleaseType, 120, "Shot Timing Visual Cue");
-        if (ShotSpeed is < 1 or > 4)
-            throw new InvalidDataException("Release Speed must be one of the four options, from 1 (slowest) to 4 (fastest).");
+        if (ShotSpeed is < 0 or > 4)
+            throw new InvalidDataException("Release Speed must be between 0/4 (0%, slowest) and 4/4 (100%, fastest).");
         if (Release1Percent is < 0 or > 100)
             throw new InvalidDataException("Animation Blending must be between 0 and 100 percent for Upper Release 1; Upper Release 2 receives the remainder.");
         if (Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl)) throw new InvalidDataException("Enter a displayed gamertag of at most 32 characters.");
@@ -307,6 +335,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 identity.Remove("wingspanInches");
                 identity.Remove("isOnline");
             }
+            if (IsGoatBuild)
+            {
+                identity["buildType"] = "goat";
+                identity["goatBuild"] = EffectiveGoatBuild;
+            }
             string canonical = identity.ToJsonString();
             string gamertag = EffectiveGamertag;
             if (gamertag.Length != 0) canonical += "\nidentity-tag-v1:" + Normalize(gamertag);
@@ -320,6 +353,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     public bool Equals(Nba2K27ShotProfile? other) => other is not null
         && Id == other.Id && Name == other.Name && HeightInches == other.HeightInches
         && WingspanInches == other.WingspanInches && IsOnline == other.IsOnline && LegacySetup == other.LegacySetup
+        && EffectiveBuildType == other.EffectiveBuildType && EffectiveGoatBuild == other.EffectiveGoatBuild
         && ThreePointRating == other.ThreePointRating && Base == other.Base
         && UpperRelease1 == other.UpperRelease1 && UpperRelease2 == other.UpperRelease2
         && UsesShotMeter == other.UsesShotMeter && MeterReleaseType == other.MeterReleaseType
@@ -330,7 +364,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var hash = new HashCode();
         hash.Add(Id); hash.Add(Name); hash.Add(HeightInches); hash.Add(WingspanInches); hash.Add(IsOnline);
-        hash.Add(LegacySetup); hash.Add(ThreePointRating); hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
+        hash.Add(LegacySetup); hash.Add(EffectiveBuildType); hash.Add(EffectiveGoatBuild);
+        hash.Add(ThreePointRating); hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
         hash.Add(UsesShotMeter); hash.Add(MeterReleaseType); hash.Add(ShotSpeed);
         hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag);
         return hash.ToHashCode();

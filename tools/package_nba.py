@@ -6,7 +6,7 @@ from package_sources import implementation_files
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/nba2k27'
-RUNTIME_CONTRACT = 16
+RUNTIME_CONTRACT = 17
 parser = argparse.ArgumentParser()
 parser.add_argument('--sdk', type=Path, default=Path(os.environ.get('ACCESSRELAY_SDK_ROOT', ROOT.parent / 'AccessRelayStudio-Source')))
 parser.add_argument('--model-cache', type=Path)

@@ -6,29 +6,36 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 {
     private readonly record struct MissSize(double Widths, bool Resolved);
     internal readonly record struct FillAdjustment(double GapPx, double? TravelMs, double CalculatedDeltaMs,
-        double WidthMagnitudeMs, string? SpeedSource, double BarPx = 0);
+        double WidthMagnitudeMs, string? SpeedSource, double BarPx = 0,
+        bool LearnedTravel = false, bool LearnedWidth = false);
 
     // Pool estimates in milliseconds, never one shot's pixels with another shot's speed.
     // Two grades can establish direction without establishing a measured magnitude.
     internal readonly record struct Evidence(int Gaps, int Timed, bool Resolved, bool ResolvedTravel,
-        double? SmallestTravelMs, double? SmallestWidthMs)
+        double? SmallestTravelMs, double? SmallestWidthMs, bool LearnedTravel = false, bool LearnedWidth = false)
     {
         internal Evidence Add(FillAdjustment? reading, bool resolved)
         {
             if (reading is not { } value) return this;
-            double? travel = value.TravelMs;
+            // Keep raw travel in the shot log and compare the calibrated
+            // estimates, each with its own speed, uncertainty and response.
+            double? travel = value.TravelMs.HasValue ? Math.Abs(value.CalculatedDeltaMs) : null;
             return new(Gaps + 1, Timed + (travel.HasValue ? 1 : 0), Resolved || resolved,
                 ResolvedTravel || resolved && travel.HasValue,
                 travel.HasValue ? Math.Min(SmallestTravelMs ?? travel.Value, travel.Value) : SmallestTravelMs,
-                Math.Min(SmallestWidthMs ?? value.WidthMagnitudeMs, value.WidthMagnitudeMs));
+                Math.Min(SmallestWidthMs ?? value.WidthMagnitudeMs, value.WidthMagnitudeMs),
+                travel.HasValue && (!SmallestTravelMs.HasValue || travel < SmallestTravelMs)
+                    ? value.LearnedTravel : LearnedTravel,
+                !SmallestWidthMs.HasValue || value.WidthMagnitudeMs < SmallestWidthMs
+                    ? value.LearnedWidth : LearnedWidth);
         }
 
         internal (double? Magnitude, string Method) Select(int needed)
         {
             if (!Resolved || Gaps < needed) return (null, "grade");
-            if (ResolvedTravel && Timed >= needed) return (SmallestTravelMs, "travel");
+            if (ResolvedTravel && Timed >= needed) return (SmallestTravelMs, LearnedTravel ? "learnedTravel" : "travel");
             // A second gap without a matching velocity supports distance only.
-            return (SmallestWidthMs, "width");
+            return (SmallestWidthMs, LearnedWidth ? "learned" : "proportional");
         }
     }
     internal FillAdjustment? Calculation { get; private set; }
@@ -71,10 +78,10 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     // fixed number of milliseconds across cameras, motion or shot types.
     private static double? Error(string timing, NbaMeterFinish? finish)
     {
-        if (finish is not { InferredCap: false, CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
+        if (finish is not { CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
             f.StoppedPx < f.ClosestPx ||
             !double.IsFinite(f.StoppedPx + f.ClosestPx + f.CapWidthPx)) return null;
-        double? endpoint = (f.Position, timing) switch
+        double? endpoint = f.InferredCap ? null : (f.Position, timing) switch
         {
             ("short", "early" or "slightlyEarly") => Math.Min(f.ClosestPx, f.StoppedPx) / f.CapWidthPx,
             ("reversed", "late" or "slightlyLate") => (f.StoppedPx - f.ClosestPx) / f.CapWidthPx,
@@ -82,7 +89,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         };
         if (StripError(timing, f) is { } strip)
             return endpoint is { } ratio ? Math.Min(ratio, strip) : strip;
-        if (endpoint is not null || f.Position != "unresolved" ||
+        if (endpoint is not null || (!f.InferredCap && f.Position != "unresolved") ||
             f.Fill is not { VisibleSamples: >= 6, PeakGapPx: { } peak, SettledGapPx: { } end } ||
             !double.IsFinite(peak + end) || peak < 0 || end < peak) return endpoint;
 
@@ -90,8 +97,10 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // error when the connected strip and the cap agree at peak and at rest.
         double tolerance = Math.Max(1.5, .09 * f.CapWidthPx);
         if (Math.Abs(f.ClosestPx - peak) > tolerance || Math.Abs(f.StoppedPx - end) > tolerance) return null;
+        if (f.InferredCap && f.LastWhiteLinePx is { } line && Math.Abs(line - end) <= tolerance) return null;
         if (timing is "early" or "slightlyEarly")
         {
+            if (f.InferredCap && (f.CapRetreat || f.Turn is { Reliable: true } || f.Position == "reversed")) return null;
             double gap = Math.Min(peak, f.ClosestPx);
             return gap > tolerance ? gap / f.CapWidthPx : null;
         }
@@ -99,7 +108,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         return Math.Max(peak, f.ClosestPx) <= tolerance && retreat > tolerance ? retreat / f.CapWidthPx : null;
     }
 
-    // Only the independent, visible strip can resolve a small gap on a gray tip.
+    // An independently resolved strip also works when the cap is hidden.
     private static double? StripError(string timing, NbaMeterFinish? finish)
     {
         if (finish is not { CapWidthPx: >= 5, Fill: { Reliable: true } f }) return null;
@@ -138,7 +147,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         double gap = widths * bar;
         double? travel = speed is > 0 && double.IsFinite(speed.Value) && double.IsFinite(gap / speed.Value)
             ? gap / speed.Value : null;
-        double scaled = ShotFeedbackAnalysis.RepeatedMissMs * widths * Math.Min(1, widths);
+        double scaled = ShotFeedbackAnalysis.RepeatedMissMs * widths;
         double magnitude = travel ?? scaled;
         return new(gap, travel, late ? -magnitude : magnitude, scaled, travel.HasValue ? source : null, bar);
     }
@@ -203,7 +212,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (response is not null && Calculation is { } raw)
         {
             Calculation = response.Scale(raw);
-            resolved = response.ReliableFinish;
+            resolved &= response.ReliableFinish;
         }
         Observations = _pendingEvidence.Add(Calculation, resolved);
         ExpectedCorrection = step.NextCorrectionMs;
@@ -220,8 +229,6 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // At one, or after a prior adjustment, use only this stroke's frame
         // evidence. Never reuse a measurement from a different correction.
         var (measured, method) = Observations.Select(required > 1 && streak == required ? 2 : 1);
-        if (response is not null && measured.HasValue)
-            method = response.MsPerWidth.HasValue ? "learned" : "proportional";
         ConfirmedMagnitudeMs = measured;
         Method = method;
         _pending = null;
@@ -237,7 +244,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             opposite = null;
         }
         if (!minimalGreen && opposite is { } boundary && measured is { } estimateMs &&
-            response is { ReliableFinish: true, MsPerWidth: not null } &&
+            response is { ReliableFinish: true } && method is ("learned" or "learnedTravel") &&
             (required == 1 || Observations.Gaps >= 2 || streak > required) &&
             estimateMs >= Math.Abs(boundary - current))
         {
@@ -256,7 +263,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         else if (!minimalGreen || !opposite.HasValue) _fineStep = 0;
         _lastAdjustment = direction;
         double magnitude;
-        if (response?.RecoveryMs is { } target && direction * (target - current) > 0 &&
+        if (measured is { } estimate)
+            magnitude = estimate;
+        else if (response?.RecoveryMs is { } target && direction * (target - current) > 0 &&
             (!opposite.HasValue || direction * (opposite.Value - target) > 0))
         {
             // A confirmed miss after leaving a successful setting can return
@@ -265,23 +274,16 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             magnitude = Math.Abs(target - current);
             ConfirmedMagnitudeMs = magnitude;
         }
-        else if (response is not null && measured is { } learned)
-            magnitude = learned;
-        else if (method == "travel" && measured is { } estimate)
-            magnitude = estimate;
         else if (minimalGreen)
         {
             magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
                 Math.Abs(FullMissRun) switch { <= 2 => 1, 3 => 2, _ => 4 };
-            if (_fineStep == 0 && !opposite.HasValue && measured is { } delta)
-                magnitude = delta;
-            if (measured is { } limit) magnitude = Math.Min(magnitude, limit);
         }
         else
         {
-            magnitude = measured ?? (finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
-                ? 2 : Math.Abs(step.DeltaMs));
-            if (!measured.HasValue && slight) magnitude = Math.Min(2, magnitude);
+            magnitude = finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
+                ? 2 : Math.Abs(step.DeltaMs);
+            if (slight) magnitude = Math.Min(2, magnitude);
             if (_fineStep > 0) magnitude = Math.Min(_fineStep, magnitude);
         }
         if (_mixed || slight) StopAcceleration();

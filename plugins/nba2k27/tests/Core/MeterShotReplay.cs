@@ -128,8 +128,9 @@ internal sealed class MeterShotReplay
                 _history.Dequeue();
                 continue;
             }
-            if (opening?.MinimalGreen != true && opening?.Lane is null &&
-                !(opening?.Moving ?? NbaShotTiming.Moving(simulated.TriggerSample)) &&
+            // nextCorrectionMs is the accepted shared value even when the
+            // original update came from a specialized competitive shot.
+            if (grade.Correction != simulated.CorrectionMs &&
                 !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
             _history.Dequeue();
             _evidence.Timing.Confirm(simulated);
@@ -157,7 +158,7 @@ internal sealed class MeterShotReplay
         shot.Cancellation = receipt.CancellationReason;
         var opening = _evidence.Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         shot.GatherPose ??= opening?.Gather;
-        shot.PoseGroup ??= opening?.Variant;
+        shot.PoseGroup ??= opening?.PostFade == true ? null : opening?.Variant;
         shot.CalibrationGroup ??= opening?.Lane;
         shot.Movement ??= opening?.Movement;
         shot.AnchorLatenessMs = receipt.AnchorLatenessMs;
@@ -166,8 +167,7 @@ internal sealed class MeterShotReplay
         if (receipt.Outcome != VisionActionOutcome.Completed) return;
         shot.StartMs = shot.Ms(receipt.StartedTimestamp);
         shot.Backup = receipt.UsedTimingBackup;
-        shot.ForecastGroup ??= opening?.MinimalGreen == true ? "minimalGreen" : opening?.Variant is not null ? "pose" :
-            (opening?.Moving ?? NbaShotTiming.Moving(receipt.TriggerSample)) ? "moving" : "stationary";
+        shot.ForecastGroup ??= opening?.ForecastGroup ?? (NbaShotTiming.Moving(receipt.TriggerSample) ? "moving" : "stationary");
         shot.GroupOffsetMs ??= opening?.Offset ?? 0;
         if (_evidence.Match(receipt) is not { } finish) return;
         shot.ObservedFinish = finish.Position;

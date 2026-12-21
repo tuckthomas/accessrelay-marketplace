@@ -199,6 +199,52 @@ describe('vision workflows', () => {
       profile: expect.objectContaining({ id: profile.id, isOnline: true, heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
   });
 
+  it('defaults Build Type to Custom and locks fixed dimensions and shot animations for GOAT presets', async () => {
+    const command = vi.fn().mockResolvedValue(profile);
+    render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create shot profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create a shot profile' });
+    const buildGroup = within(dialog).getByRole('group', { name: 'Build Type' });
+    const customBtn = within(buildGroup).getByRole('button', { name: 'Custom' });
+    const goatBtn = within(buildGroup).getByRole('button', { name: 'GOAT' });
+    expect(customBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(goatBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(within(dialog).queryByRole('combobox', { name: 'GOAT Build' })).toBeNull();
+
+    fireEvent.click(goatBtn);
+    expect(goatBtn.getAttribute('aria-pressed')).toBe('true');
+    const goatSelect = within(dialog).getByRole('combobox', { name: 'GOAT Build' });
+    await selectValue(goatSelect, 'wilt-chamberlain');
+
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Wilt GOAT' } });
+    fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
+    expect((within(dialog).getByRole('spinbutton', { name: 'Height feet' }) as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('spinbutton', { name: 'Wingspan feet' }) as HTMLInputElement).value).toBe('8');
+    expect((within(dialog).getByRole('spinbutton', { name: 'Wingspan inches' }) as HTMLInputElement).value).toBe('0');
+    expect((within(dialog).getByRole('textbox', { name: 'Base' }) as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('slider', { name: 'Upper release 1 allocation' }) as HTMLInputElement).disabled).toBe(true);
+
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Release Speed' }), '4');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot Timing Visual Cue' }), { target: { value: 'Release' } });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
+      profile: expect.objectContaining({
+        name: 'Wilt GOAT',
+        buildType: 'goat',
+        goatBuild: 'wilt-chamberlain',
+        heightInches: 85,
+        wingspanInches: 96,
+        base: 'Patrick Ewing',
+        upperRelease1: 'Sam Perkins',
+        upperRelease2: 'Sam Perkins',
+        release1Percent: 50,
+        shotSpeed: 4,
+        meterReleaseType: 'Release',
+      }),
+    })));
+  });
+
   it('does not silently reconfirm the scene and feedback after source changes after source or resolution invalidation', async () => {
     const state = fixture();
     const frozen = { token: 'frozen-frame', url: 'https://media.accessrelay.test/vision/frozen/frozen-frame', sourceWidth: 2560,

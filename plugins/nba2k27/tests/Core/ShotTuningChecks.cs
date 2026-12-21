@@ -91,6 +91,7 @@ internal static class ShotTuningChecks
         // The fixture starts with an active correction that has not yet reached
         // the profile. A write can be retried without advancing the timing.
         var retry = Grade(Shot());
+        retry.AcceptTimingSettings?.Invoke();
         if (retry.ProposedCorrectionMs != normal || retry.SessionOnly ||
             JsonSerializer.SerializeToElement(retry.Describe(normal, retry.Message), NbaMeterSettings.Json)
                 .GetProperty("adjustedTiming").GetBoolean())
@@ -106,6 +107,22 @@ internal static class ShotTuningChecks
             frozen.TimingPresets?[key] is not { Moving: moving, MinimalGreen: minimal } saved ||
             saved.Variants?["match.pullUp"] != pullUp)
             throw new Exception("Turning off tuning lost feedback, the action key or learned corrections.");
+
+        // An old group already paid for the same delay. Absorb it on each
+        // shared update, including after a settings round-trip between them.
+        var legacy = new NbaShotTiming();
+        var legacySettings = settings.WithFeedbackCorrection(key, 5.25);
+        var prior = new NbaTimingPreset(null, null, new() { ["match.pullUp"] = 49.875, ["practice"] = 12 });
+        foreach (var (before, after) in new[] { (5.25, 7.25), (7.25, 47.25), (47.25, 52.25) })
+        {
+            legacySettings = legacySettings.WithFeedbackCorrection(key, before);
+            var loaded = NbaMeterSettings.Parse(frozen.WithTimingPreset(key, prior).Export());
+            legacy.StartPredictor(key, legacySettings, loaded);
+            prior = legacy.Project(new(1, 1, 1, 1, 2, 3, 54, .85, key, "legacy") { CorrectionMs = before },
+                after, null, null, true);
+            if (prior.Variants?["match.pullUp"] != Math.Max(after, 49.875) || prior.Variants?["practice"] != 12)
+                throw new Exception("A previous independent adjustment was counted twice.");
+        }
 
         void CheckFrozen()
         {

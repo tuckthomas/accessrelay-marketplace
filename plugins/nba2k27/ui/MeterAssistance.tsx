@@ -99,8 +99,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : livePreferences ? ''
     : recordingDiagnostics || savingDiagnostics || s.training?.isRecording ? 'Finish recording to change these settings.'
     : output.armed ? 'Pause auto-assistance to change these settings.' : '';
+  const savingLocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording;
   const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
-  const cannotApply = working || !!output.armed || !profile || !dirty || (!livePreferences && !validCount) || (preferencesChanged && !!preferencesBlocked);
+  const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount) || (preferencesChanged && !!preferencesBlocked);
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const nativeStats = s.streamTelemetry?.direct;
   const streamStats = nativeStats ?? s.streamTelemetry?.latest;
@@ -153,7 +154,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   async function save(next = config, restart = false) {
-    await run('signalConfigure', { ...meterArguments(next, timing), restart });
+    await run('signalConfigure', { ...meterArguments(next, timing), restart, stopDetection: !restart });
     if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
   }
   function editPreference<K extends keyof PluginPreferences>(key: K, value: PluginPreferences[K]) {
@@ -269,7 +270,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   function number(label: string, key: string, min: number, max: number, step = 1, info?: string) {
     return <Field key={key} label={label} info={info}>
       <Input type="number" min={min} max={max} step={step} value={config[key]}
-        disabled={working || !!output.armed} onChange={e => edit(key, e.target.value === '' ? NaN : +e.target.value)} />
+        disabled={working || savingLocked} onChange={e => edit(key, e.target.value === '' ? NaN : +e.target.value)} />
     </Field>;
   }
 
@@ -288,7 +289,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const settingsActions = dirty && profile && (
     <div className="button-group meter-game-actions">
       <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
-        onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
+        onClick={() => { void save(config, false).catch(() => {}); }}>Apply settings</Button>
       <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
     </div>
   );
@@ -357,22 +358,22 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
       <div className="meter-game-grid">
         <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup.">
-          <Input value={config.gamertag ?? ''} maxLength={32} disabled={locked || working} placeholder="Displayed gamertag"
+          <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
             onChange={e => edit('gamertag', e.target.value)} />
         </Field>
         <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting so detection uses the matching meter shape.">
-          <Select value={config.shotMeterGraphic} disabled={locked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
+          <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
             <SelectOption value="Arrow 2">Arrow 2</SelectOption>
           </Select>
         </Field>
         <Field label="Shot Meter Size" info="Match your NBA 2K27 Shot Meter Size setting. Large is currently supported.">
-          <Select value={config.shotMeterSize} disabled={locked || working} onValueChange={v => edit('shotMeterSize', v)}>
+          <Select value={config.shotMeterSize} disabled={savingLocked || working} onValueChange={v => edit('shotMeterSize', v)}>
             <SelectOption value="Large">Large</SelectOption>
           </Select>
         </Field>
         <Field label="Shot Meter Placement" info="Match your NBA 2K27 Shot Meter Placement setting. To The Side is currently supported.">
-          <Select value={config.shotMeterPlacement} disabled={locked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
+          <Select value={config.shotMeterPlacement} disabled={savingLocked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
             <SelectOption value="To The Side">To The Side</SelectOption>
           </Select>
         </Field>
@@ -393,7 +394,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           onSelect={id => { void switchProfile(id); }}
           onCreate={() => editProfile()}
         />
-        <Button disabled={!profile || locked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
+        <Button disabled={!profile || savingLocked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
         <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
       </div>
       {copying && profile && (
@@ -548,7 +549,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       <Toggle
         label="Monitor Xbox stream statistics"
         checked={timing.streamTelemetry?.enabled !== false}
-        disabled={working || !!output.armed}
+        disabled={working || savingLocked}
         onChange={checked => {
           setTiming((old: any) => ({ ...old, streamTelemetry: { ...meterArguments(config, old).streamTelemetry, enabled: checked } }));
           setDirty(true);
@@ -560,7 +561,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             <Field key={key} label={`Statistics region ${key} · %`}>
               <Input type="number" min={0} max={100} step={1}
                 value={Math.round(meterArguments(config, timing).streamTelemetry.region[key] * 100)}
-                disabled={working || !!output.armed}
+                disabled={working || savingLocked}
                 onChange={e => {
                   const stats = meterArguments(config, timing).streamTelemetry;
                   setTiming((old: any) => ({ ...old, streamTelemetry: { ...stats, region: { ...stats.region, [key]: +e.target.value / 100 } } }));
@@ -572,7 +573,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       )}
       <div className="form-grid">
         <Field label="Game build" info="Optional. Use a patch number to keep timing corrections separate after a game update.">
-          <Input value={config.gameBuild} maxLength={80} disabled={working || !!output.armed} onChange={e => edit('gameBuild', e.target.value)} />
+          <Input value={config.gameBuild} maxLength={80} disabled={working || savingLocked} onChange={e => edit('gameBuild', e.target.value)} />
         </Field>
         {number('Stroke duration · ms', 'strokeDurationMs', 8, 500, 1, 'How fast the virtual right stick flips from down to up for a rhythm shot. Lower = faster tempo; higher = slower tempo.')}
         {number('Timing anchor · axis fraction', 'anchorFraction', 0, 1, 0.05, 'Point along the stick flip that counts as your release timing point (0.5 = center crossing; 0.85 = near full-up).')}
@@ -580,7 +581,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         {config.activation === 'hold' && number('Hold qualification · ms', 'holdMs', 0, 250, 1, 'How long you must hold the assigned shot control before meter tracking starts.')}
         {number('Target fill', 'targetProgress', 0.7, 1.1, 0.01, 'How full the shot meter reaches (for example, 0.75 = 75%) before triggering the reversal so it finishes inside the green window after stream delay.')}
         <Field label="Stroke curve" info="How the stick moves during the flip. Linear moves at constant speed; Smooth eases in and out like a thumbstick motion.">
-          <Select value={config.smoothStroke ? 'smooth' : 'linear'} disabled={working || !!output.armed} onValueChange={v => edit('smoothStroke', v === 'smooth')}>
+          <Select value={config.smoothStroke ? 'smooth' : 'linear'} disabled={working || savingLocked} onValueChange={v => edit('smoothStroke', v === 'smooth')}>
             <SelectOption value="linear">Linear</SelectOption>
             <SelectOption value="smooth">Smooth</SelectOption>
           </Select>
@@ -598,13 +599,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               min={key === 'correctionMs' ? -1000 : key === 'tempoCorrectionMs' ? -200 : 0}
               max={key === 'minimumConfidence' ? 1 : key === 'tempoCorrectionMs' ? 200 : 1000}
               step={key === 'minimumConfidence' ? 0.05 : key === 'correctionMs' ? 0.125 : 1}
-              value={timing[key] ?? 0} disabled={working || !!output.armed}
+              value={timing[key] ?? 0} disabled={working || savingLocked}
               onChange={e => editTiming(key, e.target.value === '' ? NaN : +e.target.value)} />
           </Field>
         ))}
         {config.inputMode === 'button' && (
           <Field label="Shoot button" info="Xbox controller button Studio holds and releases when Shooting input is set to Shoot button.">
-            <Select value={timing.shootButton ?? 'x'} disabled={working || !!output.armed}
+            <Select value={timing.shootButton ?? 'x'} disabled={working || savingLocked}
               onValueChange={v => { setTiming((old: any) => ({ ...old, shootButton: v })); setDirty(true); }}>
               {[['x', 'X'], ['y', 'Y'], ['a', 'A'], ['b', 'B'], ['leftBumper', 'LB'], ['rightBumper', 'RB']].map(([value, label]) => (
                 <SelectOption key={value} value={value}>{label}</SelectOption>
@@ -629,13 +630,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         ] as const).map(([key, info]) => (
           <Field key={key} label={`Gameplay ${key} · fraction`} info={info}>
             <Input type="number" min={0} max={1} step={0.01} value={config.viewport[key]}
-              disabled={working || !!output.armed} onChange={e => edit('viewport', { ...config.viewport, [key]: +e.target.value })} />
+              disabled={working || savingLocked} onChange={e => edit('viewport', { ...config.viewport, [key]: +e.target.value })} />
           </Field>
         ))}
       </div>
       <div className="button-group">
         <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
-          onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
+          onClick={() => { void save(config, false).catch(() => {}); }}>Apply settings</Button>
         {dirty && (
           <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
         )}

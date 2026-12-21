@@ -17,7 +17,8 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
     private sealed record Document(int Version, string ContextKey, int Width, int Height,
         double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null,
         NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? MinimalGreen = null,
-        string? Graphic = null, string? Size = null, string? Placement = null, string? Camera = null);
+        string? Graphic = null, string? Size = null, string? Placement = null, string? Camera = null,
+        NbaMeterSweep[]? PostFade = null, NbaMeterSweep[]? MatchPostFade = null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private string PathFor(int width, int height) => Path.Combine(profileDirectory, "MeterTiming",
@@ -30,9 +31,14 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
 
     internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
         out NbaMeterSweep[] moving, out NbaMeterSweep[] minimalGreen)
+        => Load(width, height, out rails, out moving, out minimalGreen, out _, out _);
+
+    internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
+        out NbaMeterSweep[] moving, out NbaMeterSweep[] minimalGreen,
+        out NbaMeterSweep[] postFade, out NbaMeterSweep[] matchPostFade)
     {
         rails = null;
-        moving = minimalGreen = [];
+        moving = minimalGreen = postFade = matchPostFade = [];
         try
         {
             using var input = new FileStream(PathFor(width, height), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -41,10 +47,12 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             if (doc is null || doc.ContextKey != contextKey || doc.Width != width || doc.Height != height) return [];
             var references = ExtractReferences(doc);
             if (doc.Version is 3 or 4 or 5 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
-            if (doc.Version is 4 or 5)
+            if (doc.Version is 4 or 5 && Valid(doc.Moving)) moving = doc.Moving!;
+            if (doc.Version == 5)
             {
-                if (Valid(doc.Moving)) moving = doc.Moving!;
-                if (doc.Version == 5 && Valid(doc.MinimalGreen)) minimalGreen = doc.MinimalGreen!;
+                if (Valid(doc.MinimalGreen)) minimalGreen = doc.MinimalGreen!;
+                if (Valid(doc.PostFade)) postFade = doc.PostFade!;
+                if (Valid(doc.MatchPostFade)) matchPostFade = doc.MatchPostFade!;
             }
             return references.All(NbaMeterSweep.IsValid) ? references : [];
         }
@@ -116,19 +124,23 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         curves is { Length: <= NbaMeterSweepTiming.Capacity } && curves.All(NbaMeterSweep.IsValid);
 
     internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null,
-        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? minimalGreen = null)
+        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? minimalGreen = null,
+        NbaMeterSweep[]? postFade = null, NbaMeterSweep[]? matchPostFade = null)
     {
         if (rails is { } saved && !saved.ValidFor(height)) rails = null;
         moving ??= [];
         minimalGreen ??= [];
-        if (sweeps.Length + moving.Length + minimalGreen.Length == 0 && rails is null ||
-            !Valid(sweeps) || !Valid(moving) || !Valid(minimalGreen)) return;
+        postFade ??= [];
+        matchPostFade ??= [];
+        if (sweeps.Length + moving.Length + minimalGreen.Length + postFade.Length + matchPostFade.Length == 0 && rails is null ||
+            !Valid(sweeps) || !Valid(moving) || !Valid(minimalGreen) || !Valid(postFade) || !Valid(matchPostFade)) return;
         try
         {
             string path = PathFor(width, height);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving,
-                MinimalGreen: minimalGreen, Graphic: graphic, Size: size, Placement: placement, Camera: camera);
+                MinimalGreen: minimalGreen, Graphic: graphic, Size: size, Placement: placement, Camera: camera,
+                PostFade: postFade, MatchPostFade: matchPostFade);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }

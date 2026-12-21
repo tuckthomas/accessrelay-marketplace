@@ -2,11 +2,11 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.48 uses Studio runtime contract 16. Automatic saving for individual shot types requires the matching Studio update.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.49 requires Studio runtime contract 17 so shared and shot-specific corrections can be saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
-Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
+Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, five release speeds from 0/4 to 4/4, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
@@ -21,11 +21,19 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 At the top of **Shot meter**, check the selected profile under **Meter assistance**.
 To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
 With **Auto-tune shot timing** on, Studio saves every accepted adjustment
-immediately for the selected shot profile and setup. Normal, moving,
-minimal-green and situation-specific timings carry over independently when
-you switch profiles or restart Studio. You can use a separate profile for
-each online mode. Switch tuning off to keep playing with fixed timings.
+immediately for the selected shot profile and setup. Practice and competitive
+stationary shots use the same normal correction. Competitive shots can
+adjust that shared value and retain an additional offset for the shot type.
+Both carry over when you switch profiles or restart Studio.
+Switch tuning off to keep playing with fixed timings.
 Assistance and shot feedback stay available.
+
+For **Post fade**, hold LT as you press the rhythm shot control. At the
+default 75% prediction target, the plugin checks how fast the meter rises.
+An ordinary jumper with LT held keeps its usual timing. A matching slower
+rise uses a separate forecast, saved correction and backup reference.
+The adjustment history lists these shots as **Post fade**.
+
 The meter still determines when to release on each shot. Switching tuning back
 on starts collecting new grades from the saved timings.
 
@@ -91,19 +99,20 @@ press. Other layouts use the most recent Coverage banner for this setup.
 An offline profile ignores both cues when selecting timing groups.
 The plugin checks up to 500 ms of controller movement before the press.
 
-When at least two readings show very little green on a standing shot, a
+When at least two readings clearly show very little green on a standing shot, a
 separate competitive group starts at your current normal timing. It does
-not inherit timing learned on long practice shots. Reliable signs of a
+not inherit timing learned on long practice shots. Borderline readings keep
+the existing shot type. Reliable signs of a
 fadeaway, a catch or a possible contest get separate session history within
 the selected group. A later contest cannot switch the selection. Distance
 remains available in the feedback log.
 
-For visible-green rhythm shots, Early delays the release and Late advances
-it. The tuner learns how the finish responds to controller timing by
-comparing the actual handoff against the moment the meter reached half full.
-It tracks the peak and the start of any reversal separately. Until there
-is enough evidence to learn the relationship, the adjustment scales with
-the measured error as a fraction of meter width.
+For rhythm shots, Early delays the release and Late advances it. A short
+fill uses the remaining gap divided by the measured rise speed. A reversal
+uses the distance traveled back down divided by the measured return speed.
+The tuner learns how much to adjust that estimate by comparing actual
+handoffs relative to half fill. If the speed is missing, a corroborated gap
+still sizes the adjustment in proportion to the meter width.
 
 The tuner remembers which settings repeatedly produced near-top Excellent
 finishes. If subsequent misses point back toward a successful setting, it

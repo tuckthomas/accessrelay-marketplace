@@ -20,6 +20,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const [pendingMethod, setPendingMethod] = useState<string | null>(null);
   const s = props.status ?? props.state?.status ?? {};
   const locked = !!s.session?.running || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
+  const modalLocked = !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
 
   async function switchMethod(next: string) {
     if (next === method) return;
@@ -80,7 +81,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
         assistance={props.state?.assistance}
         supportsProfileControls={props.state?.supportsProfileControls}
         saveControlsOnCreate={method === 'meter'}
-        locked={locked}
+        locked={modalLocked}
         busy={busy}
         error={error}
         close={() => setEditor(null)}
@@ -233,7 +234,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
             onSelect={id => transition(() => run('profileSelect', { id }))}
             onCreate={() => setEditor(fresh())}
           />
-          <Button variant="ghost" disabled={!profile || locked || working} onClick={() => setEditor({ ...profile })}>
+          <Button variant="ghost" disabled={!profile || saving || recording || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || working} onClick={() => setEditor({ ...profile })}>
             <Icon name="pencil" size={16} />Edit
           </Button>
         </div>
@@ -639,7 +640,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         settings={state?.settings}
         assistance={state?.assistance}
         supportsProfileControls={state?.supportsProfileControls}
-        locked={locked || saving || recording || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized)}
+        locked={saving || recording || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized)}
         run={run}
         busy={working}
         error={error}

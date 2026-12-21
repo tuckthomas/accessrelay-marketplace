@@ -243,6 +243,12 @@ internal static class VerifiedTimingChecks
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null, distance);
             var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, shared, true, true, null, null));
             shared = decision.ProposedCorrectionMs ?? shared;
+            if (decision.ProposedCorrectionMs.HasValue)
+            {
+                settings = settings.WithFeedbackCorrection("key", shared);
+                if (decision.AcceptTimingSettings?.Invoke() is { } combined)
+                    settings = settings with { PluginAssistance = combined };
+            }
             var entry = System.Text.Json.JsonSerializer.SerializeToElement(decision.Describe(shared, decision.Message));
             if (readings < 3)
             {
@@ -382,7 +388,7 @@ internal static class VerifiedTimingChecks
         Open(1, 0);
         evidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(526), "top", 0, 0, 18, 12));
         void Grade(int id, string position, string timing, int late = 0, bool gap = false, bool inferred = false,
-            double distance = 10, double? speed = .5)
+            double distance = 10, double? speed = .5, double width = 18)
         {
             int start = id * 2000;
             Open(id, start);
@@ -393,7 +399,7 @@ internal static class VerifiedTimingChecks
                 CompletedTimestamp = At(start + 702 + adjust), ActualStartedTimestamp = At(start + 600 + adjust),
                 ActualAnchorTimestamp = At(start + 646 + adjust + late), AnchorLatenessMs = late };
             evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position,
-                position == "short" ? distance : 0, distance, 18, 12, InferredCap: inferred,
+                position == "short" ? distance : 0, distance, width, 12, InferredCap: inferred,
                 FillRetreatPx: position == "reversed" ? distance : null,
                 FillSpeedPxPerMs: position == "short" ? speed : .7, RetractionSpeedPxPerMs: position == "reversed" ? speed : null));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
@@ -408,20 +414,23 @@ internal static class VerifiedTimingChecks
         Grade(5, "short", "early", inferred: true);
         Grade(6, "short", "excellent");
         if (Adjustment() != 0) throw new Exception("Unverified or duplicate evidence adjusted a backup.");
-        Grade(7, "short", "early", distance: 15);
-        // Minimal green uses min(10, 15) / 0.5. Visible green subtracts the
-        // 2.12 px Excellent tolerance on #6, then uses 4 ms per 18 px width.
-        if (Adjustment() != (minimalGreen ? 20 : 1.75))
+        Grade(7, "short", "early", distance: 15, speed: .25);
+        // Both colors use the smaller travel time. The Excellent on #6
+        // contributes (10 - 2.12) / .5 ms and #7 contributes 15 / .25 ms.
+        if (Adjustment() != 15.75)
             throw new Exception($"Wrong smaller backup estimate for minimalGreen={minimalGreen}: {Adjustment()} ms.");
-        Grade(8, "reversed", "late");
+        Grade(8, "reversed", "late", speed: .25);
         Grade(9, "reversed", "excellent");
         if (Adjustment() != 0) throw new Exception("A reversed finish was treated as perfect.");
-        Grade(10, "short", "early", speed: null);
-        Grade(11, "short", "early");
+        // With just one velocity, compare normalized gaps. The 10 px gap on
+        // the wider bar is smaller in widths, giving 4 * 10 / 24 ms.
+        Grade(10, "short", "early", distance: 9, speed: null);
+        Grade(11, "short", "early", width: 24);
+        if (Adjustment() != 1.625) throw new Exception("One speed determined the magnitude of a mixed backup pair.");
         Grade(12, "short", "early", distance: 2.055);
         var context = Open(24, 50000);
-        // #10–11 use the smaller width estimate. #12 uses only its own gap.
-        double expected = minimalGreen ? 5.375 : 2.75;
+        // #12 uses only its own measured travel, rounded to 4.125 ms.
+        const double expected = 1.625 + 4.125;
         if (Adjustment() != expected || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50646 + expected) ||
             !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
             throw new Exception("The third miss lost its fractional adjustment or changed the capture-gap deadline.");
@@ -433,13 +442,20 @@ internal static class VerifiedTimingChecks
         if (Adjustment() != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
             throw new Exception("A new verified release inherited the previous backup's adjustment.");
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1 }.Export() };
-        Grade(14, "reversed", "late", distance: minimalGreen ? 10 : 108, speed: .25);
-        if (Adjustment() != (minimalGreen ? -40 : -24)) throw new Exception("A single measured reversal did not adjust the backup immediately.");
-        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late", distance: minimalGreen ? 10 : 108);
+        Grade(14, "reversed", "late", speed: .25);
+        if (Adjustment() != -40) throw new Exception("A single measured reversal did not adjust the backup immediately.");
+        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late");
         if (Adjustment() != -120) throw new Exception("The backup clipped a measured reversal.");
         evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
-        for (int n = 19; n <= 24; n++) Grade(n, "short", "early", distance: minimalGreen ? 10 : 90);
+        for (int n = 19; n <= 24; n++) Grade(n, "short", "early");
         if (Adjustment() != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
             throw new Exception("The backup lost a measured shortfall past 100 ms.");
+        // A rise speed is still present, but neither reversal has a return
+        // speed. A half-width retreat should remove exactly 2 ms.
+        settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 2 }.Export() };
+        Grade(25, "reversed", "late", distance: 9, speed: null);
+        if (Adjustment() != 120) throw new Exception("A single reversal bypassed the configured confirmation count.");
+        Grade(26, "reversed", "late", distance: 12, speed: null);
+        if (Adjustment() != 118) throw new Exception("Unmeasured return speeds lost the linear width estimate.");
     }
 }
