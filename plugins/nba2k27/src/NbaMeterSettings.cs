@@ -46,6 +46,12 @@ internal sealed record NbaMeterSettings
     internal NbaPoseOptions PoseOptions => new(PoseDetection, PoseDetection && PoseMeterSearch, PoseDetection && PoseShotGrouping);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, NbaTimingPreset>? TimingPresets { get; init; }
+    internal NbaMeterSettings WithTimingPreset(string key, NbaTimingPreset preset)
+    {
+        Dictionary<string, NbaTimingPreset> presets = TimingPresets is null ? [] : new(TimingPresets);
+        presets[key] = preset;
+        return this with { TimingPresets = presets };
+    }
     // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
     [System.Text.Json.Serialization.JsonIgnore]
     public int? PracticeDistanceFeet { get; init; }

@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.47 uses Studio runtime contract 16. The player menu is available in Studio builds with plugin controls.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.48 uses Studio runtime contract 16. Automatic saving for individual shot types requires the matching Studio update.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -20,10 +20,12 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 
 At the top of **Shot meter**, check the selected profile under **Meter assistance**.
 To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
-Keep **Auto-tune shot timing** on while finding a timing you like. Turn it off during play to save
-your current normal, moving, minimal-green and situation-specific corrections
-for the selected shot profile and setup. You can use a separate profile for each
-online mode. Switching off tuning keeps assistance and shot feedback available.
+With **Auto-tune shot timing** on, Studio saves every accepted adjustment
+immediately for the selected shot profile and setup. Normal, moving,
+minimal-green and situation-specific timings carry over independently when
+you switch profiles or restart Studio. You can use a separate profile for
+each online mode. Switch tuning off to keep playing with fixed timings.
+Assistance and shot feedback stay available.
 The meter still determines when to release on each shot. Switching tuning back
 on starts collecting new grades from the saved timings.
 
@@ -110,10 +112,10 @@ capture setup has separate evidence. With tuning enabled and no saved
 correction, a stationary rhythm shot with visible green can start from a
 recent sustained result for that setup. Your saved timing takes priority.
 
-Four consecutive qualifying Excellent finishes at one stationary timing can
-save it to your profile. For a near-top finish, both meter readings must
-agree that the fill settled near the rim without a clear reversal. A backup
-release still requires a verified finish at the physical top.
+For a near-top finish, both meter readings must agree that the fill settled
+near the rim without a clear reversal. A backup release still requires a
+verified finish at the physical top. Saving an adjustment requires no
+Excellent results.
 
 At **1**, each eligible miss can use the current shot's measurements.
 At **2** or higher, the first change waits for your chosen count. Two

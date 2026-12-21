@@ -89,6 +89,16 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     private VisionCrop _primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(settings.TrainingCapture.FeedbackRegion);
 
     public bool Enabled { get; } = settings.PluginAssistance.HasValue;
+    public JsonElement? CaptureTimingSettings(FeedbackContext context)
+    {
+        var receipt = context.Receipt;
+        if (profile is null || profile.Id != context.ProfileId || !context.CanAdjust(context.CurrentCorrectionMs) ||
+            evidence?.Timing.Snapshot(receipt.ConfigurationKey, receipt.SessionGeneration, context.CurrentCorrectionMs)
+                is not { } live) return null;
+        var meter = NbaMeterSettings.Read(context.Settings);
+        return meter.AutoOcrTiming ? meter.WithTimingPreset(receipt.ConfigurationKey, live).Export() : null;
+    }
+
     public void FeedbackTuningChanged(VisionSettings updated)
     {
         var previous = _preferences;
@@ -145,7 +155,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var currentTiming = context.CurrentCorrectionMs;
         var active = context.Settings;
         double savedTiming = active.FeedbackCorrection(latestReceipt.ConfigurationKey, true);
-        bool persist = false;
+        bool saveGroup = false;
         bool rhythmMode = active.PluginAssistance is { } modeJson
             && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
         var opening = evidence?.Timing.Find(latestReceipt.SessionGeneration, latestReceipt.ShotToken);
@@ -347,15 +357,19 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     return Plan(null, group + " shot recorded. Timing held.");
                 if (minimalGreen) minimalGreenNext = step.Timing.NextCorrectionMs;
                 else movingNext = step.Timing.NextCorrectionMs;
+                // Each group has an absolute timing. Remember the first accepted
+                // setting too, even if it initially matched the shared value.
+                var preset = meterSettings.TimingPresets?.GetValueOrDefault(latestReceipt.ConfigurationKey);
+                double? savedGroup = variant is not null
+                    ? preset?.Variants is { } values && values.TryGetValue(variant, out double value) ? value : null
+                    : minimalGreen ? preset?.MinimalGreen : preset?.Moving;
+                saveGroup = !strokeClamped && savedGroup != step.Timing.NextCorrectionMs;
                 return Plan(null, group + " shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
             }
-            persist = baselineEligible && history.BaselineFinishes >= NbaReleaseResponse.BaselineCount &&
-                shotTiming != savedTiming;
-            if (persist) return Plan(shotTiming, "Four consistent Excellent finishes at or near the top. Saving this profile’s timing.");
-            // Transfer a scoped startup offset to Studio once it accepts a
-            // matching result. Until then that offset belongs to the shot.
-            bool adopt = opening?.StartingCorrectionMs is not null && !strokeClamped && context.CanAdjust(shotTiming);
-            return Plan(step.Changed ? step.Timing.NextCorrectionMs : adopt ? shotTiming : null,
+            // Ask Studio to save each accepted shared adjustment, including a
+            // matching cold start or an earlier correction whose write failed.
+            bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
+            return Plan(step.Changed ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
                 note + step.Message, step.SuggestedPracticeTempoMs);
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
@@ -370,6 +384,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 
         FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null)
         {
+            bool saveTiming = proposed.HasValue || saveGroup;
             if (movingNext.HasValue || minimalGreenNext.HasValue)
                 evidence!.Timing.Applied(latestReceipt, currentTiming, movingNext, minimalGreenNext);
             return new(proposed, message, (applied, status) =>
@@ -399,11 +414,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
                     active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, calculation, observations, adjustmentMethod, effectiveTiming,
                     evidence?.Adjustment(moving, minimalGreen, variant) ?? 0, backupDelta, moving, opening, offset, movingNext, minimalGreenNext,
-                    learningBlocked is null, suggestedTempo, savedTiming, persist, history.VerifiedTops, timingChanged, autoAdjust,
+                    learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
                     history.BaselineFinishes, bracketDecision);
-            }) { SessionOnly = !persist };
+            }) { SessionOnly = !saveTiming };
         }
     }
 
@@ -413,7 +428,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         NbaMeterFinish? finish, NbaLiveTiming.FillAdjustment? calculation, NbaLiveTiming.Evidence observations,
         string? adjustmentMethod, string effectiveTiming, double backupAdjustmentMs, double backupDeltaMs,
         bool moving, NbaShotTiming.Attempt? opening, double offset, double? movingNext, double? minimalGreenNext,
-        bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool persist, int verifiedTops,
+        bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming, TimingStatus minimalGreenTiming,
         NbaReleaseEstimate? releaseResponse, double? confirmedMagnitude, int baselineFinishes, string? bracketDecision) => new
     {
@@ -446,7 +461,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         openingProgress = opening?.OpeningProgress, strokeProgress = finish?.StrokeShell?.Progress,
         savedCorrectionBeforeMs = savedTiming, sessionOffsetMs = receipt.CorrectionMs - savedTiming,
         verifiedTops, baselineFinishes, settledNearRim = finish?.SettledNearRim,
-        startingCorrectionMs = opening?.StartingCorrectionMs, bracketDecision, baselinePromotionRequested = persist,
+        startingCorrectionMs = opening?.StartingCorrectionMs, bracketDecision, timingSaveRequested,
         receipt.DecoderRecoveryMs, receipt.StreamDelayAdjustmentMs, receipt.StreamDelayChanging,
         combinedCorrectionMs = receipt.UsedTimingBackup ? (double?)null :
             receipt.CorrectionMs + offset + receipt.DecoderRecoveryMs - receipt.StreamDelayAdjustmentMs,

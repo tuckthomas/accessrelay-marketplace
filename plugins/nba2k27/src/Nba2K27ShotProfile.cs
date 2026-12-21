@@ -152,14 +152,10 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var meter = ResolveMeter(current);
         string key = meter.Key(this, current);
-        var presets = meter.TimingPresets;
         if (!enabled && generation.HasValue &&
             MeterEvidence.Timing.Snapshot(key, generation.Value, current.FeedbackCorrection(key, true)) is { } live)
-        {
-            presets = presets is null ? [] : new(presets);
-            presets[key] = live;
-        }
-        return (meter with { AutoOcrTiming = enabled, TimingPresets = presets }).Export();
+            meter = meter.WithTimingPreset(key, live);
+        return (meter with { AutoOcrTiming = enabled }).Export();
     }
     object IVisionCaptureProfile.DescribeLiveAssistance(VisionSettings settings)
     {

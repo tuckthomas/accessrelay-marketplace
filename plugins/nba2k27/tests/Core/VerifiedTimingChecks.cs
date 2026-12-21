@@ -24,7 +24,8 @@ internal static class VerifiedTimingChecks
     internal static void Run()
     {
         DelayedGather();
-        BackupLearning();
+        BackupLearning(minimalGreen: false);
+        BackupLearning(minimalGreen: true);
         VerifyEndpointMotion();
         VerifyDirectionalEndpoint();
         WhiteLineMotion();
@@ -361,19 +362,31 @@ internal static class VerifiedTimingChecks
             throw new Exception("A timing backup crossed a session boundary.");
     }
 
-    private static void BackupLearning()
+    private static void BackupLearning(bool minimalGreen)
     {
         var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export(), MaximumLatenessMs = 5 };
         var evidence = new NbaMeterEvidence();
         var session = new NbaFeedbackSession(settings, evidence);
+        double Adjustment() => evidence.Adjustment(moving: false, minimalGreen);
+        VisionSignalContext Open(int id, int start)
+        {
+            var press = new VisionSignalContext(default(ControllerState), At(start), 1, id, At(start), true);
+            var opening = evidence.Timing.Begin(press, "key", moving: false);
+            for (int frame = 0; frame < 3; frame++)
+                opening = evidence.Timing.ObserveGreen(opening, "key", minimalGreen ? 0 : .3);
+            if (opening.MinimalGreen != minimalGreen) throw new Exception("Wrong backup timing group.");
+            return press;
+        }
         var prior = new VisionActionReceipt(1, 1, 1, At(600), At(646), At(702), 54, .85, "key", "run")
             { EligibleForFeedback = true, TriggerSample = new(At(0), 0, 0, 0, 0), StreamTelemetry = new("stable", "", true, 1, null, 3) };
+        Open(1, 0);
         evidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(526), "top", 0, 0, 18, 12));
         void Grade(int id, string position, string timing, int late = 0, bool gap = false, bool inferred = false,
             double distance = 10, double? speed = .5)
         {
             int start = id * 2000;
-            double adjust = evidence.BackupAdjustmentMs;
+            Open(id, start);
+            double adjust = Adjustment();
             var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap,
                 EligibleForFeedback = false, TriggerSample = new(At(start), 0, 0, 0, 0),
                 StartedTimestamp = At(start + 600 + adjust), AnchorTimestamp = At(start + 646 + adjust),
@@ -381,10 +394,12 @@ internal static class VerifiedTimingChecks
                 ActualAnchorTimestamp = At(start + 646 + adjust + late), AnchorLatenessMs = late };
             evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position,
                 position == "short" ? distance : 0, distance, 18, 12, InferredCap: inferred,
+                FillRetreatPx: position == "reversed" ? distance : null,
                 FillSpeedPxPerMs: position == "short" ? speed : .7, RetractionSpeedPxPerMs: position == "reversed" ? speed : null));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
             var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null));
             if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
+            if (evidence.Adjustment(false, !minimalGreen) != 0) throw new Exception("Backup timing crossed groups.");
         }
         Grade(2, "short", "early");
         Grade(2, "short", "early");
@@ -392,33 +407,39 @@ internal static class VerifiedTimingChecks
         Grade(4, "short", "early", gap: true);
         Grade(5, "short", "early", inferred: true);
         Grade(6, "short", "excellent");
-        if (evidence.BackupAdjustmentMs != 0) throw new Exception("Unverified or duplicate evidence adjusted a backup.");
+        if (Adjustment() != 0) throw new Exception("Unverified or duplicate evidence adjusted a backup.");
         Grade(7, "short", "early", distance: 15);
-        if (evidence.BackupAdjustmentMs != 20) throw new Exception("The backup did not use the smaller measured travel time.");
+        // Minimal green uses min(10, 15) / 0.5. Visible green subtracts the
+        // 2.12 px Excellent tolerance on #6, then uses 4 ms per 18 px width.
+        if (Adjustment() != (minimalGreen ? 20 : 1.75))
+            throw new Exception($"Wrong smaller backup estimate for minimalGreen={minimalGreen}: {Adjustment()} ms.");
         Grade(8, "reversed", "late");
         Grade(9, "reversed", "excellent");
-        if (evidence.BackupAdjustmentMs != 0) throw new Exception("A reversed finish was treated as perfect.");
+        if (Adjustment() != 0) throw new Exception("A reversed finish was treated as perfect.");
         Grade(10, "short", "early", speed: null);
         Grade(11, "short", "early");
         Grade(12, "short", "early", distance: 2.055);
-        var context = new VisionSignalContext(default(ControllerState), At(50000), 1, 24, At(50000), true);
-        if (evidence.BackupAdjustmentMs != 5.375 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50651.375) ||
+        var context = Open(24, 50000);
+        // #10–11 use the smaller width estimate. #12 uses only its own gap.
+        double expected = minimalGreen ? 5.375 : 2.75;
+        if (Adjustment() != expected || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50646 + expected) ||
             !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
             throw new Exception("The third miss lost its fractional adjustment or changed the capture-gap deadline.");
 
         var replacement = prior with { Id = 13, ShotToken = 13, TriggerSample = new(At(26000), 0, 0, 0, 0),
             StartedTimestamp = At(26600), AnchorTimestamp = At(26646), CompletedTimestamp = At(26702) };
+        Open(13, 26000);
         evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
-        if (evidence.BackupAdjustmentMs != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
+        if (Adjustment() != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
             throw new Exception("A new verified release inherited the previous backup's adjustment.");
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1 }.Export() };
-        Grade(14, "reversed", "late", speed: .25);
-        if (evidence.BackupAdjustmentMs != -40) throw new Exception("A single measured reversal did not adjust the backup immediately.");
-        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late");
-        if (evidence.BackupAdjustmentMs != -120) throw new Exception("The backup clipped a measured reversal.");
+        Grade(14, "reversed", "late", distance: minimalGreen ? 10 : 108, speed: .25);
+        if (Adjustment() != (minimalGreen ? -40 : -24)) throw new Exception("A single measured reversal did not adjust the backup immediately.");
+        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late", distance: minimalGreen ? 10 : 108);
+        if (Adjustment() != -120) throw new Exception("The backup clipped a measured reversal.");
         evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
-        for (int n = 19; n <= 24; n++) Grade(n, "short", "early");
-        if (evidence.BackupAdjustmentMs != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
+        for (int n = 19; n <= 24; n++) Grade(n, "short", "early", distance: minimalGreen ? 10 : 90);
+        if (Adjustment() != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
             throw new Exception("The backup lost a measured shortfall past 100 ms.");
     }
 }

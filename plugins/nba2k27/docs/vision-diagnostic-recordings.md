@@ -50,20 +50,21 @@ starts cannot predict how the game would have graded a different stroke.
 
 ### Timing during play
 
-Studio starts a capture session with the saved correction for the selected
-configuration. `savedCorrectionBeforeMs` and `sessionOffsetMs` add up to
-`actionCorrectionMs`. A new capture session starts without the temporary
-offset. With auto-tuning on, an ordinary stationary rhythm shot with visible
-green can use a recent successful timing if the profile has no saved
-correction and the default is zero. `startingCorrectionMs` gives the absolute
-timing for that shot. It requires four supported finishes at one setting in
-the latest matching session history, with no subsequent miss. The setup,
-layout, stroke duration and frame dimensions must match. A matching result
-can transfer this timing to the current session. Timing learned on a moving
-or minimal-green shot stays in its group.
+With **Auto-tune shot timing** on, each accepted correction is saved immediately.
+Studio restores the last normal correction and the separate absolute timings
+for moving, minimal-green, quick-stop, sprint-release and pose-specific shots
+when you return to this profile and configuration. `savedCorrectionBeforeMs`
+and `sessionOffsetMs` add up to the shared `actionCorrectionMs` used before
+the shot-specific offset. `timingSaveRequested` records a write request.
+Check the feedback message for any storage failure.
 
-Turn off **Auto-tune shot timing** during play to save the current corrections
-for this profile and setup, including temporary offsets. The shot log keeps
+If an older profile has no saved correction and the default is zero,
+`startingCorrectionMs` can recover a stationary visible-green timing from
+four supported finishes at one setting in the last matching history, with
+no subsequent miss. This applies only to recovery. The setup, layout,
+stroke duration and frame dimensions must match.
+
+Turn off **Auto-tune shot timing** to hold the saved values. The shot log keeps
 recording grades with `autoTuneEnabled` set to false. Assistance continues
 reading the meter. Turning tuning back on starts fresh confirmation counts.
 
@@ -101,9 +102,8 @@ reading reset the count. Recognized rhythm grades with neither a Distance
 nor a Coverage heading use separate evidence.
 
 With tuning on, `baselineFinishes` counts consecutive qualifying stationary
-Excellent finishes at one correction, without a temporary stream adjustment.
-Four can trigger `baselinePromotionRequested`. Studio checks the receipt before
-saving. The next shot's baseline confirms a successful save.
+Excellent finishes at one correction without a temporary stream adjustment.
+This count is diagnostic only. Saving an adjustment requires no Excellent grades.
 
 `verifiedTops` counts physical top finishes separately. Only those can supply
 a backup. `settledNearRim` records geometric agreement between the outer edge
@@ -221,7 +221,7 @@ Only visible edges contribute positions and velocities. The tracker also
 checks the connected fill from the bottom of the meter to confirm a visible
 peak when the return is covered. A gray cap alone cannot establish a reversal.
 
-### Visible-green timing in 2.1.47
+### Visible-green timing in 2.1.48
 
 `anchorFromHalfMs` measures the actual controller handoff relative to the
 interpolated 50% crossing. It stays empty if adjacent rising readings did

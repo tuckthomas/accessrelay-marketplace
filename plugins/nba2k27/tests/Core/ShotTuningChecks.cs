@@ -77,21 +77,28 @@ internal static class ShotTuningChecks
                 StreamTelemetry = new("stable", "", true, 1, null, 2)
             };
         }
-        FeedbackDecision Grade(VisionActionReceipt shot)
+        FeedbackContext Feedback(VisionActionReceipt shot)
         {
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", "early", "none", "RHYTHM EARLY", null, "26'0", null);
-            return policy.Evaluate(new(shot, banner, shot.CompletedTimestamp + 1, 0, null, settings,
-                normal, true, true, profile.Id, profile.Name));
+            return new(shot, banner, shot.CompletedTimestamp + 1, 0, null, settings,
+                normal, true, true, profile.Id, profile.Name);
         }
+        FeedbackDecision Grade(VisionActionReceipt shot) => policy.Evaluate(Feedback(shot));
 
         timing.Applied(Shot(true), normal, moving);
         timing.Applied(Shot(tiny: true), normal, null, minimal);
         timing.Applied(Shot(true, match: true), normal, pullUp);
-        if (Grade(Shot()).ProposedCorrectionMs.HasValue) throw new Exception("A single ordinary grade adjusted timing.");
+        // The fixture starts with an active correction that has not yet reached
+        // the profile. A write can be retried without advancing the timing.
+        var retry = Grade(Shot());
+        if (retry.ProposedCorrectionMs != normal || retry.SessionOnly ||
+            JsonSerializer.SerializeToElement(retry.Describe(normal, retry.Message), NbaMeterSettings.Json)
+                .GetProperty("adjustedTiming").GetBoolean())
+            throw new Exception("A pending grade changed the active correction or lost the pending save.");
+        settings = settings.WithFeedbackCorrection(key, normal);
         // Pause assistance, then freeze before the next press. The controller
         // advances its generation even though the same predictor remains live.
         generation++;
-        settings = settings.WithFeedbackCorrection(key, normal);
         settings = settings with { PluginAssistance = capture.ConfigureFeedbackTuning(settings, false, generation) };
         policy.FeedbackTuningChanged(settings);
         var frozen = NbaMeterSettings.Read(settings);
@@ -132,7 +139,7 @@ internal static class ShotTuningChecks
         capture = profile;
         timing = profile.MeterEvidence.Timing;
         using var reopened = capture.CreateLivePredictor(settings)!;
-        policy = new NbaFeedbackSession(settings, profile.MeterEvidence);
+        policy = new NbaFeedbackSession(settings, profile.MeterEvidence, profile.IsOnline, profile);
         generation++;
         CheckFrozen();
 
@@ -142,6 +149,29 @@ internal static class ShotTuningChecks
         if (Grade(old).ProposedCorrectionMs.HasValue || Grade(Shot()).ProposedCorrectionMs.HasValue ||
             Grade(Shot()).ProposedCorrectionMs is not > normal)
             throw new Exception("Resuming tuning reused a delayed grade or failed to learn from two fresh ones.");
+
+        // While tuning stays on, a moving-only change must survive a reload
+        // without overwriting the normal correction or the other groups.
+        if (!Grade(Shot(motion: true)).SessionOnly)
+            throw new Exception("An unchanged moving correction requested a redundant write.");
+        var movingResult = Feedback(Shot(motion: true));
+        var change = policy.Evaluate(movingResult);
+        if (change.SessionOnly || change.ProposedCorrectionMs.HasValue ||
+            policy.CaptureTimingSettings(movingResult) is not { } snapshot)
+            throw new Exception("A moving correction did not request a separate profile save.");
+        settings = JsonSerializer.Deserialize<VisionSettings>(
+            JsonSerializer.Serialize(settings with { PluginAssistance = snapshot }))!;
+        profile = JsonSerializer.Deserialize<Nba2K27ShotProfile>(JsonSerializer.Serialize(profile))!;
+        capture = profile;
+        timing = profile.MeterEvidence.Timing;
+        using var restored = capture.CreateLivePredictor(settings)!;
+        generation++;
+        var next = Shot(motion: true);
+        if (!NbaMeterSettings.Read(settings).AutoOcrTiming || settings.FeedbackCorrection(key, true) != normal ||
+            normal + timing.Find(generation, next.ShotToken)?.Offset != moving + 4 ||
+            timing.Snapshot(key, generation, normal) is not { MinimalGreen: minimal, Variants: { } variants } ||
+            variants["match.pullUp"] != pullUp)
+            throw new Exception("Reloading with auto-tuning enabled lost or mixed the saved timings.");
         var other = settings with { CaptureSourceKey = "different-source" };
         using var changed = capture.CreateLivePredictor(other)!;
         var different = timing.Begin(new(null, 1, ++generation, ++id, 1, true), changed.Action.ConfigurationKey, true);

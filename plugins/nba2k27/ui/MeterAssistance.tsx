@@ -306,7 +306,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           <Toggle label="Auto-tune shot timing" checked={!!profile?.usesShotMeter && tuning}
             description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
               : !liveTuning && session.running ? 'Stop detection to change this setting in this version of Studio.'
-              : tuning ? 'On. Adjusts this profile’s timing from shot feedback.'
+              : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
               : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
             disabled={!profile?.usesShotMeter || working || !!s.stopping || (!liveTuning && (dirty || locked))}
             onChange={enabled => void changeTuning(enabled)} />

@@ -31,7 +31,8 @@ internal static class AdaptiveSessionChecks
             bool minimal = false, bool coverage = false, NbaFillTrajectory? fill = null, bool inferred = false,
             NbaGather? gather = null, string? motion = null, double? closest = null, double? lastLine = null, int samples = 25,
             double? speed = null, double? approachSpeed = null, int colorSamples = 3, bool labeled = true,
-            double? retraction = null, bool discontinuous = false)
+            double? retraction = null, bool discontinuous = false, bool corroborated = true,
+            double? anchorFromHalfMs = null)
         {
             _clock += seconds * Stopwatch.Frequency;
             long tick = Stopwatch.Frequency / 1000;
@@ -58,7 +59,7 @@ internal static class AdaptiveSessionChecks
                 _clock + 65 * tick, 54, .85, "key", "stream")
             {
                 EligibleForFeedback = true, TriggerSample = trigger,
-                ActualStartedTimestamp = _clock, ActualAnchorTimestamp = _clock + 46 * tick,
+                ActualStartedTimestamp = _clock, ActualAnchorTimestamp = _clock + 46 * tick, AnchorLatenessMs = 0,
                 CorrectionMs = Current, StreamDelayChanging = changing, StreamDelayAdjustmentMs = stream,
                 StreamTelemetry = new("stable", "", true, 0, null, 3)
             };
@@ -69,8 +70,10 @@ internal static class AdaptiveSessionChecks
             if (position is not null)
                 _evidence.Publish(new(generation, id, receipt.AnchorTimestamp, _clock - 90 * tick, position,
                     closest ?? (position == "short" ? gap : 0), gap, bar, samples, InferredCap: inferred,
+                    FillRetreatPx: corroborated && position == "reversed" ? gap - (closest ?? 0) : null,
                     LastWhiteLinePx: lastLine, Fill: fill, FillSpeedPxPerMs: speed, ApproachSpeedPxPerMs: approachSpeed,
-                    RetractionSpeedPxPerMs: retraction, DiscontinuousRise: discontinuous));
+                    RetractionSpeedPxPerMs: retraction, DiscontinuousRise: discontinuous)
+                    { AnchorFromHalfMs = anchorFromHalfMs });
             var result = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, "none", "RHYTHM", null,
                 coverage || !labeled ? null : "25'0", coverage ? "Open" : null);
             var context = new FeedbackContext(receipt, result, _clock + Stopwatch.Frequency, 0, null,
@@ -99,7 +102,10 @@ internal static class AdaptiveSessionChecks
     private static void StripEvidence()
     {
         foreach (string grade in new[] { "early", "late" })
-        foreach (var (gap, delta) in new[] { (3, .125), (5, .25), (8, .75), (16, 3.125) })
+        // Without a measured handoff history, the visible-green response is
+        // 4 ms per 18 px. Minimal green retains its separate width fallback.
+        foreach (var (gap, minimalDelta, visibleDelta) in new[] {
+            (3, .125, .625), (5, .25, 1.125), (8, .75, 1.75), (16, 3.125, 3.5) })
         {
             var f = new Fixture();
             bool shortShot = grade == "early";
@@ -108,13 +114,13 @@ internal static class AdaptiveSessionChecks
                 shortShot ? "short" : "reversed", true);
             for (int i = 0; i < 4; i++)
                 f.Shot(grade, "unresolved", minimal: true, fill: strip, inferred: true);
-            if (f.Current != 0 || f.MinimalMs != -2 + sign * 3 * delta ||
+            if (f.Current != 0 || f.MinimalMs != -2 + sign * 3 * minimalDelta ||
                 !f.Entry.GetProperty("fillTrajectory").GetProperty("reliable").GetBoolean())
                 throw new Exception("The independent fill did not bound a minimal-green step.");
             var normal = new Fixture();
             for (int i = 0; i < 2; i++)
                 normal.Shot(grade, "unresolved", fill: strip);
-            if (normal.Current != sign * delta)
+            if (normal.Current != sign * visibleDelta || normal.Entry.GetProperty("adjustmentMethod").GetString() != "proportional")
                 throw new Exception("Normal timing did not use the measured strip.");
             var conflict = new Fixture();
             for (int i = 0; i < 2; i++)
@@ -122,6 +128,10 @@ internal static class AdaptiveSessionChecks
             if (conflict.Current != 0 || conflict.Entry.GetProperty("normalTiming").GetProperty("pendingCount").GetInt32() != 0)
                 throw new Exception("A normal grade contradicted by a reliable fill trace counted toward tuning.");
         }
+        var unconfirmed = new Fixture(required: 1);
+        unconfirmed.Shot("excellent", "reversed", 10, corroborated: false);
+        if (unconfirmed.Current != 0 || unconfirmed.Entry.GetProperty("effectiveTiming").GetString() != "unresolved")
+            throw new Exception("A reversal label without evidence changed visible-green timing.");
         var mixed = new Fixture();
         mixed.Shot("late", "short", 9, minimal: true, inferred: true);
         mixed.Shot("late", "short", 9, minimal: true, inferred: true);
@@ -157,6 +167,7 @@ internal static class AdaptiveSessionChecks
     internal static void Run()
     {
         StripEvidence();
+        LearnedResponse();
         ConfirmationCounts();
         DirectionalTiming();
         CompetitiveTravelTime();
@@ -169,13 +180,11 @@ internal static class AdaptiveSessionChecks
         s.Shot("excellent", "reversed", 11);
         s.Shot("excellent", "unresolved", 10);
         var adjustment = s.Shot("excellent", "reversed", 10);
-        if (s.Current != -1.25 || !adjustment.SessionOnly || s.Baseline != 0)
-            throw new Exception("One unclear finish erased a qualified reversal or persisted a temporary adjustment.");
-        for (int i = 0; i < 3; i++) s.Shot("excellent", "top");
-        if (s.Baseline != 0 || s.Shot("excellent", "top").SessionOnly || s.Baseline != -1.25)
-            throw new Exception("Saving requires four matching verified finishes.");
-        if (s.Shot("excellent", "top").ProposedCorrectionMs != null)
-            throw new Exception("Repeated a baseline save.");
+        if (s.Current != -1.75 || adjustment.SessionOnly || s.Baseline != s.Current)
+            throw new Exception("A qualified reversal did not save its correction immediately.");
+        for (int i = 0; i < 5; i++)
+            if (s.Shot("excellent", "top").ProposedCorrectionMs != null || s.Baseline != -1.75)
+                throw new Exception("An unchanged top finish repeated or replaced a saved correction.");
         foreach (string interruption in new[] { "opposed", "twice", "generation", "delay", "contradiction" })
         {
             s = new();
@@ -193,21 +202,38 @@ internal static class AdaptiveSessionChecks
         s.Shot("early", "short", 32);
         if (s.Current != 0) throw new Exception("A large miss bypassed the configured confirmation count.");
         s.Shot("early", "short", 32);
-        if (s.Current != 7.125 || s.Baseline != 0) throw new Exception("A large confirmed shortfall lost its scale.");
+        if (s.Current != 7.125 || s.Baseline != s.Current) throw new Exception("A confirmed shortfall did not save its full correction.");
         s.Shot("late", "reversed", 32); s.Shot("late", "reversed", 32);
-        if (s.Current != 6.625) throw new Exception("A reversal did not switch to fine timing.");
+        if (s.Current != 3.625 || s.Entry.GetProperty("bracketDecision").GetString() != "narrowed")
+            throw new Exception("A reversal did not bisect the 7.125 ms interval.");
         for (int i = 0; i < 6; i++) s.Shot("excellent", "top", stream: 3);
-        if (s.Baseline != 0) throw new Exception("A stream-specific offset contaminated the saved baseline.");
+        if (s.Baseline != 3.625) throw new Exception("A stream-specific offset contaminated the saved correction.");
         s = new();
         s.Shot("early", "short", 6); s.Shot("early", "short", 6);
-        if (s.Current != .5) throw new Exception("A small miss escalated.");
+        if (s.Current != 1.375) throw new Exception("A six-pixel miss lost its proportional correction.");
         s = new();
         s.Shot("early", "short", 32, bar: 36);
         if (s.Current != 0) throw new Exception("A zoomed meter used unscaled pixels.");
         s.Shot("early", "short", 32, bar: 36, accepted: false);
         s.Shot("early", "short", 32, bar: 36);
         if (s.Current != 0) throw new Exception("A rejected adjustment carried over.");
-        Console.WriteLine("SUCCESS meter corrections, ambiguous finishes, session separation and baseline promotion.");
+        Console.WriteLine("SUCCESS meter corrections, ambiguous finishes, session separation and immediate timing saves.");
+    }
+
+    private static void LearnedResponse()
+    {
+        // The error falls by half a width when the handoff moves 4 ms later.
+        // A single comparison is insufficient. The third setting confirms
+        // 8 ms per width, so the remaining quarter width needs 2 ms.
+        var f = new Fixture(required: 1);
+        f.Shot("early", "short", 18, anchorFromHalfMs: 30);
+        f.Shot("early", "short", 9, anchorFromHalfMs: 34);
+        if (f.Current != 6 || f.Entry.GetProperty("adjustmentMethod").GetString() != "proportional")
+            throw new Exception("One unreplicated comparison displaced the initial response.");
+        f.Shot("early", "short", 4.5, anchorFromHalfMs: 36);
+        if (f.Current != 8 || f.Baseline != 8 || f.Entry.GetProperty("adjustmentMethod").GetString() != "learned" ||
+            f.Entry.GetProperty("releaseResponse").GetProperty("msPerWidth").GetDouble() != 8)
+            throw new Exception("Confirmed handoff measurements did not replace the initial response.");
     }
 
     private static void ConfirmationCounts()
@@ -226,8 +252,8 @@ internal static class AdaptiveSessionChecks
                     retraction: late ? n > required ? .4 : .5 : null,
                     fill: new(late ? 0 : 10, 110, 10, late ? 10 : 0, 15, 0, late ? "reversed" : "short", true));
                 var state = minimal ? f.Minimal : f.Entry.GetProperty("normalTiming");
-                double travel = n < required ? 0 : n == required ? 20 : 45;
-                if ((minimal ? f.MinimalMs : f.Current) != initial + (late ? -travel : travel) ||
+                double change = n < required ? 0 : minimal ? (n == required ? 20 : 45) : (n == required ? 2.25 : 4.5);
+                if ((minimal ? f.MinimalMs : f.Current) != initial + (late ? -change : change) ||
                     state.GetProperty("requiredCount").GetInt32() != required ||
                     state.GetProperty("pendingCount").GetInt32() != (n < required ? n : 0) ||
                     state.GetProperty("consecutiveMisses").GetInt32() != n ||
@@ -246,7 +272,7 @@ internal static class AdaptiveSessionChecks
         {
             var practice = new Fixture(online: true, required: 1);
             practice.Shot("early", "short", 10, speed: .5, labeled: labeled);
-            if (practice.Current != 20) throw new Exception("Practice or missing banner headings lost a measured adjustment.");
+            if (practice.Current != 2.25) throw new Exception("Practice or missing banner headings lost a measured adjustment.");
         }
         foreach (bool measuredFirst in new[] { true, false })
         foreach (bool missing in new[] { true, false })
@@ -264,7 +290,7 @@ internal static class AdaptiveSessionChecks
         }
         var moving = new Fixture(online: true, required: 1);
         moving.Shot("early", "short", 12, coverage: true, speed: .5, motion: "stop", colorSamples: 0);
-        if (moving.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() != 24 || moving.Current != 0)
+        if (moving.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() != 2.625 || moving.Current != 0)
             throw new Exception("Missing color blocked a moving shot whose group was already known.");
         var disputed = new Fixture(required: 1);
         disputed.Shot("early", "short", 6);
@@ -281,23 +307,30 @@ internal static class AdaptiveSessionChecks
             var f = new Fixture(online, required: 1);
             double Active() => minimal ? f.MinimalMs : f.Current;
             double start = minimal && !online ? -2 : 0;
+            // Eight pixels of retreat on an 18 px meter imply 1.75 ms at
+            // the initial visible-green sensitivity, regardless of speed.
+            int timed = minimal ? 1 : 0;
             void Late(double? fall, bool jump = false) =>
                 f.Shot("late", "reversed", 8, minimal: minimal, coverage: true, inferred: minimal,
                     fill: new(0, 150, 8, 8, 13, 4, "reversed", true),
                     speed: .8, approachSpeed: .6, retraction: fall, discontinuous: jump);
             Late(.25);
-            if (Active() != start - 32 || f.Entry.GetProperty("timedShots").GetInt32() != 1 ||
-                f.Entry.GetProperty("adjustmentSpeedSource").GetString() != "retraction")
+            if (Active() != start - (minimal ? 32 : 1.75) || f.Entry.GetProperty("timedShots").GetInt32() != timed ||
+                f.Entry.GetProperty("retractionSpeedPxPerMs").GetDouble() != .25 ||
+                f.Entry.GetProperty("adjustmentSpeedSource").GetString() != (minimal ? "retraction" : null))
                 throw new Exception("Count one waited for another miss or used rising speed on a reversal.");
             Late(.5);
-            if (Active() != start - 48 || f.Entry.GetProperty("confirmedMagnitudeMs").GetDouble() != 16)
+            if (Active() != start - (minimal ? 48 : 3.5) ||
+                Math.Abs(f.Entry.GetProperty("confirmedMagnitudeMs").GetDouble() - (minimal ? 16 : 32d / 18)) > 1e-8)
                 throw new Exception("The prior correction carried forward an old retraction speed.");
             foreach (bool jump in new[] { false, true })
             {
                 var previous = Active();
                 Late(jump ? .25 : null, jump);
-                if (Active() != previous - .75 || f.Entry.GetProperty("fillTravelMs").ValueKind != JsonValueKind.Null ||
-                    f.Entry.GetProperty("adjustmentMethod").GetString() != "width")
+                double change = minimal ? .75 : jump ? 4 : 1.75;
+                string method = minimal ? "width" : jump ? "grade" : "proportional";
+                if (Active() != previous - change || f.Entry.GetProperty("fillTravelMs").ValueKind != JsonValueKind.Null ||
+                    f.Entry.GetProperty("adjustmentMethod").GetString() != method)
                     throw new Exception("An obscured or discontinuous reversal borrowed a rise velocity.");
             }
             foreach (bool missingFirst in new[] { true, false })
@@ -307,19 +340,19 @@ internal static class AdaptiveSessionChecks
                 if (missingFirst) { Missing(); Late(.2); } else { Late(.2); Missing(); }
                 if (Active() >= start || Active() == start - 40 ||
                     f.Entry.GetProperty("adjustmentMethod").GetString() != "grade" ||
-                    f.Entry.GetProperty("timedShots").GetInt32() != 1)
+                    f.Entry.GetProperty("timedShots").GetInt32() != timed)
                     throw new Exception("A single measured reversal dictated a paired timing change.");
                 double prior = Active();
                 Late(.5);
-                if (Active() != prior - 16 || f.Entry.GetProperty("timedShots").GetInt32() != 1)
+                if (Active() != prior - (minimal ? 16 : 1.75) || f.Entry.GetProperty("timedShots").GetInt32() != timed)
                     throw new Exception("A confirmed streak required a second pair or reused an old estimate.");
             }
             f = new Fixture(online, required: 3);
             Late(.25); Late(null);
             if (Active() != start) throw new Exception("Two measurements bypassed the selected count.");
             Late(.5);
-            if (Active() != start - 16 || f.Entry.GetProperty("measuredShots").GetInt32() != 3 ||
-                f.Entry.GetProperty("timedShots").GetInt32() != 2)
+            if (Active() != start - (minimal ? 16 : 1.75) || f.Entry.GetProperty("measuredShots").GetInt32() != 3 ||
+                f.Entry.GetProperty("timedShots").GetInt32() != 2 * timed)
                 throw new Exception("A longer streak lost the smaller of two independent timed estimates.");
         }
         Console.WriteLine("SUCCESS independent rise and retreat timing, corroboration and immediate tuning.");
@@ -337,13 +370,13 @@ internal static class AdaptiveSessionChecks
         s.Shot("excellent", "reversed", 10);
         s.Shot("late", "reversed", 11);
         s.Shot("excellent", "top", 1);
-        if (s.Current != 3.25) throw new Exception("The reversal did not use its smaller measured gap.");
+        if (s.Current != 2.75) throw new Exception("The reversal did not use its smaller measured gap.");
         s.Shot("early", "short", 23, bar: 17.6, closest: 18);
-        if (s.Current != 3.25) throw new Exception("The first shortfall skipped confirmation.");
+        if (s.Current != 2.75) throw new Exception("The first shortfall skipped confirmation.");
         s.Shot("early", "short", 23, bar: 17.6, closest: 18);
-        if (s.Current != 7.375) throw new Exception("The confirmed shortfall lost its measured gap.");
+        if (s.Current != 6.875) throw new Exception("The confirmed shortfall lost its measured gap.");
         s.Shot("early", "short", 23, bar: 17.4, closest: 18);
-        if (s.Current != 11.5)
+        if (s.Current != 11)
             throw new Exception("An old top finish limited a subsequent measured adjustment.");
         foreach (bool coverage in new[] { false, true })
         {
@@ -369,16 +402,16 @@ internal static class AdaptiveSessionChecks
             if (s.Current != 12.5 || pending.GetProperty("pendingDirection").GetString() != "early" ||
                 pending.GetProperty("pendingCount").GetInt32() != 2 || pending.GetProperty("requiredCount").GetInt32() != 3)
                 throw new Exception("At one disputed correction, two Early grades should be pending.");
-            if (!Miss(59).SessionOnly || s.Current != 13 || s.Baseline != 0)
+            if (Miss(59).SessionOnly || s.Current != 14.75 || s.Baseline != s.Current)
                 throw new Exception("A disputed normal shot did not adjust after three matching grades.");
             s = new Fixture { Current = 12.5 };
             Miss(59); Miss(60);
-            if (s.Current != 13.75) throw new Exception("Repeated corroborated shortfalls stayed pinned.");
+            if (s.Current != 14.75) throw new Exception("Repeated corroborated shortfalls stayed pinned.");
 
             foreach (int sign in new[] { -1, 1 })
             {
                 string grade = sign > 0 ? "early" : "late", position = sign > 0 ? "short" : "reversed";
-                foreach (var (gap, expected) in new[] { (2.65, .125), (3, .125), (5, .25), (7, .625), (11, 1.5) })
+                foreach (var (gap, expected) in new[] { (2.65, .625), (3, .625), (5, 1.125), (7, 1.5), (11, 2.5) })
                 {
                     s = new();
                     s.Shot(grade, position, gap, coverage: coverage);
@@ -388,7 +421,7 @@ internal static class AdaptiveSessionChecks
                 s = new();
                 s.Shot("excellent", position, 3);
                 s.Shot("excellent", position, 11);
-                if (s.Current != sign * .125) throw new Exception("The smaller measured error of the Excellent pair was ignored.");
+                if (s.Current != sign * .25) throw new Exception("The smaller measured error of the Excellent pair was ignored.");
                 s = new();
                 void MissBy(bool reverse)
                 {
@@ -396,9 +429,11 @@ internal static class AdaptiveSessionChecks
                     for (int i = 0; i < 2; i++)
                         s.Shot(result, result == "early" ? "short" : "reversed", 16, coverage: coverage);
                 }
-                MissBy(false); MissBy(true); MissBy(false); MissBy(true);
-                if (s.Current != sign * 2.75 || !s.Entry.GetProperty("message").GetString()!.Contains("2.75"))
-                    throw new Exception("Normal reversals failed to narrow to half, quarter and eighth milliseconds.");
+                foreach (var (reverse, target) in new[] { (false, 3.5), (true, 1.75), (false, 2.625), (true, 2.125) })
+                {
+                    MissBy(reverse);
+                    if (s.Current != sign * target) throw new Exception("Normal reversals did not bisect the remaining interval.");
+                }
                 for (int i = 0; i < 8; i++) MissBy(true);
                 if (s.Current * sign > 0) throw new Exception("A stale bracket prevented normal timing from recovering.");
 
@@ -422,9 +457,9 @@ internal static class AdaptiveSessionChecks
         {
             var fixture = new Fixture(online: true) { Current = -1.5 };
             string grade = late ? "late" : "early", position = late ? "reversed" : "short";
-            double expected = late ? -20 : 20;
-            // The first shot agrees on direction but estimates 25 ms. The
-            // second independently measures 10 px / 0.5 px per ms = 20 ms.
+            double expected = (late ? -1 : 1) * (minimal ? 20 : 2.25);
+            // The same gap gives 25 and 20 ms of animation travel. Only
+            // minimal green uses that pair. Visible green uses 10/18 × 4 ms.
             void Miss(double speed) => fixture.Shot(grade, position, 10, coverage: true, minimal: minimal,
                 inferred: minimal, speed: hiddenTip ? null : speed, approachSpeed: hiddenTip ? speed : .8,
                 retraction: late ? speed : null,
@@ -434,11 +469,14 @@ internal static class AdaptiveSessionChecks
                 throw new Exception("A first small-gap result bypassed confirmation.");
             Miss(.5);
             if ((minimal ? fixture.MinimalMs : fixture.Current) != -1.5 + expected ||
-                fixture.Entry.GetProperty("calculatedFillDeltaMs").GetDouble() != expected ||
-                fixture.Entry.GetProperty("fillTravelMs").GetDouble() != 20 ||
-                fixture.Entry.GetProperty("adjustmentSpeedSource").GetString() != (late ? "retraction" : hiddenTip ? "approach" : "endpoint") ||
+                Math.Abs(fixture.Entry.GetProperty("calculatedFillDeltaMs").GetDouble() -
+                    (late ? -1 : 1) * (minimal ? 20 : 40d / 18)) > 1e-8 ||
+                fixture.Entry.GetProperty("adjustmentMethod").GetString() != (minimal ? "travel" : "proportional") ||
+                (minimal ? fixture.Entry.GetProperty("fillTravelMs").GetDouble() != 20 :
+                    fixture.Entry.GetProperty("fillTravelMs").ValueKind != JsonValueKind.Null) ||
+                fixture.Entry.GetProperty("adjustmentSpeedSource").GetString() != (!minimal ? null : late ? "retraction" : hiddenTip ? "approach" : "endpoint") ||
                 fixture.Entry.GetProperty("fillSpeedSource").GetString() != (hiddenTip ? "approach" : "endpoint"))
-                throw new Exception("Confirmed 20 ms of travel was attenuated, clipped or attributed to the wrong rise.");
+                throw new Exception("Competitive timing mixed animation travel with the visible-green response.");
 
             foreach (var start in new[] { 95.125, 100, 100.125, 995.125, 1000 })
             {
@@ -538,10 +576,11 @@ internal static class AdaptiveSessionChecks
             throw new Exception("A pair combined distance from one shot with speed from the other.");
         f = new Fixture(online: true, required: 1);
         f.Shot("early", "short", 24, coverage: true, speed: .5);
-        if (f.Current != reference) throw new Exception("Standing timing ignored the observed speed.");
+        const double standing = 5.375; // 24 / 18 widths at 4 ms per width
+        if (f.Current != standing) throw new Exception("Standing timing used animation speed instead of the normalized gap.");
         f.Shot("early", "short", 24, coverage: true, speed: .6, motion: "stop");
-        if (f.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() != reference + Delta(24, 18, .6) ||
-            f.Current != reference) throw new Exception("Quick-stop timing lost its speed or moved standing timing.");
+        if (f.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() != 2 * standing ||
+            f.Current != standing) throw new Exception("Quick-stop timing lost its own correction or moved standing timing.");
         f = new Fixture(online: false);
         for (int i = 0; i < 2; i++) f.Shot("early", "short", 24, minimal: true, coverage: true, speed: .5);
         if (f.MinimalMs != 46 || f.Entry.GetProperty("competitive").GetBoolean() ||
@@ -555,8 +594,8 @@ internal static class AdaptiveSessionChecks
             fill: new(12, 207, 17, 5, 31, 7, "unresolved", false));
         f.Shot("early", "unresolved", 19, closest: 13, bar: 17.5, coverage: true, approachSpeed: .363,
             fill: new(13, 128, 19, 6, 32, 7, "unresolved", false));
-        if (f.Current != 90.25 || f.Entry.GetProperty("competitive").GetBoolean())
-            throw new Exception("The offline grade lost the smaller measured travel time.");
+        if (f.Current != 58.75 || f.Entry.GetProperty("competitive").GetBoolean())
+            throw new Exception("The offline grade lost the smaller normalized gap.");
     }
 
     private static void Competitive()
@@ -594,7 +633,7 @@ internal static class AdaptiveSessionChecks
         s = new();
         s.Shot("early", "short", 11, coverage: true);
         s.Shot("early", "short", 11, seconds: 52, coverage: true);
-        if (s.Current != 1.5) throw new Exception("Two competitive possessions did not form a pair.");
+        if (s.Current != 2.5) throw new Exception("Two competitive possessions did not form a pair.");
         s = new();
         s.Shot("early", "short", 11, coverage: true);
         s.Shot("early", "unresolved", coverage: true, motion: "stop", stream: 2);

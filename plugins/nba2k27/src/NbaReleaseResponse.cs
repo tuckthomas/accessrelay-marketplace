@@ -30,7 +30,8 @@ internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncer
 internal sealed class NbaReleaseResponse
 {
     private const int Capacity = 48;
-    internal const int BaselineCount = 4;
+    // Only for recovering old history when the profile has no saved timing.
+    private const int HistoryRecoveryCount = 4;
     private sealed record Point(double Correction, double? AnchorMs, double? Error, double Noise,
         double? NearTop, bool Success, bool Miss, int Epoch, bool? Settled = null);
     private sealed record Setting(double Correction, double Anchor, double Error, double Noise, int Epoch, int Count);
@@ -74,7 +75,7 @@ internal sealed class NbaReleaseResponse
         if (profile.MeterTimingDirectory is not { } root || width <= 0 || height <= 0) return null;
         var key = Identity(profile.Id, profile.ConfigurationFingerprint, action, "stationary", layout, stroke, width, height);
         var saved = Load(CachePath(root, profile.Id, key));
-        if (saved.Length < BaselineCount || !saved[^1].Success) return null;
+        if (saved.Length < HistoryRecoveryCount || !saved[^1].Success) return null;
         var latest = saved[^1];
         int run = 0;
         foreach (var p in saved.Reverse())
@@ -83,7 +84,7 @@ internal sealed class NbaReleaseResponse
             // 2.1.46 stored NearTop only for a visible near-rim plateau or
             // a verified top. It had no explicit Settled field.
             run = p.Success && (p.Settled ?? p.NearTop.HasValue) ? run + 1 : 0;
-            if (run >= BaselineCount) return latest.Correction;
+            if (run >= HistoryRecoveryCount) return latest.Correction;
         }
         return null;
     }
