@@ -43,19 +43,19 @@ describe('NBA workspace integration', () => {
     });
 
     render(<App />);
-    await screen.findByRole('heading', { name: 'Dashboard', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Add-Ons', exact: true }));
+    await screen.findByRole('heading', { name: /^Dashboard$/ });
+    fireEvent.click(screen.getByRole('button', { name: /^Add-Ons$/ }));
     expect(await screen.findByRole('img', { name: 'NBA 2K27 cover art' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open NBA 2K27', exact: true }));
-    await screen.findByRole('heading', { name: 'NBA 2K27', exact: true });
+    fireEvent.click(screen.getByRole('button', { name: /^Open NBA 2K27$/ }));
+    await screen.findByRole('heading', { name: /^NBA 2K27$/ });
     expect(harness.command).toHaveBeenCalledWith('vision.pluginSelect', { id: 'nba2k27' });
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'gameAddon', visible: true }));
     expect(await screen.findByRole('heading', { name: 'Profile presets' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Back to Add-Ons' })).toBeTruthy();
 
-    fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: 'Model Training', exact: true }));
-    await screen.findByRole('heading', { name: /^(AI )?Model Training$/, exact: true });
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: /^Model Training$/ }));
+    await screen.findByRole('heading', { name: /^(AI )?Model Training$/ });
     expect(await screen.findByRole('button', { name: 'Record training clip' })).toBeTruthy();
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.recordStart', 'controller.outputStart'].includes(method))).toBe(false);
   });
@@ -73,18 +73,18 @@ describe('NBA workspace integration', () => {
     state.vision.settings.pluginAssistance = { enabled: false };
 
     render(<App />);
-    await screen.findByRole('heading', { name: 'Dashboard', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Capture', exact: true }));
-    await screen.findByRole('heading', { name: 'Capture', exact: true });
+    await screen.findByRole('heading', { name: /^Dashboard$/ });
+    fireEvent.click(screen.getByRole('button', { name: /^Capture$/ }));
+    await screen.findByRole('heading', { name: /^Capture$/ });
     await screen.findByRole('combobox', { name: 'Capture source' });
     expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Profile presets' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add-Ons', exact: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open NBA 2K27', exact: true }));
-    await screen.findByRole('heading', { name: 'NBA 2K27', exact: true });
-    expect(await screen.findByRole('button', { name: 'Detach', exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Add-Ons$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Open NBA 2K27$/ }));
+    await screen.findByRole('heading', { name: /^NBA 2K27$/ });
+    expect(await screen.findByRole('button', { name: /^Detach$/ })).toBeTruthy();
 
     fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }), { target: { value: '137' } });
@@ -92,7 +92,7 @@ describe('NBA workspace integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect((screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }) as HTMLInputElement).value).toBe('137');
 
-    fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: 'Model Training', exact: true }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: /^Model Training$/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByRole('button', { name: 'Record training clip' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Live analysis' })).toBeNull();
@@ -100,7 +100,7 @@ describe('NBA workspace integration', () => {
     expect(await screen.findByRole('heading', { name: 'Offline training jobs' })).toBeTruthy();
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'training', visible: true }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Settings$/ }));
     await screen.findByRole('heading', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Register dataset folder' })).toBeNull();
     expect(harness.command.mock.calls.some(([method]) => ['vision.start', 'vision.stop', 'vision.recordStart'].includes(method))).toBe(false);

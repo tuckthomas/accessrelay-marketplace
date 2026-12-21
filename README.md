@@ -46,17 +46,6 @@ A shot profile keeps player height, three-point rating, jump shot, release blend
 
 Live assistance reads individual frames. **Record diagnostics** enables the short video buffer separately. A clip includes up to 300 ms before the press, even when the detector misses the meter.
 
-## Privacy and package trust
-
-Installation leaves capture, recording, inference, and controller output stopped. Studio keeps your profiles, clips, calibration data, and Lua scripts locally. Game packages have different levels of access.
-
-| Package format | What Studio loads | Access |
-| --- | --- | --- |
-| Schema/API 1 | Controller profiles, tuning data, and Lua scripts | Studio’s restricted Lua environment |
-| Schema/API 2 | .NET assemblies, UI modules, and optional Python workflows | Trusted code running with your Windows permissions. Listings declare `nativeCode: true`. |
-
-Studio checks each declared path, size, and SHA-256 digest. A matching hash confirms that the files match the listing. It cannot establish who wrote the code or what the code will do. Review the [plugin contract](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/installed-game-plugins.md) before installing or publishing an implementation.
-
 ## Architecture
 
 ```mermaid

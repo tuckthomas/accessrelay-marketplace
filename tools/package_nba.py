@@ -53,6 +53,7 @@ cache = (args.model_cache or sdk / 'artifacts/AutoCaptureModels').resolve()
 legacy_cache = ROOT / 'packages/nba2k27/2.1.0/capture-models'
 expected = {
     'pose.onnx': '20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24',
+    'hand.onnx': '9fcea307b52350eec3366cd6ad4eb11f89cff58f2a482a60ec8704d0e012e63a',
     'text-det.onnx': 'ea07c15d38ac40cd69da3c493444ec75b44ff23840553ff8ba102c1219ed39c2',
     'text-rec.onnx': 'e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318'
 }

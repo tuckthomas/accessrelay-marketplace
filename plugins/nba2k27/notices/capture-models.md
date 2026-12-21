@@ -6,6 +6,9 @@ timing. They have not been trained or certified on NBA 2K27 gameplay.
 - RTMO-t (body7, 416x416), OpenMMLab/MMPose:
   https://github.com/open-mmlab/mmpose/tree/main/projects/rtmo
   Model SHA-256: `20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24`.
+- MediaPipe Hand Landmarker ONNX (224x224, 21 keypoints):
+  https://github.com/PINTO0309/hand-gesture-recognition-using-onnx
+  Model SHA-256: `9fcea307b52350eec3366cd6ad4eb11f89cff58f2a482a60ec8704d0e012e63a`.
 - English PP-OCRv3 mobile text detection and PP-OCRv4 mobile recognition,
   PaddleOCR exports distributed by RapidAI/RapidOCR:
   https://github.com/RapidAI/RapidOCR and https://github.com/PaddlePaddle/PaddleOCR.

@@ -371,16 +371,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>
             ))}
           </Select>
-          <div className="nba-game-mode-meta">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
-              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={activeGameMode.iconGeometry} />
-            </svg>
-            <span>
-              {activeGameMode.isOnline ? 'Online' : 'Offline'} · {activeGameMode.description}
-              {typeof activeModeBaseline === 'number' ? ` · Saved baseline ${milliseconds(activeModeBaseline)} ms` : ''}
-            </span>
-          </div>
         </Field>
         <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">
           <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>

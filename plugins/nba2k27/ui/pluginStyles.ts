@@ -4,8 +4,6 @@ export const nbaPluginStyles = `
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); align-items: start; }
-.nba-game-mode-meta { display: flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); color: var(--muted); font-size: var(--text-sm); line-height: 1.45; }
-.nba-game-mode-meta svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
 .meter-miss-count input { max-width: 12rem; }
 .meter-copy-row { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .meter-game-actions { margin-top: var(--space-3); }
