@@ -361,10 +361,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
             onChange={e => edit('gamertag', e.target.value)} />
         </Field>
-        <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting so detection uses the matching meter shape.">
+        <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">
           <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
-            <SelectOption value="Arrow 2">Arrow 2</SelectOption>
           </Select>
         </Field>
         <Field label="Shot Meter Size" info="Match your NBA 2K27 Shot Meter Size setting. Large is currently supported.">

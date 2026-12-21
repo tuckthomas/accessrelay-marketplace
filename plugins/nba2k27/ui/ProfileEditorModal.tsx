@@ -6,7 +6,7 @@ import { NumberField, type Run } from './VisionShared.js';
 import {
   DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES,
   findGoatBuild, formatFeetInches, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
-  paddleTriggers, parseFeetInches, shootButtons, splitFeetInches, suggestedCopyName, triggerLabels,
+  paddleTriggers, parseFeetInches, splitFeetInches, suggestedCopyName, triggerLabels,
   type BuildType,
 } from './ShotProfile.js';
 
@@ -47,7 +47,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const baseConfig = initialConfig(source, assistance);
   const baseTiming = initialTiming(source);
   const initialControls = {
-    inputMode: baseConfig.inputMode ?? 'rhythm',
+    inputMode: 'rhythm',
     trigger: baseConfig.trigger ?? 'largeRight',
     activation: baseConfig.activation ?? 'hold',
     shootButton: baseTiming.shootButton ?? 'x',
@@ -323,26 +323,17 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
               onChange={value => { edit('usesShotMeter', value); if (!value) edit('meterReleaseType', ''); }}
             />
             <div className="form-grid">
-              <Field label="Shooting input">
+              <Field label="Shooting input" info="Rhythm shooting is currently supported for tempo and green-window timing.">
                 <Select value={controls.inputMode} onValueChange={v => editControl('inputMode', v)}>
                   <SelectOption value="rhythm">Rhythm · right stick</SelectOption>
-                  <SelectOption value="button">Shoot button</SelectOption>
                 </Select>
               </Field>
-              {controls.inputMode === 'rhythm' ? (
-                <Field label="Shot trigger"
-                  info={paddleTriggers.includes(controls.trigger) ? 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.' : undefined}>
-                  <Select value={controls.trigger} onValueChange={v => editControl('trigger', v)}>
-                    {Object.entries(triggerLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-                  </Select>
-                </Field>
-              ) : (
-                <Field label="Shoot button">
-                  <Select value={controls.shootButton} onValueChange={v => editControl('shootButton', v)}>
-                    {shootButtons.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-                  </Select>
-                </Field>
-              )}
+              <Field label="Shot trigger"
+                info={paddleTriggers.includes(controls.trigger) ? 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.' : undefined}>
+                <Select value={controls.trigger} onValueChange={v => editControl('trigger', v)}>
+                  {Object.entries(triggerLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
+                </Select>
+              </Field>
               <Field label="Shot activation">
                 <Select value={controls.activation} onValueChange={v => editControl('activation', v)}>
                   <SelectOption value="tap">{directional ? 'Push once' : 'Tap once'}</SelectOption>

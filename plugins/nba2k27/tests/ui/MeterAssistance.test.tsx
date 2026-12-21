@@ -256,7 +256,7 @@ describe('live meter assistance', () => {
     expect(configuration).not.toHaveProperty('ConsecutiveMissesRequired');
   });
 
-  it('supports Arrow 2 and Curve with Large and To The Side, migrating legacy style on load', async () => {
+  it('supports Curve with Large and To The Side, hides Arrow 2 and button shooting, and migrates legacy style on load', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, style: 'curved', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
@@ -266,22 +266,29 @@ describe('live meter assistance', () => {
     const gameCard = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
     const gameLabels = Array.from(gameCard.querySelectorAll('label')).map(l => l.textContent);
     expect(gameLabels[0]).toContain('Gamertag');
-    expect(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }).textContent).toContain('Curve');
+    const graphicPicker = screen.getByRole('combobox', { name: 'Shot Meter Graphic' });
+    expect(graphicPicker.textContent).toContain('Curve');
+    fireEvent.click(graphicPicker);
+    expect(screen.queryByRole('option', { name: 'Arrow 2' })).toBeNull();
+    fireEvent.keyDown(graphicPicker, { key: 'Escape' });
     expect(screen.getByRole('combobox', { name: 'Shot Meter Size' }).textContent).toContain('Large');
     expect(screen.getByRole('combobox', { name: 'Shot Meter Placement' }).textContent).toContain('To The Side');
     expect(screen.queryByRole('combobox', { name: 'Shot trigger' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Shot activation' })).toBeNull();
-    await selectValue(screen.getByRole('combobox', { name: 'Shot Meter Graphic' }), 'Arrow 2');
-    expect(screen.getByText(/Arrow 2 detection uses preview geometry/)).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Gamertag' }), { target: { value: 'DrakulaVlad2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ gamertag: 'DrakulaVlad2', shotMeterGraphic: 'Arrow 2', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
+      configuration: expect.objectContaining({ gamertag: 'DrakulaVlad2', shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
     })));
     const sentConfig = command.mock.calls.find(([action]) => action === 'signalConfigure')![1].configuration;
     expect('style' in sentConfig).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const editModal = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    const shootingInputPicker = within(editModal).getByRole('combobox', { name: 'Shooting input' });
+    expect(shootingInputPicker.textContent).toContain('Rhythm');
+    fireEvent.click(shootingInputPicker);
+    expect(screen.queryByRole('option', { name: 'Shoot button' })).toBeNull();
+    fireEvent.keyDown(shootingInputPicker, { key: 'Escape' });
     fireEvent.click(within(editModal).getByText('Player & jump shot details (optional)'));
     expect(within(editModal).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
   });
