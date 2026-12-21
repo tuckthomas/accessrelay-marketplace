@@ -14,17 +14,40 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public string Id => "nba2k27";
     public string Name => "NBA 2K27";
-    public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings) =>
-        new NbaFeedbackSession(settings, _selected?.MeterEvidence, _selected?.IsOnline, _selected);
+    public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings)
+    {
+        var mode = ResolveActiveMode(settings);
+        return new NbaFeedbackSession(settings, _selected?.MeterEvidence, mode?.IsOnline ?? _selected?.IsOnline, _selected);
+    }
+    public IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings) =>
+        new Nba2K27GameModeDetector(() => ResolveActiveMode(settings)?.Id ?? Nba2K27GameModes.DefaultId);
     public bool UseSavedFeedback(VisionSettings settings) => true;
+    public double? InitialFeedbackCorrection(VisionSettings settings, string actionKey)
+    {
+        if (_selected is null) return null;
+        var meter = _selected.ResolveMeter(settings);
+        return _selected.InitialCorrectionForMode(meter, settings, actionKey);
+    }
     public IReplayPractice ReplayPractice => NbaReplayPractice.Instance;
+    private Nba2K27GameMode? ResolveActiveMode(VisionSettings settings)
+    {
+        var meter = _selected?.ResolveMeter(settings) ?? NbaMeterSettings.Read(settings);
+        string modeId = Nba2K27GameModes.Normalize(meter.GameMode)
+            ?? Nba2K27GameModes.Normalize(_store.TryLoadGameSettings()?.GameMode)
+            ?? Nba2K27GameModes.DefaultFor(_selected?.IsOnline == true);
+        return Nba2K27GameModes.Find(modeId);
+    }
     public VisionPlayerMenu DescribePlayerMenu(VisionSettings settings, bool outputArmed = false)
     {
-        var meter = NbaMeterSettings.Read(settings);
+        var meter = _selected?.ResolveMeter(settings) ?? NbaMeterSettings.Read(settings);
         bool hasProfile = _selected is not null;
         bool usesMeter = _selected?.UsesShotMeter == true;
         var profileOptions = _profiles
             .Select(p => new VisionPlayerControlOption(p.Id.ToString(), p.Name))
+            .ToArray();
+        var activeMode = ResolveActiveMode(settings) ?? Nba2K27GameModes.All[0];
+        var modeOptions = Nba2K27GameModes.All
+            .Select(m => new VisionPlayerControlOption(m.Id, m.Label, m.IconGeometry))
             .ToArray();
         return new(Name, BasketballIconGeometry,
         [
@@ -32,6 +55,10 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
                 Enabled: profileOptions.Length > 0,
                 SelectedOptionId: _selected?.Id.ToString(),
                 Options: profileOptions),
+            new("gameMode", "Game mode", VisionPlayerControlKind.Choice,
+                Enabled: hasProfile,
+                SelectedOptionId: activeMode.Id,
+                Options: modeOptions),
             new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle,
                 Enabled: usesMeter,
                 BoolValue: outputArmed),
@@ -49,12 +76,20 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
                 IntValue: meter.ConsecutiveMissesRequired,
                 MinValue: 1,
                 MaxValue: int.MaxValue)
-        ]);
+        ], QuickChoiceControlId: "gameMode");
     }
+    public bool PlayerControlRequiresRestart(string controlId) => controlId == "gameMode";
     public JsonElement? PreparePlayerControlPreferences(string controlId, JsonElement value)
     {
         switch (controlId)
         {
+            case "gameMode":
+            {
+                string raw = value.ValueKind == JsonValueKind.String ? (value.GetString() ?? "") : "";
+                var mode = Nba2K27GameModes.Find(raw)
+                    ?? throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
+                return JsonSerializer.SerializeToElement(new { gameMode = mode.Id });
+            }
             case "poseMeterSearch":
             {
                 bool on = value.ValueKind is JsonValueKind.True or JsonValueKind.False && value.GetBoolean();

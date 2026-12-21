@@ -194,6 +194,172 @@ internal static class ShotTuningChecks
         var different = timing.Begin(new(null, 1, ++generation, ++id, 1, true), changed.Action.ConfigurationKey, true);
         if (changed.Action.ConfigurationKey == key || different.Offset != 0 || other.FeedbackCorrection(changed.Action.ConfigurationKey, true) != 0)
             throw new Exception("A timing preset crossed into a different configuration.");
+        GameModeIsolationAndBaselineChecks();
         Console.WriteLine("SUCCESS Independent tuning, live grade capture, exact profile timing reload and fresh confirmations.");
+    }
+
+    private static void GameModeIsolationAndBaselineChecks()
+    {
+        var dir = Directory.CreateTempSubdirectory("AccessRelay.GameModes.");
+        try
+        {
+            var store = new Nba2K27ShotProfileStore(dir.FullName);
+            var magic = new Nba2K27ShotProfile(Guid.NewGuid(), "Magic", 78, 85, "Base", "A", "B", true, "Push")
+                { MeterTimingDirectory = dir.FullName };
+            var stretch = new Nba2K27ShotProfile(Guid.NewGuid(), "Stretch Big", 84, 82, "Base2", "A", "B", true, "Push")
+                { MeterTimingDirectory = dir.FullName };
+            store.Save(magic);
+            store.Save(stretch);
+            store.Select(magic.Id);
+
+            var plugin = new Nba2K27VisionPlugin(dir.FullName);
+            var ivp = (IVisionGamePlugin)plugin;
+            if (!ivp.PlayerControlRequiresRestart("gameMode") || ivp.PlayerControlRequiresRestart("poseMeterSearch"))
+                throw new Exception("gameMode player control did not declare restart requirement.");
+
+            var baseSettings = VisionSettings.Default with
+            {
+                PluginAssistance = new NbaMeterSettings { Enabled = true, TargetProgress = .75, AnchorFraction = .85, GameMode = "crew-hq" }.Export(),
+                CaptureSourceKey = "xbox-direct"
+            };
+            var menu = ivp.DescribePlayerMenu(baseSettings, outputArmed: false)!;
+            if (menu.QuickChoiceControlId != "gameMode")
+                throw new Exception("Player menu did not advertise gameMode as its QuickChoiceControlId.");
+            var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
+                ?? throw new Exception("Player menu omitted gameMode selector.");
+            if (modeControl.Options is not { Count: 10 } ||
+                modeControl.Options.Any(o => string.IsNullOrWhiteSpace(o.IconGeometry)))
+                throw new Exception("Game mode options in player menu missed icons.");
+
+            // CrewHQ and Theater must resolve to distinct ConfigurationKeys even when both are online.
+            var theaterSettings = baseSettings with
+            {
+                PluginAssistance = ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
+                    ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("theater"))!.Value)
+            };
+            string theaterKey = magic.ResolveMeter(theaterSettings).Key(magic, theaterSettings);
+            var crewPrefs = ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
+                ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("crew-hq"))!.Value);
+            var crewSettings = baseSettings with { PluginAssistance = crewPrefs };
+            string crewKey = magic.ResolveMeter(crewSettings).Key(magic, crewSettings);
+            if (crewKey == theaterKey)
+                throw new Exception("CrewHQ and Theater shared the same configuration key.");
+
+            // Shifting stationary in Theater carries moving & minimalGreen deltas along AND records Theater's mode baseline.
+            var timing = magic.MeterEvidence.Timing;
+            var crewShotGroupKey = magic.ResolveMeter(crewSettings).ShotGroupKey(magic, crewSettings);
+            var seededCrew = NbaMeterSettings.Read(crewSettings).WithShotGroupDeltas(crewShotGroupKey, new() { ["moving"] = 1.5, ["minimalGreen"] = -3.0 });
+            crewSettings = crewSettings with { PluginAssistance = seededCrew.Export() };
+            timing.StartPredictor(crewKey, crewSettings, magic.ResolveMeter(crewSettings), magic);
+            var theaterMeter = magic.ResolveMeter(theaterSettings) with { ShotGroupDeltas = seededCrew.ShotGroupDeltas };
+            theaterSettings = theaterSettings with { PluginAssistance = theaterMeter.Export() };
+            timing.StartPredictor(theaterKey, theaterSettings, theaterMeter, magic);
+            var receipt = new VisionActionReceipt(1, 5, 1, 100, 200, 300, 54, .85, theaterKey, "run") { CorrectionMs = 0 };
+            var projected = timing.Project(receipt, 64.5, null, null, shareMatch: true);
+            if (projected.Moving != 66.0 || projected.MinimalGreen != 61.5)
+                throw new Exception($"Mode shift did not move relative shot deltas cleanly: Moving={projected.Moving}, MinimalGreen={projected.MinimalGreen}.");
+
+            // Saving Theater's baseline lets a second jumper inherit +64.5 ms when switching into Theater.
+            store.RecordModeTimingOffset("theater", 64.5);
+            ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
+                ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("theater"))!.Value);
+            ivp.SelectProfile(stretch.Id);
+            var stretchTheaterKey = stretch.ResolveMeter(theaterSettings).Key(stretch, theaterSettings);
+            if (ivp.InitialFeedbackCorrection(theaterSettings, stretchTheaterKey) != 64.5)
+                throw new Exception("Second profile did not inherit saved Theater baseline.");
+            ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
+                ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("crew-hq"))!.Value);
+            ivp.SelectProfile(magic.Id);
+            if (ivp.InitialFeedbackCorrection(crewSettings, crewKey) is not null)
+                throw new Exception("Unrelated CrewHQ baseline inherited Theater timing.");
+            GameModeAutoDetectionChecks();
+            Console.WriteLine("PASS Game mode isolation, player menu icons, mode baseline inheritance, relative shot deltas, and auto-check.");
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private static void GameModeAutoDetectionChecks()
+    {
+        string currentMode = "crew-hq";
+        var detector = new Nba2K27GameModeDetector(() => currentMode);
+        if (detector.CheckInterval != TimeSpan.FromSeconds(60))
+            throw new Exception("Auto-check polling interval must default to 60 seconds.");
+        var crop = detector.SearchRegion;
+        byte[] blank = new byte[120 * 40 * 4];
+
+        // 1. Scoreboard OCR detects Theater when currently CrewHQ.
+        var theaterText = new[]
+        {
+            new VisionTextRegion("THE", 0.95, new VisionCrop(0.24, 0.30, 0.04, 0.12)),
+            new VisionTextRegion("THEATER", 0.98, new VisionCrop(0.22, 0.42, 0.08, 0.22)),
+        };
+        var update = detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null)
+            ?? throw new Exception("Theater scoreboard text failed to trigger mode switch.");
+        if (update.ControlId != "gameMode" || update.OptionId != "theater" || update.RequiredConfirmations < 2)
+            throw new Exception($"Unexpected mode update: {update}");
+
+        // 2. When already in Theater, no update is raised.
+        currentMode = "theater";
+        if (detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null) is not null)
+            throw new Exception("Already active Theater mode should not emit an update.");
+
+        // 3. Explicit mode banners: REC, Proving Grounds, Pro-Am, Gatorade, Park.
+        currentMode = "mycareer";
+        foreach (var (text, expected) in new[]
+        {
+            ("THE REC", "rec"),
+            ("PROVING GROUNDS", "proving-grounds"),
+            ("PRO-AM", "pro-am"),
+            ("GATORADE", "gatorade"),
+        })
+        {
+            var hit = detector.Observe(crop, blank, 120, 40, 120 * 4, [new(text, 0.9, new VisionCrop(0.2, 0.4, 0.15, 0.2))], null);
+            if (hit?.OptionId != expected)
+                throw new Exception($"Expected '{expected}' from '{text}', got '{hit?.OptionId}'.");
+        }
+        var parkHit = detector.Observe(crop, blank, 120, 40, 120 * 4,
+            [new("PARK", 0.9, new VisionCrop(0.24, 0.4, 0.08, 0.2)), new("14", 0.9, new VisionCrop(0.28, 0.5, 0.05, 0.2))], null);
+        if (parkHit?.OptionId != "park")
+            throw new Exception("Park scoreboard with score digits should detect 'park'.");
+
+        // 4. Stylized Street Kings fallback: empty OCR + dark metallic scoreboard bar + gold crown + orange ball.
+        int w = 400, h = 120, stride = w * 4;
+        byte[] bgra = new byte[stride * h];
+        // Fill dark metallic bar across center (x: 0.40..0.60, y: 0.89..0.98)
+        int bx0 = (int)((0.40 - crop.Left) / crop.Width * w);
+        int bx1 = (int)((0.60 - crop.Left) / crop.Width * w);
+        int by0 = (int)((0.89 - crop.Top) / crop.Height * h);
+        int by1 = (int)((0.98 - crop.Top) / crop.Height * h);
+        for (int y = by0; y < by1; y++)
+            for (int x = bx0; x < bx1; x++)
+            {
+                int i = y * stride + x * 4;
+                bgra[i] = 42; bgra[i + 1] = 36; bgra[i + 2] = 32; bgra[i + 3] = 255;
+            }
+        // Paint crown gold & ball orange-red inside central badge box (x: 0.48..0.52, y: 0.91..0.97)
+        int gx0 = (int)((0.485 - crop.Left) / crop.Width * w);
+        int gx1 = (int)((0.515 - crop.Left) / crop.Width * w);
+        int gy0 = (int)((0.912 - crop.Top) / crop.Height * h);
+        int gy1 = (int)((0.935 - crop.Top) / crop.Height * h);
+        int oy1 = (int)((0.960 - crop.Top) / crop.Height * h);
+        for (int y = gy0; y < gy1; y++)
+            for (int x = gx0; x < gx1; x++)
+            {
+                int i = y * stride + x * 4;
+                bgra[i] = 30; bgra[i + 1] = 175; bgra[i + 2] = 215; bgra[i + 3] = 255; // Gold BGR
+            }
+        for (int y = gy1; y < oy1; y++)
+            for (int x = gx0; x < gx1; x++)
+            {
+                int i = y * stride + x * 4;
+                bgra[i] = 35; bgra[i + 1] = 65; bgra[i + 2] = 190; bgra[i + 3] = 255; // Basketball orange-red BGR
+            }
+        var streetKings = detector.Observe(crop, bgra, w, h, stride, Array.Empty<VisionTextRegion>(), null);
+        if (streetKings?.OptionId != "street-kings")
+            throw new Exception($"Street Kings visual scoreboard fallback failed: {streetKings?.OptionId}");
+
+        // 5. Unrelated court text must not falsely switch.
+        if (detector.Observe(crop, blank, 120, 40, 120 * 4, [new("Exit", 0.95, new VisionCrop(0.9, 0.7, 0.08, 0.2))], null) is not null)
+            throw new Exception("Generic 'Exit' button should never switch game mode.");
     }
 }

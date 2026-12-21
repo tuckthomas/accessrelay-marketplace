@@ -6,8 +6,8 @@ import {
 import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
-  initialConfig, initialTiming, isDirectionalTrigger, meterArguments, meterDefaults,
-  suggestedCopyName, triggerLabels,
+  GAME_MODES, findGameMode, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
+  meterDefaults, suggestedCopyName, triggerLabels,
 } from './ShotProfile.js';
 
 export { meterArguments, meterDefaults };
@@ -282,6 +282,10 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     ? `Rhythm (${triggerLabels[config.trigger ?? 'largeRight'] ?? config.trigger})`
     : `Button (${String(timing.shootButton ?? 'x').toUpperCase()})`;
 
+  const activeGameMode = findGameMode(config.gameMode) ?? GAME_MODES[0];
+  const modeOffsets = state.assistance?.gameSettings?.modeTimingOffsets ?? {};
+  const activeModeBaseline = modeOffsets[activeGameMode.id];
+
   const captureControl = locked
     ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>{direct ? 'Stop detection' : 'Stop preview'}</Button>
     : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source || (!livePreferences && !validCount)} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
@@ -361,6 +365,23 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
             onChange={e => edit('gamertag', e.target.value)} />
         </Field>
+        <Field label="Game mode" info="Keeps latency baselines isolated per venue (CrewHQ, Theater, REC, MyCAREER) while sharing your jumper deltas.">
+          <Select value={activeGameMode.id} disabled={savingLocked || working} onValueChange={v => edit('gameMode', v)}>
+            {GAME_MODES.map(mode => (
+              <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>
+            ))}
+          </Select>
+          <div className="nba-game-mode-meta">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={activeGameMode.iconGeometry} />
+            </svg>
+            <span>
+              {activeGameMode.isOnline ? 'Online' : 'Offline'} · {activeGameMode.description}
+              {typeof activeModeBaseline === 'number' ? ` · Saved baseline ${milliseconds(activeModeBaseline)} ms` : ''}
+            </span>
+          </div>
+        </Field>
         <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">
           <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
@@ -404,7 +425,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         </div>
       )}
       {profile && (
-        <p className="subtle meter-profile-summary">{profile.isOnline ? 'Online' : 'Offline'} · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
+        <p className="subtle meter-profile-summary">{activeGameMode.label} ({activeGameMode.isOnline ? 'Online' : 'Offline'}) · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
       )}
     </Card>
 

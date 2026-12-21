@@ -97,8 +97,17 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (profile is null || profile.Id != context.ProfileId || !context.CanAdjust(context.CurrentCorrectionMs) ||
             evidence?.Timing.Snapshot(receipt.ConfigurationKey, receipt.SessionGeneration, context.CurrentCorrectionMs)
                 is not { } live) return null;
-        var meter = NbaMeterSettings.Read(context.Settings);
-        return meter.AutoOcrTiming ? meter.WithTimingPreset(receipt.ConfigurationKey, live).Export() : null;
+        var meter = profile.ResolveMeter(context.Settings);
+        if (!meter.AutoOcrTiming) return null;
+        var updated = meter.WithTimingPreset(receipt.ConfigurationKey, live);
+        if (Nba2K27GameModes.Find(meter.GameMode) is not null)
+        {
+            string groupKey = meter.ShotGroupKey(profile, context.Settings);
+            var existing = meter.ShotGroupDeltas?.GetValueOrDefault(groupKey);
+            var deltas = NbaShotTiming.ExtractGroupDeltas(live, context.CurrentCorrectionMs, existing);
+            if (deltas.Count > 0) updated = updated.WithShotGroupDeltas(groupKey, deltas);
+        }
+        return updated.Export();
     }
 
     public void FeedbackTuningChanged(VisionSettings updated)
@@ -196,7 +205,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var effectiveTiming = read.Timing;
         var current = context.Current;
         var assignedTrigger = context.AssignedTrigger;
-        var meterSettings = NbaMeterSettings.Read(active);
+        var meterSettings = profile?.ResolveMeter(active) ?? NbaMeterSettings.Read(active);
+        string? activeModeId = Nba2K27GameModes.Normalize(meterSettings.GameMode);
         bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming;
         int required = meterSettings.ConsecutiveMissesRequired;
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
@@ -394,7 +404,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             }
             // Ask Studio to save each accepted shared adjustment, including a
             // matching cold start or an earlier correction whose write failed.
-            shareMatch = opening?.Competitive == true && MeasuredMatchChange();
+            shareMatch = (activeModeId is not null || opening?.Competitive == true) &&
+                step.Changed && !strokeClamped &&
+                (activeModeId is not null || MeasuredMatchChange());
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
             return Plan(step.Changed ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
                 note + step.Message, step.SuggestedPracticeTempoMs);
@@ -437,8 +449,19 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 if (projection is null || proposed is not { } shared) return null;
                 evidence!.Timing.PublishTiming(latestReceipt, shared, projection);
                 published = true;
-                if (projection is { Moving: null, MinimalGreen: null, Variants: null }) return null;
-                return meterSettings.WithTimingPreset(latestReceipt.ConfigurationKey, projection).Export();
+                if (activeModeId is not null && profile?.MeterTimingDirectory is { } dir)
+                    new Nba2K27ShotProfileStore(dir).RecordModeTimingOffset(activeModeId, shared);
+                bool hasPresets = projection is not { Moving: null, MinimalGreen: null, Variants: null };
+                if (!hasPresets && activeModeId is null) return null;
+                var updated = hasPresets ? meterSettings.WithTimingPreset(latestReceipt.ConfigurationKey, projection) : meterSettings;
+                if (activeModeId is not null && profile is not null && hasPresets)
+                {
+                    string groupKey = meterSettings.ShotGroupKey(profile, active);
+                    var deltas = NbaShotTiming.ExtractGroupDeltas(projection, shared,
+                        meterSettings.ShotGroupDeltas?.GetValueOrDefault(groupKey));
+                    if (deltas.Count > 0) updated = updated.WithShotGroupDeltas(groupKey, deltas);
+                }
+                return !hasPresets && updated == meterSettings ? null : updated.Export();
             }
             return new(proposed, message, (applied, status) =>
             {

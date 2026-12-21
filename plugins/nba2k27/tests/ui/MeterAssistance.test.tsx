@@ -414,19 +414,43 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
+    expect(within(dialog).queryByRole('checkbox', { name: /Online gameplay/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Updated jumper' } });
     await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
     const save = within(dialog).getByRole('button', { name: 'Save shot profile' });
     fireEvent.click(save);
     await within(dialog).findByText('Edited settings rejected');
     expect(command).toHaveBeenCalledTimes(1);
     expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
-      profile: expect.objectContaining({ id: 'shot-profile', isOnline: true }),
+      profile: expect.objectContaining({ id: 'shot-profile', name: 'Updated jumper' }),
       controls: expect.objectContaining({ configuration: expect.objectContaining({ activation: 'tap', enabled: true }) }),
     }));
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
+  });
+
+  it('saves shared game mode in Game settings and displays its mode baseline and icon', async () => {
+    const state = fixture({
+      assistance: {
+        key: 'current-setup',
+        gameSettings: {
+          gamertag: 'DrakulaVlad2',
+          gameMode: 'theater',
+          modeTimingOffsets: { theater: 64.5, 'crew-hq': -0.5 },
+        },
+      },
+    });
+    const command = vi.fn().mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    const gameCard = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
+    expect(within(gameCard).getByText(/Saved baseline 64\.5 ms/)).toBeTruthy();
+    const modeSelect = within(gameCard).getByRole('combobox', { name: 'Game mode' });
+    await selectValue(modeSelect, 'rec');
+    fireEvent.click(within(gameCard).getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      configuration: expect.objectContaining({ gameMode: 'rec' }),
+    })));
   });
 
   it('creates a profile without transferring the previous player’s timing, trigger or meter history', async () => {
@@ -456,7 +480,7 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Retry jumper' } });
     await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
     const save = within(dialog).getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement;
     fireEvent.click(save);

@@ -88,27 +88,75 @@ internal sealed class NbaShotTiming
     private volatile StartingValues? _starting;
     internal void ClearStartingValues() => _starting = null;
     private string? _predictorKey;
+    private bool _modeActive;
+    private Dictionary<string, double>? _seedDeltas;
     private volatile VisionActionReceipt? _confirmed;
     internal volatile NbaPoseOptions? PoseOptions;
 
     internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter, Nba2K27ShotProfile? profile = null)
     {
         _predictorKey = key;
+        _modeActive = Nba2K27GameModes.Find(meter.GameMode) is not null;
         PoseOptions = meter.PoseOptions;
         _confirmed = null;
         _layout = null;
         Array.Clear(_attempts);
-        _calibration = meter.TimingPresets?.GetValueOrDefault(key) is { } preset
-            ? new(0, key, settings.FeedbackCorrection(key, true), preset)
+        double shared = (profile is not null ? profile.InitialCorrectionForMode(meter, settings, key) : null)
+            ?? settings.FeedbackCorrection(key, true);
+        string? groupKey = profile is not null ? meter.ShotGroupKey(profile, settings) : null;
+        _seedDeltas = groupKey is not null && meter.ShotGroupDeltas?.TryGetValue(groupKey, out var savedDeltas) == true && savedDeltas is { Count: > 0 }
+            ? new Dictionary<string, double>(savedDeltas, StringComparer.Ordinal)
             : null;
+        var preset = meter.TimingPresets?.GetValueOrDefault(key);
+        if (_modeActive && _seedDeltas is not null)
+        {
+            preset = SeedPresetFromDeltas(preset, shared, _seedDeltas);
+        }
+        _calibration = preset is not null ? new(0, key, shared, preset) : null;
         _starting = null;
         if (profile is null || !meter.AutoOcrTiming || meter.InputMode != "rhythm" ||
-            settings.FeedbackTimingCorrections?.ContainsKey(key) == true || settings.CorrectionMs != 0) return;
+            settings.FeedbackTimingCorrections?.ContainsKey(key) == true || settings.CorrectionMs != 0 ||
+            (_modeActive && shared != 0)) return;
         int width = meter.CalibratedWidth, height = meter.CalibratedHeight;
         double? Start(string layout) => NbaReleaseResponse.StartingCorrection(profile, key, layout,
             meter.EffectiveStrokeMs(settings), width, height);
-        _starting = new(settings.FeedbackCorrection(key, true), Start("distance"),
-            profile.IsOnline ? Start("coverage") : null, width, height);
+        bool isOnline = Nba2K27GameModes.Find(meter.GameMode)?.IsOnline ?? profile.IsOnline;
+        _starting = new(shared, Start("distance"),
+            isOnline ? Start("coverage") : null, width, height);
+    }
+
+    private static NbaTimingPreset? SeedPresetFromDeltas(NbaTimingPreset? existing, double shared, Dictionary<string, double> deltas)
+    {
+        double? moving = existing?.Moving ?? (deltas.TryGetValue("moving", out double m) ? shared + m : null);
+        double? minimalGreen = existing?.MinimalGreen ?? (deltas.TryGetValue("minimalGreen", out double mg) ? shared + mg : null);
+        Dictionary<string, double>? variants = existing?.Variants is null ? null : new(existing.Variants, StringComparer.Ordinal);
+        foreach (var (name, delta) in deltas)
+        {
+            if (name is "moving" or "minimalGreen") continue;
+            variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
+            if (!variants.ContainsKey(name)) variants[name] = shared + delta;
+        }
+        if (moving is null && minimalGreen is null && (variants is null || variants.Count == 0))
+            return existing;
+        return new NbaTimingPreset(moving, minimalGreen, variants) { SharedMatchGroups = existing?.SharedMatchGroups };
+    }
+
+    internal static Dictionary<string, double> ExtractGroupDeltas(NbaTimingPreset preset, double shared,
+        Dictionary<string, double>? prior = null)
+    {
+        var deltas = prior is null ? new Dictionary<string, double>(StringComparer.Ordinal)
+            : new Dictionary<string, double>(prior, StringComparer.Ordinal);
+        if (preset.Moving is { } moving) deltas["moving"] = moving - shared;
+        if (preset.MinimalGreen is { } minimal) deltas["minimalGreen"] = minimal - shared;
+        if (preset.Variants is not null)
+        {
+            foreach (var (name, absolute) in preset.Variants)
+            {
+                string canonical = name.StartsWith("match.", StringComparison.Ordinal) ? name["match.".Length..] : name;
+                deltas[canonical] = absolute - shared;
+            }
+        }
+        return deltas;
     }
 
     internal NbaTimingPreset? Snapshot(string key, long generation, double shared) =>
@@ -128,14 +176,22 @@ internal sealed class NbaShotTiming
         return shot;
     }
 
-    internal double MovingOffset(long generation, string key) =>
-        _calibration is { Preset.Moving: { } moving } c && c.Generation == generation && c.Key == key ? moving - c.Shared : 0;
+    internal double MovingOffset(long generation, string key)
+    {
+        if (_calibration is { Preset.Moving: { } moving } c && c.Generation == generation && c.Key == key)
+            return moving - c.Shared;
+        return _modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue("moving", out double delta) ? delta : 0;
+    }
 
     // Studio applies the normal correction once. Seed relative to that value,
     // then preserve the learned absolute correction when normal timing moves.
-    internal double MinimalGreenOffset(long generation, string key) =>
-        _calibration is { Preset.MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key
-            ? minimal - c.Shared : MinimalGreenSeedMs;
+    internal double MinimalGreenOffset(long generation, string key)
+    {
+        if (_calibration is { Preset.MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key)
+            return minimal - c.Shared;
+        return _modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue("minimalGreen", out double delta)
+            ? delta : MinimalGreenSeedMs;
+    }
 
     internal void ObserveLayout(VisionActionReceipt receipt, bool coverage)
     {
@@ -163,9 +219,19 @@ internal sealed class NbaShotTiming
         return Publish(shot with { Offset = Offset(shot, key) });
     }
 
-    internal double LaneOffset(long generation, string key, string lane, double seed = 0) =>
-        _calibration is { Preset.Variants: { } learned } c && c.Generation == generation && c.Key == key &&
-            learned.TryGetValue(lane, out double correction) ? correction - c.Shared : seed;
+    internal double LaneOffset(long generation, string key, string lane, double seed = 0)
+    {
+        if (_calibration is { Preset.Variants: { } learned } c && c.Generation == generation && c.Key == key &&
+            learned.TryGetValue(lane, out double correction))
+            return correction - c.Shared;
+        if (_modeActive && _seedDeltas is not null)
+        {
+            if (_seedDeltas.TryGetValue(lane, out double exact)) return exact;
+            string stripped = lane.StartsWith("match.", StringComparison.Ordinal) ? lane["match.".Length..] : lane;
+            if (_seedDeltas.TryGetValue(stripped, out double sharedDelta)) return sharedDelta;
+        }
+        return seed;
+    }
 
     internal double Offset(Attempt shot, string key)
     {
@@ -228,6 +294,19 @@ internal sealed class NbaShotTiming
             ?? new NbaTimingPreset(null, null, null);
         var variants = old.Variants;
         var sharedGroups = old.SharedMatchGroups;
+        double? baseMoving = old.Moving;
+        double? baseMinimal = old.MinimalGreen;
+        if (shareMatch && _modeActive)
+        {
+            double shift = shared - receipt.CorrectionMs;
+            if (shift != 0)
+            {
+                if (old.Moving is { } oldMoving) baseMoving = oldMoving + shift;
+                if (old.MinimalGreen is { } oldMinimal) baseMinimal = oldMinimal + shift;
+            }
+        }
+        double? nextMoving = moving ?? baseMoving;
+        double? nextMinimal = minimalGreen ?? baseMinimal;
         void Track(string name)
         {
             if (sharedGroups is null) sharedGroups = [name];
@@ -240,14 +319,15 @@ internal sealed class NbaShotTiming
             variants = new(prior);
             foreach (var (name, absolute) in prior)
             {
-                if (!name.StartsWith("match.", StringComparison.Ordinal)) continue;
+                bool isMatch = name.StartsWith("match.", StringComparison.Ordinal);
+                if (!isMatch && !_modeActive) continue;
                 double residual = absolute - receipt.CorrectionMs;
                 // Legacy groups may have already learned part or all of this
                 // same delay independently. Absorb the overlap on conversion.
-                if (sharedGroups?.Contains(name) != true && Math.Sign(shift) == Math.Sign(residual))
+                if (isMatch && sharedGroups?.Contains(name) != true && Math.Sign(shift) == Math.Sign(residual))
                     residual -= Math.CopySign(Math.Min(Math.Abs(residual), Math.Abs(shift)), shift);
                 variants[name] = shared + residual;
-                if (residual == 0) Track(name);
+                if (isMatch && residual == 0) Track(name);
             }
         }
         if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane && (minimalGreen ?? moving) is { } value)
@@ -259,9 +339,10 @@ internal sealed class NbaShotTiming
                 (shareMatch || !variants.TryGetValue(lane, out var previous) || previous != value || value == shared))
                 Track(lane);
             variants[lane] = value;
-            minimalGreen = moving = null;
+            nextMoving = baseMoving;
+            nextMinimal = baseMinimal;
         }
-        return new(moving ?? old.Moving, minimalGreen ?? old.MinimalGreen, variants)
+        return new(nextMoving, nextMinimal, variants)
         {
             SharedMatchGroups = sharedGroups
         };

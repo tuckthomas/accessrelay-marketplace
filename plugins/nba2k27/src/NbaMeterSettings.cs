@@ -20,6 +20,7 @@ internal sealed record NbaMeterSettings
     public string ShotMeterSize { get; init; } = "Large";
     public string ShotMeterPlacement { get; init; } = "To The Side";
     public string Gamertag { get; init; } = "";
+    public string GameMode { get; init; } = "";
     // Accept the legacy 2.1.26 style key on load without emitting it in new saves.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Style { get; init; }
@@ -46,11 +47,19 @@ internal sealed record NbaMeterSettings
     internal NbaPoseOptions PoseOptions => new(PoseDetection, PoseDetection && PoseMeterSearch, PoseDetection && PoseShotGrouping);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, NbaTimingPreset>? TimingPresets { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Dictionary<string, double>>? ShotGroupDeltas { get; init; }
     internal NbaMeterSettings WithTimingPreset(string key, NbaTimingPreset preset)
     {
         Dictionary<string, NbaTimingPreset> presets = TimingPresets is null ? [] : new(TimingPresets);
         presets[key] = preset;
         return this with { TimingPresets = presets };
+    }
+    internal NbaMeterSettings WithShotGroupDeltas(string groupKey, Dictionary<string, double> deltas)
+    {
+        Dictionary<string, Dictionary<string, double>> map = ShotGroupDeltas is null ? [] : new(ShotGroupDeltas);
+        map[groupKey] = new(deltas);
+        return this with { ShotGroupDeltas = map };
     }
     // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -107,6 +116,11 @@ internal sealed record NbaMeterSettings
         if (TimingPresets?.Any(p => p.Key.Length != 64 || !p.Key.All(char.IsAsciiHexDigit) ||
             p.Value is null || !p.Value.Valid) == true)
             throw new InvalidDataException("The saved shot timing values are invalid.");
+        if (ShotGroupDeltas?.Any(entry => entry.Key.Length != 64 || !entry.Key.All(char.IsAsciiHexDigit) ||
+            entry.Value is null || entry.Value.Any(v => v.Key.Length is 0 or > 128 || !double.IsFinite(v.Value) || Math.Abs(v.Value) > 1000)) == true)
+            throw new InvalidDataException("The saved shot-type timing deltas are invalid.");
+        if (!string.IsNullOrWhiteSpace(GameMode) && Nba2K27GameModes.Find(GameMode) is null)
+            throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
         if (Version != 1 || InputMode is not ("button" or "rhythm") || Activation is not ("tap" or "hold")
             || (Trigger is null || (Trigger != "physicalStick" && !Controls.ContainsKey(Trigger) && !Directions.ContainsKey(Trigger)))
             || !ShotMeterGraphics.Contains(ShotMeterGraphic)
@@ -129,16 +143,26 @@ internal sealed record NbaMeterSettings
     }
     internal string Key(Nba2K27ShotProfile profile, VisionSettings settings)
     {
-        var identity = JsonSerializer.SerializeToNode(new { policy = "direct-meter-fill-v7", ProfileId = profile.Id, profile.IsOnline, profile.CameraView, InputMode, Trigger,
+        var activeMode = Nba2K27GameModes.Find(GameMode);
+        bool isOnline = activeMode?.IsOnline ?? profile.IsOnline;
+        var identity = JsonSerializer.SerializeToNode(new { policy = "direct-meter-fill-v7", ProfileId = profile.Id, IsOnline = isOnline, profile.CameraView, InputMode, Trigger,
             ShotMeterGraphic, ShotMeterSize, ShotMeterPlacement,
             Viewport, TargetRed, TargetGreen, TargetBlue, ColorToleranceDegrees, HoldMs, AcquisitionWindowMs, StrokeDurationMs, AnchorFraction, UpHoldMs,
             TargetProgress, SmoothStroke, GameBuild, settings.CaptureSourceKey, settings.ShootButton, settings.MinimumConfidence, settings.MaximumUncertaintyMs,
             settings.MaximumFrameAgeMs, settings.MaximumLatenessMs, settings.EstimatedVideoDelayMs, settings.EstimatedInputDelayMs, settings.CorrectionMs, settings.TempoCorrectionMs, settings.TrainingCapture.ShotCategory }, Json)!.AsObject();
-        // Preserve every existing action and sweep key, including setups that
-        // are not currently selected. The other mode uses its own new key.
-        if (profile.UsesOriginalMode) identity.Remove("isOnline");
+        // When a specific Game Mode is active, keep its timing isolated from every other mode
+        // (so CrewHQ never shares with Theater or REC). When unset, preserve pre-mode keys.
+        if (activeMode is not null) identity["gameMode"] = activeMode.Id;
+        else if (profile.UsesOriginalMode) identity.Remove("isOnline");
         string value = identity.ToJsonString(Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    }
+    internal string ShotGroupKey(Nba2K27ShotProfile profile, VisionSettings settings)
+    {
+        var identity = JsonSerializer.SerializeToNode(new { policy = "shot-group-deltas-v1", ProfileId = profile.Id, profile.CameraView, InputMode, Trigger,
+            ShotMeterGraphic, ShotMeterSize, ShotMeterPlacement,
+            Viewport, StrokeDurationMs, AnchorFraction, UpHoldMs, TargetProgress, SmoothStroke, GameBuild, settings.CaptureSourceKey, settings.ShootButton }, Json)!.AsObject();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToJsonString(Json))));
     }
     internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(StrokeDurationMs + settings.TempoCorrectionMs, 8, 500);
     // Group tuning evidence across the two adjustable values while retaining every

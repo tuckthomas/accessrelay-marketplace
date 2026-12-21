@@ -89,17 +89,31 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 
     internal Nba2K27GameSettings? SharedGameSettings => Nba2K27ShotProfileStore.TryReadGameSettings(MeterTimingDirectory);
     internal string EffectiveGamertag => SharedGameSettings is { } game ? game.Gamertag : Gamertag;
-    private NbaMeterSettings ResolveMeter(VisionSettings settings)
+    internal double? InitialCorrectionForMode(NbaMeterSettings meter, VisionSettings settings, string actionKey)
+    {
+        if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
+            return settings.FeedbackCorrection(actionKey, true);
+        string modeId = Nba2K27GameModes.Normalize(meter.GameMode) ?? "";
+        if (modeId.Length != 0 && SharedGameSettings?.ModeTimingOffsets is { } offsets &&
+            offsets.TryGetValue(modeId, out double modeOffset) && double.IsFinite(modeOffset) && Math.Abs(modeOffset) <= 1000)
+            return modeOffset;
+        return null;
+    }
+    internal NbaMeterSettings ResolveMeter(VisionSettings settings)
     {
         var meter = NbaMeterSettings.Read(settings);
         if (SharedGameSettings is { } game)
         {
+            string resolvedMode = !string.IsNullOrWhiteSpace(game.GameMode)
+                ? game.GameMode
+                : Nba2K27GameModes.Normalize(meter.GameMode) ?? Nba2K27GameModes.DefaultFor(IsOnline);
             meter = meter with
             {
                 Gamertag = game.Gamertag,
                 ShotMeterGraphic = game.ShotMeterGraphic,
                 ShotMeterSize = game.ShotMeterSize,
                 ShotMeterPlacement = game.ShotMeterPlacement,
+                GameMode = resolvedMode,
             };
         }
         else if (meter.Gamertag.Length == 0 && Gamertag.Length > 0)
@@ -141,12 +155,14 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         };
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
         edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,
+            ShotGroupDeltas = previous.ShotGroupDeltas,
+            GameMode = Has("gameMode") ? (Nba2K27GameModes.Normalize(edited.GameMode) ?? "") : previous.GameMode,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
         edited.Validate();
         if (MeterTimingDirectory is { } directory)
         {
             new Nba2K27ShotProfileStore(directory).SaveGameSettings(
-                new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement));
+                new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement, edited.GameMode));
         }
         return edited.Export();
     }
@@ -156,23 +172,47 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             throw new InvalidDataException("Choose a plugin setting to change.");
         var meter = NbaMeterSettings.Read(current);
         var seen = new HashSet<string>();
+        string? newMode = null;
         foreach (var property in preferences.EnumerateObject())
         {
             if (!seen.Add(property.Name)) throw new InvalidDataException("Duplicate plugin setting.");
             var value = property.Value;
             bool flag = value.ValueKind is JsonValueKind.True or JsonValueKind.False;
-            meter = property.Name switch
+            switch (property.Name)
             {
-                "consecutiveMissesRequired" when value.ValueKind == JsonValueKind.Number &&
-                    value.TryGetInt32(out int count) && count >= 1 => meter with { ConsecutiveMissesRequired = count },
-                "consecutiveMissesRequired" => throw new InvalidDataException("Choose a whole number of consecutive misses starting at 1."),
-                "poseDetection" when flag => meter with { PoseDetection = value.GetBoolean() },
-                "poseMeterSearch" when flag => meter with { PoseMeterSearch = value.GetBoolean() },
-                "poseShotGrouping" when flag => meter with { PoseShotGrouping = value.GetBoolean() },
-                _ => throw new InvalidDataException("Invalid plugin setting.")
-            };
+                case "consecutiveMissesRequired" when value.ValueKind == JsonValueKind.Number &&
+                    value.TryGetInt32(out int count) && count >= 1:
+                    meter = meter with { ConsecutiveMissesRequired = count };
+                    break;
+                case "consecutiveMissesRequired":
+                    throw new InvalidDataException("Choose a whole number of consecutive misses starting at 1.");
+                case "poseDetection" when flag:
+                    meter = meter with { PoseDetection = value.GetBoolean() };
+                    break;
+                case "poseMeterSearch" when flag:
+                    meter = meter with { PoseMeterSearch = value.GetBoolean() };
+                    break;
+                case "poseShotGrouping" when flag:
+                    meter = meter with { PoseShotGrouping = value.GetBoolean() };
+                    break;
+                case "gameMode" when value.ValueKind == JsonValueKind.String:
+                    newMode = Nba2K27GameModes.Normalize(value.GetString())
+                        ?? throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
+                    meter = meter with { GameMode = newMode };
+                    break;
+                case "gameMode":
+                    throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
+                default:
+                    throw new InvalidDataException("Invalid plugin setting.");
+            }
         }
         meter.Validate();
+        if (newMode is not null && MeterTimingDirectory is { } directory)
+        {
+            var store = new Nba2K27ShotProfileStore(directory);
+            var game = store.TryLoadGameSettings() ?? new Nba2K27GameSettings(EffectiveGamertag, meter.ShotMeterGraphic, meter.ShotMeterSize, meter.ShotMeterPlacement);
+            store.SaveGameSettings(game with { GameMode = newMode });
+        }
         MeterEvidence.Timing.PoseOptions = meter.PoseOptions;
         return meter.Export();
     }
@@ -180,8 +220,9 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var meter = ResolveMeter(current);
         string key = meter.Key(this, current);
+        double shared = InitialCorrectionForMode(meter, current, key) ?? current.FeedbackCorrection(key, true);
         if (!enabled && generation.HasValue &&
-            MeterEvidence.Timing.Snapshot(key, generation.Value, current.FeedbackCorrection(key, true)) is { } live)
+            MeterEvidence.Timing.Snapshot(key, generation.Value, shared) is { } live)
             meter = meter.WithTimingPreset(key, live);
         return (meter with { AutoOcrTiming = enabled }).Export();
     }
@@ -190,9 +231,13 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = ResolveMeter(settings);
         var action = meter.Action(this, settings);
         string key = action.ConfigurationKey;
+        var shared = SharedGameSettings;
+        string gameMode = Nba2K27GameModes.Normalize(meter.GameMode)
+            ?? Nba2K27GameModes.DefaultFor(IsOnline);
         return new { key, minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
             gameSettings = new { gamertag = meter.Gamertag, shotMeterGraphic = meter.ShotMeterGraphic,
-                shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement },
+                shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement,
+                gameMode, modeTimingOffsets = shared?.ModeTimingOffsets },
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),

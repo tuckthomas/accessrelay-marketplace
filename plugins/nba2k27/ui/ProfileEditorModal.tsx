@@ -311,12 +311,6 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
               <Input value={p.name} maxLength={80} autoFocus placeholder={activeGoat ? `For example, ${activeGoat.name}` : 'For example, Stretch Big'} onChange={e => edit('name', e.target.value)} />
             </Field>
             <Toggle
-              label="Online gameplay"
-              description="Turn on for online modes (Park, Theater, Rec, Pro-Am, CrewHQ). Turn off for offline MyCAREER and practice."
-              checked={!!p.isOnline}
-              onChange={value => edit('isOnline', value)}
-            />
-            <Toggle
               label="Visibility for Shots (shot meter on)"
               description="Live meter assistance requires the shot meter enabled in NBA 2K27. Meter-off evaluation has a separate capture purpose."
               checked={p.usesShotMeter}

@@ -183,7 +183,6 @@ describe('vision workflows', () => {
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Online gameplay/ }));
     fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
     expect(within(dialog).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '' } });
@@ -196,7 +195,7 @@ describe('vision workflows', () => {
     expect(within(dialog).getByText('65% release 2')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ expectedFingerprint: 'native-profile-fingerprint',
-      profile: expect.objectContaining({ id: profile.id, isOnline: true, heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
+      profile: expect.objectContaining({ id: profile.id, heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
   });
 
   it('defaults Build Type to Custom and locks fixed dimensions and shot animations for GOAT presets', async () => {

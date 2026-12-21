@@ -12,7 +12,9 @@ internal sealed record Nba2K27GameSettings(
     string Gamertag = "",
     string ShotMeterGraphic = "Curve",
     string ShotMeterSize = "Large",
-    string ShotMeterPlacement = "To The Side")
+    string ShotMeterPlacement = "To The Side",
+    string GameMode = "",
+    Dictionary<string, double>? ModeTimingOffsets = null)
 {
     public void Validate()
     {
@@ -22,6 +24,11 @@ internal sealed record Nba2K27GameSettings(
             || !NbaMeterSettings.ShotMeterSizes.Contains(ShotMeterSize)
             || !NbaMeterSettings.ShotMeterPlacements.Contains(ShotMeterPlacement))
             throw new InvalidDataException("Choose supported game meter settings.");
+        if (!string.IsNullOrWhiteSpace(GameMode) && Nba2K27GameModes.Find(GameMode) is null)
+            throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
+        if (ModeTimingOffsets?.Any(pair => Nba2K27GameModes.Find(pair.Key) is null
+            || !double.IsFinite(pair.Value) || Math.Abs(pair.Value) > 1000) == true)
+            throw new InvalidDataException("Saved game mode timing offsets are invalid.");
     }
 }
 
@@ -151,7 +158,11 @@ internal sealed class Nba2K27ShotProfileStore
                 if (input.Length <= 0 || input.Length > MaximumFileBytes) return null;
                 var document = JsonSerializer.Deserialize<GameSettingsDocument>(input, Format);
                 if (document?.Version != Version || document.Settings is null) return null;
-                var normalized = document.Settings with { Gamertag = (document.Settings.Gamertag ?? "").Trim().Normalize() };
+                var normalized = document.Settings with
+                {
+                    Gamertag = (document.Settings.Gamertag ?? "").Trim().Normalize(),
+                    GameMode = Nba2K27GameModes.Normalize(document.Settings.GameMode) ?? ""
+                };
                 normalized.Validate();
                 return normalized;
             }
@@ -164,15 +175,39 @@ internal sealed class Nba2K27ShotProfileStore
 
     internal void SaveGameSettings(Nba2K27GameSettings settings)
     {
-        var normalized = settings with { Gamertag = (settings.Gamertag ?? "").Trim().Normalize() };
-        normalized.Validate();
         string path = Path.Combine(DirectoryPath, GameSettingsFile);
         lock (_gate)
         {
+            var existing = TryLoadGameSettings();
+            var mergedOffsets = settings.ModeTimingOffsets ?? existing?.ModeTimingOffsets;
+            string mode = Nba2K27GameModes.Normalize(settings.GameMode)
+                ?? (!string.IsNullOrWhiteSpace(settings.GameMode) ? settings.GameMode.Trim() : existing?.GameMode ?? "");
+            var normalized = settings with
+            {
+                Gamertag = (settings.Gamertag ?? "").Trim().Normalize(),
+                GameMode = mode,
+                ModeTimingOffsets = mergedOffsets is { Count: > 0 } ? new(mergedOffsets, StringComparer.OrdinalIgnoreCase) : null
+            };
+            normalized.Validate();
             Directory.CreateDirectory(DirectoryPath);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new GameSettingsDocument(Version, normalized), Format);
             if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("The game settings file is too large.");
             WriteAtomically(path, bytes);
+        }
+    }
+
+    internal void RecordModeTimingOffset(string modeId, double offsetMs)
+    {
+        if (Nba2K27GameModes.Normalize(modeId) is not { } mode || !double.IsFinite(offsetMs) || Math.Abs(offsetMs) > 1000)
+            return;
+        lock (_gate)
+        {
+            var current = TryLoadGameSettings() ?? new Nba2K27GameSettings();
+            var offsets = current.ModeTimingOffsets is null
+                ? new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, double>(current.ModeTimingOffsets, StringComparer.OrdinalIgnoreCase);
+            offsets[mode] = offsetMs;
+            SaveGameSettings(current with { ModeTimingOffsets = offsets });
         }
     }
 
