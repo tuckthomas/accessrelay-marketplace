@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.45 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.46 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -96,23 +96,28 @@ fadeaway, a catch or a possible contest get separate session history within
 the selected group. A later contest cannot switch the selection. Distance
 remains available in the feedback log.
 
-Early delays the release using the closest shortfall and the upward fill
-speed. Late advances it using the distance the fill moved back down and
-its measured return speed. A 10 px gap at 0.5 px/ms gives a 20 ms estimate.
-The tuner checks multiple frames, including the visible fill around the
-white marker. When speed is unclear, it scales the adjustment by the gap
-relative to meter width.
+For visible-green rhythm shots, Early delays the release and Late advances
+it. The tuner learns how the finish responds to controller timing by
+comparing the actual handoff against the moment the meter reached half full.
+It tracks the peak and the start of any reversal separately. Until there
+is enough evidence to learn the relationship, the adjustment scales with
+the measured error as a fraction of meter width.
+
+The tuner remembers which settings repeatedly produced near-top Excellent
+finishes. If subsequent misses point back toward a successful setting, it
+can return to that timing. Each profile, shot group, feedback layout and
+capture setup has separate evidence. This history never replaces the saved
+starting correction on its own.
 
 At **1**, each eligible miss can use the current shot's measurements.
 At **2** or higher, the first change waits for your chosen count. Two
-timed measurements support the smaller travel estimate. Two gaps with
-insufficient speed evidence support a width-based change. With fewer
+usable measurements support the smaller estimate. With fewer
 usable measurements the live tuner follows the grades. Each further
 matching miss uses fresh evidence at the new timing.
 
-The feedback log includes the measured gap, rise and return speeds, estimated travel
-time and calculated change before confirmation and rounding. A missing
-speed leaves the travel time empty. If measured Early and Late results
+The feedback log includes the measured gap, rise and return speeds,
+learned sensitivity, successful timing range and calculated change before
+confirmation and rounding. If measured Early and Late results
 bracket the target, the tuner can narrow the change to half the interval.
 It rounds measured adjustments to 0.125 ms. The tuner applies no fixed
 ceiling to the total release correction for live shots or aligned backups.
@@ -146,9 +151,9 @@ requires enough time for the stroke. It cannot start a shot, survive Stop All,
 or override a released hold, a controller disconnect or a setup change.
 
 For an Excellent rhythm grade, the add-on checks where the fill settled.
-A short stop counts as slightly early and a visible retreat from the tip counts
-as slightly late. A hidden or ambiguous finish leaves the correction unchanged
-and cannot supply a backup. Only a verified finish at the top can do that.
+A gap within measurement uncertainty leaves the correction unchanged.
+A clear shortfall or reversal beyond that uncertainty can still refine
+timing. Only a verified finish at the physical top can supply a backup.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, pausing assistance, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 

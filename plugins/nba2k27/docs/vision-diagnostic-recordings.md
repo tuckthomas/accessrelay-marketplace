@@ -208,25 +208,46 @@ Only visible edges contribute positions and velocities. The tracker also
 checks the connected fill from the bottom of the meter to confirm a visible
 peak when the return is covered. A gray cap alone cannot establish a reversal.
 
-`fillSpeedPxPerMs` and `fillSpeedSource` describe the rise. For Early,
-`adjustmentSpeedSource` identifies the final rise (`endpoint`) or an
-earlier rise on the same shot (`approach`). Late uses `retraction` and
-`retractionSpeedPxPerMs` only when a continuous descent agrees with the
-peak and stable finish. `fillTravelMs` divides the gap by the applicable
-speed. A 10 px gap at 0.5 px/ms gives a 20 ms estimate. A jump flagged
-by `discontinuousRise` or a missing directional speed leaves travel time
-empty. The width calculation scales the ordinary repeated-miss correction
-by `r × min(1, r)`, where `r` is gap divided by meter width.
+### Visible-green timing in 2.1.46
+
+`anchorFromHalfMs` measures the actual controller handoff relative to the
+interpolated 50% crossing. It stays empty if adjacent rising readings did
+not establish that crossing. `fillTurn` records the peak and reversal
+relative to the scheduled anchor. A pointed peak uses three neighboring
+frames. A plateau uses separate arrival and departure intervals.
+`uncertaintyMs` describes the timing of that observation. A hidden peak
+can leave the whole field empty. `fillSpeedPxPerMs`, `fillSpeedSource`
+and `retractionSpeedPxPerMs` describe the visible animation.
+
+`releaseResponse` describes the evidence used by the tuner.
+
+| Field | Interpretation |
+| --- | --- |
+| `uncertaintyPx`, `withinUncertainty` | The rim tolerance includes pixel rounding and the spread of previous near-top finishes. A small Excellent gap can hold timing without qualifying as a verified top. |
+| `turnSupported`, `reliableFinish` | The frames support a reversal and the finish supplies usable error evidence, respectively. |
+| `responsePairs`, `msPerWidth` | Count of usable comparisons and the median change in handoff time per meter width of signed finish error. Each comparison uses two different settings within one stable stream. A single pair needs repeated observations at both settings. |
+| `successfulLowMs`, `successfulHighMs`, `recoveryMs` | Lowest and highest supported successful corrections and the proposed recovery target. Only observed settings can be recovery targets. |
+
+Studio starts each session with the profile's configured timing. The plugin
+retains up to 48 recent observations in a separate `MeterTiming` response
+file for each profile, configuration, resolution, stroke duration, layout and
+shot group. An aligned backup uses its own history for the lifetime of its
+verified reference. Neither history carries pending confirmation counts into
+a new session.
 
 `calculatedFillDeltaMs` records this shot's signed estimate before
-confirmation. `measuredShots` and `timedShots` count usable gaps and
-speeds at the current correction. `adjustmentMethod` records `pending`,
-`travel`, `width` or `grade`. At count 1, the first eligible miss uses
-that shot's frames. At higher counts, the initial change needs the selected
-number of matching grades. Two timed shots support the smaller travel
-estimate. With two gaps and fewer timed shots, the tuner uses the smaller
-width estimate. With insufficient gap support, live timing follows the
-grades. Subsequent matching misses use the new shot's measurements alone.
+confirmation. `proportional` uses 4 ms per meter width of error until the
+response is known. `learned` uses the measured sensitivity. `uncertainty`
+holds timing. `recovery` returns to a previously successful correction in
+the direction supported by the grades. A visible-green adjustment leaves
+`fillTravelMs` empty. Minimal-green shots retain their existing `travel`,
+`width` and grade rules, including the separate count of `timedShots`.
+
+`measuredShots` counts usable gaps at the current correction. At count 1,
+the first eligible miss can change timing. At higher counts, the initial
+change waits for the selected number of matching grades. Two measurements
+support the smaller estimate. With insufficient gap support, live timing
+can follow the grades. Further matching misses use the new shot's evidence.
 `confirmedMagnitudeMs` records the selected measured magnitude before
 rounding and reversal handling. When Early and Late results bracket the target, the tuner can
 narrow the live adjustment to half that interval. It rounds measured

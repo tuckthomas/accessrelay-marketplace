@@ -12,7 +12,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     internal const string UncertainMatch = "Waiting for a clearer view of the shot meter.";
     internal const string LostMatch = "Could not confirm the shot meter's position. Return to neutral.";
     private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
-    private long _landmark, _earlyLandmark;
+    private long _landmark, _earlyLandmark, _halfLandmark, _lastSequence;
     private readonly NbaMeterSweepTiming _standingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _movingSweeps = new(configuration.TargetProgress);
     private readonly NbaMeterSweepTiming _minimalGreenSweeps = new(configuration.TargetProgress);
@@ -124,7 +124,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (!freshInput) return Fail("Physical input timing is stale or unavailable. Return to neutral.");
         if (!_endpoint.Active && _last is { } tracked && context.StrokeAnchorTimestamp > 0 &&
             context.ShotToken == _hostShotToken)
-            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark, _history.AsSpan(0, _count));
+            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark, _history.AsSpan(0, _count), _halfLandmark);
         if (context.StrokeAnchorTimestamp > 0 && context.ShotToken == _hostShotToken)
             _strokeAnchored = true;
         _endpoint.Observe(_detector, bgra, width, height, stride, captureTicks, context);
@@ -169,6 +169,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (context.ShotToken > 0 && context.ShotToken != _hostShotToken)
         {
             _hostShotToken = context.ShotToken;
+            _halfLandmark = 0;
             _moving = Action.Kind == VisionActionKind.RightStickStroke && NbaShotTiming.Moving(context.TriggerSample);
             var timing = profile.MeterEvidence.Timing;
             ResolveSweeps();
@@ -186,6 +187,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         if (_lastCapture > 0 && (captureTicks <= _lastCapture || (captureTicks - _lastCapture) * 1000d / Stopwatch.Frequency > 70))
             return Fail("Frame cadence broke. Return to neutral before the next attempt.");
+        bool adjacent = _lastDetection == _lastCapture && sequence == _lastSequence + 1;
+        _lastSequence = sequence;
         _lastCapture = captureTicks;
         double heldMs = Math.Max(0, (captureTicks - _holdStart) * 1000d / Stopwatch.Frequency);
         if (!_acquired && context.Armed && _attemptFailure is null)
@@ -298,6 +301,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             {
                 _forecasted = _backupOffered = false; _count = 0;
                 _riseReversed = true;
+                _halfLandmark = 0;
                 _sweepTiming.BeginHold(learn: false);
                 _last = meter; _lastDetection = captureTicks;
                 _timingLimit = "The measured fill reversed before stroke start. The pending forecast was withdrawn.";
@@ -377,6 +381,13 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     (level - before.Progress) / (meter.Progress - before.Progress)) : 0;
             if (_earlyLandmark == 0) _earlyLandmark = Crossing(configuration.TargetProgress * .20);
             if (_landmark == 0) _landmark = Crossing(configuration.TargetProgress * .40);
+            // Mid-stroke samples bypass the forecast history. Retain a real
+            // halfway crossing for calibration without feeding that fit.
+            if (_halfLandmark == 0 && adjacent && Stopwatch.GetElapsedTime(_lastDetection, captureTicks).TotalMilliseconds <= 42)
+            {
+                _halfLandmark = Crossing(.5);
+                if (_halfLandmark > 0) _endpoint.ObserveHalf(context, _halfLandmark);
+            }
         }
         var sweep = _sweepTiming.Observe(meter, false, sampleMs, true, canRestartRise: !_forecasted && context.StrokeAnchorTimestamp == 0);
         // A tap owns down even if the user has already released the control. Once two
@@ -535,7 +546,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         => !_forecasted && !_backupOffered && _count <= 2 && candidate.Score < .78;
     private void ClearWeakCandidate()
     {
-        _landmark = _earlyLandmark = 0;
+        _landmark = _earlyLandmark = _halfLandmark = 0;
         if (_opening is { AwaitingGreen: true, Ratios.Length: > 0 } shot)
             _opening = profile.MeterEvidence.Timing.RestartOpening(shot);
         _sweepTiming.BeginHold();
@@ -553,7 +564,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _opening = null;
         _moving = false;
         _backupOffered = _riseReversed = false;
-        _landmark = _earlyLandmark = 0;
+        _landmark = _earlyLandmark = _halfLandmark = 0;
         _sweepTiming.BeginHold();
         _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = _strokeAnchored = false;
         _last = null; _lastCapture = _lastDetection = 0;
