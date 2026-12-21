@@ -10,6 +10,7 @@ internal static class VerifiedTimingChecks
         public double Gap;
         public double? Extent { get; set; }
         public double? WhiteLineGapPx { get; set; }
+        public NbaFillEdge FillEdge { get; set; }
         public (int Split, int Solid) CapRows { get; set; }
         public double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
             ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
@@ -25,8 +26,10 @@ internal static class VerifiedTimingChecks
         DelayedGather();
         BackupLearning();
         VerifyEndpointMotion();
+        VerifyDirectionalEndpoint();
         WhiteLineMotion();
         FillTrajectoryChecks.Run();
+        FillOcclusionChecks.Run();
         PoseGatherChecks.Run();
         SeparateShotHistories();
         AdaptiveSessionChecks.Run();
@@ -143,6 +146,42 @@ internal static class VerifiedTimingChecks
         Check(135, 130, 5, "reversed", bow: 32);
         Check(130, 132, 1, "top");
         Check(null, null, 6, "reversed", bow: 0); // Arrow 2 has no curved reference.
+    }
+
+    private static void VerifyDirectionalEndpoint()
+    {
+        foreach (bool inferred in new[] { true, false })
+        foreach (string motion in new[] { "short", "reversed", "masked", "delayed" })
+        {
+            if (motion == "delayed" && !inferred) continue;
+            bool shortShot = motion is "short" or "delayed";
+            var evidence = new NbaMeterEvidence();
+            var tracker = new NbaMeterEndpoint(evidence);
+            var detector = new Detector();
+            var context = new VisionSignalContext(default(ControllerState), At(0), 1, 1, At(0), true)
+                { StrokeAnchorTimestamp = At(0) };
+            tracker.Begin(context, new(default, .6, 1, 175, 50, 50, Bow: 32, Thickness: 17.5)
+                { MeasuredFill = true, InferredCap = inferred }, 0, 0);
+            for (int i = 0; i < 30; i++)
+            {
+                // A physical rise of .5 px/ms, followed by a short stop
+                // or a distinct .25 px/ms return. Never use the plateau as speed.
+                bool hidden = i >= 9 && i <= (motion == "delayed" ? 24 : 15) && motion != "reversed";
+                detector.Gap = i < 8 ? 64 - 8 * i : shortShot ? 5 : Math.Min(8, (i - 8) * 4);
+                detector.FillEdge = hidden ? new(null, true) { ClearRows = shortShot ? 4 : 0 } :
+                    detector.Gap > 21 ? default : new(detector.Gap);
+                detector.WhiteLineGapPx = hidden && motion != "delayed" ? detector.Gap : null;
+                detector.CapRows = (i == 8 && !shortShot ? 7 : 0, i > 15 ? 10 : 0);
+                tracker.Observe(detector, default, 100, 100, 400, At(i * 16), context);
+            }
+            var finish = evidence.Match(new(1, 1, 1, At(-46), At(0), At(52), 54, .85, "key"));
+            var delta = NbaLiveTiming.Measure(shortShot ? "early" : "late", finish, out bool resolved);
+            if (!resolved || finish?.Fill is not { Reliable: true } || delta is null ||
+                shortShot && delta.Value.CalculatedDeltaMs != 10 ||
+                motion == "reversed" && delta.Value.CalculatedDeltaMs != -32 ||
+                motion == "masked" && (delta.Value.TravelMs.HasValue || delta.Value.CalculatedDeltaMs >= 0))
+                throw new Exception($"Directional measurement failed for {motion} (gray={inferred}): {finish}, {delta}.");
+        }
     }
 
     private static void VerifyBackupOutput()
@@ -341,7 +380,8 @@ internal static class VerifiedTimingChecks
                 CompletedTimestamp = At(start + 702 + adjust), ActualStartedTimestamp = At(start + 600 + adjust),
                 ActualAnchorTimestamp = At(start + 646 + adjust + late), AnchorLatenessMs = late };
             evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position,
-                position == "short" ? distance : 0, distance, 18, 12, InferredCap: inferred, FillSpeedPxPerMs: speed));
+                position == "short" ? distance : 0, distance, 18, 12, InferredCap: inferred,
+                FillSpeedPxPerMs: position == "short" ? speed : .7, RetractionSpeedPxPerMs: position == "reversed" ? speed : null));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
             var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null));
             if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
@@ -362,7 +402,7 @@ internal static class VerifiedTimingChecks
         Grade(11, "short", "early");
         Grade(12, "short", "early", distance: 2.055);
         var context = new VisionSignalContext(default(ControllerState), At(50000), 1, 24, At(50000), true);
-        if (evidence.BackupAdjustmentMs != 24.125 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50670.125) ||
+        if (evidence.BackupAdjustmentMs != 5.375 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50651.375) ||
             !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
             throw new Exception("The third miss lost its fractional adjustment or changed the capture-gap deadline.");
 

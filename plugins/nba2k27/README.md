@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.44 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.45 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -96,16 +96,21 @@ fadeaway, a catch or a possible contest get separate session history within
 the selected group. A later contest cannot switch the selection. Distance
 remains available in the feedback log.
 
-In online matches, online practice and offline play, the tuner divides the
-measured shortfall or retreat by the fill's rise speed on that shot.
-A 10 px gap at 0.5 px/ms gives a 20 ms estimate. Early delays the release
-and Late advances it. If the tip is obscured, the tuner uses the earlier
-rise from that shot. If neither speed is available, it scales the grade
-adjustment by the gap relative to the meter width. While waiting for
-confirmation, it keeps the smaller of two measured changes. After
-adjusting, it uses the next shot's measurement.
+Early delays the release using the closest shortfall and the upward fill
+speed. Late advances it using the distance the fill moved back down and
+its measured return speed. A 10 px gap at 0.5 px/ms gives a 20 ms estimate.
+The tuner checks multiple frames, including the visible fill around the
+white marker. When speed is unclear, it scales the adjustment by the gap
+relative to meter width.
 
-The feedback log includes the measured gap, rise speed, estimated travel
+At **1**, each eligible miss can use the current shot's measurements.
+At **2** or higher, the first change waits for your chosen count. Two
+timed measurements support the smaller travel estimate. Two gaps with
+insufficient speed evidence support a width-based change. With fewer
+usable measurements the live tuner follows the grades. Each further
+matching miss uses fresh evidence at the new timing.
+
+The feedback log includes the measured gap, rise and return speeds, estimated travel
 time and calculated change before confirmation and rounding. A missing
 speed leaves the travel time empty. If measured Early and Late results
 bracket the target, the tuner can narrow the change to half the interval.

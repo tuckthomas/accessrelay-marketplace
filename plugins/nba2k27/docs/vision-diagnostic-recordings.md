@@ -202,18 +202,33 @@ match the minimal-green seed remains 2 ms earlier. Offline profiles retain
 their own timing groups even when the game shows a Coverage banner.
 
 In online matches, online practice and offline play, `fillErrorPx` measures
-the shortfall or retreat and `fillSpeedPxPerMs` measures how fast the gap
-closed during that shot. Dividing the gap by the speed gives `fillTravelMs`.
-For example, a 10 px gap at 0.5 px/ms gives a 20 ms estimate.
-`fillSpeedSource` identifies the final rise (`endpoint`) or, when that was
-obscured, the earlier rise on the same shot (`approach`). With neither
-speed available, travel time is unknown. The grade fallback scales the
-ordinary repeated-miss correction by `r × min(1, r)`, where `r` is the
-gap divided by meter width.
-`calculatedFillDeltaMs` records the signed estimate before confirmation
-and rounding. When two matching shots have measured travel times, the tuner
-uses the smaller one for confirmation. A gray cap alone cannot establish
-a reversal. When Early and Late results bracket the target, the tuner can
+the closest shortfall on an Early result or travel back down from the
+observed peak on a Late result. The marker can obscure part of the path.
+Only visible edges contribute positions and velocities. The tracker also
+checks the connected fill from the bottom of the meter to confirm a visible
+peak when the return is covered. A gray cap alone cannot establish a reversal.
+
+`fillSpeedPxPerMs` and `fillSpeedSource` describe the rise. For Early,
+`adjustmentSpeedSource` identifies the final rise (`endpoint`) or an
+earlier rise on the same shot (`approach`). Late uses `retraction` and
+`retractionSpeedPxPerMs` only when a continuous descent agrees with the
+peak and stable finish. `fillTravelMs` divides the gap by the applicable
+speed. A 10 px gap at 0.5 px/ms gives a 20 ms estimate. A jump flagged
+by `discontinuousRise` or a missing directional speed leaves travel time
+empty. The width calculation scales the ordinary repeated-miss correction
+by `r × min(1, r)`, where `r` is gap divided by meter width.
+
+`calculatedFillDeltaMs` records this shot's signed estimate before
+confirmation. `measuredShots` and `timedShots` count usable gaps and
+speeds at the current correction. `adjustmentMethod` records `pending`,
+`travel`, `width` or `grade`. At count 1, the first eligible miss uses
+that shot's frames. At higher counts, the initial change needs the selected
+number of matching grades. Two timed shots support the smaller travel
+estimate. With two gaps and fewer timed shots, the tuner uses the smaller
+width estimate. With insufficient gap support, live timing follows the
+grades. Subsequent matching misses use the new shot's measurements alone.
+`confirmedMagnitudeMs` records the selected measured magnitude before
+rounding and reversal handling. When Early and Late results bracket the target, the tuner can
 narrow the live adjustment to half that interval. It rounds measured
 adjustments to 0.125 ms. Live and backup corrections have no fixed total
 limit. Each attempt still requires eligible evidence and enough time to

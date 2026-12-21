@@ -208,7 +208,8 @@ internal static class ShotFeedbackAnalysis
         }
 
         if (liveAssistance && liveTiming is not null)
-            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir), finish);
+            timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
+                consecutiveMissesRequired, finish);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;

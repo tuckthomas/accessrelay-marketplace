@@ -5,6 +5,7 @@ internal static class FillTrajectoryChecks
     internal static void Run()
     {
         CheckFillSpeed();
+        CheckRetraction();
         // A transverse tick moves past a stable fill, including its black border.
         foreach (int tick in new[] { 14, 19, 24 })
             if (Edge(6, tick) != new NbaFillEdge(6)) throw new Exception("A tick below the edge changed the measured gap.");
@@ -29,6 +30,35 @@ internal static class FillTrajectoryChecks
             Check(21, 16, 6, 6, 6, 6, 6, 6, null, null, null, null, null, null, null).SettledGapPx.HasValue)
             throw new Exception("Peak, reversal or remaining distance was inferred from incomplete evidence.");
         Console.WriteLine("SUCCESS independent strip, marker occlusion, stable peak, remaining gap and reversal.");
+    }
+
+    private static void CheckRetraction()
+    {
+        var fall = new NbaRetractionSpeed();
+        void Feed(params double[] gaps)
+        {
+            fall.Reset();
+            for (int i = 0; i < gaps.Length; i++) fall.Observe(i * 16, gaps[i], 18);
+        }
+        Feed(21, 14, 7, 0, 4, 8, 12, 12, 12, 12, 12);
+        if (fall.Measure(0, 12, 18) != .25 || fall.Measure(0, 6, 18) != null)
+            throw new Exception("A stationary tail or incompatible stop changed the measured retreat.");
+        Feed(16, 8, 0, 12, 12, 12);
+        if (fall.Measure(0, 12, 18) != null) throw new Exception("A single downward jump established a rate.");
+        Feed(16, 8, 0, 2, 16, 16, 16);
+        if (fall.Measure(0, 16, 18) != null) throw new Exception("An inconsistent downward rate was accepted.");
+        Feed(16, 8, 0, 2, 4, 16, 16);
+        if (fall.Measure(0, 16, 18) != null) throw new Exception("A partial descent was projected across a jump.");
+        Feed(16, 8, 0);
+        fall.Observe(92, 4, 18);
+        fall.Observe(108, 8, 18);
+        if (fall.Measure(0, 8, 18) != null) throw new Exception("A missing interval became a timed reversal.");
+        Feed(22, 15, 8, 1);
+        fall.Observe(61, 7.5, 18);
+        fall.Observe(78, 16, 18);
+        if (fall.Measure(1, 16, 18) != .5) throw new Exception("Retraction ignored actual frame timestamps.");
+        fall.Reset();
+        if (fall.Measure(1, 16, 18) != null) throw new Exception("A retraction crossed shot boundaries.");
     }
 
     private static void CheckFillSpeed()
@@ -60,7 +90,12 @@ internal static class FillTrajectoryChecks
         Expect(.625); // The recent approach replaces the slower initial rise.
         Feed(84, 76, 68, 1, 52, 44, 36);
         Expect(.5); // A single false peak cannot set the speed.
+        if (!speed.Discontinuous) throw new Exception("A rising jump was interpreted as a linear sweep.");
+        Feed(84, 52, 44, 36);
+        if (!speed.Discontinuous || speed.FromApproach([(0, .1), (16, .5), (32, .55), (48, .6)], 160, 18) != null)
+            throw new Exception("The first discontinuous interval escaped velocity validation.");
         Feed(40, 32, 24, 16, 8, 0, 5, 10, 15, 10, 5, 0);
+        if (speed.Discontinuous) throw new Exception("An earlier frame jump leaked into a fresh measurement.");
         Expect(.5);
         Feed(0, 5, 10, 15, 10, 5, 0);
         if (speed.PixelsPerMs.HasValue) throw new Exception("Motion after a reversal became an approach speed.");

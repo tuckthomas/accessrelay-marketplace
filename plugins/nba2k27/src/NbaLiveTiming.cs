@@ -5,12 +5,38 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 {
     private readonly record struct MissSize(double Widths, bool Resolved);
-    private bool _pendingResolved;
-    internal readonly record struct FillAdjustment(double GapPx, double? TravelMs, double CalculatedDeltaMs);
+    internal readonly record struct FillAdjustment(double GapPx, double? TravelMs, double CalculatedDeltaMs,
+        double WidthMagnitudeMs, string? SpeedSource);
+
+    // Pool estimates in milliseconds, never one shot's pixels with another shot's speed.
+    // Two grades can establish direction without establishing a measured magnitude.
+    internal readonly record struct Evidence(int Gaps, int Timed, bool Resolved, bool ResolvedTravel,
+        double? SmallestTravelMs, double? SmallestWidthMs)
+    {
+        internal Evidence Add(FillAdjustment? reading, bool resolved)
+        {
+            if (reading is not { } value) return this;
+            double? travel = value.TravelMs;
+            return new(Gaps + 1, Timed + (travel.HasValue ? 1 : 0), Resolved || resolved,
+                ResolvedTravel || resolved && travel.HasValue,
+                travel.HasValue ? Math.Min(SmallestTravelMs ?? travel.Value, travel.Value) : SmallestTravelMs,
+                Math.Min(SmallestWidthMs ?? value.WidthMagnitudeMs, value.WidthMagnitudeMs));
+        }
+
+        internal (double? Magnitude, string Method) Select(int needed)
+        {
+            if (!Resolved || Gaps < needed) return (null, "grade");
+            if (ResolvedTravel && Timed >= needed) return (SmallestTravelMs, "travel");
+            // A second gap without a matching velocity supports distance only.
+            return (SmallestWidthMs, "width");
+        }
+    }
     internal FillAdjustment? Calculation { get; private set; }
+    internal Evidence Observations { get; private set; }
+    internal string? Method { get; private set; }
     private double? _early, _late;
     private string? _pending;
-    private FillAdjustment? _pendingError;
+    private Evidence _pendingEvidence;
     internal double? ExpectedCorrection { get; private set; }
     // Full misses control the fallback only when a gap cannot be measured.
     private int FullMissRun { get; set; }
@@ -27,8 +53,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     {
         _early = _late = ExpectedCorrection = null;
         _pending = null;
-        _pendingError = null;
-        _pendingResolved = false;
+        _pendingEvidence = Observations = default;
+        Method = null;
+        Calculation = null;
         StopAcceleration();
         _lastAdjustment = 0;
         _fineStep = 0;
@@ -101,18 +128,14 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         return new(f.ClosestPx / f.CapWidthPx, f.Position == "short");
     }
 
-    // Keep the time estimate in milliseconds through confirmation. Each
-    // shot supplies its own scale and velocity, including after a zoom.
-    internal static FillAdjustment Calculate(double widths, double bar, double? speed, bool late)
+    private static FillAdjustment Calculate(double widths, double bar, double? speed, bool late, string? source)
     {
         double gap = widths * bar;
         double? travel = speed is > 0 && double.IsFinite(speed.Value) && double.IsFinite(gap / speed.Value)
             ? gap / speed.Value : null;
-        // Only when neither phase has a usable speed, scale the ordinary
-        // repeated-grade adjustment by distance. Reduce pixel noise close
-        // to the top and keep increasing linearly beyond one channel width.
-        double magnitude = travel ?? ShotFeedbackAnalysis.RepeatedMissMs * widths * Math.Min(1, widths);
-        return new(gap, travel, late ? -magnitude : magnitude);
+        double scaled = ShotFeedbackAnalysis.RepeatedMissMs * widths * Math.Min(1, widths);
+        double magnitude = travel ?? scaled;
+        return new(gap, travel, late ? -magnitude : magnitude, scaled, travel.HasValue ? source : null);
     }
 
     internal static FillAdjustment? Measure(string timing, NbaMeterFinish? finish, out bool resolved)
@@ -124,26 +147,21 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (size is not { Widths: > 0 } reading || !double.IsFinite(reading.Widths) ||
             !double.IsFinite(finish.CapWidthPx)) return null;
         resolved = reading.Resolved;
-        return Calculate(reading.Widths, finish.CapWidthPx,
-            finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs, timing is "late" or "slightlyLate");
+        bool late = timing is "late" or "slightlyLate";
+        // Retraction is a separate phase. A visible rise tells us nothing
+        // about how fast the bar moved back down after reaching its peak.
+        double? speed = late ? finish.RetractionSpeedPxPerMs : finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs;
+        string source = late ? "retraction" : finish.FillSpeedPxPerMs.HasValue ? "endpoint" : "approach";
+        return Calculate(reading.Widths, finish.CapWidthPx, finish.DiscontinuousRise ? null : speed, late, source);
     }
 
     internal const double Quantum = .125;
     internal static double RoundedMagnitude(double ms) => Math.Max(Quantum, Math.Round(ms / Quantum) * Quantum);
 
-    // Prefer timed travel over a width-only estimate, in either order.
-    internal static FillAdjustment? Combine(FillAdjustment? previous, FillAdjustment? current)
-    {
-        if (previous is not { } a) return current;
-        if (current is not { } b) return previous;
-        if (a.TravelMs.HasValue != b.TravelMs.HasValue) return a.TravelMs.HasValue ? a : b;
-        return Math.Abs(a.CalculatedDeltaMs) < Math.Abs(b.CalculatedDeltaMs) ? a : b;
-    }
-
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
-    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int confirmations,
-        NbaMeterFinish? finish = null)
+    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
+        int required, NbaMeterFinish? finish = null)
     {
         Calculation = null;
         double current = step.PreviousCorrectionMs;
@@ -161,30 +179,26 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (disputed || (earlier ? _early : _late) == current)
             _mixed = true;
         FullMissRun = ShotFeedbackAnalysis.NextStreak(FullMissRun, full);
-        if (confirmations == 1)
-        {
-            _pendingError = null;
-            _pendingResolved = false;
-        }
-
+        if (streak == 1) _pendingEvidence = default;
         Calculation = Measure(timing, finish, out bool resolved);
-        var combined = Combine(_pendingError, Calculation);
-        double? measured = combined is { } calculation ? Math.Abs(calculation.CalculatedDeltaMs) : null;
+        Observations = _pendingEvidence.Add(Calculation, resolved);
         ExpectedCorrection = step.NextCorrectionMs;
         if (step.DeltaMs == 0)
         {
             _pending = timing;
-            _pendingError = combined;
-            _pendingResolved |= resolved;
+            _pendingEvidence = Observations;
+            Method = "pending";
             return step;
         }
 
         // Retain the streak, but start the next measurement at the new timing.
         bool slight = timing is "slightlyEarly" or "slightlyLate" || _pending is "slightlyEarly" or "slightlyLate";
-        bool confirmed = resolved || _pendingResolved;
+        // At one, or after a prior adjustment, use only this stroke's frame
+        // evidence. Never reuse a measurement from a different correction.
+        var (measured, method) = Observations.Select(required > 1 && streak == required ? 2 : 1);
+        Method = method;
         _pending = null;
-        _pendingError = null;
-        _pendingResolved = false;
+        _pendingEvidence = default;
         int direction = Math.Sign(step.DeltaMs);
         double? opposite = direction > 0 ? _late : _early;
         if (direction > 0) _early = current;
@@ -203,19 +217,19 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         else if (!minimalGreen || !opposite.HasValue) _fineStep = 0;
         _lastAdjustment = direction;
         double magnitude;
-        if (confirmed && combined?.TravelMs is { } estimate)
+        if (method == "travel" && measured is { } estimate)
             magnitude = estimate;
         else if (minimalGreen)
         {
             magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
                 Math.Abs(FullMissRun) switch { <= 2 => 1, 3 => 2, _ => 4 };
-            if (_fineStep == 0 && !opposite.HasValue && confirmed && Calculation.HasValue && measured is { } delta)
+            if (_fineStep == 0 && !opposite.HasValue && measured is { } delta)
                 magnitude = delta;
             if (measured is { } limit) magnitude = Math.Min(magnitude, limit);
         }
         else
         {
-            magnitude = (confirmed ? measured : null) ?? (finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
+            magnitude = measured ?? (finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
                 ? 2 : Math.Abs(step.DeltaMs));
             if (!measured.HasValue && slight) magnitude = Math.Min(2, magnitude);
             if (_fineStep > 0) magnitude = Math.Min(_fineStep, magnitude);
