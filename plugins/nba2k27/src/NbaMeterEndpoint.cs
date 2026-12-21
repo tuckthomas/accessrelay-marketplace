@@ -23,6 +23,32 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
         Fill is { Reliable: true } strip ? strip.Position : InferredCap ? "unresolved" : Position;
     internal bool VerifiedTop => !InferredCap && Position == "top" && !Conflicting;
 
+    internal bool SettledWithin(double uncertaintyPx) =>
+        SettledNearRim && Fill?.SettledGapPx is { } end && Math.Min(StoppedPx, end) <= uncertaintyPx;
+
+    // Judge a settled finish independently of continuity during the rise.
+    // The strip measures whole rows while the outer edge is subpixel. They
+    // can agree geometrically even when they straddle the top/short cutoff.
+    // This is deliberately weaker than VerifiedTop and never creates a backup.
+    internal bool SettledNearRim
+    {
+        get
+        {
+            if (InferredCap || Samples < 6 || CapWidthPx < 5 || Position == "reversed" ||
+                CapRetreat || Turn is { Reliable: true } ||
+                Fill is not { VisibleSamples: >= 6, PeakGapPx: { } peak, SettledGapPx: { } end } strip ||
+                strip.Position == "reversed" || !double.IsFinite(ClosestPx + StoppedPx + peak + end + CapWidthPx))
+                return false;
+            double edge = Math.Max(1.5, .09 * CapWidthPx);
+            double retreat = Math.Max(2.5, .14 * CapWidthPx);
+            return ClosestPx >= 0 && StoppedPx >= ClosestPx && peak >= 0 && end >= peak &&
+                Math.Min(ClosestPx, peak) <= edge + .5 && Math.Abs(ClosestPx - peak) <= edge + .5 &&
+                StoppedPx <= 2 * edge && end <= 2 * edge + .5 && Math.Abs(StoppedPx - end) <= edge &&
+                StoppedPx - ClosestPx < retreat && end - peak < retreat &&
+                (FillRetreatPx ?? 0) < retreat;
+        }
+    }
+
     // Far enough from the tip that small shifts of the apparent cap cannot
     // account for the gap. Use the same test for detection and calibration.
     internal static bool Distant(double closest, double stop, double width) =>

@@ -53,7 +53,14 @@ starts cannot predict how the game would have graded a different stroke.
 Studio starts a capture session with the saved correction for the selected
 configuration. `savedCorrectionBeforeMs` and `sessionOffsetMs` add up to
 `actionCorrectionMs`. A new capture session starts without the temporary
-offset. Timing learned on a moving or minimal-green shot stays in its group.
+offset. With auto-tuning on, an ordinary stationary rhythm shot with visible
+green can use a recent successful timing if the profile has no saved
+correction and the default is zero. `startingCorrectionMs` gives the absolute
+timing for that shot. It requires four supported finishes at one setting in
+the latest matching session history, with no subsequent miss. The setup,
+layout, stroke duration and frame dimensions must match. A matching result
+can transfer this timing to the current session. Timing learned on a moving
+or minimal-green shot stays in its group.
 
 Turn off **Auto-tune shot timing** during play to save the current corrections
 for this profile and setup, including temporary offsets. The shot log keeps
@@ -93,11 +100,17 @@ leaves matching evidence intact. Contradictions and a second unclear
 reading reset the count. Recognized rhythm grades with neither a Distance
 nor a Coverage heading use separate evidence.
 
-With tuning on, four verified stationary Excellent top finishes at the same
-correction can promote it to the profile, with no temporary stream adjustment.
-`verifiedTops` counts the evidence and `baselinePromotionRequested` records
-the request. Studio validates the receipt before saving. The next shot's
-baseline confirms a successful save.
+With tuning on, `baselineFinishes` counts consecutive qualifying stationary
+Excellent finishes at one correction, without a temporary stream adjustment.
+Four can trigger `baselinePromotionRequested`. Studio checks the receipt before
+saving. The next shot's baseline confirms a successful save.
+
+`verifiedTops` counts physical top finishes separately. Only those can supply
+a backup. `settledNearRim` records geometric agreement between the outer edge
+and the white fill. A visible-green Excellent can count toward the baseline
+when that finish falls within measurement uncertainty and shows no clear
+reversal. A jump during the rise excludes the shot from the sensitivity
+calculation even if its final position is clear.
 
 ### Reading the meter
 
@@ -208,7 +221,7 @@ Only visible edges contribute positions and velocities. The tracker also
 checks the connected fill from the bottom of the meter to confirm a visible
 peak when the return is covered. A gray cap alone cannot establish a reversal.
 
-### Visible-green timing in 2.1.46
+### Visible-green timing in 2.1.47
 
 `anchorFromHalfMs` measures the actual controller handoff relative to the
 interpolated 50% crossing. It stays empty if adjacent rising readings did
@@ -228,7 +241,12 @@ and `retractionSpeedPxPerMs` describe the visible animation.
 | `responsePairs`, `msPerWidth` | Count of usable comparisons and the median change in handoff time per meter width of signed finish error. Each comparison uses two different settings within one stable stream. A single pair needs repeated observations at both settings. |
 | `successfulLowMs`, `successfulHighMs`, `recoveryMs` | Lowest and highest supported successful corrections and the proposed recovery target. Only observed settings can be recovery targets. |
 
-Studio starts each session with the profile's configured timing. The plugin
+`bracketDecision` records how earlier grades affected a measured adjustment.
+`contradictoryGrades` discards conflicting bounds at the same timing.
+`measuredBeyondBound` retires a bound contradicted by a confirmed estimate.
+`narrowed` means an Early/Late interval reduced the change.
+
+The plugin
 retains up to 48 recent observations in a separate `MeterTiming` response
 file for each profile, configuration, resolution, stroke duration, layout and
 shot group. An aligned backup uses its own history for the lifetime of its

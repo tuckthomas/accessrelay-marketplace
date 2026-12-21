@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.46 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.47 uses Studio runtime contract 16. The player menu is available in Studio builds with plugin controls.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -106,8 +106,14 @@ the measured error as a fraction of meter width.
 The tuner remembers which settings repeatedly produced near-top Excellent
 finishes. If subsequent misses point back toward a successful setting, it
 can return to that timing. Each profile, shot group, feedback layout and
-capture setup has separate evidence. This history never replaces the saved
-starting correction on its own.
+capture setup has separate evidence. With tuning enabled and no saved
+correction, a stationary rhythm shot with visible green can start from a
+recent sustained result for that setup. Your saved timing takes priority.
+
+Four consecutive qualifying Excellent finishes at one stationary timing can
+save it to your profile. For a near-top finish, both meter readings must
+agree that the fill settled near the rim without a clear reversal. A backup
+release still requires a verified finish at the physical top.
 
 At **1**, each eligible miss can use the current shot's measurements.
 At **2** or higher, the first change waits for your chosen count. Two
@@ -119,6 +125,8 @@ The feedback log includes the measured gap, rise and return speeds,
 learned sensitivity, successful timing range and calculated change before
 confirmation and rounding. If measured Early and Late results
 bracket the target, the tuner can narrow the change to half the interval.
+Opposite grades at the same timing invalidate the interval. Confirmed
+measurements can also retire an old boundary when the target lies beyond it.
 It rounds measured adjustments to 0.125 ms. The tuner applies no fixed
 ceiling to the total release correction for live shots or aligned backups.
 

@@ -28,6 +28,7 @@ internal sealed class NbaShotTiming
         double? OpeningProgress = null)
     {
         internal bool AwaitingGreen => MeasureGreen && !GreenRatio.HasValue;
+        internal double? StartingCorrectionMs { get; init; }
         internal bool Competitive { get; init; }
         internal NbaMovement? Movement { get; init; }
         internal bool MinimalGreen => GreenRatio is <= GreenThreshold && !(Competitive && Moving);
@@ -54,11 +55,14 @@ internal sealed class NbaShotTiming
     private sealed record Layout(long Generation, string Key, long Token, bool Coverage);
     private volatile Layout? _layout;
     private volatile Calibration? _calibration;
+    private sealed record StartingValues(double Shared, double? Distance, double? Coverage, int Width, int Height);
+    private volatile StartingValues? _starting;
+    internal void ClearStartingValues() => _starting = null;
     private string? _predictorKey;
     private volatile VisionActionReceipt? _confirmed;
     internal volatile NbaPoseOptions? PoseOptions;
 
-    internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter)
+    internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter, Nba2K27ShotProfile? profile = null)
     {
         _predictorKey = key;
         PoseOptions = meter.PoseOptions;
@@ -68,6 +72,14 @@ internal sealed class NbaShotTiming
         _calibration = meter.TimingPresets?.GetValueOrDefault(key) is { } preset
             ? new(0, key, settings.FeedbackCorrection(key, true), preset.Moving, preset.MinimalGreen, preset.Variants)
             : null;
+        _starting = null;
+        if (profile is null || !meter.AutoOcrTiming || meter.InputMode != "rhythm" ||
+            settings.FeedbackTimingCorrections?.ContainsKey(key) == true || settings.CorrectionMs != 0) return;
+        int width = meter.CalibratedWidth, height = meter.CalibratedHeight;
+        double? Start(string layout) => NbaReleaseResponse.StartingCorrection(profile, key, layout,
+            meter.EffectiveStrokeMs(settings), width, height);
+        _starting = new(settings.FeedbackCorrection(key, true), Start("distance"),
+            profile.IsOnline ? Start("coverage") : null, width, height);
     }
 
     internal NbaTimingPreset? Snapshot(string key, long generation, double shared) =>
@@ -142,7 +154,8 @@ internal sealed class NbaShotTiming
 
     internal Attempt RestartOpening(Attempt shot) => shot.AwaitingGreen ? Publish(shot with { Ratios = [], OpeningProgress = null }) : shot;
 
-    internal Attempt ObserveGreen(Attempt shot, string key, double ratio, double? progress = null)
+    internal Attempt ObserveGreen(Attempt shot, string key, double ratio, double? progress = null,
+        int width = 0, int height = 0)
     {
         if (!shot.AwaitingGreen || !double.IsFinite(ratio) || ratio is < 0 or > 1) return shot;
         double[] samples = [.. shot.Ratios, ratio];
@@ -153,11 +166,19 @@ internal sealed class NbaShotTiming
         double a = samples[0], b = samples[1];
         double median = Math.Clamp(ratio, Math.Min(a, b), Math.Max(a, b));
         shot = shot with { Ratios = samples, GreenRatio = median };
+        // Apply only the difference from Studio's starting correction, after
+        // movement, layout and the actual visible green window are known.
+        if (median > GreenThreshold && !shot.Moving && shot.Lane is null && key == _predictorKey &&
+            _starting is { } start && start.Width == width && start.Height == height &&
+            (shot.Competitive ? start.Coverage : start.Distance) is { } value && value != start.Shared)
+            return Publish(shot with { StartingCorrectionMs = value, Offset = value - start.Shared });
         return Publish(shot.MinimalGreen ? shot with { Offset = Offset(shot, key) } : shot);
     }
 
     internal void Applied(VisionActionReceipt receipt, double shared, double? moving, double? minimalGreen = null)
     {
+        if (moving is null && minimalGreen is null && _predictorKey == receipt.ConfigurationKey)
+            ClearStartingValues();
         var old = _calibration;
         if (old?.Generation != receipt.SessionGeneration || old.Key != receipt.ConfigurationKey ||
             old.Shared != receipt.CorrectionMs) old = null;

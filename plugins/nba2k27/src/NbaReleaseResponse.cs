@@ -30,14 +30,63 @@ internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncer
 internal sealed class NbaReleaseResponse
 {
     private const int Capacity = 48;
+    internal const int BaselineCount = 4;
     private sealed record Point(double Correction, double? AnchorMs, double? Error, double Noise,
-        double? NearTop, bool Success, bool Miss, int Epoch);
+        double? NearTop, bool Success, bool Miss, int Epoch, bool? Settled = null);
     private sealed record Setting(double Correction, double Anchor, double Error, double Noise, int Epoch, int Count);
     private readonly List<Point> _points = [];
     private string? _key, _path;
     private int _epoch;
     private long _generation;
     private double _delay;
+
+    private static string Identity(Guid? id, string? fingerprint, string action, string group,
+        string layout, double stroke, int width, int height) => FormattableString.Invariant(
+        $"{id:N}|{fingerprint}|{action}|{group}|{layout}|{stroke:R}|{width}x{height}");
+
+    private static string CachePath(string root, Guid id, string key)
+    {
+        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        return Path.Combine(root, "MeterTiming", $"{id:N}.response-v1.{hash}.json");
+    }
+
+    private static Point[] Load(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return [];
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length is <= 0 or > 65536) return [];
+            var saved = JsonSerializer.Deserialize<Point[]>(stream);
+            if (saved is not { Length: > 0 and <= Capacity } || saved.Any(p => p is null ||
+                !double.IsFinite(p.Correction) || Math.Abs(p.Correction) * System.Diagnostics.Stopwatch.Frequency / 1000 >= long.MaxValue ||
+                p.Epoch is < 0 or >= int.MaxValue || p.Noise <= 0 || p.NearTop < 0)) return [];
+            return saved;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return []; }
+    }
+
+    // Read once when the predictor is created. A cold start can reuse the
+    // most recent sustained setting, never an isolated maximum win rate.
+    internal static double? StartingCorrection(Nba2K27ShotProfile profile, string action, string layout,
+        double stroke, int width, int height)
+    {
+        if (profile.MeterTimingDirectory is not { } root || width <= 0 || height <= 0) return null;
+        var key = Identity(profile.Id, profile.ConfigurationFingerprint, action, "stationary", layout, stroke, width, height);
+        var saved = Load(CachePath(root, profile.Id, key));
+        if (saved.Length < BaselineCount || !saved[^1].Success) return null;
+        var latest = saved[^1];
+        int run = 0;
+        foreach (var p in saved.Reverse())
+        {
+            if (p.Epoch != latest.Epoch || p.Correction != latest.Correction || p.Miss) break;
+            // 2.1.46 stored NearTop only for a visible near-rim plateau or
+            // a verified top. It had no explicit Settled field.
+            run = p.Success && (p.Settled ?? p.NearTop.HasValue) ? run + 1 : 0;
+            if (run >= BaselineCount) return latest.Correction;
+        }
+        return null;
+    }
 
     // Never pool two action configurations, jumpers, layouts, picture sizes
     // or controller stroke durations. Pending grades are never persisted.
@@ -46,8 +95,8 @@ internal sealed class NbaReleaseResponse
     {
         var receipt = context.Receipt;
         double delay = receipt.DecoderRecoveryMs - receipt.StreamDelayAdjustmentMs;
-        string key = FormattableString.Invariant(
-            $"{context.ProfileId:N}|{fingerprint}|{receipt.ConfigurationKey}|{group}|{layout}|{receipt.StrokeDurationMs:R}|{finish.SourceWidth}x{finish.SourceHeight}");
+        string key = Identity(context.ProfileId, fingerprint, receipt.ConfigurationKey, group,
+            layout, receipt.StrokeDurationMs, finish.SourceWidth, finish.SourceHeight);
         if (_key == key)
         {
             if (_generation == receipt.SessionGeneration && Math.Abs(_delay - delay) < 1) return false;
@@ -67,21 +116,11 @@ internal sealed class NbaReleaseResponse
         _epoch = 0;
         if (profile?.MeterTimingDirectory is not { } root || profile.Id != context.ProfileId ||
             finish.SourceWidth <= 0 || finish.SourceHeight <= 0) return changed;
-        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        _path = Path.Combine(root, "MeterTiming", $"{profile.Id:N}.response-v1.{hash}.json");
-        try
-        {
-            if (!File.Exists(_path)) return changed;
-            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length is <= 0 or > 65536) return changed;
-            var saved = JsonSerializer.Deserialize<Point[]>(stream);
-            if (saved is not { Length: > 0 and <= Capacity } || saved.Any(p => p is null ||
-                !context.CanAdjust(p.Correction) ||
-                p.Epoch is < 0 or >= int.MaxValue || p.Noise <= 0 || p.NearTop < 0)) return changed;
-            _points.AddRange(saved);
-            _epoch = saved.Max(p => p.Epoch) + 1;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        _path = CachePath(root, profile.Id, key);
+        var saved = Load(_path);
+        if (saved.Length == 0 || saved.Any(p => !context.CanAdjust(p.Correction))) return changed;
+        _points.AddRange(saved);
+        _epoch = saved.Max(p => p.Epoch) + 1;
         return changed;
     }
 
@@ -99,7 +138,7 @@ internal sealed class NbaReleaseResponse
     }
 
     internal NbaReleaseEstimate Observe(double correction, double? lateness, string grade,
-        string position, NbaMeterFinish finish)
+        string position, NbaMeterFinish finish, bool eligibleForStart = false)
     {
         double width = finish.CapWidthPx;
         double? anchor = finish.AnchorFromHalfMs is { } half && lateness is { } late &&
@@ -127,17 +166,17 @@ internal sealed class NbaReleaseResponse
             (!excellent || position is "short" or "reversed") &&
             (early || turn || finish.Fill is { Reliable: true, Position: "reversed" } ||
                 finish.CapRetreat || finish.FillRetreatPx >= Math.Max(2.5, .14 * width));
-        bool near = clear && excellent && !finish.InferredCap && !reversed && !turn && finish.ClosestPx <= edge &&
-            finish.StoppedPx <= 2 * edge && finish.Fill is { SettledGapPx: { } end } &&
-            Math.Abs(end - finish.StoppedPx) <= edge;
-        bool quiet = excellent && clear && (near || reliable && measurement?.GapPx <= uncertainty);
-        bool success = excellent && clear && (finish.VerifiedTop || quiet);
-        double? error = success ? 0 : reliable && measurement is { } reading
+        bool near = excellent && finish.SettledWithin(uncertainty);
+        bool quiet = near || excellent && clear && !reversed && reliable && measurement?.GapPx <= uncertainty;
+        bool success = excellent && (near || clear && (finish.VerifiedTop || quiet));
+        // A stable endpoint can support the setting even if a jump during the
+        // rise makes its timing unsuitable for learning a response slope.
+        double? error = !clear ? null : success ? 0 : reliable && measurement is { } reading
             ? (early ? 1 : -1) * reading.GapPx / width : null;
         if (success || error.HasValue || !excellent)
             Remember(new(correction, anchor, error, uncertainty / width,
                 near || finish.VerifiedTop && success ? finish.StoppedPx / width : null,
-                success, !excellent, _epoch));
+                success, !excellent, _epoch, eligibleForStart && success && (near || finish.VerifiedTop)));
 
         var (slope, pairs) = Fit();
         // An Excellent at the edge can still be refined. Return to a proven

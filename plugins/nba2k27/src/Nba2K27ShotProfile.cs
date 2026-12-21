@@ -95,7 +95,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = ResolveMeter(settings);
         if (!meter.Enabled) return null;
         if (!UsesShotMeter) throw new InvalidDataException("Choose a meter-on shot profile and enable the shot meter in NBA 2K27.");
-        MeterEvidence.Timing.StartPredictor(meter.Key(this, settings), settings, meter);
+        MeterEvidence.Timing.StartPredictor(meter.Key(this, settings), settings, meter, this);
         return new NbaMeterPredictor(this, meter, settings);
     }
     void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => ResolveMeter(settings);

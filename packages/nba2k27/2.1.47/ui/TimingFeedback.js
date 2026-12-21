@@ -1,0 +1,59 @@
+import { React, DataTable, Disclosure, MetricGrid, MetricTile } from './host.js';
+const grade = (value) => ({
+    early: 'Early', late: 'Late', slightlyEarly: 'Slightly early', slightlyLate: 'Slightly late',
+}[value] ?? value);
+export const milliseconds = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 1, maximumFractionDigits: 3, useGrouping: false,
+}).format;
+function groupName(entry) {
+    const labels = {
+        minimalGreen: 'Minimal green', stationary: 'Stationary', pullUp: 'Pull-up',
+        fadeaway: 'Fadeaway', catch: 'Catch', contest: 'Possible contest',
+    };
+    if (entry.calibrationGroup === 'match.quickStop')
+        return 'Quick stop';
+    if (entry.calibrationGroup === 'match.sprintRelease')
+        return 'Sprint release';
+    if (entry.timingGroup === 'moving')
+        return 'Moving';
+    return entry.poseGroup?.split('.').map(part => labels[part]).filter(Boolean).join(' · ')
+        || (entry.timingGroup === 'minimalGreen' ? 'Minimal green' : 'Normal');
+}
+function detail(timing) {
+    if (!timing)
+        return 'Starting correction';
+    if (timing.pendingDirection)
+        return `${grade(timing.pendingDirection)} · ${timing.pendingCount} of ${timing.requiredCount} confirmations`;
+    const run = timing.consecutiveMisses > 1 && timing.missDirection
+        ? `${timing.consecutiveMisses} consecutive ${grade(timing.missDirection)} grades` : '';
+    return run || 'No pending grades';
+}
+// The transient shot message clears at the next press. Keep the last accepted
+// corrections in view, using only this profile, configuration and session.
+export function TimingFeedback({ latest, history, profileId, configurationKey, generation, normalMs, seedMs, tuning, savedMinimalMs }) {
+    const current = (entry) => entry.sessionGeneration === generation && entry.profileId === profileId
+        && entry.configurationKey === configurationKey;
+    const active = latest && current(latest) ? latest : undefined;
+    const minimal = active?.minimalGreenTiming;
+    const changes = (active && Array.isArray(history) ? history : []).flatMap(entry => {
+        if (!entry.adjustedTiming || !current(entry) || entry.runId !== active?.runId)
+            return [];
+        const deep = entry.timingGroup === 'minimalGreen';
+        const before = entry.effectiveCorrectionMs;
+        const after = deep ? entry.nextMinimalGreenCorrectionMs
+            : entry.timingGroup === 'pose' || entry.timingGroup === 'moving' ? entry.nextMovingCorrectionMs : entry.nextCorrectionMs;
+        if (!Number.isFinite(before) || after == null || !Number.isFinite(after) || before === after)
+            return [];
+        return [{
+                key: String(entry.receiptId),
+                cells: [`#${entry.shotToken}`, groupName(entry), grade(entry.effectiveTiming),
+                    `${milliseconds(before)} → ${milliseconds(after)} ms`],
+            }];
+    }).reverse();
+    return React.createElement(React.Fragment, null,
+        React.createElement(MetricGrid, { columns: 2 },
+            React.createElement(MetricTile, { label: "Normal timing", value: milliseconds(normalMs), unit: "ms", detail: tuning ? detail(active?.normalTiming) : 'Auto-tuning off' }),
+            React.createElement(MetricTile, { label: "Minimal-green timing", value: milliseconds(minimal?.correctionMs ?? savedMinimalMs ?? normalMs + seedMs), unit: "ms", detail: tuning ? detail(minimal) : 'Auto-tuning off' })),
+        changes.length > 0 && (React.createElement(Disclosure, { title: `Timing adjustments (${changes.length})` },
+            React.createElement(DataTable, { caption: "Timing changes this session, newest first", headers: ['Shot', 'Group', 'Grade', 'Correction'], rows: changes }))));
+}

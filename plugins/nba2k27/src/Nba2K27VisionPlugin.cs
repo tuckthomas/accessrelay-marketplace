@@ -9,6 +9,8 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     private Nba2K27ShotProfile[] _profiles;
     private Nba2K27ShotProfile? _selected;
     private static readonly JsonSerializerOptions Format = new() { PropertyNameCaseInsensitive = true, MaxDepth = 8 };
+    private const string BasketballIconGeometry =
+        "M12,2 A10,10 0 1 1 11.99,2 Z M2,12 H22 M12,2 V22 M5.2,4.7 A11,11 0 0 1 5.2,19.3 M18.8,4.7 A11,11 0 0 0 18.8,19.3";
 
     public string Id => "nba2k27";
     public string Name => "NBA 2K27";
@@ -16,6 +18,72 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         new NbaFeedbackSession(settings, _selected?.MeterEvidence, _selected?.IsOnline, _selected);
     public bool UseSavedFeedback(VisionSettings settings) => true;
     public IReplayPractice ReplayPractice => NbaReplayPractice.Instance;
+    public VisionPlayerMenu DescribePlayerMenu(VisionSettings settings, bool outputArmed = false)
+    {
+        var meter = NbaMeterSettings.Read(settings);
+        bool hasProfile = _selected is not null;
+        bool usesMeter = _selected?.UsesShotMeter == true;
+        var profileOptions = _profiles
+            .Select(p => new VisionPlayerControlOption(p.Id.ToString(), p.Name))
+            .ToArray();
+        return new(Name, BasketballIconGeometry,
+        [
+            new("profile", "Shot profile", VisionPlayerControlKind.Choice,
+                Enabled: profileOptions.Length > 0,
+                SelectedOptionId: _selected?.Id.ToString(),
+                Options: profileOptions),
+            new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle,
+                Enabled: usesMeter,
+                BoolValue: outputArmed),
+            new("autoTune", "Auto-tune shot timing", VisionPlayerControlKind.Toggle,
+                Enabled: usesMeter,
+                BoolValue: usesMeter && meter.AutoOcrTiming),
+            new("poseMeterSearch", "Use pose to find meter", VisionPlayerControlKind.Toggle,
+                Enabled: hasProfile,
+                BoolValue: meter.PoseDetection && meter.PoseMeterSearch),
+            new("poseShotGrouping", "Use pose for shot timing", VisionPlayerControlKind.Toggle,
+                Enabled: hasProfile,
+                BoolValue: meter.PoseDetection && meter.PoseShotGrouping),
+            new("consecutiveMisses", "Consecutive misses required", VisionPlayerControlKind.Stepper,
+                Enabled: hasProfile,
+                IntValue: meter.ConsecutiveMissesRequired,
+                MinValue: 1,
+                MaxValue: int.MaxValue)
+        ]);
+    }
+    public JsonElement? PreparePlayerControlPreferences(string controlId, JsonElement value)
+    {
+        switch (controlId)
+        {
+            case "poseMeterSearch":
+            {
+                bool on = value.ValueKind is JsonValueKind.True or JsonValueKind.False && value.GetBoolean();
+                return JsonSerializer.SerializeToElement(on
+                    ? (object)new { poseDetection = true, poseMeterSearch = true }
+                    : new { poseMeterSearch = false });
+            }
+            case "poseShotGrouping":
+            {
+                bool on = value.ValueKind is JsonValueKind.True or JsonValueKind.False && value.GetBoolean();
+                return JsonSerializer.SerializeToElement(on
+                    ? (object)new { poseDetection = true, poseShotGrouping = true }
+                    : new { poseShotGrouping = false });
+            }
+            case "consecutiveMisses":
+            {
+                int count = value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int parsed) ? Math.Max(1, parsed) : 1;
+                return JsonSerializer.SerializeToElement(new { consecutiveMissesRequired = count });
+            }
+            default:
+                return null;
+        }
+    }
+    public JsonElement? EnablePlayerAssistance(VisionSettings settings)
+    {
+        var meter = NbaMeterSettings.Read(settings) with { Enabled = true };
+        meter.Validate();
+        return meter.Export();
+    }
     public string AcquisitionInstructions => "Return to gameplay and take one manual shot. Its full gameplay clip is saved when controller input or a raised-hands pose triggers capture.";
     public string ReviewInstructions => "Review the detected player, meter, court and feedback areas.";
     public string ReferenceInstructions => "Return to gameplay and take one manual shot. Waiting for fresh physical input to capture the meter reference.";

@@ -36,6 +36,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal string? Method { get; private set; }
     internal NbaReleaseResponse Response { get; } = new();
     internal double? ConfirmedMagnitudeMs { get; private set; }
+    internal string? BracketDecision { get; private set; }
     private double? _early, _late;
     private string? _pending;
     private Evidence _pendingEvidence;
@@ -58,6 +59,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         _pendingEvidence = Observations = default;
         Method = null;
         ConfirmedMagnitudeMs = null;
+        BracketDecision = null;
         Calculation = null;
         StopAcceleration();
         _lastAdjustment = 0;
@@ -168,6 +170,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
+        BracketDecision = null;
         double current = step.PreviousCorrectionMs;
         if (clamped || timing == "excellent")
         {
@@ -177,10 +180,22 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         }
         int full = FullDirection(timing);
         bool earlier = timing is "late" or "slightlyLate";
-        // Conflicting grades narrow the step without overriding the selected count.
+        // Conflicting grades invalidate the interval on measured shots.
         bool disputed = _pending is "early" or "slightlyEarly" or "late" or "slightlyLate" &&
             (_pending is "late" or "slightlyLate") != earlier;
-        if (disputed || (earlier ? _early : _late) == current)
+        bool contradictory = disputed || (earlier ? _early : _late) == current;
+        if (!minimalGreen && response is not null && contradictory)
+        {
+            // Opposite grades at the same release disprove this interval.
+            // Keep the configured grade count and start fresh evidence in
+            // the new direction, without also shrinking the next step.
+            _early = _late = null;
+            _lastAdjustment = 0;
+            _fineStep = 0;
+            _mixed = false;
+            BracketDecision = "contradictoryGrades";
+        }
+        else if (contradictory)
             _mixed = true;
         FullMissRun = ShotFeedbackAnalysis.NextStreak(FullMissRun, full);
         if (streak == 1) _pendingEvidence = default;
@@ -220,6 +235,18 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             if (direction > 0) _late = null;
             else _early = null;
             opposite = null;
+        }
+        if (!minimalGreen && opposite is { } boundary && measured is { } estimateMs &&
+            response is { ReliableFinish: true, MsPerWidth: not null } &&
+            (required == 1 || Observations.Gaps >= 2 || streak > required) &&
+            estimateMs >= Math.Abs(boundary - current))
+        {
+            // A corroborated finish puts the target beyond the old opposite
+            // grade. Reusing that grade would repeatedly halve a stale interval.
+            if (direction > 0) _late = null;
+            else _early = null;
+            opposite = null;
+            BracketDecision = "measuredBeyondBound";
         }
         // A confirmed change of direction halves the previous fine step.
         // Repeated misses in one direction can resume larger corrections.
@@ -265,6 +292,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         {
             double gap = Math.Abs(bound - current);
             double half = Math.Min(gap, Math.Max(quantum, Math.Round(gap / (2 * quantum)) * quantum));
+            if (half < magnitude) BracketDecision = "narrowed";
             magnitude = Math.Min(half, magnitude);
         }
         double next = current + direction * magnitude;
