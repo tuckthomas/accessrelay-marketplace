@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.Vision;
 using Microsoft.ML.OnnxRuntime;
 
 internal static class AutomaticCaptureModelChecks

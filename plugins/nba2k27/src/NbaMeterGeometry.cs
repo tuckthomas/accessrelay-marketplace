@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Dimensions are in capture pixels. The viewport, a search crop and the
 // size of Studio's player window are never inputs to the HUD scale.

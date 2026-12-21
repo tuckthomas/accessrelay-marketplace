@@ -1,4 +1,4 @@
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Vision;
 
 if (args is ["--pose-meter-replay", var root, var captureModels, var clips, var timing, var output, var backend])
 { PoseMeterReplay.Run(root, captureModels, clips, timing, output, backend); return; }

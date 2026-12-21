@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
 using Microsoft.ML.OnnxRuntime;
 
 internal static class MeterColorReplay

@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // The global seed scan uses every original sample location. Only geometry and color
 // refinement touch raw pixels, including candidates outside last frame's search area.

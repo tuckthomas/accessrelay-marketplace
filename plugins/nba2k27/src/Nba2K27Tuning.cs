@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal enum Nba2K27TimingFeedback { None, Early, SlightlyEarly, Excellent, SlightlyLate, Late }
 internal enum Nba2K27TempoFeedback { None, Fast, SlightlyFast, Excellent, SlightlySlow, Slow }

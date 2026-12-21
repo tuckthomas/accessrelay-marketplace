@@ -1,12 +1,12 @@
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Packs.Nba2K27;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 
 internal static class ShotFeedbackReplayChecks
 {

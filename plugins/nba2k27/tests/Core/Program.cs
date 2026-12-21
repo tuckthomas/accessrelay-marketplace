@@ -1,4 +1,4 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 if (args is ["--check-upgrade", var prior, var current, var fixture])
 { PackageUpgradeVerification.Run(prior, current, fixture); return; }

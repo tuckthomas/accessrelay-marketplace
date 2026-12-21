@@ -1,5 +1,5 @@
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
 
 // Portable reference for the generic packed mask supplied by Studio's GPU tests.
 internal sealed class ClassifiedMeterFrame : IVisionBandFrame

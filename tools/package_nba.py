@@ -76,7 +76,7 @@ manifest = dict(
     license='0BSD; capture models Apache-2.0', gameId='nba2k27',
     trainingAdapter='nba2k27-training-v1', visionAdapter='temporal-release-v1',
     runtime=dict(
-        assembly='runtime/accessrelay.nba2k27.dll', factory='EliteScriptStudio.Packs.Nba2K27.NbaPluginFactory', uiEntry='ui/index.js',
+        assembly='runtime/accessrelay.nba2k27.dll', factory='AccessRelayStudio.Packs.Nba2K27.NbaPluginFactory', uiEntry='ui/index.js',
         trainingEntry='training/Run-NbaTraining.py', modelDirectory='capture-models', contractVersion=RUNTIME_CONTRACT,
         auditEntry='training/Audit-VisionDataset.py', experimentsEntry='training/Run-VisionExperiments.py'
     ),

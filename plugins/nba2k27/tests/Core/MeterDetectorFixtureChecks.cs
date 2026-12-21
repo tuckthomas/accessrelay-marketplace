@@ -1,6 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Reviewed real-image regressions; no controller output, inferred labels or fabricated video history.</summary>
 internal static class MeterDetectorFixtureChecks

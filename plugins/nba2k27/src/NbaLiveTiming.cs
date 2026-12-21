@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // One track per HUD layout for the current assistance session. The host still
 // validates every change and is the only owner of the active correction.

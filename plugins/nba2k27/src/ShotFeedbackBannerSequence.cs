@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Follows the HUD even between presses. A still-visible banner can be claimed only once.
 internal sealed class ShotFeedbackBannerSequence

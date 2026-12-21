@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.Vision;
 
 // Device-free comparison on the original capture clock. Inference runs
 // synchronously here, but a sample cannot be used until its measured cost

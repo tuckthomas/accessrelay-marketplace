@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
 
 // Replay the inputs and images, restoring only the original session's past feedback.
 // A changed output cannot change the pixels or the game grade in an existing video.

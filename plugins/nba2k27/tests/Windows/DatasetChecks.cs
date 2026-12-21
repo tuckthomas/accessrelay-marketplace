@@ -1,11 +1,11 @@
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Packs.Nba2K27;
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.Vision;
 
 internal static class DatasetChecks
 {

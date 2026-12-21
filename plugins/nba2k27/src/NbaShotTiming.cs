@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Studio stores one normal timing per action. Group values remain absolute
 // in the profile, including profiles written before competitive sharing.

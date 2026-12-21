@@ -1,9 +1,9 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal sealed record OcrFeedbackRead(long ReceiptId, string RunId, string ShotType, string Timing, string Tempo,
     string RawText, long CaptureTicks, double ProcessingMs, string? Distance = null, string? Coverage = null, string? Disposition = null);

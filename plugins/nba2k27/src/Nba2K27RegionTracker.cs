@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Short-range visual anchor tracker for acquisition. Ambiguity loses the lock;
 /// a confident wrong match can still change identity. This is independent of the release model.</summary>

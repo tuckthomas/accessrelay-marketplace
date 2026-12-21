@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Only the selected player's normalized joint measurements leave the gather.
 // No names, frames or other players' skeletons are retained.

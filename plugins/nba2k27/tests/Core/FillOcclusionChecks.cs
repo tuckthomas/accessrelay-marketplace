@@ -1,4 +1,4 @@
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Packs.Nba2K27;
 
 internal static class FillOcclusionChecks
 {

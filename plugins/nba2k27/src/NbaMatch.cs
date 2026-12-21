@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Detect the Theater score strip once at the press, before the first match
 // banner is available. Do not infer competition from a missing green cap.

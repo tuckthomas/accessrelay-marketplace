@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Periodically inspects the NBA 2K27 scoreboard/HUD strip when armed and idle to detect mode transitions.</summary>
 internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId) : IVisionEnvironmentMonitor

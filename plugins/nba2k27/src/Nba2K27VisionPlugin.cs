@@ -1,7 +1,7 @@
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPlugin
 {

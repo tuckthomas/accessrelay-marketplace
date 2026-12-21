@@ -1,11 +1,11 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.Vision;
 
 internal static class MeterFrameConsumers
 {

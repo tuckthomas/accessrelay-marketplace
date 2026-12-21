@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Estimate the approach to the rim, then retain that speed while the
 // endpoint settles. All samples belong to one shot and use its capture clock.

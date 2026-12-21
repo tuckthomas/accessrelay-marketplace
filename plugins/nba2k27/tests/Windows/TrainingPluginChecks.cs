@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.Vision;
 
 internal static class TrainingPluginChecks
 {

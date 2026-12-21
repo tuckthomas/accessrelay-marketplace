@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Packs.Nba2K27;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+using AccessRelayStudio.Vision;
 using static MeterColorReplay;
 
 // The production predictor and arbiter run on the original capture clock. A

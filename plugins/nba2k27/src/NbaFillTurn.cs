@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Both timestamps describe visible motion relative to the scheduled anchor.
 // Their difference measures time at the rim, never controller timing error.

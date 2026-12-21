@@ -1,6 +1,6 @@
-using EliteScriptStudio.Packs.Nba2K27;
+using AccessRelayStudio.Packs.Nba2K27;
 using System.Collections.Immutable;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class LuaShotCalibrationVerification
 {

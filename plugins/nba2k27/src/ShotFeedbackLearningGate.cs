@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Qualify a HUD result against the controller action that produced it.</summary>
 internal sealed class ShotFeedbackLearningGate

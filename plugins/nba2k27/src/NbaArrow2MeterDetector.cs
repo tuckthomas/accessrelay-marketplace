@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>
 /// Straight vertical constant-width detector for the NBA 2K27 "Arrow 2" graphic (Large, To The Side).

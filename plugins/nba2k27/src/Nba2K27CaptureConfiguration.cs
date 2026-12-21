@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>NBA-owned region rules and visual acquisition reference, separate from release-model weights.</summary>
 internal sealed record Nba2K27CaptureConfiguration

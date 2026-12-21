@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Each run has its own HUD search, duplicate detection and adaptive timing history.</summary>
 internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEvidence? evidence = null, bool? online = null,

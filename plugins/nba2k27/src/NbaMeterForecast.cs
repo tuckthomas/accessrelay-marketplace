@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Packs.Nba2K27;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Causal competing progression models. A quiet fit to the wrong curve is not timing certainty.</summary>
 internal static class NbaMeterForecast
