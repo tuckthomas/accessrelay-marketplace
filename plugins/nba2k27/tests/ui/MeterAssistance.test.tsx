@@ -119,7 +119,7 @@ describe('live meter assistance', () => {
       fireEvent.change(input, { target: { value } });
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect((within(card).getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(true);
-      expect((screen.getByRole('button', { name: 'Start preview' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(assistanceToggle().disabled).toBe(true);
     }
     expect(command).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '1' } });
@@ -276,7 +276,7 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('combobox', { name: 'Shot trigger' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Shot activation' })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'Gamertag' }), { target: { value: 'DrakulaVlad2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
       configuration: expect.objectContaining({ gamertag: 'DrakulaVlad2', shotMeterGraphic: 'Curve', shotMeterSize: 'Large', shotMeterPlacement: 'To The Side' }),
     })));
@@ -308,20 +308,9 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(screen.queryByText('Gameplay capture')).toBeNull();
     expect(screen.queryByRole('img', { name: 'Live gameplay capture' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Stop detection' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Start detection|Stop detection|Start preview|Stop preview/ })).toBeNull();
     expect(screen.getByText('Detection details').closest('.meter-layout')).toBeNull();
     expect(command).not.toHaveBeenCalled();
-  });
-  it('does not start a delayed preview after leaving the add-on', async () => {
-    let saved!: () => void;
-    const command = vi.fn((action: string) => action === 'signalConfigure'
-      ? new Promise<void>(resolve => { saved = resolve; }) : Promise.resolve());
-    const state = fixture();
-    const view = render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
-    view.unmount();
-    await act(async () => saved());
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['signalConfigure']);
   });
   it('keeps live assistance active for legacy profiles with five Excellent shots and no build number', async () => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
@@ -636,6 +625,18 @@ describe('live meter assistance', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith('openDiagnosticFolder', undefined));
     expect(command.mock.calls.some(([action]) => action === 'armedSet')).toBe(false);
   });
+  it('auto-starts detection with assistance off when Record diagnostics is pressed while stopped', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture({
+      status: { session: { running: false, canArm: false }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }
+    });
+    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    const record = screen.getByRole('button', { name: 'Record diagnostics' }) as HTMLButtonElement;
+    expect(record.disabled).toBe(false);
+    fireEvent.click(record);
+    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', undefined));
+    expect(command.mock.calls).toEqual([['start', { loadModel: true, armed: false }], ['diagnosticStart', undefined]]);
+  });
   it('shows a ready controller without starting output, with advanced tuning collapsed', () => {
     const state = fixture(), command = vi.fn();
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
@@ -700,19 +701,6 @@ describe('live meter assistance', () => {
     fireEvent.click(assistanceToggle());
     view.unmount();
     command.mockClear();
-    finishArm();
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
-  });
-
-  it('cancels assistance startup when Stop preview is pressed before arming finishes', async () => {
-    let finishArm!: () => void;
-    const command = vi.fn((action: string, args: any) => action === 'armedSet' && args.armed
-      ? new Promise<void>(resolve => { finishArm = resolve; }) : Promise.resolve());
-    const state = fixture();
-    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(assistanceToggle());
-    fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }));
-    await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
     finishArm();
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: false }));
   });

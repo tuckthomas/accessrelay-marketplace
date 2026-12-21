@@ -146,9 +146,19 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     cancelPending();
     await pauseOutput();
   }
-  async function stopPreview() {
-    cancelPending();
-    try { await run('stop'); } catch { /* shown beside actions */ }
+  async function toggleDiagnostics() {
+    if (recordingDiagnostics) {
+      await run('diagnosticStop').catch(() => {});
+      return;
+    }
+    try {
+      if (!session.running || session.modelReady === false) {
+        if (session.running) await run('stop');
+        if (!saved.pluginAssistance?.enabled) await save();
+        await run('start', { loadModel: true, armed: false });
+      }
+      await run('diagnosticStart');
+    } catch { /* shown beside actions */ }
   }
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
@@ -186,14 +196,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       if (lifecycle.current.mounted && epoch === profileEpoch.current)
         setConfig((old: any) => ({ ...old, autoOcrTiming: enabled }));
     } catch { /* Keep the last saved setting and show the host error. */ }
-  }
-  async function preview() {
-    const operation = startOperation();
-    try {
-      await save();
-      if (currentStart(operation)) await run('start', { loadModel: true });
-    } catch { /* shown beside actions */ }
-    finally { if (starting.current === operation) starting.current = null; }
   }
   async function connect() {
     try { const result = await run('connectOutput'); if (result?.connected === true) setConnectionConfirmed(true); }
@@ -284,10 +286,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const modeOffsets = state.assistance?.gameSettings?.modeTimingOffsets ?? {};
   const activeModeBaseline = modeOffsets[activeGameMode.id];
 
-  const captureControl = locked
-    ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>{direct ? 'Stop detection' : 'Stop preview'}</Button>
-    : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source || (!livePreferences && !validCount)} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
-
   const settingsActions = dirty && profile && (
     <div className="button-group meter-game-actions">
       <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
@@ -295,6 +293,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
     </div>
   );
+
+  const diagnosticsReady = session.running ? !session.sourceStale : (!!profile?.usesShotMeter && !!source && !dirty);
 
   return <div className="page-stack meter-workflow">
     <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
@@ -447,9 +447,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     </Card>
 
     <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
-      {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} actions={captureControl} />}
+      {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} />}
       <div className="meter-controls">
-        <Card title="Detection and feedback" actions={direct ? captureControl : undefined}>
+        <Card title="Detection and feedback">
           <div className="stack">
             <div className="meter-readiness" aria-label="Connection readiness">
               <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
@@ -529,8 +529,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       </p>
       <div className="button-group">
         <Button active={recordingDiagnostics} aria-pressed={undefined}
-          disabled={savingDiagnostics || (!recordingDiagnostics && (working || !session.running || !!s.stopping || !!s.training?.isRecording))}
-          busy={busy === 'diagnosticStart'} onClick={() => invoke(recordingDiagnostics ? 'diagnosticStop' : 'diagnosticStart')}>
+          disabled={savingDiagnostics || (!recordingDiagnostics && (working || !diagnosticsReady || !!s.stopping || !!s.training?.isRecording))}
+          busy={busy === 'diagnosticStart' || busy === 'start' || busy === 'signalConfigure'}
+          onClick={() => void toggleDiagnostics()}>
           {recordingDiagnostics ? 'Stop diagnostic recording' : 'Record diagnostics'}
         </Button>
         {diagnostic?.isFinalized && (

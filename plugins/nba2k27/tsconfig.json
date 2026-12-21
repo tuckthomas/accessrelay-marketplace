@@ -17,6 +17,7 @@
     }
   },
   "include": [
+    "ui",
     "tests/ui",
     "vitest.config.ts",
     "../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/src/env.d.ts"

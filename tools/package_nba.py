@@ -47,6 +47,7 @@ add(args.runtime or PLUGIN / 'bin/Release/net10.0/accessrelay.nba2k27.dll', 'run
 for file in sorted((PLUGIN / 'dist/ui').glob('*.js')): add(file, 'ui/' + file.name, 'ui')
 for file in sorted((PLUGIN / 'training').glob('*.py')): add(file, 'training/' + file.name, 'workflow')
 for file in sorted((PLUGIN / 'notices').glob('*')): add(file, 'data/' + file.name, 'data')
+add(PLUGIN / 'xbox-title-ids.json', 'data/xbox-title-ids.json', 'data')
 cover_source = next((p for p in [PLUGIN / 'cover.jpg', PLUGIN / 'cover.jpeg', PLUGIN / 'cover.png', PLUGIN / 'cover.webp'] if p.is_file()), None)
 cover_entry = add(cover_source, 'data/cover' + cover_source.suffix.lower(), 'data') if cover_source else None
 cache = (args.model_cache or sdk / 'artifacts/AutoCaptureModels').resolve()
