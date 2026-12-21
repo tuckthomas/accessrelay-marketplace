@@ -4,7 +4,7 @@ using EliteScriptStudio.Packs.Nba2K27;
 
 internal static class MeterShellChecks
 {
-    private const int W = 400, H = 320;
+    private const int W = 2560, H = 1440;
     private static long At(int ms) => Stopwatch.Frequency * ms / 1000;
 
     internal static void Run()
@@ -12,38 +12,54 @@ internal static class MeterShellChecks
         foreach (int side in new[] { -1, 1 })
         {
             var detector = new NbaMeterDetector(new());
-            // Identical fill, changing centroid, vanishing cap, then a camera move.
-            var first = Read(detector, side, 110, 50, 175, 12, 0, 100);
-            var gray = Read(detector, side, 110, 50, 175, 0, 4, 116);
-            var small = Read(detector, side, 110, 50, 175, 3, -4, 133);
-            var zoom = Read(detector, side, 258, 29, 215, 17, 3, 150);
-            if (Math.Abs(first.Progress - .4) > .015 || Math.Abs(gray.Progress - first.Progress) > .009 ||
-                Math.Abs(small.Progress - first.Progress) > .009 || Math.Abs(zoom.Progress - first.Progress) > .012 ||
-                zoom.Span / first.Span is < 1.19 or > 1.26 || Math.Sign(zoom.Curvature) != -side)
-                throw new Exception($"Shell progress changed with the cap or camera: {first}, {gray}, {small}, {zoom}");
+            // One graphic, independent screen position. Shift the cap/locator
+            // without changing the physical bottom or the fill.
+            var first = Read(detector, side, 110, 50, 171, 12, 0, 100);
+            var gray = Read(detector, side, 110, 50, 171, 0, 4, 116);
+            var small = Read(detector, side, 110, 50, 171, 3, -4, 133);
+            var moved = Read(detector, side, 258, 29, 171, 17, 3, 150);
+            foreach (var reading in new[] { first, gray, small, moved })
+                if (Math.Abs(reading.Span - 171) > 1e-6 || reading.Width != 21 ||
+                    Math.Abs(reading.Progress - .4) > .015 || Math.Sign(reading.Curvature) != -side ||
+                    Math.Abs(reading.Curvature - first.Curvature) > 1e-6)
+                    throw new Exception($"The fixed shell changed with the cap or camera: {reading}");
             if (first.ParkedLine.HasValue || !gray.ParkedLine.HasValue)
                 throw new Exception("The transverse line needs two matching observations.");
-            var moved = Read(detector, side, 258, 29, 215, 0, 3, 167, .18);
-            if (moved.ParkedLine.HasValue || Math.Abs(moved.Progress - zoom.Progress) > .01)
+            var movingLine = Read(detector, side, 258, 29, 171, 0, 3, 167, .18);
+            if (movingLine.ParkedLine.HasValue || Math.Abs(movingLine.Progress - moved.Progress) > .01)
                 throw new Exception("A moving marker influenced fill.");
             detector.Reset();
-            if (Read(detector, side, 110, 50, 175, 0, 0, 184).ParkedLine.HasValue)
+            if (Read(detector, side, 110, 50, 171, 0, 0, 184).ParkedLine.HasValue)
                 throw new Exception("Marker identity leaked across attempts.");
-            // Theater shot 1. The bright wood under the lower end keeps the
-            // core above the dark-edge threshold while both rails end together.
-            var wood = Fit(detector, side, 110, 50, 175, 12, 0, 200, .12, floorHalfWidth: .12);
-            if (wood is not { } floor || Math.Abs(floor.Foot - 225) > 2 ||
+            var wood = Fit(detector, side, 110, 50, 171, 12, 0, 200, .12, floorHalfWidth: .12);
+            if (wood is not { } floor || Math.Abs(floor.Foot - 221) > 2 ||
                 Math.Abs(floor.Progress - first.Progress) > .01)
                 throw new Exception($"Lost the meter against bright flooring: {wood}");
-            if (Fit(detector, side, 110, 50, 175, 12, 0, 217, .12, floorHalfWidth: .028) != null)
+            if (Fit(detector, side, 110, 50, 171, 12, 0, 217, .12, floorHalfWidth: .028) != null)
                 throw new Exception("A bright stripe under only the core was accepted as a lower rim.");
+            if (Fit(detector, side, 110, 50, 171, 12, 0, 230, .12, .12, paleFloor: true) is not { } pale ||
+                Math.Abs(pale.Foot - 221) > 2 || Math.Abs(pale.Progress - first.Progress) > .01)
+                throw new Exception("The fixed meter lost the foot over a pale court line.");
+            foreach (double cap in new[] { 0d, 10d })
+            {
+                Fit(detector, side, 110, 50, 171, cap, 2, 240, .12, 0, .622);
+                Fit(detector, side, 126, 57, 171, cap, -2, 257, .18, 0, .075);
+            }
+            foreach (int height in new[] { 720, 1080, 1440, 2160 })
+            {
+                double scale = height / 1440d;
+                var scaled = Read(detector, side, 260, 50, 171 * scale, 9 * scale, 0, 300);
+                if (Math.Abs(scaled.Span - 171 * scale) > 1e-6 || scaled.Width != 21 * scale ||
+                    Math.Abs(scaled.Progress - .4) > .025)
+                    throw new Exception($"The full capture resolution did not fix the meter scale at {height}p: {scaled}");
+            }
         }
         DuplicateFits();
         GrayStripClutter();
         OpeningColor();
         TipRatio();
         Curves();
-        Console.WriteLine("SUCCESS Physical rim, rail fit, fill, zoom, marker motion and isolated shot groups.");
+        Console.WriteLine("SUCCESS Physical rim, fixed scale, fill, camera movement, marker motion and isolated shot groups.");
     }
 
     private static void GrayStripClutter()
@@ -81,37 +97,41 @@ internal static class MeterShellChecks
 
     private static NbaMeterDetector.Shell Read(NbaMeterDetector detector, int side, double cx, double top,
         double h, double green, double shift, int ms, double tick = .12) =>
-        Fit(detector, side, cx, top, h, green, shift, ms, tick, 0) ?? throw new Exception($"Missing shell at {ms}.");
+        Fit(detector, side, cx, top, h, green, shift, ms, tick, 0) ?? throw new Exception($"Missing shell at {ms}, span {h}, side {side}.");
 
     private static NbaMeterDetector.Shell? Fit(NbaMeterDetector detector, int side, double cx, double top,
-        double h, double green, double shift, int ms, double tick, double floorHalfWidth)
+        double h, double green, double shift, int ms, double tick, double floorHalfWidth, double? verifyGap = null,
+        bool paleFloor = false)
     {
-        var pixels = new byte[W * H * 4];
-        // Project each pixel onto a quadratic channel. Its two end faces and
-        // the transverse line are perpendicular to the local tangent.
-        for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++)
+        double scale = h / 171;
+        int w = (int)Math.Round(W * scale), height = (int)Math.Round(H * scale);
+        var pixels = new byte[w * height * 4];
+        // Paint the HUD independently, using radial distance to the middle
+        // of the rail and tilted end faces. The background can hide a rim.
+        double radius = 122 * scale, mid = 79 * scale;
+        double centerX = cx - side * Math.Sqrt(radius * radius - mid * mid);
+        for (int y = 0; y < top + 1.2 * h; y++)
+        for (int x = Math.Max(0, (int)(cx - .5 * h)); x <= cx + .5 * h; x++)
         {
-            double t = (y - top) / h;
-            for (int pass = 0; pass < 4; pass++)
-            {
-                double k = side * (.69 - 1.52 * t);
-                t += ((x - cx - side * h * t * (.69 - .76 * t)) * k + y - top - t * h) / (h * (1 + k * k));
-            }
-            double off = Math.Abs(x - cx - side * h * t * (.69 - .76 * t)) *
-                Math.Sqrt(1 + Math.Pow(.69 - 1.52 * t, 2)) / h;
-            int i = (y * W + x) * 4;
+            double dx = (x - centerX) * side, dy = y - top - mid;
+            if (dx <= 0) continue;
+            double length = double.Hypot(dx, dy);
+            double t = (dy * radius / length + mid) / h;
+            double off = Math.Abs(length - radius) / h;
+            int i = (y * w + x) * 4;
             byte shade = 72;
             if (t is >= 0 and <= 1 && off <= .062)
             {
                 shade = off >= .054 || t < .009 ? (byte)141 : (byte)105;
-                if (t >= .622 && off < .026) shade = 183;
+                if (t >= (verifyGap ?? .622) && off < .026) shade = 183;
                 if (Math.Abs(t - tick) < .012) shade = 186;
             }
             pixels[i] = pixels[i + 1] = pixels[i + 2] = shade;
             if (t > 1 && off < floorHalfWidth)
             {
-                pixels[i] = 116; pixels[i + 1] = 184; pixels[i + 2] = 216;
+                pixels[i] = paleFloor ? (byte)150 : (byte)116;
+                pixels[i + 1] = paleFloor ? (byte)160 : (byte)184;
+                pixels[i + 2] = paleFloor ? (byte)170 : (byte)216;
             }
             if (off < .057 && t > 0 && t * h < green)
             {
@@ -120,7 +140,18 @@ internal static class MeterShellChecks
         }
         var hint = new NbaMeterDetector.Measurement(default, .25, .99, h * 1.02, cx, top + h * .02 + shift,
             side * .19 * h, -side * .07 * h, .10 * h) { MeasuredFill = true, InferredCap = green == 0 };
-        return detector.ReadShell(pixels, W, H, W * 4, hint, At(ms));
+        var shell = detector.ReadShell(pixels, w, height, w * 4, hint, At(ms));
+        if (verifyGap is { } fraction)
+        {
+            double x = cx, y = top + shift;
+            var gap = detector.ReadEndpoint(pixels, w, height, w * 4, ref x, ref y, side, 17.5 * scale,
+                174.8 * scale, green == 0, out var extent);
+            if (shell is null || gap is not { } measured || extent is not { } filled ||
+                Math.Abs(measured - h * fraction) > 2 || Math.Abs(measured + filled - h) > 1e-6 ||
+                Math.Abs(y - top) > 2)
+                throw new Exception($"Fixed rim and endpoint diverged for side {side}, cap {green}, gap {fraction * h}: rim {y}, gap {gap}, fill {extent}.");
+        }
+        return shell;
     }
 
     private static void TipRatio()
@@ -151,6 +182,14 @@ internal static class MeterShellChecks
             if (ratio is not (>= .13 and <= .20) ||
                 detector.OpeningGreen(new MeterPixels(frame, W, H), W, H, W * 4, meter) != ratio)
                 throw new Exception($"Scale, orientation or the packed color mask changed the green ratio ({ratio}).");
+            // A misleading color centroid cannot move the fixed patch. A
+            // provisional flat strip can still report genuine visible color.
+            var displaced = meter with { VisibleCap = (150 + side * 12, 76) };
+            var beforeFit = meter with { Geometry = null, VisibleCap = (150, 60), Height = span * .92 / .90 };
+            if (detector.OpeningGreen(pixels, W, H, W * 4, displaced) != ratio ||
+                detector.OpeningGreen(new MeterPixels(frame, W, H), W, H, W * 4, beforeFit) is not (>= .13 and <= .20) ||
+                detector.OpeningGreen(pixels, W, H, W * 4, beforeFit with { VisibleCap = null }) is not null)
+                throw new Exception("The projected rim displaced a visible tip or a missing patch became zero green.");
         }
     }
 

@@ -4,34 +4,35 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 // validates every change and is the only owner of the active correction.
 internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 {
+    private readonly record struct MissSize(double Widths, bool Resolved);
+    private bool _pendingResolved;
+    internal readonly record struct FillAdjustment(double GapPx, double? TravelMs, double CalculatedDeltaMs);
+    internal FillAdjustment? Calculation { get; private set; }
     private double? _early, _late;
     private string? _pending;
-    private double? _pendingError;
-    private double? _lastTopProgress, _verifiedProgress;
+    private FillAdjustment? _pendingError;
     internal double? ExpectedCorrection { get; private set; }
-    // A positive run means Early, a negative run means Late. Unlike the
-    // confirmation pair, this count can follow an accepted change of timing.
-    internal int FullMissRun { get; private set; }
-    internal bool AtLimit { get; private set; }
+    // Full misses control the fallback only when a gap cannot be measured.
+    private int FullMissRun { get; set; }
     private bool _mixed;
     private int _lastAdjustment;
     private double _fineStep;
-    internal int RequiredCount => _mixed ? 3 : 2;
-    internal void StopAcceleration() => FullMissRun = 0;
+    internal void StopAcceleration()
+    {
+        FullMissRun = 0;
+    }
 
     // Switching layouts or a rejected host update breaks a run of misses.
-    // Only retain the phase of two verified top finishes on this layout.
-    internal void Restart(bool resetBaseline = false)
+    internal void Restart()
     {
         _early = _late = ExpectedCorrection = null;
         _pending = null;
         _pendingError = null;
-        _lastTopProgress = null;
+        _pendingResolved = false;
         StopAcceleration();
         _lastAdjustment = 0;
         _fineStep = 0;
-        AtLimit = _mixed = false;
-        if (resetBaseline) _verifiedProgress = null;
+        _mixed = false;
     }
 
     // Normalize by meter width. A given pixel count does not represent a
@@ -66,8 +67,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         return Math.Max(peak, f.ClosestPx) <= tolerance && retreat > tolerance ? retreat / f.CapWidthPx : null;
     }
 
-    // Only the independent, visible strip may narrow a minimal-green step.
-    // A masked stop alone carries no directional or distance information.
+    // Only the independent, visible strip can resolve a small gap on a gray tip.
     private static double? StripError(string timing, NbaMeterFinish? finish)
     {
         if (finish is not { CapWidthPx: >= 5, Fill: { Reliable: true } f }) return null;
@@ -80,88 +80,111 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         return gap is > 0 && double.IsFinite(gap.Value) ? gap / finish.CapWidthPx : null;
     }
 
-    // A stroke already farther along than a pair of verified top finishes
-    // is weak evidence for a large move later. Use the same check in reverse.
-    private bool OpposesPhase(string timing, NbaMeterFinish? finish) =>
-        _verifiedProgress is { } good && finish?.StrokeShell is { } shell &&
-        (timing == "early" && shell.Progress > good + .03 || timing == "late" && shell.Progress < good - .03);
+    // The tip scan ends at 1.24 widths. For a larger shortfall the curved
+    // ribbon still gives a conservative distance, even on a gray meter.
+    // Direction always comes from the grade. An unresolved endpoint may
+    // corroborate another shot, but cannot establish a large miss by itself.
+    private static MissSize? RibbonMiss(string timing, NbaMeterFinish? finish)
+    {
+        if (finish is not { CapWidthPx: >= 5 } f || !double.IsFinite(f.CapWidthPx)) return null;
+        if (f.Fill is { Reliable: true })
+            return StripError(timing, finish) is { } measured ? new(measured, true) : null;
+        if (f.Samples < 6 || !double.IsFinite(f.ClosestPx + f.StoppedPx) || f.ClosestPx < 0 ||
+            f.StoppedPx < f.ClosestPx) return null;
+        if (timing is "late" or "slightlyLate" && !f.InferredCap && f.Position == "reversed")
+            return new((f.StoppedPx - f.ClosestPx) / f.CapWidthPx, true);
+        if (timing is not ("early" or "slightlyEarly") || f.Position is not ("short" or "unresolved") ||
+            !NbaMeterFinish.Distant(f.ClosestPx, f.StoppedPx, f.CapWidthPx) ||
+            f.CapRetreat || f.FillRetreatPx > 0 ||
+            f.LastWhiteLinePx is { } tick && Math.Abs(tick - f.StoppedPx) <= .35 * f.CapWidthPx ||
+            f.Fill?.PeakGapPx < f.CapWidthPx) return null;
+        return new(f.ClosestPx / f.CapWidthPx, f.Position == "short");
+    }
+
+    // Keep the time estimate in milliseconds through confirmation. Each
+    // shot supplies its own scale and velocity, including after a zoom.
+    internal static FillAdjustment Calculate(double widths, double bar, double? speed, bool late)
+    {
+        double gap = widths * bar;
+        double? travel = speed is > 0 && double.IsFinite(speed.Value) && double.IsFinite(gap / speed.Value)
+            ? gap / speed.Value : null;
+        // Only when neither phase has a usable speed, scale the ordinary
+        // repeated-grade adjustment by distance. Reduce pixel noise close
+        // to the top and keep increasing linearly beyond one channel width.
+        double magnitude = travel ?? ShotFeedbackAnalysis.RepeatedMissMs * widths * Math.Min(1, widths);
+        return new(gap, travel, late ? -magnitude : magnitude);
+    }
+
+    internal static FillAdjustment? Measure(string timing, NbaMeterFinish? finish, out bool resolved)
+    {
+        resolved = false;
+        if (finish is null) return null;
+        var error = Error(timing, finish) ?? StripError(timing, finish);
+        var size = error is > 0 ? new MissSize(error.Value, true) : RibbonMiss(timing, finish);
+        if (size is not { Widths: > 0 } reading || !double.IsFinite(reading.Widths) ||
+            !double.IsFinite(finish.CapWidthPx)) return null;
+        resolved = reading.Resolved;
+        return Calculate(reading.Widths, finish.CapWidthPx,
+            finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs, timing is "late" or "slightlyLate");
+    }
+
+    internal const double Quantum = .125;
+    internal static double RoundedMagnitude(double ms) => Math.Max(Quantum, Math.Round(ms / Quantum) * Quantum);
+
+    // Prefer timed travel over a width-only estimate, in either order.
+    internal static FillAdjustment? Combine(FillAdjustment? previous, FillAdjustment? current)
+    {
+        if (previous is not { } a) return current;
+        if (current is not { } b) return previous;
+        if (a.TravelMs.HasValue != b.TravelMs.HasValue) return a.TravelMs.HasValue ? a : b;
+        return Math.Abs(a.CalculatedDeltaMs) < Math.Abs(b.CalculatedDeltaMs) ? a : b;
+    }
 
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
-    internal bool CanMoveWithoutPair(string timing, NbaMeterFinish? finish)
+    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int confirmations,
+        NbaMeterFinish? finish = null)
     {
-        if (minimalGreen)
-            return FullMissRun * FullDirection(timing) >= 2 && !_mixed && (_early is null || _late is null);
-        return !_mixed && FullDirection(timing) != 0 && finish is { Position: "short" or "reversed" } &&
-            Error(timing, finish) >= 1 && !OpposesPhase(timing, finish) &&
-            (timing == "early" ? _late : _early) is null;
-    }
-
-    internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int confirmations, NbaMeterFinish? finish = null)
-    {
+        Calculation = null;
         double current = step.PreviousCorrectionMs;
         if (clamped || timing == "excellent")
         {
-            bool confirmed = _pending == "excellent" && ExpectedCorrection == current;
-            var priorPhase = _lastTopProgress;
             Restart();
-            if (!clamped)
-            {
-                ExpectedCorrection = current;
-                _pending = timing;
-                _lastTopProgress = finish?.StrokeShell?.Progress;
-                if (confirmed && priorPhase is { } a && _lastTopProgress is { } b && Math.Abs(a - b) <= .05)
-                    _verifiedProgress = (a + b) / 2;
-            }
+            if (!clamped) ExpectedCorrection = current;
             return step;
         }
-        AtLimit = false;
         int full = FullDirection(timing);
         bool earlier = timing is "late" or "slightlyLate";
-        // A different grade at the same correction, including a previously
-        // visited bracket endpoint, requires three votes in the new direction.
+        // Conflicting grades narrow the step without overriding the selected count.
         bool disputed = _pending is "early" or "slightlyEarly" or "late" or "slightlyLate" &&
             (_pending is "late" or "slightlyLate") != earlier;
         if (disputed || (earlier ? _early : _late) == current)
             _mixed = true;
-        FullMissRun = full != 0 && Math.Sign(FullMissRun) == full ? FullMissRun + full : full;
-
-        // A previous success informs stroke phase, never a local timing limit.
-        double lower = Math.Min(current, -ShotFeedbackAnalysis.MaxAutoCorrectionMs);
-        double upper = Math.Max(current, ShotFeedbackAnalysis.MaxAutoCorrectionMs);
-        if (earlier ? current <= lower : current >= upper)
+        FullMissRun = ShotFeedbackAnalysis.NextStreak(FullMissRun, full);
+        if (confirmations == 1)
         {
-            // The absolute safety bound is never widened.
-            AtLimit = true;
-            ExpectedCorrection = current;
-            _pending = null;
             _pendingError = null;
-            return new(current, current, 0, $"Timing held at the {current:+0.###;-0.###;0} ms automatic limit.");
+            _pendingResolved = false;
         }
-        var measured = minimalGreen ? StripError(timing, finish) : Error(timing, finish);
-        if (_mixed && confirmations < RequiredCount)
-        {
-            if (confirmations > 1 && _pendingError is { } previous)
-                measured = Math.Min(previous, measured ?? previous);
-            _pending = timing;
-            _pendingError = measured;
-            ExpectedCorrection = current;
-            return new(current, current, 0, $"Mixed grades at {current:+0.###;-0.###;0} ms. " +
-                $"{confirmations} of {RequiredCount} matching {(earlier ? "Late" : "Early")} grades.");
-        }
+
+        Calculation = Measure(timing, finish, out bool resolved);
+        var combined = Combine(_pendingError, Calculation);
+        double? measured = combined is { } calculation ? Math.Abs(calculation.CalculatedDeltaMs) : null;
         ExpectedCorrection = step.NextCorrectionMs;
         if (step.DeltaMs == 0)
         {
             _pending = timing;
-            _pendingError = measured;
+            _pendingError = combined;
+            _pendingResolved |= resolved;
             return step;
         }
 
-        // A near miss in either observation limits the size of a paired step.
+        // Retain the streak, but start the next measurement at the new timing.
         bool slight = timing is "slightlyEarly" or "slightlyLate" || _pending is "slightlyEarly" or "slightlyLate";
-        if (_pendingError is { } prior) measured = Math.Min(prior, measured ?? prior);
+        bool confirmed = resolved || _pendingResolved;
         _pending = null;
         _pendingError = null;
+        _pendingResolved = false;
         int direction = Math.Sign(step.DeltaMs);
         double? opposite = direction > 0 ? _late : _early;
         if (direction > 0) _early = current;
@@ -174,52 +197,41 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         }
         // A confirmed change of direction halves the previous fine step.
         // Repeated misses in one direction can resume larger corrections.
-        const double quantum = .125;
+        const double quantum = Quantum;
         bool reversal = _lastAdjustment == -direction;
         if (_mixed || reversal) _fineStep = _fineStep == 0 ? .5 : Math.Max(quantum, _fineStep / 2);
         else if (!minimalGreen || !opposite.HasValue) _fineStep = 0;
         _lastAdjustment = direction;
         double magnitude;
-        if (minimalGreen)
+        if (confirmed && combined?.TravelMs is { } estimate)
+            magnitude = estimate;
+        else if (minimalGreen)
         {
             magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
                 Math.Abs(FullMissRun) switch { <= 2 => 1, 3 => 2, _ => 4 };
-            // Width fractions are a ceiling, never a conversion to milliseconds.
-            // Retain the faster coarse search for large or unmeasurable misses.
-            magnitude = Math.Min(magnitude, measured switch { < .18 => .25, < .35 => .5, < .60 => 1, _ => 4 });
+            if (_fineStep == 0 && !opposite.HasValue && confirmed && Calculation.HasValue && measured is { } delta)
+                magnitude = delta;
+            if (measured is { } limit) magnitude = Math.Min(magnitude, limit);
         }
         else
         {
-            magnitude = measured switch
-            {
-                < .15 => quantum,
-                < .18 => .25,
-                < .35 => .5,
-                < .4 => 1,
-                < .85 => 2,
-                < 1 => 4,
-                < 1.5 => 6,
-                >= 1.5 => 8,
-                _ => finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
-                    ? 2 : Math.Min(4, Math.Abs(step.DeltaMs))
-            };
-            if (slight || OpposesPhase(timing, finish) || finish?.Position == "unresolved" && measured.HasValue)
-                magnitude = Math.Min(2, magnitude);
+            magnitude = (confirmed ? measured : null) ?? (finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
+                ? 2 : Math.Abs(step.DeltaMs));
+            if (!measured.HasValue && slight) magnitude = Math.Min(2, magnitude);
             if (_fineStep > 0) magnitude = Math.Min(_fineStep, magnitude);
         }
-        if (_mixed || slight) FullMissRun = 0;
+        if (_mixed || slight) StopAcceleration();
         _mixed = false;
+        // Round only at the controller's existing calibration resolution.
+        if (measured.HasValue) magnitude = RoundedMagnitude(magnitude);
         if (opposite is { } bound)
         {
             double gap = Math.Abs(bound - current);
             double half = Math.Min(gap, Math.Max(quantum, Math.Round(gap / (2 * quantum)) * quantum));
             magnitude = Math.Min(half, magnitude);
         }
-        double next = Math.Clamp(current + direction * magnitude, lower, upper);
+        double next = current + direction * magnitude;
         ExpectedCorrection = next;
-        AtLimit = direction < 0 ? next <= lower : next >= upper;
-        if (next == current)
-            return new(current, current, 0, $"Timing held at the {current:+0.###;-0.###;0} ms limit.");
         if (next == step.NextCorrectionMs) return step;
         return new(current, next, next - current,
             $"{(coverage ? "Coverage" : "Distance")} feedback moved the correction from {current:+0.###;-0.###;0} to {next:+0.###;-0.###;0} ms.");

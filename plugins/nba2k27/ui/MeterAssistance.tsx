@@ -22,6 +22,11 @@ const fmt = (v: unknown, digits = 1) => typeof v === 'number' && Number.isFinite
 
 type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean };
 const emptySettings = {};
+const maxMissCount = 2_147_483_647; // The plugin stores this as an Int32.
+const preferenceKeys = ['consecutiveMissesRequired', 'poseDetection', 'poseMeterSearch', 'poseShotGrouping'] as const;
+type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKeys[number], 'consecutiveMissesRequired'>> & {
+  consecutiveMissesRequired: number | '';
+};
 
 export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile }: VisionWorkspaceProps & { editProfile: (profile?: any) => void }) {
   const saved = state.settings ?? emptySettings;
@@ -33,6 +38,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [config, setConfig] = useState<any>(() => initialConfig(saved, state.assistance));
   const [timing, setTiming] = useState<any>(() => initialTiming(saved));
   const [dirty, setDirty] = useState(false);
+  // Save only changed preferences while a session is running. Game edits stay separate.
+  const [draft, setDraft] = useState<Partial<PluginPreferences>>({});
+  const hasDraft = Object.keys(draft).length !== 0;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [copying, setCopying] = useState(false);
@@ -56,13 +64,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       if (pending) { pending.cancelled = true; if (pending.armAttempted) void pauseOutput(); }
     };
   }, []);
-  useUnsavedChanges(dirty);
+  useUnsavedChanges(dirty || hasDraft);
 
   useEffect(() => {
     const profileChanged = previousProfileId.current !== (profile?.id ?? '');
     if (profileChanged) previousProfileId.current = profile?.id ?? '';
     if (dirty && !profileChanged) return;
-    if (profileChanged) setDirty(false);
+    if (profileChanged) { setDirty(false); setDraft({}); }
     setConfig(initialConfig(saved, state.assistance));
     setTiming(initialTiming(saved));
   }, [saved, state.assistance, dirty, profile?.id]);
@@ -73,6 +81,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const calibration = state.assistance ?? {};
   const tuning = config.autoOcrTiming !== false;
   const liveTuning = !!state.supportsFeedbackTuning && !!saved.pluginAssistance?.enabled;
+  const livePreferences = !!state.supportsFeedbackPreferences && !!saved.pluginAssistance?.enabled && !!calibration.key;
   const preset = saved.pluginAssistance?.timingPresets?.[calibration.key];
   const tracking = Number(output.shotToken) > 0;
   const lastAttempt = tracking ? undefined : s.lastAttempt;
@@ -82,7 +91,17 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const diagnostic = s.diagnosticRecording;
   const recordingDiagnostics = !!diagnostic?.isRecording;
   const savingDiagnostics = !!diagnostic && !diagnostic.isRecording && !diagnostic.isFinalized;
-  const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty;
+  const { consecutiveMissesRequired: missCount, poseDetection, poseMeterSearch, poseShotGrouping } = { ...config, ...draft };
+  const validCount = Number.isInteger(missCount) && missCount >= 1 && missCount <= maxMissCount;
+  const savedPreferences = !livePreferences && dirty ? initialConfig(saved) : null;
+  const preferencesChanged = !!savedPreferences && preferenceKeys.some(key => config[key] !== savedPreferences[key]);
+  const preferencesBlocked = !profile ? 'Choose a shot profile to change these settings.'
+    : livePreferences ? ''
+    : recordingDiagnostics || savingDiagnostics || s.training?.isRecording ? 'Finish recording to change these settings.'
+    : output.armed ? 'Pause auto-assistance to change these settings.' : '';
+  const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
+  const cannotApply = working || !!output.armed || !profile || !dirty || (!livePreferences && !validCount) || (preferencesChanged && !!preferencesBlocked);
+  const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const nativeStats = s.streamTelemetry?.direct;
   const streamStats = nativeStats ?? s.streamTelemetry?.latest;
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
@@ -136,6 +155,24 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   async function save(next = config, restart = false) {
     await run('signalConfigure', { ...meterArguments(next, timing), restart });
     if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
+  }
+  function editPreference<K extends keyof PluginPreferences>(key: K, value: PluginPreferences[K]) {
+    if (!livePreferences) return edit(key, value);
+    setDraft(old => {
+      const next = { ...old, [key]: value };
+      if (value === config[key]) delete next[key];
+      return next;
+    });
+  }
+  async function applyPreferences() {
+    if (!livePreferences || !profile || !validCount || !hasDraft) return;
+    try {
+      await run('feedbackTuningSet', { profileId: profile.id, configurationKey: calibration.key, preferences: draft });
+      if (lifecycle.current.mounted && previousProfileId.current === profile.id) {
+        setConfig((old: any) => ({ ...old, ...draft }));
+        setDraft({});
+      }
+    } catch { /* Keep the draft for retry or discard. */ }
   }
   async function changeTuning(enabled: boolean) {
     const epoch = profileEpoch.current;
@@ -246,27 +283,95 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
 
   const captureControl = locked
     ? <Button active={!!session.running} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => void stopPreview()}>{direct ? 'Stop detection' : 'Stop preview'}</Button>
-    : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
+    : <Button active={false} aria-pressed={undefined} disabled={working || !profile?.usesShotMeter || !source || (!livePreferences && !validCount)} busy={busy === 'start'} onClick={() => void preview()}>{direct ? 'Start detection' : 'Start preview'}</Button>;
+
+  const settingsActions = dirty && profile && (
+    <div className="button-group meter-game-actions">
+      <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
+        onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
+      <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
+    </div>
+  );
 
   return <div className="page-stack meter-workflow">
+    <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
+      <div className="stack">
+        <div className="meter-shot-controls" role="group" aria-label="Shot controls">
+          <Toggle label="Auto-assistance" checked={!!output.armed}
+            description={output.armed ? 'On. Releases your shot using the current timing.'
+              : busy === 'start' || busy === 'armedSet' ? 'Updating assistance…'
+              : 'Off. Turn on to time your release when you press the shot control.'}
+            disabled={!output.armed && (working || !ready)}
+            onChange={enabled => { if (enabled) void begin(); else void pauseAssistance(); }} />
+          <Toggle label="Auto-tune shot timing" checked={!!profile?.usesShotMeter && tuning}
+            description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
+              : !liveTuning && session.running ? 'Stop detection to change this setting in this version of Studio.'
+              : tuning ? 'On. Adjusts this profile’s timing from shot feedback.'
+              : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
+            disabled={!profile?.usesShotMeter || working || !!s.stopping || (!liveTuning && (dirty || locked))}
+            onChange={enabled => void changeTuning(enabled)} />
+        </div>
+        {error && <Notice tone="danger">{error}</Notice>}
+        {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
+        {output.armed && output.message && <StatusText>{output.message}</StatusText>}
+      </div>
+    </Card>
+
+    <Card title="Plugin settings" description={preferencesBlocked || 'Changes apply to this profile starting with the next shot.'}>
+      <div className="stack">
+        <Field label="Consecutive misses required" className="meter-miss-count"
+          info="Auto-tuning counts consecutive Early or Late results separately for each timing group in this profile."
+          hint={missCount > maxMissCount ? 'Enter a value no higher than 2,147,483,647.'
+            : !validCount ? 'Enter a whole number of at least 1.'
+            : 'Set to 1 to adjust on the first eligible miss. Once the count is reached, each matching miss can adjust timing until the fill stops at the top or the direction changes.'}>
+          <Input type="number" required min={1} max={maxMissCount} step={1} aria-invalid={!validCount}
+            value={missCount} disabled={preferencesDisabled}
+            onChange={e => editPreference('consecutiveMissesRequired', e.target.value === '' ? '' : e.target.valueAsNumber)} />
+        </Field>
+        <div className="meter-shot-controls" role="group" aria-label="Pose settings">
+          <Toggle label="Pose detection" checked={poseDetection} disabled={preferencesDisabled}
+            description={!poseDetection ? 'Off. Your pose settings are saved for when you turn detection back on.'
+              : !poseMeterSearch && !poseShotGrouping ? 'Diagnostics only. Pose data has no effect on shot timing or meter search.'
+              : 'Tracks the shooter’s movement at the start of each rhythm shot.'}
+            onChange={value => editPreference('poseDetection', value)} />
+          <Toggle label="Use pose to find the meter" checked={poseDetection && poseMeterSearch}
+            disabled={preferencesDisabled || !poseDetection}
+            description="Search near the shooter first, then widen the search if the meter is missing."
+            onChange={value => editPreference('poseMeterSearch', value)} />
+          <Toggle label="Use pose for shot timing" checked={poseDetection && poseShotGrouping}
+            disabled={preferencesDisabled || !poseDetection}
+            description="Use movement, catches and defensive pressure to choose the shot’s timing group."
+            onChange={value => editPreference('poseShotGrouping', value)} />
+        </div>
+      </div>
+      {livePreferences && hasDraft && (
+        <div className="button-group meter-game-actions">
+          <Button variant="primary" disabled={preferencesDisabled || !validCount}
+            busy={busy === 'feedbackTuningSet'} onClick={() => void applyPreferences()}>Apply settings</Button>
+          <Button disabled={working} onClick={() => setDraft({})}>Discard changes</Button>
+        </div>
+      )}
+      {preferencesChanged && settingsActions}
+    </Card>
+
     <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
       <div className="meter-game-grid">
-        <Field label="Gamertag" info="Exact displayed text and capitalization for automatic pose/capture setup.">
-          <Input value={config.gamertag ?? ''} maxLength={32} disabled={locked || working} placeholder="Your displayed gamertag"
+        <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup.">
+          <Input value={config.gamertag ?? ''} maxLength={32} disabled={locked || working} placeholder="Displayed gamertag"
             onChange={e => edit('gamertag', e.target.value)} />
         </Field>
-        <Field label="Shot Meter Graphic">
+        <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting so detection uses the matching meter shape.">
           <Select value={config.shotMeterGraphic} disabled={locked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
             <SelectOption value="Curve">Curve</SelectOption>
             <SelectOption value="Arrow 2">Arrow 2</SelectOption>
           </Select>
         </Field>
-        <Field label="Shot Meter Size">
+        <Field label="Shot Meter Size" info="Match your NBA 2K27 Shot Meter Size setting. Large is currently supported.">
           <Select value={config.shotMeterSize} disabled={locked || working} onValueChange={v => edit('shotMeterSize', v)}>
             <SelectOption value="Large">Large</SelectOption>
           </Select>
         </Field>
-        <Field label="Shot Meter Placement">
+        <Field label="Shot Meter Placement" info="Match your NBA 2K27 Shot Meter Placement setting. To The Side is currently supported.">
           <Select value={config.shotMeterPlacement} disabled={locked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
             <SelectOption value="To The Side">To The Side</SelectOption>
           </Select>
@@ -275,13 +380,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       {config.shotMeterGraphic === 'Arrow 2' && (
         <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
       )}
-      {dirty && profile && (
-        <div className="button-group meter-game-actions">
-          <Button variant="primary" disabled={working || !!output.armed} busy={busy === 'signalConfigure'}
-            onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
-          <Button disabled={working} onClick={() => { setConfig(initialConfig(saved, state.assistance)); setTiming(initialTiming(saved)); setDirty(false); }}>Discard changes</Button>
-        </div>
-      )}
+      {!preferencesChanged && settingsActions}
     </Card>
 
     <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
@@ -294,7 +393,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           onSelect={id => { void switchProfile(id); }}
           onCreate={() => editProfile()}
         />
-        <Button disabled={!profile || locked || working || dirty} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
+        <Button disabled={!profile || locked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
         <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
       </div>
       {copying && profile && (
@@ -341,7 +440,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
       {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} actions={captureControl} />}
       <div className="meter-controls">
-        <Card title="Meter assistance" actions={direct ? captureControl : undefined}>
+        <Card title="Detection and feedback" actions={direct ? captureControl : undefined}>
           <div className="stack">
             <div className="meter-readiness" aria-label="Connection readiness">
               <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
@@ -357,28 +456,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               </div>
             </div>
             {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
-            {error && <Notice tone="danger">{error}</Notice>}
-            {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
-            {output.armed ? (
-              <div className="stack-sm">
-                <StatusText live>Meter assistance is on.</StatusText>
-                {output.message && <StatusText>{output.message}</StatusText>}
-                <Button active={true} aria-pressed={undefined} onClick={() => void pauseAssistance()}>Pause assistance</Button>
-              </div>
-            ) : (
-              <Button active={false} aria-pressed={undefined} className="meter-primary" disabled={working || !ready}
-                busy={busy === 'start' || busy === 'armedSet' || busy === 'signalConfigure'} onClick={() => void begin()}>
-                <Icon name="play" size={18} />Start assistance
-              </Button>
-            )}
-            {profile?.usesShotMeter && (
-              <Toggle label="Auto-tune shot timing" checked={tuning}
-                description={!liveTuning && session.running ? 'Stop detection to change this setting in this version of Studio.'
-                  : tuning ? 'Adjust timing from shot feedback. Turn off to save the current timings for this profile.'
-                  : `Saved normal timing is ${milliseconds(strokeCorrection)} ms. Shot feedback stays on.`}
-                disabled={working || !!s.stopping || (!liveTuning && (dirty || locked))}
-                onChange={enabled => void changeTuning(enabled)} />
-            )}
             {session.running && profile?.usesShotMeter &&
               config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
               Number.isFinite(calibration.minimalGreenSeedMs) && (
@@ -557,7 +634,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         ))}
       </div>
       <div className="button-group">
-        <Button variant="primary" disabled={working || !!output.armed || !profile || !dirty} busy={busy === 'signalConfigure'}
+        <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
           onClick={() => { void save(config, true).catch(() => {}); }}>Apply settings</Button>
         {dirty && (
           <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>

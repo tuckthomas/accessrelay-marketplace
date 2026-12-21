@@ -83,6 +83,9 @@ internal static class PoseGatherChecks
         }
         Lifetime(170);
         Lifetime(410);
+        Lifetime(170, enabled: false);
+        Lifetime(410, search: false);
+        Preferences();
         Console.WriteLine("SUCCESS pre-meter poses, ambiguous identity, motion, catch, contest, grid and acquisition cutoff.");
     }
 
@@ -97,11 +100,34 @@ internal static class PoseGatherChecks
             Acquired ? new(new(.4, .5, .08, .2), .15, .95, 175, 50, 50, Thickness: 18) { MeasuredFill = true } : null;
     }
 
-    private static void Lifetime(int acquiredAt)
+    private static void Preferences()
+    {
+        var timing = new NbaShotTiming();
+        var fade = Analyze("fade");
+        foreach (bool enabled in new[] { false, true })
+        foreach (bool search in new[] { false, true })
+        foreach (bool grouping in new[] { false, true })
+        {
+            timing.PoseOptions = new NbaMeterSettings
+                { PoseDetection = enabled, PoseMeterSearch = search, PoseShotGrouping = grouping }.PoseOptions;
+            var shot = timing.Begin(Shot(0), "key", false);
+            timing.PoseOptions = new(!enabled, !search, !grouping);
+            var result = timing.LockGather(shot, "key", fade);
+            if (result.Pose.MeterSearch != (enabled && search) || result.Moving != (enabled && grouping) ||
+                (result.Variant != null) != (enabled && grouping) || (result.Gather != null) != enabled)
+                throw new Exception("Pose settings changed the wrong part of an in-flight shot.");
+            if (timing.Begin(Shot(0) with { ShotToken = 4 }, "key", true) is not { Moving: true } next ||
+                next.Pose.Enabled == enabled)
+                throw new Exception("The next shot ignored updated preferences or lost controller movement.");
+        }
+    }
+
+    private static void Lifetime(int acquiredAt, bool enabled = true, bool search = true)
     {
         var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Test", 83, 91, "A", "B", "C", true, "Push");
         var detector = new Detector();
-        using var predictor = new NbaMeterPredictor(profile, new() { HoldMs = 0, TargetProgress = .75 },
+        using var predictor = new NbaMeterPredictor(profile, new() { HoldMs = 0, TargetProgress = .75,
+                PoseDetection = enabled, PoseMeterSearch = search },
             VisionSettings.Default, detector);
         byte[] pixels = new byte[160 * 90 * 4];
         for (int ms = 0; ms <= acquiredAt + 40; ms += 10)
@@ -109,9 +135,10 @@ internal static class PoseGatherChecks
             detector.Acquired = ms >= acquiredAt;
             var context = Shot(ms, Person(.5));
             predictor.Observe(pixels, 160, 90, 640, ms + 1, 1, At(ms), context);
-            if (predictor.PoseRequest.HasValue != (ms < Math.Min(acquiredAt, 350)) ||
+            if (predictor.PoseDetectionEnabled != enabled ||
+                predictor.PoseRequest.HasValue != (enabled && ms < Math.Min(acquiredAt, 350)) ||
                 predictor.PoseRequest is { } r && r.UntilTicks != At(350) ||
-                detector.Acquired && detector.Area.HasValue)
+                (detector.Acquired || !enabled || !search) && detector.Area.HasValue)
                 throw new Exception($"Unexpected pose request at {ms} ms with meter at {acquiredAt}.");
         }
     }

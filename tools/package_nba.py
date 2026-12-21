@@ -6,6 +6,7 @@ from package_sources import implementation_files
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/nba2k27'
+RUNTIME_CONTRACT = 16
 parser = argparse.ArgumentParser()
 parser.add_argument('--sdk', type=Path, default=Path(os.environ.get('ACCESSRELAY_SDK_ROOT', ROOT.parent / 'AccessRelayStudio-Source')))
 parser.add_argument('--model-cache', type=Path)
@@ -63,7 +64,7 @@ for name, digest in expected.items():
     add(source, 'capture-models/' + name, 'captureModel')
 sources = implementation_files(PLUGIN)
 provenance = target / 'data/source.json'
-provenance.write_text(json.dumps(dict(plugin='plugins/nba2k27', contractVersion=15,
+provenance.write_text(json.dumps(dict(plugin='plugins/nba2k27', contractVersion=RUNTIME_CONTRACT,
     sources={str(file.relative_to(ROOT)).replace('\\','/'): hashlib.sha256(file.read_bytes().replace(b'\r\n', b'\n')).hexdigest() for file in sources}), indent=2) + '\n', encoding='utf-8', newline='\n')
 add(provenance, 'data/source.json', 'data')
 controller_trainer = json.loads((PLUGIN / 'controller-trainer.json').read_text(encoding='utf-8'))
@@ -75,7 +76,7 @@ manifest = dict(
     trainingAdapter='nba2k27-training-v1', visionAdapter='temporal-release-v1',
     runtime=dict(
         assembly='runtime/accessrelay.nba2k27.dll', factory='EliteScriptStudio.Packs.Nba2K27.NbaPluginFactory', uiEntry='ui/index.js',
-        trainingEntry='training/Run-NbaTraining.py', modelDirectory='capture-models', contractVersion=15,
+        trainingEntry='training/Run-NbaTraining.py', modelDirectory='capture-models', contractVersion=RUNTIME_CONTRACT,
         auditEntry='training/Audit-VisionDataset.py', experimentsEntry='training/Run-VisionExperiments.py'
     ),
     controllerTrainer=controller_trainer,

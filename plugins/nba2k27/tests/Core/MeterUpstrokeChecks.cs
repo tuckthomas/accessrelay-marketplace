@@ -35,11 +35,13 @@ internal static class MeterUpstrokeChecks
             "none", i, Guid.NewGuid().ToString("N"), width, height, context, 2, 48, "rhythm", 6, 54)).ToArray() };
         var store = new NbaMeterTimingStore(directory.Path, profile.Id, context);
         CheckPracticeHandoff(profile, config, settings, store);
-        var clipped = new NbaMeterDetector.Measurement(new(.35, .4, .04, .17), .186, .95, 135, 800, 600)
-            { MeasuredFill = true, FillTopFromCap = 107 };
-        var stabilized = NbaMeterDetector.StabilizeHeight(clipped, 150, height);
-        if (stabilized.Progress is <= .24 or >= .29 || stabilized.FillTopFromCap != 107)
-            throw new Exception("A briefly clipped bottom edge hid the advancing fill or introduced a phase jump.");
+        // Cached or clipped rail measurements cannot resize the current capture.
+        var cachedDetector = new NbaMeterDetector(config);
+        cachedDetector.RestoreRails(new(135, 15));
+        cachedDetector.Detect(new byte[width * height * 4], width, height, width * 4);
+        if (cachedDetector.Rails is not { } fixedRails || Math.Abs(fixedRails.HeightPx * .90 - 171 * .92) > 1e-6 ||
+            fixedRails.ThicknessPx != 17.5 || !cachedDetector.RailsChanged)
+            throw new Exception("A previously clipped bottom edge changed the Large Curve timing scale.");
         // Existing installations of beta.4 have the six fixed levels in a version 1 file.
         string legacyFile = Path.Combine(directory.Path, "MeterTiming", $"{profile.Id:N}.{context}.{width}x{height}.json");
         File.WriteAllText(legacyFile, JsonSerializer.Serialize(new { version = 1, contextKey = context, width, height, sweeps = fixture.References }));

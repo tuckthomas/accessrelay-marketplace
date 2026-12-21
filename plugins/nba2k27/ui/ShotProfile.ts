@@ -31,7 +31,8 @@ export const meterDefaults = {
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
   strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
-  autoOcrTiming: true, gameBuild: '',
+  autoOcrTiming: true, consecutiveMissesRequired: 2, gameBuild: '',
+  poseDetection: true, poseMeterSearch: true, poseShotGrouping: true,
 };
 
 export const paddleTriggers = ['largeRight', 'largeLeft', 'smallRight', 'smallLeft'];
@@ -55,12 +56,17 @@ export function isDirectionalTrigger(inputMode: string, trigger: string) {
 export function initialConfig(s: any, assistance?: any) {
   const p = s?.pluginAssistance ?? {};
   const shared = assistance?.gameSettings ?? {};
-  const { style: legacyStyle, AutoOcrTiming: importedTuning, ...rest } = p;
+  const { style: legacyStyle, AutoOcrTiming: importedTuning, ConsecutiveMissesRequired: importedCount,
+    PoseDetection, PoseMeterSearch, PoseShotGrouping, ...rest } = p;
   const shotMeterGraphic = shared.shotMeterGraphic ?? p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
   const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
   return {
     ...meterDefaults, ...rest, ...legacyStick,
     autoOcrTiming: p.autoOcrTiming ?? importedTuning ?? meterDefaults.autoOcrTiming,
+    consecutiveMissesRequired: p.consecutiveMissesRequired ?? importedCount ?? meterDefaults.consecutiveMissesRequired,
+    poseDetection: p.poseDetection ?? PoseDetection ?? meterDefaults.poseDetection,
+    poseMeterSearch: p.poseMeterSearch ?? PoseMeterSearch ?? meterDefaults.poseMeterSearch,
+    poseShotGrouping: p.poseShotGrouping ?? PoseShotGrouping ?? meterDefaults.poseShotGrouping,
     gamertag: shared.gamertag ?? p.gamertag ?? '',
     shotMeterGraphic,
     shotMeterSize: shared.shotMeterSize ?? p.shotMeterSize ?? meterDefaults.shotMeterSize,

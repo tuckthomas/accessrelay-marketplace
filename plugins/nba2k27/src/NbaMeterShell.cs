@@ -2,8 +2,8 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal sealed partial class NbaMeterDetector
 {
-    // The locator supplies a search corridor. Fit both edges again in this picture,
-    // so neither the centroid of a changing cap nor a saved screen position sets zero.
+    // The locator only supplies a search corridor. The two rails and foot
+    // locate the fixed artwork in this picture, including during a camera pan.
     internal readonly record struct Shell(double RimX, double Rim, double Foot, double Width, double Curvature,
         double LeadingEdge, double? ParkedLine)
     {
@@ -20,7 +20,7 @@ internal sealed partial class NbaMeterDetector
         double h = shell.Span * (.92 / .90), y = shell.Foot - .96 * h;
         return m with
         {
-            Geometry = shell, Progress = shell.Progress, Height = h,
+            Geometry = shell, MeasuredFill = true, FootOffsetPx = 0, Progress = shell.Progress, Height = h,
             TargetX = shell.RimX + Math.Sign(m.Bow) * .69 * (y - shell.Rim), TargetY = y,
             Bow = Math.Sign(m.Bow) * .19 * h, End = -Math.Sign(m.Bow) * .07 * h,
             Thickness = shell.Width / 1.2, FillTopFromCap = shell.LeadingEdge - y
@@ -31,11 +31,18 @@ internal sealed partial class NbaMeterDetector
     // tangent to the fitted tip, scaled with the shell, on either meter side.
     internal double? OpeningGreen(MeterPixels pixels, int width, int height, int stride, Measurement meter)
     {
-        if (meter.Geometry is not { Span: >= 48 } shell || meter.Bow == 0) return null;
-        double scale = shell.Span / 171, half = 11.5 * scale, above = 9.5 * scale, below = 11.5 * scale;
+        if (!meter.MeasuredFill || meter.Bow == 0) return null;
+        // A verified shell fixes the sampling patch even when the cap shrinks,
+        // disappears or overlaps a court line. Only a provisional flat ribbon
+        // without a shell can supply a separate observed color location.
+        var tip = meter.Geometry.HasValue ? null : meter.VisibleCap;
+        if (meter.Geometry is null && !tip.HasValue) return null;
+        double span = meter.Geometry?.Span ?? meter.Height * .90 / .92;
+        if (!double.IsFinite(span) || span < 48) return null;
+        double scale = span / NbaMeterGeometry.CurveSpan1440, half = 11.5 * scale, above = 9.5 * scale, below = 11.5 * scale;
         double nx = 1 / Math.Sqrt(1 + .69 * .69), ny = -Math.Sign(meter.Bow) * .69 * nx;
         double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
-        double cx = meter.TargetX, cy = meter.TargetY;
+        double cx = tip?.X ?? meter.TargetX, cy = tip?.Y ?? meter.TargetY;
         int radius = (int)Math.Ceiling(half * Math.Sqrt(2));
         if (cx < radius || cy < radius || cx + radius >= width || cy + radius >= height) return null;
         int total = 0, matches = 0;
@@ -47,7 +54,8 @@ internal sealed partial class NbaMeterDetector
             total++;
             if (MatchesCap(pixels, y * stride + x * 4, hue)) matches++;
         }
-        return total > 0 ? (double)matches / total : null;
+        if (total == 0 || matches == 0 && meter.Geometry is null) return null;
+        return (double)matches / total;
     }
 
     private Shell? _shell;
@@ -63,14 +71,24 @@ internal sealed partial class NbaMeterDetector
         _shellTicks = 0;
     }
 
-    private readonly record struct Arc(double X, double Y, double Height, double Slope, double Bend, double Width)
+    // Both mirrored sides share the same centerline. At 1440p the maximum
+    // bow is 79.25 pixels below the rim and the rail center radius is 122.
+    // Only the translation and reflection can vary from frame to frame.
+    private readonly record struct Arc(double X, double Y, int Side, NbaMeterGeometry Shape)
     {
-        internal double Center(double y)
+        internal double Width => Shape.RailWidth;
+        private double Radius => 122 * Shape.Scale;
+        private double Horizontal(double y)
         {
-            double d = y - Y;
-            return X + d * (Slope + Bend * d / Height);
+            double dy = y - Y;
+            return Math.Sqrt(Math.Max(1, Radius * Radius - dy * dy));
         }
-        internal double Tangent(double y) => Slope + 2 * Bend * (y - Y) / Height;
+        internal double Center(double y) => X + Side * (Horizontal(y) - Radius);
+        internal double Tangent(double y) => -Side * (y - Y) / Horizontal(y);
+        internal double Bend => -Side * Shape.Span / (2 * Radius);
+        internal double Foot => Y + (NbaMeterGeometry.CurveSpan1440 - 79.25) * Shape.Scale;
+        internal double Rim => Foot - Shape.Span;
+        internal Arc Move(double dx, double dy) => this with { X = X + dx, Y = Y + dy };
     }
 
     private readonly ref struct ShellImage(MeterPixels source, int width, int height, int stride)
@@ -97,77 +115,51 @@ internal sealed partial class NbaMeterDetector
             return edge;
         }
 
-        internal Arc? Fit(Measurement m)
+        internal Arc? Anchor(double targetX, double targetY, int side, NbaMeterGeometry shape)
         {
-            int side = Math.Sign(m.Bow);
-            double h = m.Height, b = m.Thickness;
-            if (side == 0 || h < 50 || b < 5 || m.TargetY < 0 || m.TargetY + h * .93 >= height) return null;
-            pixels.Queue(m.TargetX, m.TargetY, .40 * h, .16 * h, 1.14 * h);
-            // Least squares for x = a + b*z + c*z² about the middle of the rail.
-            double s1 = 0, s2 = 0, s3 = 0, s4 = 0, x0 = 0, x1 = 0, x2 = 0;
+            if (Locate(targetX, targetY, side, shape) is not { } arc ||
+                Foot(arc, arc.Foot) is not { } bottom || bottom < shape.Span ||
+                Math.Abs(bottom - arc.Foot) > .35 * shape.RailWidth) return null;
+            return arc.Move(0, bottom - arc.Foot);
+        }
+
+        private Arc? Locate(double targetX, double targetY, int side, NbaMeterGeometry shape)
+        {
+            double span = shape.Span, widthPx = shape.RailWidth;
+            double bottom = targetY + .96 * shape.RibbonHeight;
+            if (side == 0 || widthPx < 5 || bottom - span < 0 || bottom >= height) return null;
+            pixels.Queue(targetX, bottom - span, .42 * span, .16 * span, 1.18 * span);
+            // The bright strip supplies a rough starting position. Find the
+            // screen translation supported by both rails. Never fit scale,
+            // curvature or the top edge to the colored blob or white tick.
+            var seed = new Arc(targetX + side * 28 * shape.Scale,
+                bottom - span + 79.25 * shape.Scale, side, shape);
+            double s = 0, ss = 0, e = 0, es = 0;
             int count = 0;
-            Span<double> widths = stackalloc double[15];
-            for (int i = 0; i < widths.Length; i++)
+            for (int i = 0; i < 15; i++)
             {
-                double t = .17 + i * .052, y = m.TargetY + t * h;
-                double expected = m.TargetX + side * h * t * (.69 - .76 * t);
-                double slope = side * (.69 - 1.52 * t), scale = Math.Sqrt(1 + slope * slope);
-                double half = b * .60 * scale;
+                double y = bottom - span * (.83 - i * .052);
+                double expected = seed.Center(y), slope = seed.Tangent(y);
+                double half = widthPx * .5 * Math.Sqrt(1 + slope * slope);
                 double left = Rail(expected - half, y, half, -1), right = Rail(expected + half, y, half, 1);
-                double span = (right - left) / scale;
-                if (!double.IsFinite(span) || span < .89 * b || span > 1.53 * b ||
-                    left < 1 || right >= width - 1) continue;
-                widths[count++] = span;
-                double z = t - .5, z2 = z * z, center = (left + right) / 2;
-                s1 += z; s2 += z2; s3 += z2 * z; s4 += z2 * z2;
-                x0 += center; x1 += z * center; x2 += z2 * center;
+                if (!double.IsFinite(left + right) || left < 1 || right >= width - 1 ||
+                    (right - left) / (2 * half) is < .75 or > 1.27) continue;
+                double residual = (left + right) * .5 - expected;
+                s += slope; ss += slope * slope;
+                e += residual; es += residual * slope;
+                count++;
             }
-            if (count < 7) return null;
-            double a = s2 - s1 * s1 / count, cross = s3 - s1 * s2 / count, c = s4 - s2 * s2 / count;
-            double det = a * c - cross * cross;
-            if (det < .0005) return null;
-            double r1 = x1 - s1 * x0 / count, r2 = x2 - s2 * x0 / count;
-            double slopeFit = (c * r1 - cross * r2) / det, curve = (a * r2 - cross * r1) / det;
-            if (-side * curve / h is < .56 or > 1.04 || Math.Abs(slopeFit / h) > .22) return null;
-            widths[..count].Sort();
-            return new((x0 - slopeFit * s1 - curve * s2) / count, m.TargetY + .5 * h, h,
-                slopeFit / h, curve / h, widths[count / 2]);
+            double det = count * ss - s * s;
+            if (count < 7 || det < .025 * count * count) return null;
+            double dy = (s * e - count * es) / det, dx = (e + s * dy) / count;
+            if (Math.Abs(dy) > widthPx * .65 || Math.Abs(dx) > widthPx * .60) return null;
+            return seed.Move(dx, dy);
         }
 
         private double Cross(Arc arc, double y, double fraction)
         {
             double k = arc.Tangent(y), u = arc.Width * fraction / Math.Sqrt(1 + k * k);
             return At(arc.Center(y) + u, y - k * u);
-        }
-
-        // The shell has a narrow ridge against a shadow across each end. Require
-        // support across the tilted end, including shoulders outside the white fill.
-        internal double? Rim(Arc arc, double guess)
-        {
-            double best = 0;
-            double? edge = null;
-            int radius = (int)Math.Ceiling(arc.Width * .65);
-            for (int j = -radius; j <= radius; j++)
-            {
-                double y = guess + j;
-                if (y < 1 || y >= height - 1 ||
-                    Cross(arc, y + 1, -.47) > 155 && Cross(arc, y + 1, .47) > 155) continue;
-                double score = 0;
-                int support = 0;
-                for (int i = -3; i <= 3; i++)
-                {
-                    double u = i * .115;
-                    double ridge = Cross(arc, y, u);
-                    double outside = Cross(arc, y - 1.6, u);
-                    if (ridge < 112 || ridge - outside < 9) continue;
-                    score += Math.Min(46, ridge - outside);
-                    support++;
-                }
-                if (support < 4) continue;
-                score -= 32 * Math.Abs(j) / radius;
-                if (score > best) { best = score; edge = y; }
-            }
-            return edge;
         }
 
         internal double? Marker(Arc arc, double top, double span)
@@ -227,7 +219,8 @@ internal sealed partial class NbaMeterDetector
         {
             // Over bright hardwood the core can stay above 148 all the way
             // into the court. Find the first tilted cross-section where both
-            // gray rails end and the neutral core gives way to colored floor.
+            // gray rails end. On a pale stripe the fill and the surface can
+            // both be white, but the contrast across the channel disappears.
             for (int j = -radius; j <= radius; j++)
             {
                 double y = Math.Round(guess) + j;
@@ -236,8 +229,11 @@ internal sealed partial class NbaMeterDetector
                 if (end <= 135 || end - darker < 22) continue;
                 var inside = Pixel(pixels, width, height, stride, arc.Center(y - 2), y - 2);
                 var outside = Pixel(pixels, width, height, stride, arc.Center(y + 2), y + 2);
-                if (inside.Chroma <= 44 && Strip(arc, y - 2) >= 152 &&
-                    outside.Chroma > 44 && outside.Luma >= 148) return y;
+                if (inside.Chroma > 44 || Strip(arc, y - 2) < 152 || outside.Luma < 148) continue;
+                if (outside.Chroma > 44) return y - .5;
+                double beyond = Math.Min(Cross(arc, y + 2, -.37), Cross(arc, y + 2, .37));
+                if (beyond > 135 && Strip(arc, y + 2) - beyond < 18 &&
+                    Strip(arc, y - 3) - darker > 36) return y - .5;
             }
             return null;
         }
@@ -246,14 +242,30 @@ internal sealed partial class NbaMeterDetector
         {
             // Walk UP from the foot. A detached white line, even when brilliantly
             // lit, cannot start a run. The fill must be flanked by unlit rails.
-            int start = -1, lit = 0;
+            int start = -1, lit = 0, pending = -1;
             int gap = Math.Max(1, (int)Math.Round(.095 * arc.Width));
+            int markerGap = Math.Max(gap, (int)Math.Ceiling(.54 * arc.Width));
+            bool marker = false;
             for (int y = (int)Math.Round(foot); y > top; y--)
             {
-                if (start == -1 ? foot - y > .32 * arc.Width : start - y > gap + 1) break;
-                if (Cross(arc, y, -.37) > 146 && Cross(arc, y, .37) > 146) continue;
+                if (start == -1 ? foot - y > .32 * arc.Width : start - y > (marker ? markerGap : gap) + 1) break;
                 var center = Pixel(pixels, width, height, stride, arc.Center(y), y);
                 if (center.Chroma > 44 || center.Luma < 130 || Strip(arc, y) < 143) continue;
+                if (Cross(arc, y, -.37) > 146 && Cross(arc, y, .37) > 146)
+                {
+                    // The moving white line can cross an already filled strip.
+                    // Bridge its width only with narrow fill on both sides.
+                    marker = lit >= 4;
+                    pending = -1;
+                    continue;
+                }
+                if (marker)
+                {
+                    if (pending != y + 1) { pending = y; continue; }
+                    marker = false;
+                    pending = -1;
+                    lit++;
+                }
                 start = y;
                 lit++;
             }
@@ -265,41 +277,30 @@ internal sealed partial class NbaMeterDetector
 
     internal Shell? ReadShell(MeterPixels pixels, int width, int height, int stride, Measurement m, long ticks)
     {
+        if (!SelectGeometry(width, height)) return null;
+        var shape = _shape;
         var image = new ShellImage(pixels, width, height, stride);
-        if (image.Fit(m) is not { } arc) return null;
-        var top = image.Rim(arc, m.TargetY - .02 * m.Height);
-        var foot = image.Foot(arc, m.TargetY + .96 * m.Height);
-        if (foot is not { } bottom) return null;
+        if (image.Anchor(m.TargetX, m.TargetY, Math.Sign(m.Bow), shape) is not { } arc) return null;
+        double bottom = arc.Foot, rim = arc.Rim;
+        if (image.Leading(arc, rim, bottom) is not { } leading) return null;
         bool continuous = _shell is { } prior && ticks > _shellTicks &&
             ticks - _shellTicks <= System.Diagnostics.Stopwatch.Frequency * .07 &&
-            Math.Sign(arc.Bend) == Math.Sign(prior.Curvature) && arc.Width / prior.Width is > .79 and < 1.26;
+            Math.Sign(arc.Bend) == Math.Sign(prior.Curvature) && prior.Width == shape.RailWidth;
         if (!continuous) { _lineFraction = null; _lineMoved = false; }
-        if (continuous && _shell is { } previous &&
-            (top is null || Math.Abs(bottom - top.Value - previous.Span) > .28 * arc.Width &&
-                Math.Abs(arc.Width / previous.Width - 1) < .04))
-            top = bottom - previous.Span;
-        if (top is not { } rim || (bottom - rim) / m.Height is < .87 or > 1.11) return null;
-        double span = bottom - rim;
+        // The marker is diagnostic evidence only. It never changes the rim,
+        // the length of the sweep or the measured white fill.
         double? parked = null;
-        if (!_lineMoved && image.Marker(arc, rim, span) is { } line)
+        if (!_lineMoved && image.Marker(arc, rim, shape.Span) is { } line)
         {
-            double fraction = (line - rim) / span;
-            if (_lineFraction is { } last && Math.Abs(fraction - last) * span < .09 * arc.Width)
-            {
-                // A second stationary observation supports the physical rim during
-                // zoom. A moving tick immediately loses its vote.
-                span = (span + (bottom - line) / (1 - last)) / 2;
+            double fraction = (line - rim) / shape.Span;
+            if (_lineFraction is { } last && Math.Abs(fraction - last) * shape.Span < .09 * arc.Width)
                 parked = line;
-            }
-            else if (_lineFraction is { } priorFraction && Math.Abs(fraction - priorFraction) * span > .16 * arc.Width)
+            else if (_lineFraction is { } prev && Math.Abs(fraction - prev) * shape.Span > .16 * arc.Width)
                 _lineMoved = true;
             _lineFraction = fraction;
         }
         else _lineFraction = null;
-        if (continuous && Math.Abs(span - _shell!.Value.Span) < arc.Width * .14)
-            span = .65 * _shell.Value.Span + .35 * span;
-        if (image.Leading(arc, bottom - span, bottom) is not { } leading) return null;
         _shellTicks = ticks;
-        return _shell = new Shell(arc.Center(bottom - span), bottom - span, bottom, arc.Width, arc.Bend, leading, parked);
+        return _shell = new Shell(arc.Center(rim), rim, bottom, shape.RailWidth, arc.Bend, leading, parked);
     }
 }

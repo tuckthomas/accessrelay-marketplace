@@ -12,9 +12,55 @@ internal static class ShotTuningChecks
         var meter = new NbaMeterSettings { Enabled = true, TargetProgress = .75, AnchorFraction = .85 };
         var settings = VisionSettings.Default with { PluginAssistance = meter.Export(), CaptureSourceKey = "test-source" };
         string key = meter.Key(profile, settings);
+        if (NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { enabled = true })).ConsecutiveMissesRequired != 2)
+            throw new Exception("Profiles without a saved confirmation count must default to two.");
+        var immediate = settings with { PluginAssistance = capture.ConfigureLiveAssistance(settings,
+            (meter with { ConsecutiveMissesRequired = 1 }).Export()) };
+        var imported = NbaMeterSettings.Parse(capture.ConfigureLiveAssistance(immediate,
+            JsonSerializer.SerializeToElement(new { enabled = true, targetProgress = .75, anchorFraction = .85 })));
+        if (imported.ConsecutiveMissesRequired != 1 || imported.Key(profile, settings) != key ||
+            NbaMeterSettings.Parse(capture.ConfigureFeedbackTuning(immediate, false, null)).ConsecutiveMissesRequired != 1)
+            throw new Exception("Changing the count lost the saved timing key or a subsequent edit lost the count.");
+        foreach (int invalid in new[] { 0, -1 })
+        {
+            try
+            {
+                capture.ConfigureLiveAssistance(settings, (meter with { ConsecutiveMissesRequired = invalid }).Export());
+                throw new Exception("A nonpositive confirmation count was accepted.");
+            }
+            catch (InvalidDataException) { }
+        }
         using var live = capture.CreateLivePredictor(settings)!;
         var timing = profile.MeterEvidence.Timing;
-        const double normal = 12.625, moving = 5.125, minimal = -3.375, pullUp = 4.875;
+        var preferences = settings with { PluginAssistance = profile.ConfigureFeedbackPreferences(settings,
+            JsonSerializer.SerializeToElement(new { consecutiveMissesRequired = 1, poseDetection = false,
+                poseMeterSearch = false, poseShotGrouping = true })) };
+        var edited = NbaMeterSettings.Read(preferences);
+        var expectedPreferences = meter with { ConsecutiveMissesRequired = 1, PoseDetection = false, PoseMeterSearch = false };
+        if (edited.Export().GetRawText() != expectedPreferences.Export().GetRawText() ||
+            edited.Key(profile, preferences) != key)
+            throw new Exception("The plugin options changed unrelated profile settings or the timing key.");
+        var resumed = NbaMeterSettings.Parse(profile.ConfigureFeedbackPreferences(preferences,
+            JsonSerializer.SerializeToElement(new { poseDetection = true })));
+        if (resumed.PoseOptions is not { Enabled: true, MeterSearch: false, ShotGrouping: true } ||
+            resumed.ConsecutiveMissesRequired != 1)
+            throw new Exception("Turning pose detection back on lost the per-profile choices.");
+        foreach (var invalid in new object[] { new { poseDetection = 0 }, new { consecutiveMissesRequired = .5 },
+            new { consecutiveMissesRequired = 0 }, new { poseMeterSearch = true, autoOcrTiming = false }, new { } })
+        {
+            try
+            {
+                profile.ConfigureFeedbackPreferences(settings, JsonSerializer.SerializeToElement(invalid));
+                throw new Exception("Invalid preferences changed the profile.");
+            }
+            catch (InvalidDataException) { }
+        }
+        var posePolicy = new NbaFeedbackSession(settings, profile.MeterEvidence);
+        posePolicy.FeedbackTuningChanged(preferences);
+        if (live is not NbaMeterPredictor { PoseDetectionEnabled: false })
+            throw new Exception("The running predictor missed the pose setting.");
+        posePolicy.FeedbackTuningChanged(settings);
+        const double normal = 12.625, moving = 1005.125, minimal = -1003.375, pullUp = 104.875;
         IVisionFeedbackSession policy = new NbaFeedbackSession(settings, profile.MeterEvidence);
         int id = 0;
         long generation = 3;

@@ -4,6 +4,7 @@ export const nbaPluginStyles = `
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); align-items: start; }
+.meter-miss-count input { max-width: 12rem; }
 .meter-copy-row { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .meter-game-actions { margin-top: var(--space-3); }
 .meter-profile-summary { margin-top: var(--space-3); }
@@ -11,40 +12,66 @@ export const nbaPluginStyles = `
 .meter-layout > * { min-width: 0; }
 .meter-layout.meter-direct { grid-template-columns: minmax(0, 1fr); }
 .meter-direct .meter-readiness { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: var(--space-5); margin-bottom: 0; }
-.meter-direct .meter-primary { width: fit-content; min-width: min(100%, 200px); }
+.meter-shot-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: var(--space-4) var(--space-6); }
+.meter-shot-controls > * { min-width: 0; }
 .meter-workflow .meter-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .meter-workflow .meter-results > * { min-width: 0; overflow-wrap: anywhere; }
 .meter-controls { display: flex; flex-direction: column; gap: var(--space-4); }
 .meter-readiness { display: grid; margin-bottom: var(--space-4); }
 .meter-readiness > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 48px; padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
 .meter-connected { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--success); }
-.meter-primary { width: 100%; }
 .meter-ocr-box { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .meter-ocr-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--space-2) var(--space-4); }
 
-.nba-stick-graph { container-type: inline-size; margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.nba-stick-key { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-4); color: var(--ink); }
-.nba-stick-key span:last-child { display: inline-flex; align-items: center; gap: var(--space-2); }
-.nba-stick-key i, .nba-stick-anchor { width: 11px; height: 11px; border-radius: 50%; background: var(--roi-feedback); box-shadow: 0 0 0 2px var(--surface); }
-.nba-stick-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-3); height: clamp(190px, 25cqi, 320px); margin: var(--space-6) var(--space-4) 0 0; }
+.nba-stick-graph { container-type: inline-size; margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; display: flex; flex-direction: column; gap: var(--space-3); }
+.nba-stick-key { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-4); color: var(--ink); }
+.nba-stick-meta, .nba-stick-kpis { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.nba-stick-chip { padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--line); color: var(--muted); }
+.nba-stick-chip strong { color: var(--ink); }
+.nba-stick-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--warning-bg); color: var(--warning); font-weight: var(--weight-semibold); }
+.nba-stick-pill i, .nba-stick-anchor { width: 10px; height: 10px; border-radius: 50%; background: var(--roi-feedback); }
+.nba-stick-stage { display: grid; grid-template-columns: minmax(0, 1fr) 156px; gap: var(--space-4); align-items: stretch; }
+.nba-stick-surface { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); min-width: 0; }
+.nba-stick-surface-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); color: var(--muted); }
+.nba-stick-axis-hint { color: var(--accent); font-weight: var(--weight-medium); }
+.nba-stick-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-3); height: clamp(160px, 19cqi, 210px); }
 .nba-stick-levels, .nba-stick-grid { position: relative; }
-.nba-stick-levels { width: 8ch; color: var(--muted); }
+.nba-stick-levels { width: 4.5ch; color: var(--muted); }
 .nba-stick-levels span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+.nba-stick-levels span:first-child { top: 0; }
 .nba-stick-levels span:nth-child(2) { top: 50%; }
 .nba-stick-levels span:last-child { top: 100%; }
-.nba-stick-grid { display: flex; box-shadow: inset 0 1px var(--line), inset 0 -1px var(--line); }
+.nba-stick-grid { display: flex; border-top: 1px dashed var(--line); border-bottom: 1px solid var(--line); }
 .nba-stick-grid::before { content: ""; position: absolute; top: 50%; width: 100%; border-top: 1px dashed var(--line); }
 .nba-stick-lead, .nba-stick-timed { position: relative; }
-.nba-stick-lead { flex: 0 0 clamp(52px, 10%, 84px); }
-.nba-stick-timed { flex: 1; min-width: 0; }
+.nba-stick-lead { flex: 0 0 clamp(56px, 11%, 84px); }
+.nba-stick-timed { flex: 1; min-width: 0; cursor: crosshair; }
+.nba-stick-band { position: absolute; top: 0; bottom: 0; pointer-events: none; display: flex; justify-content: center; padding-top: var(--space-1); font-weight: var(--weight-semibold); }
+.nba-stick-band-upstroke { background: var(--selected); opacity: 0.42; color: var(--accent); }
+.nba-stick-band-hold { background: var(--surface-inset); opacity: 0.55; color: var(--muted); }
 .nba-stick-graph svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.nba-stick-curve, .nba-stick-break { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.nba-stick-break { stroke: var(--muted); stroke-width: 1.5; }
-.nba-stick-tick { position: absolute; height: 100%; border-left: 1px dotted var(--line); }
+.nba-stick-curve, .nba-stick-wait { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.nba-stick-wait { stroke: var(--line-strong); stroke-width: 2; stroke-dasharray: 4 4; }
+.nba-stick-area { fill: url(#nbaStickArea); pointer-events: none; }
+.nba-stick-tick { position: absolute; top: 0; height: 100%; border-left: 1px dashed var(--line); pointer-events: none; }
 .nba-stick-tick span, .nba-stick-onset { position: absolute; top: 100%; margin-top: var(--space-2); color: var(--muted); }
 .nba-stick-tick span { transform: translateX(-50%); }
-.nba-stick-anchor { position: absolute; transform: translate(-50%, -50%); }
-.nba-stick-axis { text-align: center; margin: var(--space-8) 0 var(--space-2); color: var(--ink); }
+.nba-stick-target-line { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--roi-feedback); opacity: 0.7; pointer-events: none; }
+.nba-stick-anchor { position: absolute; width: 13px; height: 13px; border: 2.5px solid var(--surface-raised); box-shadow: 0 0 0 4px var(--warning-bg); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
+.nba-stick-cursor-line { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink); opacity: 0.35; pointer-events: none; }
+.nba-stick-cursor-dot { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); border: 2px solid var(--surface-raised); transform: translate(-50%, -50%); z-index: 3; pointer-events: none; }
+.nba-stick-axis { text-align: center; margin: var(--space-6) 0 0; color: var(--muted); font-weight: var(--weight-medium); }
+.nba-stick-dial-card { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-3); display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.nba-stick-dial-title { color: var(--muted); font-weight: var(--weight-medium); }
+.nba-stick-pad { position: relative; width: 92px; height: 92px; border-radius: 50%; border: 2px solid var(--line-strong); background: var(--surface-inset); display: flex; align-items: center; justify-content: center; }
+.nba-stick-pad-h { position: absolute; left: 10px; right: 10px; top: 50%; border-top: 1px dashed var(--line); }
+.nba-stick-pad-v { position: absolute; top: 10px; bottom: 10px; left: 50%; border-left: 1px dashed var(--line); }
+.nba-stick-pad-plus { position: absolute; top: 2px; color: var(--muted); line-height: 1; }
+.nba-stick-pad-minus { position: absolute; bottom: 2px; color: var(--muted); line-height: 1; }
+.nba-stick-dial-trail { position: absolute; width: 6px; border-radius: var(--radius-pill); background: var(--accent); opacity: 0.35; }
+.nba-stick-dial-head { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 2.5px solid var(--surface-raised); box-shadow: var(--shadow-sm); }
+.nba-stick-dial-readout { text-align: center; display: flex; flex-direction: column; line-height: 1.35; }
+.nba-stick-dial-readout span { color: var(--muted); }
 
 .vision-preview-head { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--space-5); align-items: center; flex-wrap: wrap; }
 .vision-preview-head h2 { margin-top: var(--space-1); font-size: var(--text-xl); }
@@ -112,7 +139,7 @@ export const nbaPluginStyles = `
   .vision-coordinates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .meter-workflow .meter-results { grid-template-columns: minmax(0, 1fr); }
+  .meter-workflow .meter-results, .nba-stick-stage { grid-template-columns: minmax(0, 1fr); }
   .vision-aside { display: flex; flex-direction: column; }
   .vision-preview-head { flex-direction: column; align-items: flex-start; }
   .vision-profile-tools { flex-direction: column; }

@@ -7,9 +7,11 @@ internal static class MeterContinuityChecks
     internal static void Run()
     {
         HoldUsesPhysicalTransition();
+        CoverageRespectsProfileMode();
         ShortAndExpiredIdentity();
         RailOnlyGrace();
-        SingleMissingReading();
+        RisingForecastGrace();
+        TargetBeforeCorrectedAnchor();
         MovementWindow();
         FailedForecastCannotRevive();
         AnchoredCompletionIsExplicit();
@@ -55,6 +57,21 @@ internal static class MeterContinuityChecks
         var pulled = reversal.At(78, .47, height: 640, measured: true);
         Check(pulled.WithdrawPendingForecast && !pulled.InvalidateAttempt && pulled.TimeToTargetMs == null,
             "A reversed measured edge left the old deadline active or cancelled the entire press.");
+    }
+
+    private static void CoverageRespectsProfileMode()
+    {
+        foreach (bool online in new[] { false, true })
+        {
+            var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Fixture", 83, 91, "Base", "A", "B", true, "Push", IsOnline: online);
+            using var predictor = new NbaMeterPredictor(profile, new() { Trigger = "physicalStick" }, VisionSettings.Default);
+            var timing = profile.MeterEvidence.Timing;
+            timing.ObserveLayout(new(1, 1, 1, 10, 11, 12, 54, .85, predictor.Action.ConfigurationKey, "run"), true);
+            long at = Fixture.Ticks(0);
+            predictor.Observe(new byte[40000], 100, 100, 400, 1, 1, at,
+                new(new ControllerState { RightY = short.MinValue }, at, 1, 2, at, true) { HoldStartedTimestamp = at });
+            Check(timing.Find(1, 2)?.Competitive == online, "A coverage banner overrode the profile's gameplay mode.");
+        }
     }
 
     private static void ShortAndExpiredIdentity()
@@ -112,7 +129,7 @@ internal static class MeterContinuityChecks
                 Check(!held.InvalidateAttempt && !held.Acquired && held.TimeToTargetMs is null &&
                     !held.ContinueCommittedAction && held.Samples == 4, "Rail-only evidence refreshed timing.");
             }
-            var next = f.At(110, recover ? .53 : null, height: 640, rails: !recover, measured: recover);
+            var next = f.At(recover ? 110 : 131, recover ? .53 : null, height: 640, rails: !recover, measured: recover);
             Check(recover ? next.TimeToTargetMs.HasValue : next.ContinueCommittedAction && next.TimeToTargetMs is null,
                 "Rail-only grace failed to recover or expire.");
         }
@@ -145,27 +162,74 @@ internal static class MeterContinuityChecks
         }
     }
 
-    private static void SingleMissingReading()
+    private static void RisingForecastGrace()
     {
-        foreach (string next in new[] { "rise", "missing", "reverse", "ambiguous", "stale" })
+        static void Forecast(Fixture f)
         {
-            using var f = new Fixture();
             for (int i = 0; i < 4; i++)
             {
                 var signal = f.At(i * 20, .2 + i * .06, height: 640, measured: true);
                 if (i == 3) Check(signal.TimeToTargetMs.HasValue, "No rising forecast for the dropout fixture.");
             }
-            var skipped = f.At(80, null);
+        }
+        static void Miss(Fixture f, int ms)
+        {
+            var skipped = f.At(ms, null);
             Check(!skipped.Acquired && !skipped.HasDecision && skipped.Samples == 4,
-                "One missing measurement replaced, refreshed or cancelled the pending deadline.");
-            var result = f.At(100, next == "missing" ? null : next == "reverse" ? .34 : .50,
+                "A missing measurement replaced, refreshed or cancelled the pending deadline.");
+        }
+        foreach (string next in new[] { "rise", "reverse", "ambiguous", "stale" })
+        {
+            using var f = new Fixture();
+            Forecast(f);
+            // Offline clip 3 lost the first two measurements 15 and 32 ms
+            // after the accepted forecast, before motion began.
+            Miss(f, 75);
+            Miss(f, 92);
+            var result = f.At(109, next == "reverse" ? .34 : .527,
                 height: 640, measured: true, ambiguous: next == "ambiguous", inputMs: next == "stale" ? -100 : null);
             Check(next switch {
                 "rise" => result.TimeToTargetMs.HasValue,
-                "missing" => result.ContinueCommittedAction && f.At(120, .56, height: 640, measured: true).InvalidateAttempt,
                 "reverse" => result.WithdrawPendingForecast,
                 _ => result.InvalidateAttempt
-            }, $"One missed reading hid a {next} result.");
+            }, $"A brief tracking gap hid a {next} result.");
+        }
+        foreach (int maxAge in new[] { 30, 80 })
+        {
+            using var f = new Fixture(maximumFrameAgeMs: maxAge);
+            Forecast(f);
+            int expiry = 60 + Math.Min(maxAge, 70);
+            Miss(f, 75);
+            Miss(f, expiry);
+            var expired = f.At(expiry + 1, null, rails: true);
+            Check(expired.ContinueCommittedAction && expired.TimeToTargetMs is null &&
+                f.At(expiry + 2, .60, height: 640, measured: true).InvalidateAttempt,
+                "Missing readings extended an unstarted stroke past its forecast freshness or identity limit.");
+        }
+    }
+
+    private static void TargetBeforeCorrectedAnchor()
+    {
+        foreach (bool started in new[] { true, false })
+        {
+            using var f = new Fixture(targetProgress: .75);
+            for (int t = 0; t <= 100; t += 20)
+            {
+                var signal = f.At(t, .2 + t * .005, height: 640, measured: true);
+                if (t == 60) Check(signal.TimeToTargetMs.HasValue, "Missing forecast before the visual target.");
+            }
+            if (started) f.Anchor = Fixture.Ticks(130);
+            var crossing = f.At(120, .80, height: 640, measured: true);
+            if (!started)
+            {
+                Check(crossing.InvalidateAttempt, "An unstarted stroke survived a passed target.");
+                continue;
+            }
+            Check(crossing.Acquired && !crossing.HasDecision,
+                "A visual target crossing changed the committed stroke before the corrected anchor.");
+            var completion = f.At(140, .90, height: 640, measured: true);
+            Check(completion.ContinueCommittedAction && completion.TimeToTargetMs is null,
+                "A post-anchor reading failed to finish the committed stroke.");
         }
     }
 
@@ -393,7 +457,8 @@ internal static class MeterContinuityChecks
 
     private static void MovingMeterTracksAcrossHorizontalShift()
     {
-        const int w = 1280, h = 720, stride = w * 4;
+        // The synthetic 110-pixel strip corresponds to a 900p capture.
+        const int w = 1600, h = 900, stride = w * 4;
         byte[] RenderAt(double centerX, double fill)
         {
             byte[] pixels = new byte[stride * h];
@@ -405,7 +470,7 @@ internal static class MeterContinuityChecks
             for (int y = (int)cy0; y <= (int)(cy0 + mh); y++)
             {
                 double t = (y - cy0) / mh;
-                double cx = centerX + bow * 4 * t * (1 - t);
+                double cx = centerX + bow * 4 * t * (1 - t) - .07 * mh * t;
                 for (int x = (int)(cx - 9); x <= (int)(cx + 9); x++)
                 {
                     if (x < 0 || x >= w || Math.Abs(x - cx) > halfW) continue;
@@ -522,11 +587,11 @@ internal static class MeterContinuityChecks
         internal long HostStart = Ticks(0), Anchor;
         internal VisionTriggerSample? Press;
         internal int Time;
-        internal Fixture(double holdMs = 0, double minimumConfidence = .65, double targetProgress = 1)
+        internal Fixture(double holdMs = 0, double minimumConfidence = .65, double targetProgress = 1, double maximumFrameAgeMs = 80)
         {
             var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Fixture", 83, 91, "Base", "Upper 1", "Upper 2", true, "Push");
             _predictor = new(profile, new() { Trigger = "physicalStick", CalibrationTrial = true, HoldMs = holdMs, TargetProgress = targetProgress },
-                VisionSettings.Default with { MinimumConfidence = minimumConfidence, MaximumUncertaintyMs = 12 }, _detector);
+                VisionSettings.Default with { MinimumConfidence = minimumConfidence, MaximumUncertaintyMs = 12, MaximumFrameAgeMs = maximumFrameAgeMs }, _detector);
         }
         internal static long Ticks(int ms) => Stopwatch.Frequency * 2 + (long)(ms * Stopwatch.Frequency / 1000d);
         internal VisionSignalObservation At(int ms, double? progress, double x = 20, double height = 160, bool ambiguous = false, int? inputMs = null,

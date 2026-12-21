@@ -2,13 +2,13 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update to **2.1.43**. Earlier builds supporting runtime contract 15 can still load this plugin. Changing auto-tuning during play requires the matching Studio update.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.44 requires Studio 1.9.0-beta.60 or later for runtime contract 16, including the pose switch and live tuning preferences.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
 Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, four shot-speed levels, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
-For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and select **Start assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
+For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
 Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
@@ -18,13 +18,34 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 
 ## Direct meter timing
 
-**Auto-tune shot timing** is beside **Start assistance** or **Pause assistance**.
-Leave it on while finding a timing you like. Turn it off during play to save
+At the top of **Shot meter**, check the selected profile under **Meter assistance**.
+To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
+Keep **Auto-tune shot timing** on while finding a timing you like. Turn it off during play to save
 your current normal, moving, minimal-green and situation-specific corrections
 for the selected shot profile and setup. You can use a separate profile for each
 online mode. Switching off tuning keeps assistance and shot feedback available.
 The meter still determines when to release on each shot. Switching tuning back
 on starts collecting new grades from the saved timings.
+
+In **Shot meter → Plugin settings**, set **Consecutive misses required** for
+the selected profile and choose **Apply settings**. At the default of **2**,
+three eligible Early grades in the same timing group let the tuner adjust
+after shot two and again after shot three. Choose **1** to adjust after the
+first eligible miss. A verified top finish clears the count. An opposite
+grade starts a new count.
+
+**Pose detection** tracks the shooter at the start of a rhythm shot. Choose
+**Use pose to find the meter** to search near the shooter first, or **Use pose
+for shot timing** to let movement, catches and contests select a timing group.
+Both options can run together. Switch both off and leave detection on to
+record pose data for diagnostics only. Turning detection off preserves both
+choices. Existing profiles start with all three switches on.
+
+With the matching Studio update, you can change these settings during play or
+diagnostic recording. The next shot uses your new pose choices. Changing the
+miss count starts a fresh count and keeps your current timing corrections.
+During initial setup or on older versions of Studio,
+finish any recording and pause assistance before applying the change.
 
 With **Settings → Direct Xbox Remote Play → Capture color conversion → Automatic**, compatible GPUs scan the full image for configured meter colors, bright neutral regions and the player indicator. For Curve, the GPU also checks paired gray edges, curved outline contrast and possible fill rows to narrow the search. For Arrow 2, the GPU screens each vertical candidate's left and right wall separation before transferring pixels. The CPU verifies surviving candidates using the original pixels and measures the exact fill edge before predicting a release. Arrow 2 still needs real gameplay recordings to verify and tune its preview-derived geometry.
 
@@ -41,10 +62,12 @@ prediction target, or 30% fill for a 75% target. This accounts for changes in
 the time between pressing the button and the meter starting to rise.
 The live forecast takes priority until the upstroke starts.
 
-The add-on measures the Curve meter from the two side rails, top rim and foot.
-Studio follows the white fill up from the foot as the camera moves or zooms.
-The green area can shrink or disappear without resetting progress. A parked
-white line helps locate the rim while it stays still.
+The graphic, size and captured video resolution set the meter dimensions.
+At 2560 × 1440, **Curve · Large** has a 171 px vertical span and a 21 px
+rail width. As the camera moves, Studio locates the two rails and the bottom
+edge again, then counts up the fixed span to find the top. The white fill
+and the final gap use that same reference. A shrinking green area, the white
+marker and the player window size cannot resize the meter.
 
 For the first 350 ms after a rhythm press, Studio can use the installed pose
 model to locate the shooter's shoulders and hips. It stops requesting poses
@@ -54,14 +77,16 @@ ordinary meter search available. The meter alone sets the forecast.
 Half left-stick travel or a clear stride allows at least 1,500 ms for a
 pull-up meter to appear. A standing shot keeps its configured window.
 The plugin tracks a rising Curve meter as a colored tip turns gray.
-One missing reading can leave a fresh stroke deadline in place. It cannot
-extend that deadline or make an old frame fresh.
+Brief tracking gaps can preserve the original deadline for a confirmed
+rise for up to 70 ms, subject to the frame age limit. Missing readings
+cannot extend that deadline or make an old frame fresh.
 
 The Curve meter uses the first three clear
 fill readings to select a timing history. In competitive play, a pull-up,
 sprint release or quick stop keeps its movement timing even when the green
 area disappears. The Theater scoreboard can identify a match at the first
 press. Other layouts use the most recent Coverage banner for this setup.
+An offline profile ignores both cues when selecting timing groups.
 The plugin checks up to 500 ms of controller movement before the press.
 
 When at least two readings show very little green on a standing shot, a
@@ -71,27 +96,39 @@ fadeaway, a catch or a possible contest get separate session history within
 the selected group. A later contest cannot switch the selection. Distance
 remains available in the feedback log.
 
+In online matches, online practice and offline play, the tuner divides the
+measured shortfall or retreat by the fill's rise speed on that shot.
+A 10 px gap at 0.5 px/ms gives a 20 ms estimate. Early delays the release
+and Late advances it. If the tip is obscured, the tuner uses the earlier
+rise from that shot. If neither speed is available, it scales the grade
+adjustment by the gap relative to the meter width. While waiting for
+confirmation, it keeps the smaller of two measured changes. After
+adjusting, it uses the next shot's measurement.
+
+The feedback log includes the measured gap, rise speed, estimated travel
+time and calculated change before confirmation and rounding. A missing
+speed leaves the travel time empty. If measured Early and Late results
+bracket the target, the tuner can narrow the change to half the interval.
+It rounds measured adjustments to 0.125 ms. The tuner applies no fixed
+ceiling to the total release correction for live shots or aligned backups.
+
 Outside a match, minimal-green timing starts 2 ms earlier than normal.
-Two matching Late grades advance it by 1 ms. A third advances it another
+At the default count, without a reliable gap measurement, two matching Late grades
+advance it by 1 ms. A third advances it another
 2 ms, then each additional Late can advance it by up to 4 ms. Early grades
-move it later by the same amounts. A change in direction requires a fresh
-pair. Opposite grades at one setting require three consecutive agreeing
-grades. Repeated reversals narrow the step to 0.5, 0.25 and 0.125 ms.
-A clearly visible near miss can also limit the step. Repeated
-misses can move this correction more than 8 ms from its starting value,
-up to the automatic timing range of −100 to +100 ms. Normal and moving
-shots keep separate corrections.
+move it later by the same amounts. Repeated reversals narrow the step to
+0.5, 0.25 and 0.125 ms. Normal and moving shots keep separate corrections.
 
 During live Curve rhythm assistance, **Normal timing** and **Minimal-green
 timing** show their own corrections and pending confirmations. Expand
 **Timing adjustments** for the shot number, grade and before-and-after
 values. The most recent change stays available through the next press.
 
-Backup shots leave live timing unchanged. Two matching, measured short stops
-or reversals can adjust the aligned backup by 1 ms for minimal green and 2 ms
-for other shots, up to 8 ms in either
-direction for the current setup and session. A video gap, an inferred cap or
-unverified controller output cannot supply that adjustment.
+Backup shots leave live timing unchanged. Aligned backups use their own
+count and adjustment with the same confirmation setting and fill calculation.
+A new verified top finish
+replaces the backup and clears its old adjustment. A video gap, an inferred
+cap or unverified controller output cannot supply that adjustment.
 
 During a pause in the same video stream, assistance stays enabled.
 For an active assigned rhythm shot, Studio
@@ -108,11 +145,11 @@ A short stop counts as slightly early and a visible retreat from the tip counts
 as slightly late. A hidden or ambiguous finish leaves the correction unchanged
 and cannot supply a backup. Only a verified finish at the top can do that.
 
-Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, disarming, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
+Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, pausing assistance, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 
 Choose **Shot activation** in **Edit profile** to tap your assigned control once or hold it through the shot. A bound stick direction offers **Push once**. The choice is saved per shot profile and uses its existing calibration.
 
-While armed, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
+While assistance is on, Studio checks for a stable gold indicator beneath the player to narrow the initial search. The indicator is optional. The detector widens the search on misses. It follows the cap using capture timestamps, checks both rails and refines the leading edge of the bright fill at subpixel resolution. A weakly colored cap edge can refine a strong seed. A tinted rail must show less color than its surroundings on both sides.
 
 The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape helps the detector recognize the meter on the next shot.
 
@@ -138,17 +175,14 @@ an early forecast when the evidence cannot support the configured timing budget;
 a small regression residual alone no longer qualifies a stroke.
 
 The first shot uses Studio’s saved correction. During a session the add-on keeps
-separate timing evidence for rhythm shots with **Distance** and **Coverage** banners.
+separate timing evidence for rhythm shots with **Distance** and **Coverage** banners
+and for recognized rhythm grades with neither heading.
 A pending grade survives the time between possessions. A change of session,
-configuration, layout or measured stream compensation can break the pair.
-Two matching Early or Late grades can adjust the next shot. A clear large
-miss can move timing by up to 8 ms immediately. For normal and moving
-shots the measured gap or retreat relative to meter width can narrow a step
-to 0.125 ms. Opposite grades at the same correction require three matching
-grades before changing it. Earlier makes no longer impose a temporary
-limit on later adjustments. The automatic range remains ±100 ms. Cancelled attempts,
-unverified controller timing and unstable streams cannot change it. The add-on
-preserves the configured stick motion.
+configuration, layout or measured stream compensation can reset the count.
+Once the selected count is reached, every further eligible miss in that
+direction can adjust the next shot. Cancelled attempts, unverified controller
+timing and unstable streams cannot change the correction. Each stroke still
+needs enough time to complete the configured motion before its deadline.
 
 When a gray meter blends into the court, the detector checks for a bright rim
 and shadow along both curved edges. It waits for rising fill on the same meter
@@ -161,8 +195,8 @@ ping/latency, jitter, decode time and FPS in the background with Windows OCR. Ad
 its normalized crop under **Advanced settings** if necessary. Missing or unstable
 readings pause automatic tuning; they never become zero delay or replace calibrated
 video/input compensation. A documented API for an external app to query the native
-Xbox PC app's stream telemetry was not found. Automatic timing learning also requires
-repeated reliable results in the same distance/coverage context. Use separate saved
+Xbox PC app's stream telemetry was not found. Automatic timing learning uses
+the configured count of reliable results in the same context. Use separate saved
 profiles for different contexts. Tempo changes require practice revalidation.
 
 
@@ -172,7 +206,9 @@ Choose **Shooting input → Rhythm** and then **Shot trigger**. A face button, b
 
 New attempt records and graded feedback include the physical and composed left-stick values from the trigger press. Graded feedback also includes the elapsed time to the submitted upstroke start when available. The training clip’s shot category is a user-supplied label.
 
-## Direct meter assistance (1.2.12; Studio beta.38+)
+## Historical meter assistance notes for 1.2.12 and earlier
+
+For current auto-tuning behavior, see [Direct meter timing](#direct-meter-timing).
 
 Version 1.2.12 records the game's feedback heading separately from its grades.
 An explicitly reported **RHYTHM — EXCELLENT** result counts toward the three-shot
@@ -192,7 +228,7 @@ Live timing investigation.
 
 Version 1.2.11 restores the Model Training recording/review workspace regardless
 of the selected Live assistance method. Opening training never changes timing or
-arms output. Live meter assistance also handles a missing settings snapshot
+enables output. Live meter assistance also handles a missing settings snapshot
 without repeatedly rendering, then adopts settings when they arrive. The full
 seven-file UI suite covers both assistance methods, recording, clip review,
 profile/label drafts, plugin selection, calibration and feedback compatibility.
@@ -208,11 +244,7 @@ shows the actual changes. Start the next practice trial explicitly.
 Saved evidence includes the actual correction and stroke duration. When opposite
 feedback brackets a value in the same setup, resolution and other timing value,
 subsequent steps shrink toward the midpoint instead of overshooting repeatedly.
-Automatic correction stays within -120 to +120 ms (manual values outside that
-range can move inward); stroke duration retains its 8–500 ms limits. Reaching a
-limit is reported with a request to inspect settings and diagnostics. These are
-conservative search limits, not measured game or capture latency. If applying an
-adjustment fails, the result stays saved and the next trial is blocked until the
+If applying an adjustment fails, the result stays saved and the next trial is blocked until the
 settings are retried or explicitly discarded. Prior results remain attached to
 their original setup and cannot count toward a changed calibration. Three matching
 Excellent timing/tempo results still require explicit confirmation.
@@ -229,9 +261,9 @@ Version 1.2.7 fixes the practice recording flow. A calibration trial pauses afte
 one completed action, which previously left subsequent recordings with live
 detector forecasts but automatic reversal off. The page now always shows the
 actual On/Off state and explains the pause. **Record assisted trial** starts the
-diagnostic recorder before explicitly arming one shot. If a previous result is
+diagnostic recorder before enabling assistance for one shot. If a previous result is
 unsaved, **Skip result and record next trial** explicitly skips that feedback;
-saved calibration results are kept. A recording or arming failure keeps the
+saved calibration results are kept. A recording or assistance failure keeps the
 pending feedback available and attempts cleanup. **Record diagnostics** remains
 an observation recording using the current assistance state. Accepted assistance
 can use **Record assisted shots** and stays on until paused. This update preserves
@@ -255,7 +287,7 @@ forecast is used to bypass freshness or tracking failures.
 
 Device-free replay of all 405 retained images in the full-hold diagnostic produced
 three completed native action receipts. The same replay retains missing images
-as gaps and sends no controller output. The armed recording's feedback-box false
+as gaps and sends no controller output. The assisted recording's feedback-box false
 matches were rejected. These are regression results, not measured Xbox timing or
 an Excellent-shot rate. The changed fill scale requires matching practice results;
 saved clips and prior calibration receipts are preserved.
@@ -265,7 +297,7 @@ physical input transition, including presses between video frames. One short
 missing detection retains the meter identity for at most 70 ms and clears the fit
 history. A lost or uncertain match, broken cadence and
 loss of tracking after a forecast cancel the attempt until neutral or a verified
-new physical press. Armed assistance requires the host's actual hold timestamp.
+new physical press. Assistance requires the host's actual hold timestamp.
 
 Saved timing forecasts are never replayed as fresh observations. Only after the
 host has actually crossed the stroke's timing anchor may expected meter
@@ -328,10 +360,10 @@ Use **Show detection boxes** next to the six dots in the player to see capture
 regions while detection runs. The shot panel and detection results use the full
 width in Studio. Window capture still provides its own preview.
 
-Connect your controller and choose **Start assistance**. Keep playing normally.
+Connect your controller and turn on **Auto-assistance**. Keep playing normally.
 The add-on reads feedback from each shot and keeps assistance on between shots.
 If it misses a result, it keeps the current timing and continues automatically.
-Use **Pause assistance** to stop. **Start detection** by itself observes the meter
+Turn off **Auto-assistance** to pause. **Start detection** by itself observes the meter
 without activating controller output. Opening the page does not start assistance.
 
 Existing settings, including profiles that previously showed a trial counter,

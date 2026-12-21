@@ -80,7 +80,7 @@ internal static class MeterDiagnosticChecks
             new NbaMeterTimingStore(dir, profile.Id, key).Save(rootRef.GetProperty("width").GetInt32(),
                 rootRef.GetProperty("height").GetInt32(), sweeps, rails, ReadGroup("moving"), ReadGroup("minimalGreen"));
         }
-        var detector = new NbaMeterDetector(config);
+        var detector = NbaMeterDetectorFactory.Create(config);
         using var pixelData = pixelReport is null or "-" ? null : JsonDocument.Parse(File.ReadAllBytes(pixelReport));
         var observations = pixelReport is null ? null : new RecordedMeterGeometry(pixelData?.RootElement.GetProperty("rows") ?? default, preferImages);
         using var predictor = new NbaMeterPredictor(profile, config, settings, observations);
@@ -90,7 +90,7 @@ internal static class MeterDiagnosticChecks
         arbiter.BeginSession();
         var movement = new RecordedMovement(directory, root);
         var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress, movement) : null;
-        var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0; ControllerState previous = default;
+        var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0, detectedToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
         foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
         {
@@ -129,6 +129,7 @@ internal static class MeterDiagnosticChecks
             VisionSignalObservation? signal;
             NbaMeterDetector.Measurement? found = null;
             double detectorMs = 0;
+            double? green = null;
             string? filename = null;
             bool submit;
             if (useLoggedSignals)
@@ -163,8 +164,17 @@ internal static class MeterDiagnosticChecks
                     }
                     if (!replayShots)
                     {
+                        // Keep the independent frame audit aligned with the live
+                        // detector even when consecutive clips overlap.
+                        if (original.ShotToken > 0 && original.ShotToken != detectedToken)
+                        {
+                            detector.Reset();
+                            detectedToken = original.ShotToken;
+                        }
                         long began = Stopwatch.GetTimestamp();
                         found = detector.Detect(pixels, w, h, stride, ticks); detectorMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                        if (found is { MeasuredFill: true } measured && detector is NbaMeterDetector curve)
+                            green = curve.OpeningGreen(pixels, w, h, stride, measured);
                     }
                 }
                 var simulated = original with { Armed = true, SessionGeneration = before.SessionGeneration, ShotToken = before.ShotToken,
@@ -190,7 +200,11 @@ internal static class MeterDiagnosticChecks
                 shots.Record(now, arbiter, before.ShotStartedTimestamp, signal, accepted);
                 continue;
             }
-            rows.Add(new { seq, ticks, found, measuredFill = found?.MeasuredFill, leadingEdge = found?.FillTopFromCap, rail = detector.HasRailIdentity, ambiguous = detector.Ambiguous, detectorMs, signal, accepted,
+            rows.Add(new { seq, ticks, found, measuredFill = found?.MeasuredFill, leadingEdge = found?.FillTopFromCap,
+                rim = found?.Geometry?.Rim, foot = found?.Geometry?.Foot, span = found?.Geometry?.Span,
+                railWidth = found?.Geometry?.Width, fillY = found?.Geometry?.LeadingEdge,
+                green,
+                rail = detector.HasRailIdentity, ambiguous = detector.Ambiguous, detectorMs, signal, accepted,
                 state = arbiter.Status, rightY = arbiter.Output.RightY, receipt = arbiter.LastAction, attempt = arbiter.LastAttempt, file = filename });
         }
         if (shots is not null) { shots.Save(output); return; }

@@ -18,6 +18,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private readonly NbaMeterSweepTiming _minimalGreenSweeps = new(configuration.TargetProgress);
     private readonly Dictionary<string, NbaMeterSweepTiming> _groupSweeps = [];
     private readonly NbaPoseGather _gather = new();
+    private readonly NbaPoseOptions _initialPose = configuration.PoseOptions;
+    private NbaPoseOptions NextPose => profile.MeterEvidence.Timing.PoseOptions ?? _initialPose;
+    public bool PoseDetectionEnabled => (_opening?.Pose ?? NextPose).Enabled;
     public VisionCaptureModelSet PoseModels => Nba2K27AutomaticCapture.Models;
     public VisionPoseRequest? PoseRequest { get; private set; }
     private NbaMeterSweepTiming _sweepTiming
@@ -45,7 +48,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
     private bool _held, _forecasted, _awaitingStrokeConfirmation, _strokeAnchored;
-    private bool _moving, _missedReading;
+    private bool _moving;
     private long _lastForecast;
     private bool _backupOffered, _riseReversed;
     private bool _acquired;
@@ -121,7 +124,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (!freshInput) return Fail("Physical input timing is stale or unavailable. Return to neutral.");
         if (!_endpoint.Active && _last is { } tracked && context.StrokeAnchorTimestamp > 0 &&
             context.ShotToken == _hostShotToken)
-            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark);
+            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark, _history.AsSpan(0, _count));
         if (context.StrokeAnchorTimestamp > 0 && context.ShotToken == _hostShotToken)
             _strokeAnchored = true;
         _endpoint.Observe(_detector, bgra, width, height, stride, captureTicks, context);
@@ -172,7 +175,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             bool measureGreen = context.Armed &&
                 Action.Kind == VisionActionKind.RightStickStroke && _detector is NbaMeterDetector;
             _opening = timing.Begin(context, Action.ConfigurationKey, _moving, measureGreen,
-                measureGreen && NbaMatch.Scoreboard(bgra, width, height, stride));
+                scoreboard: profile.IsOnline && measureGreen && NbaMatch.Scoreboard(bgra, width, height, stride),
+                online: profile.IsOnline, pose: NextPose);
             _moving = _opening.Moving;
             if (_moving) _sweepTiming.SeedFrom(_standingSweeps);
             // Even with tuning off, wait for explicit approval before
@@ -187,7 +191,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (!_acquired && context.Armed && _attemptFailure is null)
             _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
         if (captureTicks >= _holdStart && heldMs <= settings.MaximumShotDurationMs &&
-            _attemptFailure is null && !_acquired && context.Armed && _opening is not null && assigned &&
+            _attemptFailure is null && !_acquired && context.Armed && _opening is { Pose.Enabled: true } poseShot && assigned &&
             Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0)
         {
             var mark = _detector.PlayerIndicator;
@@ -197,7 +201,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 if (heldMs >= NbaPoseGather.WindowMs) LockGather();
                 else PoseRequest = new(NbaPoseGather.ModelCrop(mark), _holdStart + Stopwatch.Frequency * NbaPoseGather.WindowMs / 1000);
             }
-            _detector.Prioritize(_gather.Area(captureTicks, mark));
+            if (poseShot.Pose.MeterSearch) _detector.Prioritize(_gather.Area(captureTicks, mark));
         }
         if (captureTicks < _holdStart || heldMs < Action.HoldQualificationMs)
             return Observation(tap ? "Waiting for a frame captured after the shot started." : "Qualifying the shot trigger hold.");
@@ -232,21 +236,19 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (_last is { MeasuredFill:true } && measured is { MeasuredFill:false }) measured=null;
         if (measured is not { } meter)
         {
-            bool firstMiss = !_missedReading;
-            _missedReading = true;
             if (_acquired && _last is { MeasuredFill: true } && _detector.HasRailIdentity &&
-                (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency <= RailOnlyGraceMs)
+                (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency <= Math.Min(RailOnlyGraceMs, settings.MaximumFrameAgeMs))
                 return Observation("Meter rails tracked; waiting for a measured fill edge.");
             if (_forecasted && Action.Kind == VisionActionKind.RightStickStroke)
             {
-                // Keep one missed reading from withdrawing a fresh, rising
-                // forecast. No submission means no new timestamp or deadline.
-                if (firstMiss && context.StrokeAnchorTimestamp == 0 && !_riseReversed &&
+                // Measure the whole gap from the last forecasted rise. Missing
+                // readings never refresh its capture time or stroke deadline.
+                if (context.StrokeAnchorTimestamp == 0 && !_riseReversed &&
                     _last is { MeasuredFill: true } edge && edge.Score >= settings.MinimumConfidence &&
                     _lastForecast == _lastDetection && _count >= 2 &&
                     edge.Progress - _history[_count - 2].Progress >= 1 / edge.Height &&
                     (captureTicks - _lastForecast) * 1000d / Stopwatch.Frequency <= Math.Min(IdentityGraceMs, settings.MaximumFrameAgeMs))
-                    return Observation("Waiting one frame for the rising meter. Keeping the existing stroke deadline.");
+                    return Observation("Waiting for the rising meter. Keeping the existing stroke deadline.");
                 // Only the host knows whether motion began while Detect was running.
                 _awaitingStrokeConfirmation = context.StrokeAnchorTimestamp == 0;
                 return ContinueStroke("Meter temporarily missing. Only an already-started stroke may finish.");
@@ -263,7 +265,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return Observation(_last is null ? Searching
                 : "Meter temporarily missing; retaining identity without a timing forecast.");
         }
-        _missedReading = false;
         if (_last is { } staleLast && (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency > IdentityGraceMs)
         {
             if (!CanRecoverWeakCandidate(staleLast))
@@ -332,7 +333,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     return Fail($"Meter fill moved backward by {(previous.Progress - meter.Progress) * 100:F1} percentage points. Return to neutral.", meter);
             }
         }
-        if (!_gather.Locked && _opening is not null) LockGather();
+        if (!_gather.Locked && _opening is { Pose.Enabled: true }) LockGather();
         if (_opening is { AwaitingGreen: true } shot && !_forecasted && !_backupOffered &&
             meter.MeasuredFill && meter.Progress >= .08 && meter.Score >= Math.Max(.65, settings.MinimumConfidence) &&
             _detector is NbaMeterDetector curve && curve.OpeningGreen(bgra, width, height, stride, meter) is { } ratio)
@@ -345,9 +346,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 _sweepTiming.AdoptOpening(currentSweep);
             }
         }
-        // Only learn scale after the current shot passed identity and prior-fill checks.
-        if (!_detector.HasRailIdentity)
-            _detector.ObserveRails(bgra, width, height, stride, meter);
         // A gray meter requires confirmation on a second frame. Keep the
         // first sample in the fit once it has passed that check.
         if (!_forecasted && _count == 0 && _last is not { MeasuredFill: true } && meter.InferredCap &&
@@ -366,12 +364,14 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         if (!_acquired) _detector.Prioritize(null);
         _acquired = true;
+        bool measuredRise = false;
         // Align fallback to the same rising fill level when the gather or
         // catch animation took a different amount of time on this shot.
         if (meter.MeasuredFill && meter.Score >= settings.MinimumConfidence &&
             _last is { MeasuredFill: true } before && before.Score >= settings.MinimumConfidence &&
             _lastDetection >= _holdStart && meter.Progress > before.Progress)
         {
+            measuredRise = true;
             long Crossing(double level) => before.Progress < level && meter.Progress >= level
                 ? _lastDetection + (long)Math.Round((captureTicks - _lastDetection) *
                     (level - before.Progress) / (meter.Progress - before.Progress)) : 0;
@@ -394,6 +394,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (Math.Abs(meter.Bow) > 1e-6) _curvedMeter = true;
         _last = meter; _lastDetection = captureTicks;
         if (meter.Progress <= .03) return Observation("Meter acquired; waiting for the interior fill to advance.", meter);
+        // The host exposes the anchor only after motion starts. The visible
+        // fill can cross the prediction target before that corrected anchor.
+        // Keep measuring the rise without replacing or completing the stroke.
+        if (_forecasted && measuredRise && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp > captureTicks)
+            return Observation("Tracking the rising meter during the upstroke.", meter);
         // Saturation can finish an actually anchored stroke, but is never a new timing estimate.
         if (_forecasted && anchored && meter.Progress >= .5)
             return ContinueStroke("Meter fill saturated after the timing anchor; finishing the committed stroke.", meter);
@@ -546,7 +551,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         MaximumGapMs = IdentityGraceMs;
         _lastForecast = 0;
         _opening = null;
-        _missedReading = _moving = false;
+        _moving = false;
         _backupOffered = _riseReversed = false;
         _landmark = _earlyLandmark = 0;
         _sweepTiming.BeginHold();

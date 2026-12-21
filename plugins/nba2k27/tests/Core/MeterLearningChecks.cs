@@ -4,7 +4,8 @@ using EliteScriptStudio.Packs.Nba2K27;
 
 internal static class MeterLearningChecks
 {
-    private const int Width = 800, Height = 540;
+    // The synthetic ribbon is 139 pixels long in a full 1152p capture.
+    private const int Width = 2048, Height = 1152;
     private const double Target = .75;
 
     internal static void Run()
@@ -60,7 +61,8 @@ internal static class MeterLearningChecks
                 }
             }
             var saved = store.Load(Width, Height, out var rails);
-            if (rails is not { HeightPx: > 130 and < 148, ThicknessPx: > 14 and < 20 })
+            if (rails is not { } restored || Math.Abs(restored.HeightPx - 139.84) > 1e-6 ||
+                Math.Abs(restored.ThicknessPx - 14) > 1e-6)
                 throw new Exception($"Verified rail dimensions did not survive reopening: {rails}.");
             var otherCamera = new NbaMeterTimingStore(directory, profile.Id,
                 config.TuningContextKey(profile with { CameraView = "2K Low" }, settings));
@@ -190,7 +192,7 @@ internal static class MeterLearningChecks
 
         // A single gold line is not a confirmed indicator. Two hits can only
         // narrow acquisition. Background clutter can still fool a location hint.
-        for (int y = 336; y <= 338; y++)
+        for (int y = 428; y <= 430; y++)
         for (int x = 210; x < 280; x++)
         {
             int index = 4 * (y * Width + x);
@@ -205,15 +207,15 @@ internal static class MeterLearningChecks
         Render(pixels, .3, twoMeters: true);
         if (Read(80) is not null || !detector.Ambiguous) throw new Exception("A weak hint hid an uncertain match.");
         detector.Reset();
-        detector.Prioritize(new(.2, .18, .2, .4));
+        detector.Prioritize(new(.075, .08, .10, .22));
         if (Read(85) is not { MeasuredFill: true, TargetX: > 240 and < 250 } || detector.Ambiguous)
             throw new Exception("A distant false match overruled the shooter's measured ribbon.");
         detector.Reset();
-        detector.Prioritize(new(.18, .18, .6, .4));
+        detector.Prioritize(new(.07, .08, .24, .22));
         if (Read(90) is not null || !detector.Ambiguous)
             throw new Exception("A pose crop accepted an uncertain local match.");
         detector.Reset();
-        detector.Prioritize(new(.2, .18, .2, .4));
+        detector.Prioritize(new(.075, .08, .10, .22));
         Render(pixels, .25, shift: 280);
         if (Read(100) is not null || Read(116) is not null || Read(132) is not { MeasuredFill: true })
             throw new Exception("A stale search hint prevented wider acquisition.");

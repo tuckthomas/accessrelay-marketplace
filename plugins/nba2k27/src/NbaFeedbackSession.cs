@@ -5,20 +5,22 @@ using EliteScriptStudio.Core;
 namespace EliteScriptStudio.Packs.Nba2K27;
 
 /// <summary>Each run has its own HUD search, duplicate detection and adaptive timing history.</summary>
-internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEvidence? evidence = null) : IVisionFeedbackSession
+internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEvidence? evidence = null, bool? online = null) : IVisionFeedbackSession
 {
     private readonly ShotFeedbackBannerSequence _sequence = new();
     private readonly ShotFeedbackLearningGate _feedbackLearning = new();
     private readonly History _standing = new(), _moving = new(), _minimalGreen = new(true);
     private readonly Dictionary<string, History> _groupHistories = [];
     private bool? _coverageLayout;
+    private NbaMeterSettings _preferences = NbaMeterSettings.Read(settings);
     private long _tuningChangedAt;
     private int _misses;
     private sealed record TimingStatus(double CorrectionMs, string? PendingDirection, int PendingCount, int RequiredCount,
-        int ConsecutiveMisses, string? MissDirection, bool AtLimit);
+        int ConsecutiveMisses, string? MissDirection);
     private sealed class History(bool minimalGreen = false)
     {
         internal readonly NbaLiveTiming Distance = new(false, minimalGreen), Coverage = new(true, minimalGreen);
+        internal readonly NbaLiveTiming MatchDistance = new(false, minimalGreen), Unlabeled = new(false, minimalGreen);
         internal NbaLiveTiming? Track;
         internal int Direction, TempoDirection, Excellent, VerifiedTops;
         private long _lastEvidence, _generation;
@@ -26,12 +28,12 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         private Guid? _profile;
         private double _streamAdjustment;
         private bool _unclear;
-        internal void Reset(NbaLiveTiming? track, bool resetBaseline = false)
+        internal void Reset(NbaLiveTiming? track)
         {
             Direction = TempoDirection = Excellent = VerifiedTops = 0;
             _lastEvidence = 0; _unclear = false;
             Track = track;
-            track?.Restart(resetBaseline);
+            track?.Restart();
         }
         internal void Prepare(FeedbackContext context)
         {
@@ -39,8 +41,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (_generation != receipt.SessionGeneration || _key != receipt.ConfigurationKey ||
                 _run != receipt.RunId || _profile != context.ProfileId)
             {
-                Distance.Restart(true); Coverage.Restart(true);
-                Reset(Track, true);
+                Reset(Track);
                 _generation = receipt.SessionGeneration;
                 _key = receipt.ConfigurationKey;
                 _run = receipt.RunId;
@@ -69,18 +70,16 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             VerifiedTops = verifiedTop ? VerifiedTops + 1 : 0;
         }
 
-        internal TimingStatus Snapshot(long generation, double correction)
+        internal TimingStatus Snapshot(long generation, double correction, int required)
         {
             // A defensive possession can take much longer than the shot itself.
             // Only a change of context or contrary evidence breaks the pair.
             bool active = generation == _generation && _lastEvidence != 0 &&
                 (Track?.ExpectedCorrection is null || Track.ExpectedCorrection == correction);
-            int required = active ? Track?.RequiredCount ?? 2 : 2;
             int pending = active && Math.Abs(Direction) < required ? Direction : 0;
-            int run = active ? Track?.FullMissRun ?? 0 : 0;
+            int run = active ? Direction : 0;
             static string? Grade(int value) => value == 0 ? null : value > 0 ? "early" : "late";
-            return new(correction, Grade(pending), Math.Abs(pending), required, Math.Abs(run), Grade(run),
-                active && Track?.AtLimit == true);
+            return new(correction, Grade(pending), Math.Abs(pending), required, Math.Abs(run), Grade(run));
         }
     }
     private VisionCrop _primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(settings.TrainingCapture.FeedbackRegion);
@@ -88,11 +87,16 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     public bool Enabled { get; } = settings.PluginAssistance.HasValue;
     public void FeedbackTuningChanged(VisionSettings updated)
     {
+        var previous = _preferences;
+        _preferences = NbaMeterSettings.Read(updated);
+        if (evidence is not null) evidence.Timing.PoseOptions = _preferences.PoseOptions;
+        // Pose-only edits are picked up on the next press. A late banner
+        // still belongs to the group selected when that shot began.
+        if (previous.AutoOcrTiming == _preferences.AutoOcrTiming &&
+            previous.ConsecutiveMissesRequired == _preferences.ConsecutiveMissesRequired) return;
         _tuningChangedAt = Stopwatch.GetTimestamp();
         foreach (var history in new[] { _standing, _moving, _minimalGreen })
         {
-            history.Distance.Restart(true);
-            history.Coverage.Restart(true);
             history.Reset(null);
         }
         _groupHistories.Clear();
@@ -147,7 +151,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (context.Current && context.AssignedTrigger && result is not null && read.Disposition is null && (coverage || distance))
         {
             // The HUD layout is observable even when a cancelled stroke cannot train timing.
-            evidence?.Timing.ObserveLayout(latestReceipt, coverage);
+            if (online != false) evidence?.Timing.ObserveLayout(latestReceipt, coverage);
             if (_coverageLayout is { } previous && previous != coverage)
             {
                 _standing.Reset(null); _moving.Reset(null); _minimalGreen.Reset(null);
@@ -165,23 +169,27 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         double shotTiming = currentTiming + offset;
         double? movingNext = null, minimalGreenNext = null;
         var finish = evidence?.Match(latestReceipt);
+        NbaLiveTiming.FillAdjustment? calculation = null;
         var effectiveTiming = read.Timing;
         var current = context.Current;
         var assignedTrigger = context.AssignedTrigger;
-        bool autoAdjust = active.PluginAssistance.HasValue && NbaMeterSettings.Read(active).AutoOcrTiming;
+        var meterSettings = NbaMeterSettings.Read(active);
+        bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming;
+        int required = meterSettings.ConsecutiveMissesRequired;
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
             ? Stopwatch.GetElapsedTime(latestReceipt.StartedTimestamp, latestReceipt.AnchorTimestamp).TotalMilliseconds : null;
         double? actualPreAnchorMs = latestReceipt.ActualStartedTimestamp > 0 && latestReceipt.ActualAnchorTimestamp >= latestReceipt.ActualStartedTimestamp
             ? Stopwatch.GetElapsedTime(latestReceipt.ActualStartedTimestamp, latestReceipt.ActualAnchorTimestamp).TotalMilliseconds
             : null;
         bool strokeClamped = expectedPreAnchorMs > 0 && actualPreAnchorMs + 2.5 < expectedPreAnchorMs;
-        int backupDelta = 0;
+        double backupDelta = 0;
         string? learningBlocked = read.Disposition ?? (!current ? "A newer attempt or session superseded this grade."
             : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
             : _feedbackLearning.Check(latestReceipt, read, active.MaximumLatenessMs));
         if (learningBlocked is null && (latestReceipt.CorrectionMs != currentTiming || latestReceipt.TempoCorrectionMs != active.TempoCorrectionMs))
             learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
-        if (learningBlocked is null && opening?.AwaitingGreen == true)
+        if (learningBlocked is null && opening is { AwaitingGreen: true } &&
+            !(opening.Competitive && opening.Moving))
             learningBlocked = "The opening color measurement was incomplete. Timing held.";
         if (learningBlocked is null && evidence is not null && isolated)
         {
@@ -199,7 +207,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             // Keep the last verified release available for a capture gap,
             // without modifying its adjustment or accepting tuning evidence.
             if (learningBlocked is null && assignedTrigger && !strokeClamped && !latestReceipt.UsedTimingBackup &&
-                read is { ShotType: "rhythm", Timing: "excellent" } && finish is { Position: "top", InferredCap: false })
+                read is { ShotType: "rhythm", Timing: "excellent" } && finish is { VerifiedTop: true })
                 evidence?.Remember(latestReceipt, finish);
             string grade = read.Timing switch
             {
@@ -216,9 +224,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         {
             if (learningBlocked is null && assignedTrigger && !strokeClamped && read.ShotType == "rhythm" &&
                 evidence is not null)
-                backupDelta = evidence.RefineBackup(latestReceipt, finish, read.Timing);
+                backupDelta = evidence.RefineBackup(latestReceipt, finish, read.Timing, required, out calculation);
             return Plan(null, learningBlocked ?? (backupDelta != 0
-                ? $"Backup timing adjusted by {backupDelta:+0;-0} ms. Live timing unchanged."
+                ? $"Backup timing adjusted by {backupDelta:+0.###;-0.###;0} ms. Live timing unchanged."
                 : "Backup timing was used. Live timing unchanged."));
         }
         if (learningBlocked is null && assignedTrigger)
@@ -228,18 +236,14 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (minimalGreen && context.CanAdjust(shotTiming)) minimalGreenNext = shotTiming;
             // Only the result banner identifies the layout. A distance grade and a
             // coverage grade must never form a pair, even on the same controller profile.
+            bool match = online != false && (opening?.Competitive == true || coverage);
             var track = read.ShotType != "rhythm" ? null :
-                coverage ? history.Coverage : distance ? history.Distance : null;
-            if (minimalGreen && track is null)
-            {
-                history.Reset(null);
-                return Plan(null, "Minimal-green shot recorded without a recognized feedback layout. Timing held.");
-            }
+                coverage ? history.Coverage : !distance ? history.Unlabeled : match ? history.MatchDistance : history.Distance;
             bool changed = track?.ExpectedCorrection is { } expected && expected != shotTiming;
             if (history.Track != track || changed)
             {
                 if (history.Track is not null) evidence?.Forget(moving, minimalGreen, variant);
-                history.Reset(track, changed);
+                history.Reset(track);
             }
             // Stream and profile changes apply to pending grades in every group,
             // including those absent from the current possession.
@@ -247,22 +251,21 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             _moving.Prepare(context);
             _minimalGreen.Prepare(context);
             foreach (var groupHistory in _groupHistories.Values) groupHistory.Prepare(context);
-            var position = minimalGreen && finish is { InferredCap: true }
-                ? finish.Fill is { Reliable: true } strip ? strip.Position : "unresolved"
-                : finish?.Position;
+            var position = finish?.MeasuredPosition;
             bool ContradictsGrade(string? measured) => (measured, read.Timing) is
                 ("short", "late" or "slightlyLate") or ("reversed", "early" or "slightlyEarly");
-            if (ContradictsGrade(position) || !minimalGreen && finish?.Fill is { Reliable: true } trace && ContradictsGrade(trace.Position))
+            if (finish?.Conflicting == true || ContradictsGrade(position))
             {
                 history.Reset(track);
                 effectiveTiming = "unresolved";
-                return Plan(null, "The measured finish and timing grade disagree. Timing held.");
+                return Plan(null, finish?.Conflicting == true ? "The meter and fill measurements disagree. Timing held."
+                    : "The measured finish and timing grade disagree. Timing held.");
             }
             if (read is { ShotType: "rhythm", Timing: "excellent" } && evidence is not null)
             {
-                if (finish is { Position: "top", InferredCap: false } && !strokeClamped) evidence.Remember(latestReceipt, finish);
-                else if (finish is { Position: "short", InferredCap: false }) effectiveTiming = "slightlyEarly";
-                else if (finish is { Position: "reversed", InferredCap: false }) effectiveTiming = "slightlyLate";
+                if (position == "short") effectiveTiming = "slightlyEarly";
+                else if (position == "reversed") effectiveTiming = "slightlyLate";
+                else if (finish is { VerifiedTop: true } && !strokeClamped) evidence.Remember(latestReceipt, finish);
                 else
                 {
                     history.Unclear();
@@ -272,11 +275,13 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             }
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
                 read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
-                liveAssistance: true, liveTiming: track, finish: finish);
+                liveAssistance: true, liveTiming: track, finish: finish,
+                consecutiveMissesRequired: required);
+            calculation = track?.Calculation;
             history.Confirm(read.CaptureTicks, track is not null && !isolated &&
-                !strokeClamped && read.Timing == "excellent" && finish is { Position: "top", InferredCap: false, Samples: >= 6 } &&
+                !strokeClamped && read.Timing == "excellent" && finish is { VerifiedTop: true, Samples: >= 6 } &&
                 latestReceipt.StreamDelayAdjustmentMs == 0 && context.CanAdjust(shotTiming));
-            string note = effectiveTiming == read.Timing ? "" : finish?.Position == "short"
+                string note = effectiveTiming == read.Timing ? "" : effectiveTiming == "slightlyEarly"
                 ? "2K reported Excellent. The fill stopped short. " : "2K reported Excellent. The fill backed away from the top. ";
             if (isolated)
             {
@@ -333,11 +338,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     (minimalGreenNext ?? movingNext) is { } groupNext && groupNext != shotTiming;
                 return BuildOcrEntry(context, read, latestReceipt,
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
-                    active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, effectiveTiming,
+                    active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, calculation, effectiveTiming,
                     evidence?.Adjustment(moving, minimalGreen, variant) ?? 0, backupDelta, moving, opening, offset, movingNext, minimalGreenNext,
                     learningBlocked is null, suggestedTempo, savedTiming, persist, history.VerifiedTops, timingChanged, autoAdjust,
-                    _standing.Snapshot(latestReceipt.SessionGeneration, applied),
-                    minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal));
+                    _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
+                    minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required));
             }) { SessionOnly = !persist };
         }
     }
@@ -345,7 +350,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     private static object BuildOcrEntry(FeedbackContext context, OcrFeedbackRead read, VisionActionReceipt receipt,
         double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
         double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message,
-        NbaMeterFinish? finish, string effectiveTiming, int backupAdjustmentMs, int backupDeltaMs,
+        NbaMeterFinish? finish, NbaLiveTiming.FillAdjustment? calculation, string effectiveTiming, double backupAdjustmentMs, double backupDeltaMs,
         bool moving, NbaShotTiming.Attempt? opening, double offset, double? movingNext, double? minimalGreenNext,
         bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool persist, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming, TimingStatus minimalGreenTiming) => new
@@ -360,6 +365,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         stoppedFromTopPx = finish?.StoppedPx, meterCapWidthPx = finish?.CapWidthPx, meterSamples = finish?.Samples,
         inferredMeterCap = finish?.InferredCap, fillRetreatPx = finish?.FillRetreatPx, backupAdjustmentMs, backupDeltaMs,
         fillTrajectory = finish?.Fill,
+        fillSpeedPxPerMs = finish?.FillSpeedPxPerMs ?? finish?.ApproachSpeedPxPerMs,
+        fillSpeedSource = finish?.FillSpeedPxPerMs is not null ? "endpoint" :
+            finish?.ApproachSpeedPxPerMs is not null ? "approach" : null,
+        fillErrorPx = calculation?.GapPx,
+        fillTravelMs = calculation?.TravelMs, calculatedFillDeltaMs = calculation?.CalculatedDeltaMs,
         peakSplitRows = finish?.PeakSplitRows, settledSolidRows = finish?.SettledSolidRows, capRetreat = finish?.CapRetreat,
         openingProgress = opening?.OpeningProgress, strokeProgress = finish?.StrokeShell?.Progress,
         savedCorrectionBeforeMs = savedTiming, sessionOffsetMs = receipt.CorrectionMs - savedTiming,
@@ -387,7 +397,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         competitive = opening?.Competitive == true, movement = opening?.Movement,
         calibrationGroup = opening?.Lane,
         forecastGroup = opening?.MinimalGreen == true ? "minimalGreen" : opening?.Variant is not null ? "pose" : moving ? "moving" : "stationary",
-        poseGroup = opening?.Variant, gatherPose = opening?.Gather,
+        poseGroup = opening?.Variant, gatherPose = opening?.Gather, poseOptions = opening?.Pose,
         poseLabelVerified = opening?.Gather is { Reliable: true } && qualified && read.Disposition is null &&
             read.ShotType == "rhythm" && !strokeClamped && !receipt.UsedCaptureGapTiming && !receipt.UsedTimingBackup &&
             receipt.EligibleForFeedback && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.CanAdapt == true &&

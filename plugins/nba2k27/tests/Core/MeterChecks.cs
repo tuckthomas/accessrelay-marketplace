@@ -215,22 +215,21 @@ internal static class MeterChecks
         var empty = new NbaMeterDetector(new());
         for(int y=100;y<108;y++)for(int x=200;x<210;x++){int o=y*5120+x*4;frame[o+1]=220;}
         if(empty.Detect(frame,1280,720,5120) is not null) throw new Exception("A lone colored patch was mistaken for a meter.");
-        // Synthetic meter session height persistence: after locking a 150 px meter cleanly on Shot 1,
-        // Reset() (between-shot release) retains session height while ResetSession() clears it:
+        // A 720p frame always has the same scale across shot resets.
         byte[] sFrame = new byte[1280 * 720 * 4];
         for (int y = 0; y < 720; y++) for (int x = 0; x < 1280; x++) { int o = y * 5120 + x * 4; sFrame[o] = 32; sFrame[o + 1] = 28; sFrame[o + 2] = 24; sFrame[o + 3] = 255; }
-        double mX = 640, mY = 240, trueH = 150, mBow = 30, mEnd = -12;
-        for (int dy = -5; dy <= 7; dy++) for (int dx = -8; dx <= 8; dx++) { int o = (int)(mY + dy) * 5120 + (int)(mX + dx) * 4; sFrame[o] = 40; sFrame[o + 1] = 220; sFrame[o + 2] = 40; }
-        for (double dh = 7; dh <= trueH; dh += 1)
+        double mX = 640, mY = 240, trueH = 87.4, mBow = 16.6, mEnd = -6.1;
+        for (int dy = -2; dy <= 2; dy++) for (int dx = -5; dx <= 5; dx++) { int o = (int)(mY + dy) * 5120 + (int)(mX + dx) * 4; sFrame[o] = 40; sFrame[o + 1] = 220; sFrame[o + 2] = 40; }
+        for (double dh = 3; dh <= trueH; dh += 1)
         {
             double t = dh / trueH, cx = mX + mBow * 4 * t * (1 - t) + mEnd * t;
             byte lum = dh >= trueH * 0.55 ? (byte)195 : (byte)120;
-            for (int dx = -7; dx <= 7; dx++) { int o = (int)Math.Round(mY + dh) * 5120 + (int)Math.Round(cx + dx) * 4; sFrame[o] = lum; sFrame[o + 1] = lum; sFrame[o + 2] = lum; }
+            for (int dx = -4; dx <= 4; dx++) { int o = (int)Math.Round(mY + dh) * 5120 + (int)Math.Round(cx + dx) * 4; sFrame[o] = lum; sFrame[o + 1] = lum; sFrame[o + 2] = lum; }
         }
         var firstShot = empty.Detect(sFrame, 1280, 720, 5120) ?? throw new Exception("Synthetic meter was not detected.");
         empty.Reset();
         var secondShot = empty.Detect(sFrame, 1280, 720, 5120) ?? throw new Exception("Repeated shot meter was not detected.");
-        if (Math.Abs(secondShot.Height - firstShot.Height) > firstShot.Height * .10)
+        if (secondShot.Height != firstShot.Height || Math.Abs(firstShot.Height - trueH) > 1e-6)
             throw new Exception($"Between-shot Reset drifted meter height ({firstShot.Height:F1} -> {secondShot.Height:F1}).");
         empty.ResetSession();
         if (NbaMeterSettings.Read(VisionSettings.Default).Trigger != "largeRight"
@@ -278,12 +277,12 @@ internal static class MeterChecks
         byte[] frame = new byte[stride * h];
         int cx = 640, topY = 200, meterH = 210, shaftW = 37, halfW = shaftW / 2;
         int fillTop = topY + (int)(meterH * 0.50);
-        void DrawArrow2(bool greenCap, bool withTick)
+        void DrawArrow2(bool greenCap, bool withTick, int missingTop = 0)
         {
             for (int i = 0; i < frame.Length; i += 4) { frame[i] = 32; frame[i + 1] = 30; frame[i + 2] = 28; frame[i + 3] = 255; }
             for (int y = topY; y < topY + meterH; y++)
             {
-                bool inCap = greenCap && y < topY + 60;
+                bool inCap = greenCap && y >= topY + missingTop && y < topY + 60;
                 for (int x = cx - halfW - 1; x <= cx + halfW + 1; x++)
                 {
                     int o = y * stride + x * 4;
@@ -306,12 +305,18 @@ internal static class MeterChecks
                 }
             }
         }
+        detector.RestoreRails(new(147, 16));
         DrawArrow2(greenCap: true, withTick: true);
         var found = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 green-cap vertical meter was not detected.");
         ClassifiedMeterFrame.Check(new NbaArrow2MeterDetector(arrowSettings), arrowSettings, frame, w, h, found);
-        if (!found.MeasuredFill || found.Bow != 0 || found.Progress is < 0.42 or > 0.56)
+        if (!found.MeasuredFill || found.Bow != 0 || found.Progress is < 0.42 or > 0.56 ||
+            found.Height != meterH || found.Thickness != shaftW || found.TargetY != topY)
             throw new Exception($"Arrow 2 fill measurement was unexpected: {found}");
-        double ex = found.TargetX, ey = found.TargetY;
+        DrawArrow2(greenCap: true, withTick: true, missingTop: 8);
+        if (detector.Detect(frame, w, h, stride) is not { } partial ||
+            partial.TargetY != topY || Math.Abs(found.Progress - partial.Progress) > .001)
+            throw new Exception("Losing part of the green cap moved the Arrow 2 origin.");
+        double ex = found.TargetX, ey = found.TargetY + 7;
         var early = detector.ReadEndpoint(frame, w, h, stride, ref ex, ref ey, 0, found.Thickness, found.Height, false, out _);
         if (early is not (>= 101 and <= 109)) throw new Exception($"Arrow 2 mistook a tempo tick for a short finish: {early}.");
         fillTop = topY + 24;
@@ -324,7 +329,9 @@ internal static class MeterChecks
         DrawArrow2(greenCap: false, withTick: true);
         var gray = detector.Detect(frame, w, h, stride) ?? throw new Exception("Arrow 2 zero-green fallback missed the vertical meter.");
         ClassifiedMeterFrame.Check(new NbaArrow2MeterDetector(arrowSettings), arrowSettings, frame, w, h, gray);
-        if (!gray.MeasuredFill || !gray.InferredCap || gray.Progress is < 0.40 or > 0.60)
+        if (!gray.MeasuredFill || !gray.InferredCap || gray.Progress is < 0.40 or > 0.60 ||
+            gray.Height != meterH || gray.Thickness != shaftW || gray.TargetY != topY ||
+            NbaMeterGeometry.Arrow2(arrowSettings, 2560, 1440) != new NbaMeterRails(420, 74))
             throw new Exception($"Arrow 2 zero-green progress was unexpected: {gray}");
 
         // Verify GPU edge screening matches CPU on cluttered green/white distractors

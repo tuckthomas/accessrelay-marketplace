@@ -7,7 +7,6 @@ type Timing = {
   requiredCount: number;
   consecutiveMisses: number;
   missDirection?: 'early' | 'late';
-  atLimit: boolean;
 };
 
 type Entry = {
@@ -56,7 +55,7 @@ function detail(timing?: Timing) {
     return `${grade(timing.pendingDirection)} · ${timing.pendingCount} of ${timing.requiredCount} confirmations`;
   const run = timing.consecutiveMisses > 1 && timing.missDirection
     ? `${timing.consecutiveMisses} consecutive ${grade(timing.missDirection)} grades` : '';
-  return [run, timing.atLimit && 'Limit reached'].filter(Boolean).join(' · ') || 'No pending grades';
+  return run || 'No pending grades';
 }
 
 // The transient shot message clears at the next press. Keep the last accepted

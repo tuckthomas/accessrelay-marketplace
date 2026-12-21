@@ -6,9 +6,10 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 // other groups absolute so a later normal adjustment cannot shift them.
 internal sealed record NbaTimingPreset(double? Moving, double? MinimalGreen, Dictionary<string, double>? Variants)
 {
-    internal bool Valid => (Moving is null or >= -1000 and <= 1000) &&
-        (MinimalGreen is null or >= -1000 and <= 1000) &&
-        Variants?.Any(v => v.Key.Length is 0 or > 128 || v.Value is not (>= -1000 and <= 1000)) != true;
+    private static bool ValidTime(double? value) => value is null ||
+        double.IsFinite(value.Value) && Math.Abs(value.Value) * System.Diagnostics.Stopwatch.Frequency / 1000 < long.MaxValue;
+    internal bool Valid => ValidTime(Moving) && ValidTime(MinimalGreen) &&
+        Variants?.Any(v => v.Key.Length is 0 or > 128 || !ValidTime(v.Value)) != true;
 }
 
 internal sealed class NbaShotTiming
@@ -31,9 +32,11 @@ internal sealed class NbaShotTiming
         internal NbaMovement? Movement { get; init; }
         internal bool MinimalGreen => GreenRatio is <= GreenThreshold && !(Competitive && Moving);
         internal NbaGather? Gather { get; init; }
+        internal NbaPoseOptions Pose { get; init; } = new();
         internal bool MovingAtPress { get; init; }
-        internal bool Moving => MovingAtPress || Movement?.QuickStop == true || Gather?.Motion is "pullUp" or "fadeaway";
-        internal string? Variant => Gather?.Variant(Moving, MinimalGreen);
+        internal bool Moving => MovingAtPress || Movement?.QuickStop == true ||
+            Pose.ShotGrouping && Gather?.Motion is "pullUp" or "fadeaway";
+        internal string? Variant => Pose.ShotGrouping ? Gather?.Variant(Moving, MinimalGreen) : null;
         internal string? Lane => !Competitive ? Variant :
             Variant is { } pose ? "match." + pose :
             Movement?.QuickStop == true ? "match.quickStop" :
@@ -53,10 +56,12 @@ internal sealed class NbaShotTiming
     private volatile Calibration? _calibration;
     private string? _predictorKey;
     private volatile VisionActionReceipt? _confirmed;
+    internal volatile NbaPoseOptions? PoseOptions;
 
     internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter)
     {
         _predictorKey = key;
+        PoseOptions = meter.PoseOptions;
         _confirmed = null;
         _layout = null;
         Array.Clear(_attempts);
@@ -98,18 +103,19 @@ internal sealed class NbaShotTiming
         _layout = new(receipt.SessionGeneration, receipt.ConfigurationKey, receipt.ShotToken, coverage);
     }
 
-    internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true, bool scoreboard = false)
+    internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true,
+        bool scoreboard = false, bool online = true, NbaPoseOptions? pose = null)
     {
         // Pause/resume advances the controller generation within a single
         // predictor. Carry corrections only, never pending grades or backups.
         if (_predictorKey == key && _calibration is { } current && current.Key == key &&
             current.Generation < context.SessionGeneration)
             _calibration = current with { Generation = context.SessionGeneration };
-        bool match = measureGreen && (scoreboard || _layout is { Coverage: true } layout &&
+        bool match = online && measureGreen && (scoreboard || _layout is { Coverage: true } layout &&
             layout.Generation == context.SessionGeneration && layout.Key == key && layout.Token < context.ShotToken);
         var shot = new Attempt(context.SessionGeneration, context.ShotToken, 0, measureGreen, [])
         {
-            MovingAtPress = moving, Competitive = match,
+            MovingAtPress = moving, Competitive = match, Pose = pose ?? PoseOptions ?? new(),
             Movement = match ? NbaMovement.Read(context.TriggerSample) : null
         };
         return Publish(shot with { Offset = Offset(shot, key) });
@@ -129,7 +135,7 @@ internal sealed class NbaShotTiming
 
     internal Attempt LockGather(Attempt shot, string key, NbaGather gather)
     {
-        if (shot.Gather is not null || shot.Ratios.Length != 0) return shot;
+        if (!shot.Pose.Enabled || shot.Gather is not null || shot.Ratios.Length != 0) return shot;
         shot = shot with { Gather = gather };
         return Publish(shot with { Offset = Offset(shot, key) });
     }

@@ -47,33 +47,18 @@ internal sealed partial class NbaMeterDetector
             min=Math.Min(min,along); max=Math.Max(max,along);
         }
         double bar=max-min+1, side=Math.Sign(tilt), cx=cap.Left+sx, cy=cap.Top+sy;
-        double knownHeight = Rails?.HeightPx ?? (_sessionMeasuredFill ? _sessionHeight : 0);
-        double knownBar = Rails?.ThicknessPx ?? bar;
-        if (_previous is { MeasuredFill: true, InferredCap: false } prior && Math.Abs(cx-prior.TargetX)<width*.04 &&
-            Math.Abs(cy-prior.TargetY)<height*.04 &&
-            Math.Sign(prior.Bow) == side)
+        double h = _shape.RibbonHeight;
+        if (cy + .96 * h >= height) return null;
+        // The cap is a location hint only. Try small translations of the
+        // same ribbon for a partial or merged patch, never a different scale.
+        foreach (double offset in (ReadOnlySpan<double>)[0, -.18, .18])
         {
-            knownBar = Rails is { } saved && Math.Abs(prior.Height / saved.HeightPx - 1) <= .08
-                ? saved.ThicknessPx : prior.Thickness;
-            knownHeight = prior.Height;
+            double y = cy + offset * _shape.Bar;
+            if (ReadRibbon(pixels, width, height, stride, cx + side * .69 * (y - cy), y,
+                side, _shape.Bar, h, verifyOutline: offset != 0 || bar / _shape.Bar is < .75 or > 1.3,
+                out _) is { } measured) return measured;
         }
-        // Prefer the verified scale, even when the cap has shrunk. A stale hint
-        // cannot rule out a genuine camera change or make a weak rail fit pass.
-        if (knownHeight > 0)
-        {
-            foreach (double scale in (ReadOnlySpan<double>)[1, .96, 1.04, .92, 1.08])
-            {
-                double h = knownHeight * scale;
-                if (cy + 1.24 * h >= height || h < height * .035 || h > height * .38) continue;
-                if (ReadRibbon(pixels, width, height, stride, cx, cy, side, knownBar, h,
-                    verifyOutline: scale != 1 || bar / knownBar is < .75 or > 1.3, out _) is { } measured)
-                    return measured;
-            }
-        }
-        // Bootstrap only when no measured shape fits the pixels.
-        double nominal=bar*8.2;
-        if (nominal<height*.035 || nominal>height*.38 || cy+nominal*1.24>=height) return null;
-        return ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, nominal, verifyOutline: false, out _);
+        return null;
     }
 
     private static Measurement? ReadRibbon(MeterPixels pixels, int width, int height, int stride,
@@ -160,13 +145,16 @@ internal sealed partial class NbaMeterDetector
             if (before < threshold && after >= threshold && after - before >= 8)
                 leadingEdge = bestStart - .5 + (threshold - before) / (after - before);
         }
-        double measuredHeight=bestEnd/.96, progress=CurvedProgress(measuredHeight,leadingEdge);
-        double left=Math.Max(0,cx-(side<0?.27:.10)*measuredHeight-bar);
-        double right=Math.Min(width,cx+(side>0?.27:.10)*measuredHeight+bar);
-        double top=Math.Max(0,cy-bar),bottom=Math.Min(height,cy+measuredHeight+bar);
+        // The strip's end locates the foot. Even this provisional candidate
+        // has the graphic's fixed dimensions, independent of the color seed.
+        double shift = bestEnd - .96 * nominal;
+        double progress = CurvedProgress(nominal, leadingEdge - shift);
+        double left=Math.Max(0,cx-(side<0?.27:.10)*nominal-bar);
+        double right=Math.Min(width,cx+(side>0?.27:.10)*nominal+bar);
+        double top=Math.Max(0,cy-bar),bottom=Math.Min(height,cy+nominal+bar);
         return new Measurement(new VisionCrop(left/width,top/height,(right-left)/width,(bottom-top)/height),
-            progress,confidence,measuredHeight,cx,cy,side*.19*measuredHeight,-side*.07*measuredHeight,bar)
-            { MeasuredFill = true, FillTopFromCap = leadingEdge };
+            progress,confidence,nominal,cx,cy,side*.19*nominal,-side*.07*nominal,bar)
+            { MeasuredFill = true, FillTopFromCap = leadingEdge, FootOffsetPx = shift };
 
         double EdgeLuma(MeterPixels data, int w, int h, int pitch, int row)
         {

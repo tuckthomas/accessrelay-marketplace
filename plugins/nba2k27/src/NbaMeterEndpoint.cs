@@ -10,7 +10,19 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
     double? WhiteLineClosestMs = null, double? ClosestWhiteLinePx = null,
     NbaMeterDetector.Shell? StrokeShell = null,
     int PeakSplitRows = 0, int SettledSolidRows = 0, bool CapRetreat = false, double? ClosestFromAnchorMs = null,
-    NbaFillTrajectory? Fill = null);
+    NbaFillTrajectory? Fill = null, double? FillSpeedPxPerMs = null, double? ApproachSpeedPxPerMs = null)
+{
+    internal bool Conflicting => !InferredCap && Position != "unresolved" &&
+        Fill is { Reliable: true } strip && strip.Position != Position;
+    internal string MeasuredPosition => Conflicting ? "unresolved" :
+        Fill is { Reliable: true } strip ? strip.Position : InferredCap ? "unresolved" : Position;
+    internal bool VerifiedTop => !InferredCap && Position == "top" && !Conflicting;
+
+    // Far enough from the tip that small shifts of the apparent cap cannot
+    // account for the gap. Use the same test for detection and calibration.
+    internal static bool Distant(double closest, double stop, double width) =>
+        closest >= width && stop >= closest && stop - closest <= .65 * width;
+}
 
 // Shared by the capture and feedback workers for just the selected shot profile.
 // A banner can arrive more than a second after the stick returned to neutral.
@@ -21,7 +33,8 @@ internal sealed class NbaMeterEvidence
     private volatile Dictionary<string, Reference> _variants = [];
     internal NbaShotTiming Timing { get; } = new();
     private sealed record Reference(long Generation, string Key, long PressToAnchor, long LandmarkToAnchor,
-        long EarlyToAnchor, int AdjustmentMs = 0, int PendingDirection = 0);
+        long EarlyToAnchor, double AdjustmentMs = 0, int PendingDirection = 0,
+        NbaLiveTiming.FillAdjustment? PendingMeasurement = null);
 
     internal void Publish(NbaMeterFinish finish) => _finish = finish;
     internal NbaMeterFinish? Match(VisionActionReceipt receipt) =>
@@ -44,21 +57,23 @@ internal sealed class NbaMeterEvidence
         else _reference = value;
     }
     internal void Forget(bool moving = false, bool minimalGreen = false, string? variant = null) => Set(moving, null, minimalGreen, variant);
-    internal int Adjustment(bool moving, bool minimalGreen = false, string? variant = null) => Get(moving, minimalGreen, variant)?.AdjustmentMs ?? 0;
-    internal int BackupAdjustmentMs => _reference?.AdjustmentMs ?? 0;
+    internal double Adjustment(bool moving, bool minimalGreen = false, string? variant = null) => Get(moving, minimalGreen, variant)?.AdjustmentMs ?? 0;
+    internal double BackupAdjustmentMs => _reference?.AdjustmentMs ?? 0;
     internal void ClearPendingGrades()
     {
-        static Reference? Clear(Reference? r) => r is null ? null : r with { PendingDirection = 0 };
+        static Reference? Clear(Reference? r) => r is null ? null : r with { PendingDirection = 0, PendingMeasurement = null };
         _reference = Clear(_reference);
         _movingReference = Clear(_movingReference);
         _minimalGreenReference = Clear(_minimalGreenReference);
-        _variants = _variants.ToDictionary(pair => pair.Key, pair => pair.Value with { PendingDirection = 0 });
+        _variants = _variants.ToDictionary(pair => pair.Key, pair => Clear(pair.Value)!);
     }
 
     // Only the feedback worker writes this immutable reference. A backup can
     // refine its own offset, never become the new reference or move a live shot.
-    internal int RefineBackup(VisionActionReceipt receipt, NbaMeterFinish? finish, string timing)
+    internal double RefineBackup(VisionActionReceipt receipt, NbaMeterFinish? finish, string timing, int required,
+        out NbaLiveTiming.FillAdjustment? calculation)
     {
+        calculation = null;
         var shot = Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         bool moving = shot?.Moving ?? NbaShotTiming.Moving(receipt.TriggerSample);
         bool minimalGreen = shot?.MinimalGreen == true;
@@ -67,28 +82,51 @@ internal sealed class NbaMeterEvidence
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
         if (finish is { InferredCap: false, Landmark: > 0 } && finish == Match(receipt) &&
-            finish.Landmark + prior.LandmarkToAnchor + AdjustmentTicks(prior) == receipt.AnchorTimestamp)
+            AlignedAnchor(prior, finish.Landmark) == receipt.AnchorTimestamp)
         {
-            direction = (finish.Position, timing) switch
+            direction = (finish.MeasuredPosition, timing) switch
             {
                 ("short", "early" or "slightlyEarly" or "excellent") => 1,
                 ("reversed", "late" or "slightlyLate" or "excellent") => -1,
                 _ => 0
             };
         }
-        bool pair = direction != 0 && direction == prior.PendingDirection;
-        int next = pair ? Math.Clamp(prior.AdjustmentMs + (minimalGreen ? 1 : 2) * direction, -8, 8) : prior.AdjustmentMs;
-        Set(moving, prior with { AdjustmentMs = next, PendingDirection = pair ? 0 : direction }, minimalGreen, shot?.Lane);
+        if (direction != 0) calculation = NbaLiveTiming.Measure(direction > 0 ? "early" : "late", finish, out _);
+        int streak = ShotFeedbackAnalysis.NextStreak(prior.PendingDirection, calculation.HasValue ? direction : 0);
+        NbaLiveTiming.FillAdjustment? pending = null;
+        double next = prior.AdjustmentMs;
+        if (calculation is { } measured)
+        {
+            if (Math.Abs(streak) > 1) measured = NbaLiveTiming.Combine(prior.PendingMeasurement, measured) ?? measured;
+            if (Math.Abs(streak) < required) pending = measured;
+            else
+            {
+                double amount = Math.Abs(measured.CalculatedDeltaMs);
+                next += direction * NbaLiveTiming.RoundedMagnitude(amount);
+            }
+        }
+        Set(moving, prior with { AdjustmentMs = next, PendingDirection = streak, PendingMeasurement = pending },
+            minimalGreen, shot?.Lane);
         return next - prior.AdjustmentMs;
     }
 
-    private static long AdjustmentTicks(Reference reference) =>
-        (long)Math.Round(reference.AdjustmentMs * Stopwatch.Frequency / 1000d);
+    private static long? AlignedAnchor(Reference reference, long landmark)
+    {
+        // Reject an unrepresentable timestamp instead of wrapping to a
+        // different instant or truncating the learned correction.
+        double ticks = Math.Round(reference.AdjustmentMs * Stopwatch.Frequency / 1000d);
+        if (!double.IsFinite(ticks) || ticks >= long.MaxValue || ticks <= long.MinValue ||
+            landmark > long.MaxValue - reference.LandmarkToAnchor) return null;
+        long anchor = landmark + reference.LandmarkToAnchor;
+        long shift = (long)ticks;
+        if (shift <= -anchor || shift > long.MaxValue - anchor) return null;
+        return anchor + shift;
+    }
     internal void Remember(VisionActionReceipt receipt, NbaMeterFinish finish)
     {
         if (receipt.TriggerSample is not { } press || receipt.Outcome != VisionActionOutcome.Completed ||
-            !receipt.EligibleForFeedback || receipt.UsedCaptureGapTiming || receipt.UsedTimingBackup || finish.Position != "top" ||
-            finish.InferredCap || finish.Generation != receipt.SessionGeneration || finish.Token != receipt.ShotToken ||
+            !receipt.EligibleForFeedback || receipt.UsedCaptureGapTiming || receipt.UsedTimingBackup || !finish.VerifiedTop ||
+            finish.Generation != receipt.SessionGeneration || finish.Token != receipt.ShotToken ||
             finish.Anchor != receipt.AnchorTimestamp ||
             finish.Anchor <= press.Timestamp || press.Timestamp <= 0) return;
         long fromMeter = finish.Landmark > press.Timestamp && finish.Landmark < finish.Anchor
@@ -98,10 +136,8 @@ internal sealed class NbaMeterEvidence
         var shot = Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         bool moving = shot?.Moving ?? NbaShotTiming.Moving(press);
         bool minimalGreen = shot?.MinimalGreen == true;
-        var prior = Get(moving, minimalGreen, shot?.Lane);
-        int adjustment = prior?.Generation == receipt.SessionGeneration && prior.Key == receipt.ConfigurationKey
-            ? prior.AdjustmentMs : 0;
-        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly, adjustment),
+        // A newly verified anchor already includes its correction.
+        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly),
             minimalGreen, shot?.Lane);
     }
 
@@ -113,7 +149,7 @@ internal sealed class NbaMeterEvidence
         if (prior is null || !context.Armed || context.ShotToken <= 0 || prior.Key != key ||
             context.ShotStartedTimestamp <= 0 || prior.Generation != context.SessionGeneration) return null;
         aligned = landmark >= context.ShotStartedTimestamp && prior.LandmarkToAnchor > 0;
-        if (aligned) return landmark + prior.LandmarkToAnchor + AdjustmentTicks(prior);
+        if (aligned) return AlignedAnchor(prior, landmark);
         // With no matching landmark these deadlines are for a real capture gap only.
         if (earlyLandmark >= context.ShotStartedTimestamp && prior.EarlyToAnchor > 0)
             return earlyLandmark + prior.EarlyToAnchor;
@@ -130,6 +166,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
     private readonly bool[] _masked = new bool[5];
     private readonly int[] _solid = new int[5];
     private readonly NbaFillTrace _fill = new();
+    private readonly NbaFillSpeed _speed = new();
+    private double? _approachSpeed;
     private int _split;
     private long _splitAt;
     private double? _firstLine, _lastLine, _closestLine, _lineAt;
@@ -145,7 +183,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
 
     internal void Reset() => _anchor = 0;
 
-    internal void Begin(VisionSignalContext context, NbaMeterDetector.Measurement meter, long landmark, long earlyLandmark)
+    internal void Begin(VisionSignalContext context, NbaMeterDetector.Measurement meter, long landmark, long earlyLandmark,
+        ReadOnlySpan<(double Time, double Progress)> approach = default)
     {
         if (!meter.MeasuredFill || meter.Thickness < 5 ||
             context.StrokeAnchorTimestamp <= 0 || context.ShotToken == 0) return;
@@ -169,6 +208,12 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _splitAt = 0; _split = 0;
         _closest = double.PositiveInfinity;
         _fill.Reset();
+        // The tip can be obscured after release. Keep a separate estimate
+        // from this shot's earlier rising fill, scaled to its current shell.
+        double travelPx = meter.Geometry is { Span: > 0 } shell ? .92 * shell.Span :
+            meter.ArrowTravelPx ?? (meter.Bow != 0 && meter.FillTopFromCap.HasValue ? .90 * meter.Height : 0);
+        _approachSpeed = travelPx > 0 ? _speed.FromApproach(approach, travelPx, _bar) : null;
+        _speed.Reset();
         _approached = meter.Progress < .75;
         _continuous = true;
     }
@@ -196,6 +241,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         }
         if (measured is not { } gap) return;
         if (elapsed < 0) return;
+        bool masked = detector.WhiteLineGapPx is { } mark && Math.Abs(mark - gap) <= .35 * _bar;
+        if (!masked) _speed.Observe(elapsed, gap, _bar);
         if (gap >= .70 * _bar && _closest > .55 * _bar) _approached = true;
         if (_lastRead > 0 && (ticks - _lastRead) * 1000d / Stopwatch.Frequency > 42)
         {
@@ -223,7 +270,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         }
         _priorExtent = gap <= tolerance ? extent : null;
         _lastRead = ticks;
-        _masked[_samples % _recent.Length] = detector.WhiteLineGapPx is { } mark && Math.Abs(mark - gap) <= .35 * _bar;
+        _masked[_samples % _recent.Length] = masked;
         _extents[_samples % _recent.Length] = extent;
         _recent[_samples++ % _recent.Length] = gap;
         _consecutive++;
@@ -257,7 +304,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         }
         // A partially masked cap can move the apparent tip by part of its
         // width. A fill that stayed a full bar away never reached the top.
-        bool distant = _closest >= _bar && stop - _closest <= .65 * _bar;
+        bool distant = NbaMeterFinish.Distant(_closest, stop, _bar);
         string position = stop <= tolerance ? "top"
             : stop - _closest >= retreatThreshold && _closest < .40 * _bar &&
                 (_side == 0 || retreat >= retreatThreshold || capRetreat) &&
@@ -268,7 +315,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         var fill = _fill.Measure(elapsed, _bar);
         evidence.Publish(new(_generation, _token, _anchor, _landmark, position, _closest, stop, _bar, _samples,
             _earlyLandmark, _inferredCap, retreat, _lineSamples, _firstLine, _lastLine, _lineAt, _closestLine, _strokeShell,
-            _split, solid[2], capRetreat, Stopwatch.GetElapsedTime(_anchor, _closestAt).TotalMilliseconds, fill));
+            _split, solid[2], capRetreat, Stopwatch.GetElapsedTime(_anchor, _closestAt).TotalMilliseconds, fill,
+            _speed.PixelsPerMs, _approachSpeed));
         if (position != "unresolved") Reset();
     }
 }

@@ -11,9 +11,6 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 /// </summary>
 internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMeterDetector
 {
-    private const double MinAspect = 4.6;
-    private const double MaxAspect = 7.2;
-    private const double NominalAspect = 5.68;
     // Measure strictly across the straight parallel shaft between the arrowhead top and bottom notch.
     private const double ShaftTopFraction = 0.08;
     private const double ShaftBottomFraction = 0.90;
@@ -28,21 +25,21 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     private VisionBandResult[] _scores = [];
     private bool[] _keepCandidate = [];
     private NbaMeterDetector.Measurement? _previous;
-    private double _velocityX, _velocityY, _sessionHeight;
+    private double _velocityX, _velocityY;
+    private int _captureWidth, _captureHeight;
     private long _lastMeasurementTicks, _lastIndicatorScan, _lastIndicatorSeen;
     private (double X, double Y)? _indicator;
     private VisionCrop? _poseArea;
     public (double X, double Y)? PlayerIndicator => _indicator;
     public void Prioritize(VisionCrop? torso) => _poseArea = torso.HasValue ? ClipToViewport(torso.Value) : null;
     private VisionCrop? _acquisitionArea;
-    private int _localMisses, _railSamples;
-    private NbaMeterRails _candidateRails;
-    private double _firstRailProgress;
+    private int _localMisses;
+    private NbaMeterRails? _savedRails;
 
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
     public NbaMeterRails? Rails { get; private set; }
-    public bool RailsChanged { get; private set; }
+    public bool RailsChanged => Rails.HasValue && Rails != _savedRails;
 
     public void Reset()
     {
@@ -53,7 +50,6 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         _lastMeasurementTicks = 0;
         _velocityX = _velocityY = 0;
         _localMisses = 0;
-        _railSamples = 0;
     }
 
     public void ResetSession()
@@ -63,15 +59,11 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         _indicator = null;
         _acquisitionArea = null;
         RestoreRails(null);
-        _sessionHeight = 0;
+        Rails = null;
+        _captureWidth = _captureHeight = 0;
     }
 
-    public void RestoreRails(NbaMeterRails? rails)
-    {
-        Rails = rails;
-        RailsChanged = false;
-        _railSamples = 0;
-    }
+    public void RestoreRails(NbaMeterRails? rails) => _savedRails = rails;
 
     public void ObserveIndicator(MeterPixels pixels, int width, int height, int stride, long captureTicks)
     {
@@ -112,6 +104,14 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
 
     public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride, long captureTicks)
     {
+        if (_captureWidth != width || _captureHeight != height)
+        {
+            if (_captureHeight != 0) ResetSession();
+            _captureWidth = width;
+            _captureHeight = height;
+            Rails = NbaMeterGeometry.Arrow2(settings, width, height);
+        }
+        if (!Rails.HasValue) return null;
         Ambiguous = false;
         HasRailIdentity = false;
         var viewport = settings.Viewport;
@@ -170,43 +170,20 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             }
             _previous = found;
             _lastMeasurementTicks = captureTicks;
-            if (found.Progress >= .25 && found.Score >= .80)
-                _sessionHeight = _sessionHeight <= 0 ? found.Height : _sessionHeight * .85 + found.Height * .15;
         }
         return result;
-    }
-
-    public void ObserveRails(MeterPixels pixels, int width, int height, int stride, NbaMeterDetector.Measurement m)
-    {
-        if (!m.MeasuredFill || m.Score < .85 || m.Progress is < .15 or > .85 || m.Thickness < 6) return;
-        var sample = new NbaMeterRails(m.Height, m.Thickness);
-        if (!sample.ValidFor(height)) return;
-        if (_railSamples == 0 || !Similar(sample, _candidateRails))
-        {
-            _candidateRails = sample;
-            _firstRailProgress = m.Progress;
-            _railSamples = 1;
-            return;
-        }
-        double w = 1d / ++_railSamples;
-        _candidateRails = new(_candidateRails.HeightPx + (sample.HeightPx - _candidateRails.HeightPx) * w,
-            _candidateRails.ThicknessPx + (sample.ThicknessPx - _candidateRails.ThicknessPx) * w);
-        if (_railSamples < 3 || m.Progress - _firstRailProgress < .06) return;
-        Rails = Rails is { } prior && Similar(prior, _candidateRails)
-            ? new(prior.HeightPx + (_candidateRails.HeightPx - prior.HeightPx) * .15,
-                prior.ThicknessPx + (_candidateRails.ThicknessPx - prior.ThicknessPx) * .15)
-            : _candidateRails;
-        RailsChanged = true;
-
-        static bool Similar(NbaMeterRails a, NbaMeterRails b) =>
-            Math.Abs(a.HeightPx / b.HeightPx - 1) <= .08 && Math.Abs(a.ThicknessPx / b.ThicknessPx - 1) <= .20;
     }
 
     public double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
         ref double x, ref double y, double side, double bar, double meterHeight, bool inferredCap, out double? extent)
     {
         extent = null;
+        if (NbaMeterGeometry.Arrow2(settings, width, height) is not { } shape) return null;
+        (meterHeight, bar) = shape;
         if (bar < 5 || x < bar || x >= width - bar || y < 0 || y >= height - 2 * bar) return null;
+        pixels.Queue(x, y, bar * .8 + 2, .55 * bar, meterHeight + .55 * bar);
+        if (FindShaftTop(pixels, width, height, stride, x, y, bar, meterHeight) is not { } anchored) return null;
+        y = anchored;
         double hue = NbaMeterDetector.Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
         int half = Math.Max(3, (int)Math.Round(bar * .35));
         int maxDepth = Math.Clamp((int)Math.Ceiling(Math.Max(1.65 * bar, .80 * meterHeight)), 12, height);
@@ -237,7 +214,9 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             last = d;
             count++;
         }
-        return count >= Math.Max(4, .34 * bar) && last >= 1.15 * bar ? start : null;
+        if (count < Math.Max(4, .34 * bar) || last < 1.15 * bar) return null;
+        extent = meterHeight - start;
+        return start;
 
         static bool IsWhite((double Luma, int Chroma) v) => v.Luma >= 148 && v.Chroma <= 45;
     }
@@ -279,11 +258,9 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             if (blob.Count < 8 || w < Math.Max(6, height * .008) || w > height * .08 || capH < 4) continue;
             double cx = left + (blob.MinX + blob.MaxX) * .5 * step;
             double capTop = top + blob.MinY * step;
-            double knownH = Rails?.HeightPx ?? (_previous?.Height ?? _sessionHeight);
-            double nominalH = knownH > 0 ? knownH : w * NominalAspect;
-            if (nominalH < height * .045 || nominalH > height * .40) continue;
-            if (capTop + nominalH >= height) continue;
-            QueueCandidate(cx, capTop, w, nominalH, height);
+            var (nominalH, bar) = Rails!.Value;
+            if (capTop + nominalH >= height || w > bar * 1.35) continue;
+            QueueCandidate(cx, capTop, bar, nominalH, height);
         }
         return RefineCandidates(pixels, width, height, stride, inferredCap: false, minConfidence: .65);
     }
@@ -338,11 +315,8 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             if (blob.Count < 4 || bh < 2 * step || bw < 6 || bw > height * .07 || bh > height * .40) continue;
             double cx = left + (blob.MinX + blob.MaxX) * .5 * step;
             double footY = top + blob.MaxY * step;
-            double knownH = Rails?.HeightPx ?? (_previous?.Height ?? _sessionHeight);
-            double bar = Rails?.ThicknessPx ?? Math.Clamp(bw / .72, height * .008, height * .08);
-            double nominalH = knownH > 0 ? knownH : bar * NominalAspect;
-            if (nominalH < height * .045 || nominalH > height * .40 || nominalH / bar is < MinAspect or > MaxAspect) continue;
-            double tipY = footY - ShaftBottomFraction * nominalH;
+            var (nominalH, bar) = Rails!.Value;
+            double tipY = footY + 1 - nominalH;
             if (tipY < 0 || tipY + nominalH >= height) continue;
             QueueCandidate(cx, tipY, bar, nominalH, height);
         }
@@ -388,7 +362,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             if (keep)
             {
                 var c = _candidates[i];
-                pixels.Queue(c.Cx, c.First, c.Bar * .8 + 2, 1, c.Last - c.First + 1);
+                pixels.Queue(c.Cx, c.TipY, c.Bar * .8 + 2, .55 * c.Bar, c.NominalH + .55 * c.Bar);
             }
         }
         return true;
@@ -405,7 +379,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             for (int i = 0; i < count; i++)
             {
                 var c = _candidates[i];
-                pixels.Queue(c.Cx, c.First, c.Bar * .8 + 2, 1, c.Last - c.First + 1);
+                pixels.Queue(c.Cx, c.TipY, c.Bar * .8 + 2, .55 * c.Bar, c.NominalH + .55 * c.Bar);
             }
         }
         NbaMeterDetector.Measurement? best = null;
@@ -437,14 +411,48 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         return best;
     }
 
+    // Color and the neutral blob provide a search position only. Locate the
+    // bottom of the bounded white shaft before projecting its fixed height.
+    private static double? FindShaftTop(MeterPixels pixels, int width, int height, int stride,
+        double cx, double tipY, double bar, double nominalH)
+    {
+        int foot = (int)Math.Round(tipY + nominalH), radius = (int)Math.Ceiling(.5 * bar);
+        int supported = 0, end = -1;
+        for (int y = Math.Max(0, foot - radius); y <= Math.Min(height - 1, foot + radius); y++)
+        {
+            var center = NbaMeterDetector.Pixel(pixels, width, height, stride, cx, y);
+            if (center is { Luma: >= 148, Chroma: <= 45 } &&
+                Wall(pixels, -1, y) && Wall(pixels, 1, y))
+            {
+                end = y;
+                supported++;
+            }
+            else if (end >= 0 && y - end >= 2)
+            {
+                if (supported >= 4 && end + 1 >= nominalH) return end + 1 - nominalH;
+                supported = 0;
+                end = -1;
+            }
+        }
+        return null;
+
+        bool Wall(MeterPixels frame, int side, int y)
+        {
+            var edge = NbaMeterDetector.Pixel(frame, width, height, stride, cx + side * bar * WallOffsetFraction, y);
+            var outer = NbaMeterDetector.Pixel(frame, width, height, stride, cx + side * bar * OutsideOffsetFraction, y);
+            return Math.Abs(edge.Luma - outer.Luma) > 12 || Math.Abs(edge.Chroma - outer.Chroma) > 16;
+        }
+    }
+
     private static NbaMeterDetector.Measurement? ReadVerticalShaft(MeterPixels pixels, int width, int height, int stride,
         double cx, double tipY, double bar, double nominalH, bool inferredCap)
     {
+        if (FindShaftTop(pixels, width, height, stride, cx, tipY, bar, nominalH) is not { } anchored) return null;
+        tipY = anchored;
         int first = Math.Max(0, (int)Math.Ceiling(tipY + nominalH * ShaftTopFraction));
         int last = Math.Min(height - 1, (int)Math.Floor(tipY + nominalH * ShaftBottomFraction));
         int shaftRows = last - first + 1;
         if (shaftRows < 12) return null;
-        pixels.Queue(cx, first, bar * .8 + 2, 1, shaftRows);
 
         double innerHalf = Math.Max(2, bar * .30);
         double wallOffset = bar * WallOffsetFraction;
@@ -545,7 +553,8 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         {
             MeasuredFill = measuredFill,
             InferredCap = inferredCap,
-            FillTopFromCap = measuredFill ? leadingEdge - tipY : null
+            FillTopFromCap = measuredFill ? leadingEdge - tipY : null,
+            ArrowTravelPx = Math.Max(1, last - first)
         };
 
         static double RowLuma(MeterPixels data, int w, int h, int pitch, double centerX, double halfW, int y)

@@ -12,6 +12,10 @@ internal sealed partial class NbaMeterDetector
     // when the narrow strip is visible on BOTH sides. Never report its edge.
     internal static NbaFillEdge ReadFillEdge(MeterPixels pixels, int width, int height, int stride,
         double x, double y, double nx, double ny, double bar)
+        => ReadFillEdge(pixels, width, height, stride, x, y, nx, ny, bar, null);
+
+    private static NbaFillEdge ReadFillEdge(MeterPixels pixels, int width, int height, int stride,
+        double x, double y, double nx, double ny, double bar, Arc? shape)
     {
         if (bar < 5 || !double.IsFinite(bar)) return default;
         int depth = Math.Clamp((int)Math.Ceiling(1.75 * bar), 10, 96);
@@ -20,6 +24,16 @@ internal sealed partial class NbaMeterDetector
         for (int d = 0; d <= depth; d++)
         {
             double cx = x - ny * d, cy = y + nx * d;
+            if (shape is { } arc)
+            {
+                // Every row is a vertical pixel of travel, sampled across
+                // the actual tangent at that point on the curved channel.
+                cy = arc.Rim + d;
+                cx = arc.Center(cy);
+                double slope = arc.Tangent(cy);
+                nx = 1 / Math.Sqrt(1 + slope * slope);
+                ny = -slope * nx;
+            }
             var left = Pixel(pixels, width, height, stride, cx - .40 * bar * nx, cy - .40 * bar * ny);
             var right = Pixel(pixels, width, height, stride, cx + .40 * bar * nx, cy + .40 * bar * ny);
             int bright = 0;

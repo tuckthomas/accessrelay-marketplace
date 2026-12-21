@@ -20,16 +20,58 @@ const liveResult = (id = 1, timing = 'excellent') => ({
 });
 
 describe('live meter assistance', () => {
+  const assistanceToggle = () => screen.getByRole('checkbox', { name: 'Auto-assistance' }) as HTMLInputElement;
+  const tuningToggle = () => screen.getByRole('checkbox', { name: 'Auto-tune shot timing' }) as HTMLInputElement;
+
+  it('groups both shot controls above Game settings and lets assistance run and pause with auto-tuning off', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture({ supportsFeedbackTuning: true });
+    Object.assign(state.settings.pluginAssistance, { autoOcrTiming: false });
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    const card = screen.getByRole('heading', { name: 'Meter assistance' }).closest('section')!;
+    const group = within(card).getByRole('group', { name: 'Shot controls' });
+    const game = screen.getByRole('heading', { name: 'Game settings' });
+    expect(group.compareDocumentPosition(game) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(group).getAllByRole('checkbox')).toEqual([assistanceToggle(), tuningToggle()]);
+    expect(assistanceToggle().checked).toBe(false);
+    expect(assistanceToggle().disabled).toBe(false);
+    expect(tuningToggle().checked).toBe(false);
+    expect(tuningToggle().disabled).toBe(false);
+
+    fireEvent.click(assistanceToggle());
+    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
+    const active = { ...state.status, output: { armed: true }, session: { ...state.status.session, sourceStale: true } };
+    view.rerender(<Workspace mode="live" state={state} status={active} command={command} />);
+    expect(assistanceToggle().checked).toBe(true);
+    expect(assistanceToggle().disabled).toBe(false);
+    expect(tuningToggle().checked).toBe(false);
+    fireEvent.click(assistanceToggle());
+    await waitFor(() => expect(command.mock.calls).toEqual([['armedSet', { armed: true }], ['armedSet', { armed: false }]]));
+    view.rerender(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    expect(assistanceToggle().checked).toBe(false);
+    expect(tuningToggle().checked).toBe(false);
+  });
+
+  it.each(['no profile', 'meter off'])('keeps both shot controls visible and disabled with %s', unavailable => {
+    const command = vi.fn(), state = fixture({ supportsFeedbackTuning: true });
+    const selectedProfile = unavailable === 'no profile' ? null : { ...state.selectedProfile, usesShotMeter: false };
+    render(<Workspace mode="live" state={{ ...state, selectedProfile, profiles: selectedProfile ? [selectedProfile] : [] }}
+      status={state.status} command={command} />);
+    for (const control of [assistanceToggle(), tuningToggle()]) {
+      expect(control.checked).toBe(false);
+      expect(control.disabled).toBe(true);
+    }
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it('saves tuning separately during a live recording and leaves assistance and feedback on', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ supportsFeedbackTuning: true, assistance: { key: 'current-setup', minimalGreenSeedMs: -2 } });
     const status = { ...state.status, session: { running: true, modelReady: true }, output: { armed: true, sessionGeneration: 3 },
       diagnosticRecording: { isRecording: true }, ocrEffectiveTimingMs: 12.625 };
     const view = render(<Workspace mode="live" state={state} status={status} command={command} />);
-    const toggle = () => screen.getByRole('checkbox', { name: 'Auto-tune shot timing' }) as HTMLInputElement;
-    expect(toggle().checked).toBe(true);
-    fireEvent.click(toggle());
-    await waitFor(() => expect(toggle().checked).toBe(false));
+    expect(tuningToggle().checked).toBe(true);
+    fireEvent.click(tuningToggle());
+    await waitFor(() => expect(tuningToggle().checked).toBe(false));
     expect(command.mock.calls).toEqual([['feedbackTuningSet',
       { profileId: 'shot-profile', configurationKey: 'current-setup', enabled: false }]]);
     const saved = { ...state, settings: { ...state.settings, pluginAssistance: { ...state.settings.pluginAssistance,
@@ -39,9 +81,9 @@ describe('live meter assistance', () => {
     expect(screen.getByText('Early. Auto-tuning is off.')).toBeTruthy();
     expect(screen.getByText('12.625')).toBeTruthy();
     expect(screen.getByText('-3.375')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Pause assistance' })).toBeTruthy();
-    fireEvent.click(toggle());
-    await waitFor(() => expect(toggle().checked).toBe(true));
+    expect(assistanceToggle().checked).toBe(true);
+    fireEvent.click(tuningToggle());
+    await waitFor(() => expect(tuningToggle().checked).toBe(true));
     expect(command.mock.calls[1]).toEqual(['feedbackTuningSet',
       { profileId: 'shot-profile', configurationKey: 'current-setup', enabled: true }]);
     expect(command).toHaveBeenCalledTimes(2);
@@ -52,15 +94,166 @@ describe('live meter assistance', () => {
     const state = fixture({ supportsFeedbackTuning: true });
     const off = { ...state, settings: { ...state.settings, pluginAssistance: { enabled: true, AutoOcrTiming: false } } };
     const view = render(<Workspace mode="live" state={off} status={off.status} command={command} />);
-    const toggle = () => screen.getByRole('checkbox', { name: 'Auto-tune shot timing' }) as HTMLInputElement;
-    expect(toggle().checked).toBe(false);
-    fireEvent.click(toggle());
+    expect(tuningToggle().checked).toBe(false);
+    fireEvent.click(tuningToggle());
     expect(await screen.findByText('Could not save timing')).toBeTruthy();
-    expect(toggle().checked).toBe(false);
+    expect(tuningToggle().checked).toBe(false);
     view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: { ...state.selectedProfile, id: 'other' } }}
       status={state.status} command={command} />);
-    expect(toggle().checked).toBe(true);
+    expect(tuningToggle().checked).toBe(true);
     expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts Plugin settings above Game settings and accepts one eligible miss for immediate tuning', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture();
+    const status = { ...state.status, session: null };
+    render(<Workspace mode="live" state={state} status={status} command={command} />);
+    const card = screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!;
+    expect(card.nextElementSibling).toBe(screen.getByRole('heading', { name: 'Game settings' }).closest('section'));
+    const input = within(card).getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
+    expect(input.min).toBe('1');
+    expect(input.step).toBe('1');
+    expect(input.value).toBe('2');
+    expect(within(card).getByText(/first eligible miss/)).toBeTruthy();
+    for (const value of ['', '0', '1.5', '2147483648']) {
+      fireEvent.change(input, { target: { value } });
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect((within(card).getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByRole('button', { name: 'Start preview' }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      restart: true, configuration: expect.objectContaining({ consecutiveMissesRequired: 1, autoOcrTiming: true }),
+    })));
+  });
+
+  it('applies only the count while assistance and recording stay on, without enabling auto-tuning', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ supportsFeedbackPreferences: true, supportsFeedbackTuning: true });
+    Object.assign(state.settings.pluginAssistance, { autoOcrTiming: false });
+    const status = { ...state.status, output: { armed: true }, diagnosticRecording: { isRecording: true } };
+    render(<Workspace mode="live" state={state} status={status} command={command} />);
+    const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
+    const input = card.getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
+    expect(input.disabled).toBe(false);
+    fireEvent.change(input, { target: { value: '0' } });
+    expect((card.getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(assistanceToggle().disabled).toBe(false);
+    expect(tuningToggle().disabled).toBe(false);
+    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(card.queryByRole('button', { name: 'Apply settings' })).toBeNull());
+    expect(command.mock.calls).toEqual([['feedbackTuningSet', {
+      profileId: 'shot-profile', configurationKey: 'current-setup', preferences: { consecutiveMissesRequired: 1 },
+    }]]);
+    expect(input.value).toBe('1');
+    expect(assistanceToggle().checked).toBe(true);
+    expect(tuningToggle().checked).toBe(false);
+  });
+
+  it('lets a live profile use pose for diagnostics only without touching assistance or auto-tuning', async () => {
+    const state = fixture({ supportsFeedbackPreferences: true, supportsFeedbackTuning: true });
+    const command = vi.fn().mockResolvedValue(null);
+    const active = { ...state.status, output: { armed: true }, diagnosticRecording: { isRecording: true } };
+    render(<Workspace mode="live" state={state} status={active} command={command} />);
+    const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
+    const toggle = (name: string) => card.getByRole('checkbox', { name }) as HTMLInputElement;
+    const pose = toggle('Pose detection');
+    const search = toggle('Use pose to find the meter');
+    const grouping = toggle('Use pose for shot timing');
+    expect([pose.checked, search.checked, grouping.checked]).toEqual([true, true, true]);
+    fireEvent.click(grouping);
+    fireEvent.click(pose);
+    expect(search.disabled && grouping.disabled).toBe(true);
+    expect(search.checked || grouping.checked).toBe(false);
+    fireEvent.click(pose);
+    expect([search.checked, grouping.checked]).toEqual([true, false]);
+    fireEvent.click(search);
+    expect(card.getByText(/Diagnostics only/)).toBeTruthy();
+    fireEvent.change(card.getByRole('spinbutton', { name: 'Consecutive misses required' }), { target: { value: '1' } });
+    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(card.queryByRole('button', { name: 'Apply settings' })).toBeNull());
+    expect(command.mock.calls).toEqual([['feedbackTuningSet', {
+      profileId: 'shot-profile', configurationKey: 'current-setup',
+      preferences: { poseMeterSearch: false, poseShotGrouping: false, consecutiveMissesRequired: 1 },
+    }]]);
+    expect(assistanceToggle().checked && tuningToggle().checked && pose.checked).toBe(true);
+    fireEvent.click(pose);
+    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(card.queryByRole('button', { name: 'Apply settings' })).toBeNull());
+    expect(command.mock.calls[1]).toEqual(['feedbackTuningSet', {
+      profileId: 'shot-profile', configurationKey: 'current-setup', preferences: { poseDetection: false },
+    }]);
+    expect(pose.checked).toBe(false);
+    expect(search.disabled && grouping.disabled).toBe(true);
+  });
+
+  it('restores profile pose choices on discard and migrates imported flags on a stopped save', async () => {
+    const state = fixture(), command = vi.fn().mockResolvedValue(null);
+    Object.assign(state.settings.pluginAssistance, { PoseDetection: false, PoseMeterSearch: false, PoseShotGrouping: true });
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
+    const pose = card.getByRole('checkbox', { name: 'Pose detection' }) as HTMLInputElement;
+    expect(pose.checked).toBe(false);
+    fireEvent.click(pose);
+    expect((card.getByRole('checkbox', { name: 'Use pose to find the meter' }) as HTMLInputElement).checked).toBe(false);
+    expect((card.getByRole('checkbox', { name: 'Use pose for shot timing' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(card.getByRole('button', { name: 'Discard changes' }));
+    expect(pose.checked).toBe(false);
+    fireEvent.click(pose);
+    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    const [action, { configuration }] = command.mock.calls[0];
+    expect(action).toBe('signalConfigure');
+    expect(configuration).toMatchObject({ poseDetection: true, poseMeterSearch: false, poseShotGrouping: true });
+    for (const key of ['PoseDetection', 'PoseMeterSearch', 'PoseShotGrouping']) expect(configuration).not.toHaveProperty(key);
+  });
+
+  it('keeps game edits and the live count separate across a failed save and retry', async () => {
+    const state = fixture({ supportsFeedbackPreferences: true });
+    const command = vi.fn().mockRejectedValueOnce(new Error('Count not saved')).mockResolvedValue(null);
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
+    const plugin = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
+    const game = within(screen.getByRole('heading', { name: 'Game settings' }).closest('section')!);
+    const count = plugin.getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
+    const gamertag = game.getByRole('textbox', { name: 'Gamertag' }) as HTMLInputElement;
+    fireEvent.change(gamertag, { target: { value: 'Pending edit' } });
+    fireEvent.change(count, { target: { value: '7' } });
+    fireEvent.click(plugin.getByRole('button', { name: 'Apply settings' }));
+    expect(await screen.findByText('Count not saved')).toBeTruthy();
+    expect(count.value).toBe('7');
+    fireEvent.click(plugin.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(plugin.queryByRole('button', { name: 'Apply settings' })).toBeNull());
+    expect(gamertag.value).toBe('Pending edit');
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['feedbackTuningSet', 'feedbackTuningSet']);
+    fireEvent.click(game.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      configuration: expect.objectContaining({ gamertag: 'Pending edit', consecutiveMissesRequired: 7 }),
+    })));
+  });
+
+  it('restores the saved miss count on discard and reloads it with each shot profile', async () => {
+    const state = fixture(), command = vi.fn().mockResolvedValue(null);
+    Object.assign(state.settings.pluginAssistance, { consecutiveMissesRequired: 5 });
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    const card = screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!;
+    const input = within(card).getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
+    expect(input.value).toBe('5');
+    fireEvent.change(input, { target: { value: '20' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Discard changes' }));
+    expect(input.value).toBe('5');
+    const other = { ...state, selectedProfile: { ...state.selectedProfile, id: 'other' },
+      settings: { ...state.settings, pluginAssistance: { enabled: true, ConsecutiveMissesRequired: 1 } } };
+    view.rerender(<Workspace mode="live" state={other} status={state.status} command={command} />);
+    expect(input.value).toBe('1');
+    fireEvent.change(input, { target: { value: '20' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    const configuration = command.mock.calls[0][1].configuration;
+    expect(configuration.consecutiveMissesRequired).toBe(20);
+    expect(configuration).not.toHaveProperty('ConsecutiveMissesRequired');
   });
 
   it('supports Arrow 2 and Curve with Large and To The Side, migrating legacy style on load', async () => {
@@ -130,13 +323,13 @@ describe('live meter assistance', () => {
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     expect(command).not.toHaveBeenCalled();
     expect(screen.queryByText(/of 3|Calibrate your shot|Save calibration/)).toBeNull();
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start assistance' })));
+    await act(async () => fireEvent.click(assistanceToggle()));
     for (const [id, timing] of ['late', 'late', 'none', 'excellent', 'excellent', 'excellent'].entries()) {
       const result = liveResult(id + 6, timing);
       const status = { ...state.status, ...result, output: { armed: true }, ocrFeedback: {
         ...result.ocrFeedback, tempo: 'none', feedbackEligible: timing !== 'none' } };
       await act(async () => view.rerender(<Workspace mode="live" state={state} status={status} command={command} />));
-      expect(screen.getByRole('button', { name: 'Pause assistance' })).toBeTruthy();
+      expect(assistanceToggle().checked).toBe(true);
       expect(screen.queryByRole('button', { name: /Save result|Save calibration|trial/i })).toBeNull();
       expect(screen.queryByRole('combobox', { name: 'Shot timing' })).toBeNull();
     }
@@ -394,7 +587,7 @@ describe('live meter assistance', () => {
     expect(screen.getByText('2 clips saved · 80 unique frames saved · 3 frames skipped')).toBeTruthy();
     expect(screen.queryByText(/images saved/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop diagnostic recording' }).getAttribute('data-state')).toBe('on');
-    expect((screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(assistanceToggle().disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStop', undefined));
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: { ...diagnostic, isRecording: false } }} command={command} />);
@@ -411,7 +604,7 @@ describe('live meter assistance', () => {
     expect(screen.getByText('Connected')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Connect controller' })).toBeNull();
     expect(document.querySelector('.meter-advanced')?.hasAttribute('open')).toBe(false);
-    expect(screen.getByRole('button', { name: 'Start assistance' }).getAttribute('data-state')).toBe('off');
+    expect(assistanceToggle().checked).toBe(false);
     expect(command).not.toHaveBeenCalled();
   });
   it('surfaces connection failure and does not arm or start capture while opening the page', async () => {
@@ -419,7 +612,7 @@ describe('live meter assistance', () => {
     const state = fixture({ status: { session: { running: true, canArm: true }, controllerConnection: { connected: false, inputConnected: true }, output: { armed: false } } });
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     expect(command).not.toHaveBeenCalled();
-    expect((screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(assistanceToggle().disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Connect controller' }));
     await screen.findByText('The virtual controller could not connect.');
     expect(command.mock.calls.map(([action]) => action)).toEqual(['connectOutput']);
@@ -433,7 +626,7 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(screen.queryByText('Automatic reversal')).toBeNull();
     expect(screen.queryByText('Off')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start assistance' })).toBeTruthy();
+    expect(assistanceToggle().checked).toBe(false);
     expect(screen.getByText('Observation only — assistance off')).toBeTruthy();
     expect(screen.queryByText('Live forecast')).toBeNull();
     fireEvent.click(screen.getByText('Diagnostic recording'));
@@ -448,7 +641,7 @@ describe('live meter assistance', () => {
       assistance: { key: 'current-setup', accepted: true, successfulTrials: 3, currentResults: [] }
     });
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
+    fireEvent.click(assistanceToggle());
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
     fireEvent.click(screen.getByText('Diagnostic recording'));
     fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
@@ -456,7 +649,7 @@ describe('live meter assistance', () => {
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
       diagnosticRecording: { isRecording: true, isFinalized: false },
       lastAction: { id: 5, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    expect(screen.getByRole('button', { name: 'Pause assistance' })).toBeTruthy();
+    expect(assistanceToggle().checked).toBe(true);
     expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'diagnosticStart']);
   });
 
@@ -466,7 +659,7 @@ describe('live meter assistance', () => {
       ? new Promise<void>(resolve => { finishArm = resolve; }) : Promise.resolve());
     const state = fixture({ assistance: { key: 'current-setup', accepted: true, successfulTrials: 3, currentResults: [] } });
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
+    fireEvent.click(assistanceToggle());
     view.unmount();
     command.mockClear();
     finishArm();
@@ -479,7 +672,7 @@ describe('live meter assistance', () => {
       ? new Promise<void>(resolve => { finishArm = resolve; }) : Promise.resolve());
     const state = fixture();
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
+    fireEvent.click(assistanceToggle());
     fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }));
     await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
     finishArm();
@@ -491,10 +684,10 @@ describe('live meter assistance', () => {
       ? Promise.reject(new Error('Manual pause failed.')) : Promise.resolve());
     const state = fixture();
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start assistance' }));
+    fireEvent.click(assistanceToggle());
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Pause assistance' }));
+    fireEvent.click(assistanceToggle());
     await waitFor(() => expect(command.mock.calls.some(([action]) => action === 'stop')).toBe(true));
     expect(screen.getByText(/Manual pause failed\./)).toBeTruthy();
   });
@@ -524,7 +717,7 @@ describe('live meter assistance', () => {
     })));
     view.rerender(<Workspace mode="live" state={fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, calibrationTrial: true, gameBuild: '2.0.0.12', trigger: 'largeLeft' }, trainingCapture: {} } })}
       status={{ ...state.status, output: { armed: true } }} command={command} />);
-    expect(screen.getByText(/Meter assistance is on\./)).toBeTruthy();
+    expect(screen.getByText('On. Releases your shot using the current timing.')).toBeTruthy();
     expect(screen.getByText(/Rhythm \(P3 · Large left paddle\)/)).toBeTruthy();
   });
 
@@ -575,9 +768,8 @@ describe('live meter assistance', () => {
       status: { session: { running: false, canArm: false }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }
     });
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    const startButton = screen.getByRole('button', { name: 'Start assistance' }) as HTMLButtonElement;
-    expect(startButton.disabled).toBe(false);
-    fireEvent.click(startButton);
+    expect(assistanceToggle().disabled).toBe(false);
+    fireEvent.click(assistanceToggle());
     await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: true, armed: true }));
     expect(command.mock.calls.map(([a]) => a)).toEqual(['start']);
   });
@@ -638,14 +830,14 @@ describe('live meter assistance', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('#12Minimal greenLate-4.5 → -6.5 ms');
     expect(rows[1].textContent).toContain('#11NormalEarly-3.5 → -1.5 ms');
-    const fine = { ...pending, correctionMs: -14.625, pendingDirection: 'late', pendingCount: 2, requiredCount: 3 };
+    const fine = { ...pending, correctionMs: -14.625, pendingDirection: 'late', pendingCount: 2, requiredCount: 5 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       ocrHistory: [{ ...deep, effectiveCorrectionMs: -14.75, nextMinimalGreenCorrectionMs: -14.625,
         poseGroup: 'minimalGreen.pullUp.contest' }, { ...change, timingGroup: 'pose', poseGroup: 'fadeaway.catch',
         nextMovingCorrectionMs: -2.5 }],
       ocrFeedback: { ...latest, minimalGreenTiming: fine } }} command={command} />);
     expect(tile('Minimal-green timing')).toContain('-14.625 ms');
-    expect(tile('Minimal-green timing')).toContain('Late · 2 of 3 confirmations');
+    expect(tile('Minimal-green timing')).toContain('Late · 2 of 5 confirmations');
     expect(screen.getByRole('table', { name: /Timing changes this session/ }).textContent).toContain('-14.75 → -14.625 ms');
     expect(screen.getByText('Minimal green · Pull-up · Possible contest')).toBeTruthy();
     expect(screen.getByText('Fadeaway · Catch').closest('tr')!.textContent).toContain('-3.5 → -2.5 ms');
@@ -655,17 +847,19 @@ describe('live meter assistance', () => {
     expect(screen.getByText('Quick stop').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
     expect(screen.getByText('Sprint release').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
     const waiting = { ...pending, pendingDirection: 'early' };
-    const running = { ...pending, correctionMs: -14.5, atLimit: false, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
+    const running = { ...pending, correctionMs: -14.5, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       ocrFeedback: { ...latest, minimalGreenTiming: running } }} command={command} />);
     expect(tile('Minimal-green timing')).toContain('-14.5 ms');
     expect(tile('Minimal-green timing')).toContain('4 consecutive Late grades');
     expect(tile('Minimal-green timing')).not.toContain('Limit reached');
-    const limit = { ...running, correctionMs: -100, atLimit: true, consecutiveMisses: 26 };
+    const continued = { ...running, correctionMs: -120.125, consecutiveMisses: 26 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
-      ocrFeedback: { ...latest, normalTiming: waiting, minimalGreenTiming: limit } }} command={command} />);
+      ocrFeedback: { ...latest, normalTiming: waiting, minimalGreenTiming: continued } }} command={command} />);
     expect(tile('Normal timing')).toContain('Early · 1 of 2 confirmations');
-    expect(tile('Minimal-green timing')).toContain('26 consecutive Late grades · Limit reached');
+    expect(tile('Minimal-green timing')).toContain('-120.125 ms');
+    expect(tile('Minimal-green timing')).toContain('26 consecutive Late grades');
+    expect(tile('Minimal-green timing')).not.toContain('Limit reached');
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       output: { ...active.output, sessionGeneration: 8 } }} command={command} />);
     expect(tile('Minimal-green timing')).toContain('-3.5 ms');

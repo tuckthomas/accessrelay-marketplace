@@ -46,7 +46,7 @@ or `Cuda`. The replay holds each result until its measured inference time has
 passed on the recording clock. It simulates controller output. Reported
 starts cannot predict how the game would have graded a different stroke.
 
-## Reading a rhythm shot in 2.1.40
+## Reading a rhythm shot
 
 ### Timing during play
 
@@ -77,16 +77,21 @@ Studio schedules the configured travel point separately from the regular
 `anchorLatenessMs` measures the local handoff. An adjustment of 0.125 ms
 does not guarantee that the console observes a change of that size.
 
-On normal and moving shots, a clear Early or Late miss of at least one channel width can move session
-timing by up to 8 ms immediately. Smaller errors need agreement. Near the
-top, the gap or reversal relative to channel width can shrink the step to
-0.125 ms. Opposite grades at one correction require three matching grades
-before moving again. An unclear
-Excellent result contributes no direction. One such reading can separate
-two matching observations on the same layout, setting and stream conditions.
-A gap between possessions leaves the first observation intact. Contradictions
-and a second unclear reading break the pair. Both feedback layouts allow
-automatic adjustments across the full −100 to +100 ms range.
+**Shot meter → Plugin settings → Consecutive misses required** sets the
+number of eligible matching grades for each timing group. The saved field
+is `consecutiveMissesRequired`. It defaults to 2 and accepts integers from 1.
+With the matching Studio update, **Apply settings** saves this field during
+play. Changing it starts fresh counts and preserves the session corrections.
+At 1 the first eligible miss can adjust timing. At 3 the third and
+subsequent matching misses can adjust timing. Applying a correction clears
+the old measurements and preserves the direction and count.
+
+A verified top clears the count. An opposite grade starts a new count.
+Mixed grades can narrow adjustments to 0.125 ms. An unclear Excellent
+contributes no direction. One such reading or a gap between possessions
+leaves matching evidence intact. Contradictions and a second unclear
+reading reset the count. Recognized rhythm grades with neither a Distance
+nor a Coverage heading use separate evidence.
 
 With tuning on, four verified stationary Excellent top finishes at the same
 correction can promote it to the profile, with no temporary stream adjustment.
@@ -101,21 +106,31 @@ transverse marker. `fillTrajectory` records the smallest visible gap
 (`peakGapPx`), when it occurred, the settled gap and the amount of retreat.
 `visibleSamples` and `maskedSamples` describe the evidence. A covered tip,
 an unconfirmed peak or an unstable stop can leave the result unresolved.
-Only a corroborated rise and finish agreeing with the grade can reduce a
-minimal-green step. Gaps and reversals are scaled by channel width. They
-have no fixed conversion to milliseconds.
+The wider meter outline can still reveal a large shortfall beyond the tip
+scan. Conflicting finish measurements hold the correction.
 
-Curve progress uses the leading edge of the white strip connected to the
-bottom of the shell. Studio fits both rails again in each picture and checks
-the physical rim and foot. A white line that stays at the same relative height
-can corroborate the rim. A moving line cannot set a release deadline. If the
-artwork lacks a measurable ridge, the original strip reader remains available
-until a physical fit succeeds. Once locked, a missing fit counts as a missing
-reading. The normal one-frame continuity check still applies.
+The graphic, size and full capture resolution determine the meter dimensions.
+**Curve · Large** spans 171 vertical pixels with 21 px between rails at
+2560 × 1440. Both dimensions scale with the captured 16:9 picture. Changing
+the search area, player window or apparent size of the shooter keeps that scale.
+The detector locates the rails and bottom edge each frame, then subtracts
+the fixed span from the bottom coordinate to find the rim. It ignores old
+learned dimensions when it loads saved sweep timings.
+
+The connected white fill determines progress and the final gap. A white
+marker across the rails can interrupt the strip. The reader follows the
+strip across the marker only when narrow fill is visible on both sides.
+The marker and green area never set the rim. If the artwork lacks a
+measurable ridge, the strip reader uses the fixed dimensions until a
+physical fit succeeds. A confirmed rising forecast can survive missing readings for up
+to 70 ms or the configured frame age limit, whichever is shorter. The
+missing readings cannot refresh the forecast.
 
 The 75% forecast landmark is about 70% of the outside shell span above the
 foot. The conversion preserves the six saved sweep landmarks so existing
-Curve calibrations remain usable. Arrow 2 uses its own geometry.
+Curve calibrations remain usable. **Arrow 2 · Large** uses the separate
+210 × 37 px vertical template from the 1280 × 720 preview fixture. Its
+dimensions still need confirmation with live Arrow 2 footage.
 
 For a shot with endpoint evidence, `strokeRimY`, `strokeFootY`, `strokeFillY`
 and `strokeParkedLineY` describe the last tracked picture when Studio confirmed
@@ -125,7 +140,9 @@ parked line leaves its coordinate empty.
 
 `timing` keeps the grade read from 2K. `effectiveTiming` shows the timing evidence
 used for adjustment. For an Excellent grade, check `meterFinish` for a top finish,
-a short stop or a reversal. An unresolved finish supplies no correction.
+a short stop or a reversal. If the cap is unresolved, a reliable
+`fillTrajectory` can still reveal a short stop or reversal. Without a clear
+finish, an Excellent grade supplies no correction.
 `closestToTopPx` and `stoppedFromTopPx` are screen distances from the tip in pixels.
 `meterCapWidthPx` gives their scale. Missing measurements stay empty.
 For Curve, `fillRetreatPx` compares the white fill's near-top length with its
@@ -152,15 +169,17 @@ or an Early grade with a reversal also holds the timing correction.
 `forecastGroup` and `timingGroup` use the same selection for prediction and
 learning. On Curve rhythm shots, even with tuning off, the plugin
 samples the cap color on the first three tracked fill readings at or above
-8% progress that pass the confidence check. Each reading uses the fitted
-shell to scale and orient a patch at the tip. `greenRatioSamples` contains
+8% progress that pass the confidence check. A directly observed colored cap
+centers the patch even before the shell fits. Otherwise, the fitted shell
+locates the patch. `greenRatioSamples` contains
 the fraction of native pixels matching the selected color in each patch.
 `greenRatio` is the median of the three fractions. A missing measurement
 is distinct from zero matching pixels. A faint green rim can fall below the
 color threshold and produce three zeros. An incomplete opening can still use
-the normal forecast, but its feedback cannot train a timing group.
+the normal forecast. It can train a competitive moving group because that
+selection is independent of color.
 
-The Theater scoreboard at the press or a preceding Coverage banner for
+On online profiles the Theater scoreboard at the press or a preceding Coverage banner for
 the current configuration sets `competitive`. In a match, `calibrationGroup`
 distinguishes a moving pull-up, sprint release and quick stop. Movement
 takes priority over low green. For a stationary shot, two readings at or
@@ -179,23 +198,37 @@ lack poll history, so replay relies on the recorded press.
 Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
 `minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Competitive movement and
 minimal-green groups start at the current normal correction. Outside a
-match the minimal-green seed remains 2 ms earlier. The first full Early or
-Late grade waits for confirmation. The second moves timing 1 ms, the third
-2 ms, and each further full miss in the same direction up to 4 ms. The
-starting correction sets no limit on total travel. Minimal-green
-`atLimit` indicates the absolute automatic boundary of −100 or +100 ms
-in the direction of the grade. Slight misses still need a pair.
-Confirmed reversals reduce the step to 0.5, then 0.25, then 0.125 ms.
-Opposite grades at the same correction require three consecutive matching
-results before moving. Opposing bounds further limit each step. A verified
-shortfall or retreat under 18%, 35% or 60% of a channel width limits the
-step to 0.25, 0.5 or 1 ms respectively. A sustained run of full misses
-can resume the faster search when a previous bound stops holding.
+match the minimal-green seed remains 2 ms earlier. Offline profiles retain
+their own timing groups even when the game shows a Coverage banner.
+
+In online matches, online practice and offline play, `fillErrorPx` measures
+the shortfall or retreat and `fillSpeedPxPerMs` measures how fast the gap
+closed during that shot. Dividing the gap by the speed gives `fillTravelMs`.
+For example, a 10 px gap at 0.5 px/ms gives a 20 ms estimate.
+`fillSpeedSource` identifies the final rise (`endpoint`) or, when that was
+obscured, the earlier rise on the same shot (`approach`). With neither
+speed available, travel time is unknown. The grade fallback scales the
+ordinary repeated-miss correction by `r × min(1, r)`, where `r` is the
+gap divided by meter width.
+`calculatedFillDeltaMs` records the signed estimate before confirmation
+and rounding. When two matching shots have measured travel times, the tuner
+uses the smaller one for confirmation. A gray cap alone cannot establish
+a reversal. When Early and Late results bracket the target, the tuner can
+narrow the live adjustment to half that interval. It rounds measured
+adjustments to 0.125 ms. Live and backup corrections have no fixed total
+limit. Each attempt still requires eligible evidence and enough time to
+complete the stroke before its deadline.
+
+Without a usable gap, the minimal-green fallback at the default count
+moves timing by up to 1 ms on the second full miss, 2 ms on the third,
+and 4 ms on further full misses in that direction. Reversals can reduce
+the fallback step to 0.5, then 0.25, then 0.125 ms. Slight misses use the
+selected count.
 
 Each entry includes `normalTiming` and `minimalGreenTiming` after the decision.
 Each has a `correctionMs`, a pending direction and count, and the required
 count. Confirmations have no time limit. The minimal-green record also reports
-`consecutiveMisses`, `missDirection` and `atLimit`. A new shot can clear the
+`consecutiveMisses` and `missDirection`. A new shot can clear the
 transient feedback message while these values remain visible. The timing
 adjustments table uses the current profile and session in Studio's latest
 100 feedback entries.
@@ -213,9 +246,16 @@ wait for the matching result before entering the saved set.
 
 ### Pre-meter pose evidence
 
-For an armed rhythm shot, the existing 17-keypoint model can supply one
+The feedback log records `poseOptions` as they were at the press. In
+**Shot meter → Plugin settings**, **Pose detection** controls sampling,
+**Use pose to find the meter** controls search priority, and **Use pose for
+shot timing** controls movement classification and timing groups. Leave
+only detection enabled to collect `gatherPose` without changing either
+decision. Controller movement and meter measurements still apply.
+
+For an assisted rhythm shot, the existing 17-keypoint model can supply one
 sample at a time until meter acquisition or 350 ms after the press,
-whichever comes first. The torso guides the search. A missing or ambiguous
+whichever comes first. The torso can guide the search. A missing or ambiguous
 pose leaves meter detection available. A wider retry handles camera changes.
 The predictor never waits for the model to produce a forecast.
 
@@ -235,15 +275,19 @@ separate session correction and sweep history when needed. Competitive
 pull-ups retain their movement group when the green zone disappears. The plugin keeps ordinary stationary calibration intact.
 The feedback log records these features without starting a video recording.
 
+### Backup timing
+
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.
 Backup strokes cannot change the live correction. `backupAdjustmentMs` tracks
 the separate offset for aligned backups and `backupDeltaMs` records this
 shot's change. A positive offset delays the next aligned backup.
+Aligned backups use the same confirmation setting and fill calculation
+with an independent count. Each new verified reference starts with zero
+adjustment.
 `backupOutputValidated` records the plugin's check of local event order and
 timing tolerance for that specific backup. It does not qualify a backup to
 change live timing.
 `usedCaptureGapTiming` marks a stroke whose timing was protected during a video
 gap, including a previously scheduled stroke. These attempts cannot train timing
-or replace the last verified reference. Distance and Coverage results require
-separate runs of matching evidence.
+or replace the last verified reference.

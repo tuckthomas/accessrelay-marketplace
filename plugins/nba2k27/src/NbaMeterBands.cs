@@ -9,7 +9,7 @@ internal sealed partial class NbaMeterDetector
     private const int MaxBands = 4096;
     private VisionBand[] _bands = [];
     private VisionBandResult[] _scores = [];
-    private readonly List<(int Start, int Count, int Refine)> _ranges = [];
+    private readonly List<(int Start, int Count)> _ranges = [];
     private static readonly float[] CoarseRows = Enumerable.Range(2,28).Select(i => i/30f).ToArray();
 
     private void EnsureBands()
@@ -19,16 +19,24 @@ internal sealed partial class NbaMeterDetector
         _scores = new VisionBandResult[MaxBands];
     }
 
-    private double OutlineWidth(Cap cap, int width, int height, bool reliable) =>
-        reliable && _previous is { } prior && Math.Abs(cap.X-prior.TargetX)<width*.08 && Math.Abs(cap.Y-prior.TargetY)<height*.08
-            ? Math.Max(cap.Width, prior.Thickness*.85) : cap.Width;
-
-    private bool NearPrevious(Cap cap, int width, int height, bool reliable) =>
-        reliable && _previous is { } prior && Math.Abs(cap.X-prior.TargetX)<width*.04 && Math.Abs(cap.Y-prior.TargetY)<height*.04;
+    private const int OutlineCount = 6;
+    private int OutlineBands(Cap cap, int height, Span<VisionBand> bands)
+    {
+        double h = _shape.RibbonHeight;
+        if (cap.Y + h >= height) return 0;
+        int next = 0;
+        for (int side = -1; side <= 1; side += 2)
+        foreach (double shift in (ReadOnlySpan<double>)[0, -.12, .12])
+        {
+            double x = cap.X + shift * _shape.RailWidth;
+            bands[next++] = new(x, cap.Y, h, side * .19 * h, -side * .07 * h, _shape.RailWidth);
+        }
+        return next;
+    }
 
     // The exact scorer requires 12 supported interior rows. Its weighted score
     // can only decrease with the end-of-ribbon and height penalties.
-    private uint ScreenOutlines(MeterPixels pixels, int width, int height, Cap[] caps, bool reliable)
+    private uint ScreenOutlines(MeterPixels pixels, int height, Cap[] caps)
     {
         if (caps.Length == 0 || pixels.Bands is not { } gpu) return uint.MaxValue;
         EnsureBands();
@@ -37,26 +45,15 @@ internal sealed partial class NbaMeterDetector
         foreach (var cap in caps)
         {
             int start = next;
-            double bar = OutlineWidth(cap, width, height, reliable);
-            for (double ratio=7.5; ratio<=13.6; ratio+=1.5)
-            {
-                double h=bar*ratio;
-                if (h<height*.035 || h>height*.38 || cap.Y+h>=height) continue;
-                for (int side=-1; side<=1; side+=2)
-                for (double bow=.18; bow<=.261; bow+=.08)
-                for (double end=-.20; end<=.081; end+=.14)
-                    _bands[next++] = new(cap.X, cap.Y, h, side*bow*h, side*end*h, bar);
-            }
-            _ranges.Add((start, next-start, 0));
+            next += OutlineBands(cap, height, _bands.AsSpan(next));
+            _ranges.Add((start, next-start));
         }
         if (!gpu.TryMeasureBands(_bands.AsSpan(0,next), CoarseRows, new(.1f,70,255,18,34,12,true),
             new(.32f,.6f,25,55,.7f,55,50,.2f,.3f,.5f), null, _scores)) return uint.MaxValue;
         uint possible = 0;
         for (int k=0; k<caps.Length; k++)
         {
-            var (start,count,_) = _ranges[k];
-            // The CPU also attempts the previous shape when the coarse search fails.
-            if (NearPrevious(caps[k], width, height, reliable)) possible |= 1u << k;
+            var (start,count) = _ranges[k];
             for (int j=start; j<start+count; j++)
             {
                 var score = _scores[j];
@@ -71,7 +68,7 @@ internal sealed partial class NbaMeterDetector
     private static bool PossibleFill(VisionBandResult score) =>
         score.Support >= 3 && score.BrightRows >= 5 && score.LastBrightRow > 0;
 
-    private bool ScreenGray(MeterPixels pixels, int height)
+    private bool ScreenGray(MeterPixels pixels)
     {
         if (_graySeeds.Count == 0 || pixels.Bands is not { } gpu) return false;
         EnsureBands();
@@ -80,8 +77,8 @@ internal sealed partial class NbaMeterDetector
         foreach (var seed in _graySeeds)
         {
             if (next > MaxBands - MaxGrayFits) return false;
-            int count = GrayBands(seed.X,seed.Y,seed.Height,seed.MeanWidth,height,_bands.AsSpan(next),out int refine);
-            _ranges.Add((next,count,refine));
+            int count = GrayBands(seed.X, seed.Y, seed.Height, _bands.AsSpan(next));
+            _ranges.Add((next,count));
             next += count;
         }
         // The exact tint test can admit chroma through 52. Test all five
@@ -92,7 +89,7 @@ internal sealed partial class NbaMeterDetector
             return false;
         for (int k = 0; k < _ranges.Count; k++)
         {
-            var (start, count, _) = _ranges[k];
+            var (start, count) = _ranges[k];
             double extent = 0;
             for (int j = start; j < start + count; j++)
                 if (PossibleFill(_scores[j])) extent = Math.Max(extent, _bands[j].Length);

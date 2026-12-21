@@ -135,7 +135,7 @@ internal static class ShotFeedbackAnalysis
             new(left, top, Math.Min(1 - left, Math.Max(.01, right - left)), Math.Min(1 - top, Math.Max(.01, bottom - top))), distance, coverage);
     }
 
-    internal const double MaxAutoCorrectionMs = 100;
+    internal const double RepeatedMissMs = 4;
 
     internal static AdaptiveTimingStep ComputeAdaptiveStep(double currentCorrectionMs, string timing, ref int consecutiveDirection)
     {
@@ -146,9 +146,8 @@ internal static class ShotFeedbackAnalysis
             _ => 0
         };
         bool slight = timing is "slightlyEarly" or "slightlyLate";
-        return ComputeAdaptiveStepCore(currentCorrectionMs, dir, slight, ref consecutiveDirection,
-            firstMagnitude: slight ? 1.5 : 2.5, repeatedMagnitude: slight ? 2.5 : 4.0,
-            -MaxAutoCorrectionMs, MaxAutoCorrectionMs,
+        return ComputeAdaptiveStepCore(currentCorrectionMs, dir, ref consecutiveDirection,
+            firstMagnitude: slight ? 1.5 : 2.5, repeatedMagnitude: slight ? 2.5 : RepeatedMissMs,
             unchangedReason: "Excellent timing confirmed; correction unchanged.",
             stepReason: (prev, next) => $"OCR {timing}: timing correction {FormatMs(prev)} → {FormatMs(next)} ms.");
     }
@@ -162,15 +161,17 @@ internal static class ShotFeedbackAnalysis
             _ => 0
         };
         bool slight = tempo is "slightlyFast" or "slightlySlow";
-        return ComputeAdaptiveStepCore(currentTempoCorrectionMs, dir, slight, ref consecutiveDirection,
-            firstMagnitude: slight ? 2.0 : 4.0, repeatedMagnitude: slight ? 3.0 : 6.0, -100, 100,
+        return ComputeAdaptiveStepCore(currentTempoCorrectionMs, dir, ref consecutiveDirection,
+            firstMagnitude: slight ? 2.0 : 4.0, repeatedMagnitude: slight ? 3.0 : 6.0,
             unchangedReason: "Tempo unchanged.",
-            stepReason: (prev, next) => $"tempo correction {FormatMs(prev)} → {FormatMs(next)} ms.");
+            stepReason: (prev, next) => $"tempo correction {FormatMs(prev)} → {FormatMs(next)} ms.",
+            tempoSuggestion: true);
     }
 
     internal static AdaptiveFeedbackResult ComputeAdaptiveFeedback(double currentCorrectionMs, double currentTempoCorrectionMs,
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
-        bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null)
+        bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null,
+        int consecutiveMissesRequired = 2)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
@@ -189,12 +190,14 @@ internal static class ShotFeedbackAnalysis
         else
         {
             var candidateStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
-            if ((excellentStreak >= 2 || liveAssistance) && Math.Abs(consecutiveTimingDir) == 1 && candidateStep.DeltaMs != 0 &&
-                !(liveAssistance && liveTiming?.CanMoveWithoutPair(read.Timing, finish) == true))
+            int required = liveAssistance ? consecutiveMissesRequired : excellentStreak >= 2 ? 2 : 1;
+            int count = Math.Abs(consecutiveTimingDir);
+            if (count < required && candidateStep.DeltaMs != 0)
             {
                 heldAfterExcellent = true;
                 timingStep = new(currentCorrectionMs, currentCorrectionMs, 0,
-                    $"Holding timing at {FormatMs(currentCorrectionMs)} ms pending a second {read.Timing} result.");
+                    $"Holding timing at {FormatMs(currentCorrectionMs)} ms. {count} of {required} matching " +
+                    $"{(consecutiveTimingDir > 0 ? "Early" : "Late")} grades.");
             }
             else
             {
@@ -250,26 +253,31 @@ internal static class ShotFeedbackAnalysis
             summary = $"OCR {tag}: {string.Join("; ", parts)}.";
         }
         if (hasTempo && tempoStep.DeltaMs == 0 && read.Tempo != "excellent") summary += " " + tempoStep.Reason;
-        // A pair is consumed once. The live track separately retains strong,
-        // uninterrupted evidence across minimal-green adjustments.
-        if (liveAssistance && (timingMoved || liveTiming?.AtLimit == true)) consecutiveTimingDir = 0;
+        // Applying a correction preserves the direction. The next matching
+        // grade qualifies immediately. A verified top or direction change resets it.
         return new(timingStep, tempoStep, strokeClamped && read.Timing != "excellent", timingMoved || tempoMoved, summary, suggestedPracticeTempoMs);
     }
 
-    private static AdaptiveTimingStep ComputeAdaptiveStepCore(double current, int dir, bool _, ref int consecutiveDirection,
-        double firstMagnitude, double repeatedMagnitude, double min, double max, string unchangedReason,
-        Func<double, double, string> stepReason)
+    internal static int NextStreak(int current, int direction) =>
+        direction == 0 || Math.Sign(current) != direction ? direction :
+        Math.Abs(current) == int.MaxValue ? current : current + direction;
+
+    private static AdaptiveTimingStep ComputeAdaptiveStepCore(double current, int dir, ref int consecutiveDirection,
+        double firstMagnitude, double repeatedMagnitude, string unchangedReason,
+        Func<double, double, string> stepReason, bool tempoSuggestion = false)
     {
         if (dir == 0)
         {
             consecutiveDirection = 0;
             return new(current, current, 0, unchangedReason);
         }
-        consecutiveDirection = (Math.Sign(consecutiveDirection) == dir)
-            ? consecutiveDirection + dir
-            : dir;
+        consecutiveDirection = NextStreak(consecutiveDirection, dir);
         double magnitude = Math.Abs(consecutiveDirection) >= 2 ? repeatedMagnitude : firstMagnitude;
-        double next = Math.Clamp(Math.Round((current + dir * magnitude) * 2) / 2, Math.Min(current, min), Math.Max(current, max));
+        // Keep the current release's fractional precision. Only the separate
+        // practice tempo suggestion changes the duration of the stick motion.
+        double next = current + dir * magnitude;
+        if (tempoSuggestion)
+            next = Math.Clamp(Math.Round(next * 2) / 2, Math.Min(current, -100), Math.Max(current, 100));
         return new(current, next, next - current, stepReason(current, next));
     }
 

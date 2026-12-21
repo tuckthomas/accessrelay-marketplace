@@ -4,6 +4,7 @@ internal static class FillTrajectoryChecks
 {
     internal static void Run()
     {
+        CheckFillSpeed();
         // A transverse tick moves past a stable fill, including its black border.
         foreach (int tick in new[] { 14, 19, 24 })
             if (Edge(6, tick) != new NbaFillEdge(6)) throw new Exception("A tick below the edge changed the measured gap.");
@@ -28,6 +29,56 @@ internal static class FillTrajectoryChecks
             Check(21, 16, 6, 6, 6, 6, 6, 6, null, null, null, null, null, null, null).SettledGapPx.HasValue)
             throw new Exception("Peak, reversal or remaining distance was inferred from incomplete evidence.");
         Console.WriteLine("SUCCESS independent strip, marker occlusion, stable peak, remaining gap and reversal.");
+    }
+
+    private static void CheckFillSpeed()
+    {
+        var speed = new NbaFillSpeed();
+        var rise = speed.FromApproach([(10, .2), (26, .25), (42, .30), (58, .35)], .92 * 160, 18);
+        if (rise is not { } rateFromRise || Math.Abs(rateFromRise - .46) > 1e-9 ||
+            speed.FromApproach([(10, .4), (26, .45)], 160, 18) is not null)
+            throw new Exception("The pre-stroke velocity lost its physical scale or leaked across shots.");
+        void Expect(double expected, double tolerance = 1e-9)
+        {
+            if (speed.PixelsPerMs is not { } rate || !double.IsFinite(rate) || Math.Abs(rate - expected) > tolerance)
+                throw new Exception($"Expected a rising speed of {expected} px/ms, got {speed.PixelsPerMs}.");
+        }
+        void Feed(params double[] gaps)
+        {
+            speed.Reset();
+            for (int i = 0; i < gaps.Length; i++) speed.Observe(16 * i, gaps[i], 18);
+        }
+
+        foreach (double rate in new[] { .31, .537, .89 })
+        {
+            speed.Reset();
+            foreach (var (ms, noise) in new[] { (0, 0d), (17, .45), (32, -.3), (53, .4), (67, -.2), (84, .1) })
+                speed.Observe(ms, 105 - rate * ms + noise, 18);
+            Expect(rate, .05);
+        }
+        Feed(120, 116, 112, 108, 104, 100, 90, 80, 70, 60, 50);
+        Expect(.625); // The recent approach replaces the slower initial rise.
+        Feed(84, 76, 68, 1, 52, 44, 36);
+        Expect(.5); // A single false peak cannot set the speed.
+        Feed(40, 32, 24, 16, 8, 0, 5, 10, 15, 10, 5, 0);
+        Expect(.5);
+        Feed(0, 5, 10, 15, 10, 5, 0);
+        if (speed.PixelsPerMs.HasValue) throw new Exception("Motion after a reversal became an approach speed.");
+        Feed(60, 48, 36, 24, 24, 24, 24, 24, 24, 24);
+        Expect(.75);
+        Feed(30, 30, 30, 0, 30, 30, 30);
+        if (speed.PixelsPerMs.HasValue) throw new Exception("An isolated flash produced a fill speed.");
+        Feed(21, 19, 21, 19, 21, 19, 21, 19);
+        if (speed.PixelsPerMs.HasValue) throw new Exception("A stationary edge produced a fill speed.");
+        Feed(74, 66, 58);
+        speed.Observe(32, 54, 18);
+        speed.Observe(30, 48, 18);
+        speed.Observe(140, 20, 18);
+        speed.Observe(156, 12, 18);
+        if (speed.PixelsPerMs.HasValue) throw new Exception("A missing interval was counted as a rise.");
+        Feed(54, 42, 30, 18);
+        speed.Reset();
+        if (speed.PixelsPerMs.HasValue) throw new Exception("Fill speed crossed a shot boundary.");
     }
 
     private static NbaFillEdge Edge(int gap, int marker)

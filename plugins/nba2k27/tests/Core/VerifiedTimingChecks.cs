@@ -107,7 +107,7 @@ internal static class VerifiedTimingChecks
             throw new Exception($"Incorrect receipt for {scenario}.");
     }
 
-    private static long At(int ms) => Stopwatch.Frequency * 2 + (long)Math.Round(ms * Stopwatch.Frequency / 1000d);
+    private static long At(double ms) => Stopwatch.Frequency * 2 + (long)Math.Round(ms * Stopwatch.Frequency / 1000d);
 
     private static void VerifyEndpointMotion()
     {
@@ -240,27 +240,24 @@ internal static class VerifiedTimingChecks
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
             throw new Exception("Alternating results moved minimal-green timing.");
         Grade("early", minimal: true);
-        if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
-            throw new Exception("Two matching grades moved a disputed setting.");
-        Grade("early", minimal: true);
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -2.5 || Grade("excellent", "38 ft", finish: "top") != "stationary")
             throw new Exception("Alternating grades did not halve the return step or distance changed the opening selection.");
         Grade("late", moving: true, finish: "short");
         Grade("late", moving: true);
         if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
-        if (shared != initial + 6 * 4 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
+        if (shared != initial + 11 * 4 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
             shared + evidence.Timing.MinimalGreenOffset(1, "key") != initial - 2.5)
             throw new Exception("Stationary timing drifted or changed the other groups' corrections.");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);
         double start = shared + evidence.Timing.MinimalGreenOffset(1, "key");
         // The opposing bound survives the intervening stationary possessions.
-        double[] bracket = [0, .25, .25, .375, .375, .5, .5, .5, .625, .625, 1.625];
+        double[] bracket = [0, .25, .375, .5, .625, 1.625, 2.625, 4.625];
         for (int i = 1; i <= 20; i++)
         {
             Grade("late", minimal: true, moving: i % 2 == 0);
             double next = shared + evidence.Timing.MinimalGreenOffset(1, "key");
-            double advance = i <= bracket.Length ? bracket[i - 1] : 3.625 + (i - 12) * 4;
+            double advance = i <= bracket.Length ? bracket[i - 1] : bracket[^1] + (i - bracket.Length) * 4;
             if (next != start - advance)
                 throw new Exception("A disputed correction lost its bracket or failed to resume full steps.");
         }
@@ -333,15 +330,18 @@ internal static class VerifiedTimingChecks
         var prior = new VisionActionReceipt(1, 1, 1, At(600), At(646), At(702), 54, .85, "key", "run")
             { EligibleForFeedback = true, TriggerSample = new(At(0), 0, 0, 0, 0), StreamTelemetry = new("stable", "", true, 1, null, 3) };
         evidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(526), "top", 0, 0, 18, 12));
-        void Grade(int id, string position, string timing, int late = 0, bool gap = false, bool inferred = false)
+        void Grade(int id, string position, string timing, int late = 0, bool gap = false, bool inferred = false,
+            double distance = 10, double? speed = .5)
         {
-            int start = id * 2000, adjust = evidence.BackupAdjustmentMs;
+            int start = id * 2000;
+            double adjust = evidence.BackupAdjustmentMs;
             var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap,
                 EligibleForFeedback = false, TriggerSample = new(At(start), 0, 0, 0, 0),
                 StartedTimestamp = At(start + 600 + adjust), AnchorTimestamp = At(start + 646 + adjust),
                 CompletedTimestamp = At(start + 702 + adjust), ActualStartedTimestamp = At(start + 600 + adjust),
                 ActualAnchorTimestamp = At(start + 646 + adjust + late), AnchorLatenessMs = late };
-            evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position, 0, 5, 18, 12, InferredCap: inferred));
+            evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), position,
+                position == "short" ? distance : 0, distance, 18, 12, InferredCap: inferred, FillSpeedPxPerMs: speed));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
             var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null));
             if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
@@ -353,17 +353,32 @@ internal static class VerifiedTimingChecks
         Grade(5, "short", "early", inferred: true);
         Grade(6, "short", "excellent");
         if (evidence.BackupAdjustmentMs != 0) throw new Exception("Unverified or duplicate evidence adjusted a backup.");
-        Grade(7, "short", "early");
-        if (evidence.BackupAdjustmentMs != 2) throw new Exception("Matching short finishes did not adjust the backup.");
+        Grade(7, "short", "early", distance: 15);
+        if (evidence.BackupAdjustmentMs != 20) throw new Exception("The backup did not use the smaller measured travel time.");
         Grade(8, "reversed", "late");
         Grade(9, "reversed", "excellent");
         if (evidence.BackupAdjustmentMs != 0) throw new Exception("A reversed finish was treated as perfect.");
-        for (int n = 10; n < 24; n++) Grade(n, "short", "early");
+        Grade(10, "short", "early", speed: null);
+        Grade(11, "short", "early");
+        Grade(12, "short", "early", distance: 2.055);
         var context = new VisionSignalContext(default(ControllerState), At(50000), 1, 24, At(50000), true);
-        if (evidence.BackupAdjustmentMs != 8 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50654) ||
+        if (evidence.BackupAdjustmentMs != 24.125 || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50670.125) ||
             !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
-            throw new Exception("Backup adjustments escaped their phase or exceeded the limit.");
-        for (int n = 24; n < 44; n++) Grade(n, "reversed", "late");
-        if (evidence.BackupAdjustmentMs != -8) throw new Exception("Negative backup correction exceeded its limit.");
+            throw new Exception("The third miss lost its fractional adjustment or changed the capture-gap deadline.");
+
+        var replacement = prior with { Id = 13, ShotToken = 13, TriggerSample = new(At(26000), 0, 0, 0, 0),
+            StartedTimestamp = At(26600), AnchorTimestamp = At(26646), CompletedTimestamp = At(26702) };
+        evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
+        if (evidence.BackupAdjustmentMs != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
+            throw new Exception("A new verified release inherited the previous backup's adjustment.");
+        settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1 }.Export() };
+        Grade(14, "reversed", "late", speed: .25);
+        if (evidence.BackupAdjustmentMs != -40) throw new Exception("A single measured reversal did not adjust the backup immediately.");
+        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late");
+        if (evidence.BackupAdjustmentMs != -120) throw new Exception("The backup clipped a measured reversal.");
+        evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
+        for (int n = 19; n <= 24; n++) Grade(n, "short", "early");
+        if (evidence.BackupAdjustmentMs != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
+            throw new Exception("The backup lost a measured shortfall past 100 ms.");
     }
 }

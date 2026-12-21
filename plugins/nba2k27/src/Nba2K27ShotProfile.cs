@@ -83,6 +83,13 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     }
 
     bool ITrainingCaptureProfile.UsesSupervisionOverlay => UsesShotMeter;
+    VisionCaptureModelSet IVisionCaptureProfile.PoseModels => Nba2K27AutomaticCapture.Models;
+    bool? IVisionCaptureProfile.IsPoseDetectionEnabled(VisionSettings settings) => NbaMeterSettings.Read(settings).PoseDetection;
+    JsonElement IVisionCaptureProfile.ConfigurePoseDetection(VisionSettings current, bool enabled)
+    {
+        using var doc = JsonDocument.Parse(enabled ? "{\"poseDetection\":true}" : "{\"poseDetection\":false}");
+        return ConfigureFeedbackPreferences(current, doc.RootElement);
+    }
     IVisionLivePredictor? IVisionCaptureProfile.CreateLivePredictor(VisionSettings settings)
     {
         var meter = ResolveMeter(settings);
@@ -96,6 +103,14 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var previous = NbaMeterSettings.Read(current);
         var edited = NbaMeterSettings.Parse(proposed);
+        bool Has(string name) => proposed.EnumerateObject().Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        edited = edited with
+        {
+            ConsecutiveMissesRequired = Has("consecutiveMissesRequired") ? edited.ConsecutiveMissesRequired : previous.ConsecutiveMissesRequired,
+            PoseDetection = Has("poseDetection") ? edited.PoseDetection : previous.PoseDetection,
+            PoseMeterSearch = Has("poseMeterSearch") ? edited.PoseMeterSearch : previous.PoseMeterSearch,
+            PoseShotGrouping = Has("poseShotGrouping") ? edited.PoseShotGrouping : previous.PoseShotGrouping
+        };
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
         edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
@@ -106,6 +121,32 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement));
         }
         return edited.Export();
+    }
+    public JsonElement ConfigureFeedbackPreferences(VisionSettings current, JsonElement preferences)
+    {
+        if (preferences.ValueKind != JsonValueKind.Object || !preferences.EnumerateObject().Any())
+            throw new InvalidDataException("Choose a plugin setting to change.");
+        var meter = NbaMeterSettings.Read(current);
+        var seen = new HashSet<string>();
+        foreach (var property in preferences.EnumerateObject())
+        {
+            if (!seen.Add(property.Name)) throw new InvalidDataException("Duplicate plugin setting.");
+            var value = property.Value;
+            bool flag = value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+            meter = property.Name switch
+            {
+                "consecutiveMissesRequired" when value.ValueKind == JsonValueKind.Number &&
+                    value.TryGetInt32(out int count) && count >= 1 => meter with { ConsecutiveMissesRequired = count },
+                "consecutiveMissesRequired" => throw new InvalidDataException("Choose a whole number of consecutive misses starting at 1."),
+                "poseDetection" when flag => meter with { PoseDetection = value.GetBoolean() },
+                "poseMeterSearch" when flag => meter with { PoseMeterSearch = value.GetBoolean() },
+                "poseShotGrouping" when flag => meter with { PoseShotGrouping = value.GetBoolean() },
+                _ => throw new InvalidDataException("Invalid plugin setting.")
+            };
+        }
+        meter.Validate();
+        MeterEvidence.Timing.PoseOptions = meter.PoseOptions;
+        return meter.Export();
     }
     public JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation)
     {

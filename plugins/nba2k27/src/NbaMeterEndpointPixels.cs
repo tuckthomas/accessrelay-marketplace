@@ -55,10 +55,33 @@ internal sealed partial class NbaMeterDetector
             double distance = mid * mid + (i - radius) * (i - radius);
             if (distance < bestDistance) { best = i; bestDistance = distance; center = mid; }
         }
-        bool tipVisible = best >= 0 || inferredCap && GrayRim(pixels, width, height, stride, ref x, ref y, nx, ny, bar);
+        bool fixedShape = _shape.Span > 0;
+        bool tipVisible = best >= 0 || !fixedShape && inferredCap && GrayRim(pixels, width, height, stride, ref x, ref y, nx, ny, bar);
         if (best < 0) best = radius;
         double tipX = x + nx * center - ny * (best - radius);
         double tipY = y + ny * center + nx * (best - radius);
+        double? connectedGap = null;
+        Arc? tracked = null;
+        if (fixedShape)
+        {
+            // Color can help relocate the HUD after release. It cannot move
+            // the timing origin. The bottom and both rails must agree in the
+            // current frame, including when the entire cap is obscured.
+            var image = new ShellImage(pixels, width, height, stride);
+            double inset = _shape.Span - .96 * _shape.RibbonHeight;
+            var match = image.Anchor(tipX + side * slope * inset, tipY + inset, (int)side, _shape);
+            if (match is null && tipVisible)
+                match = image.Anchor(x + side * slope * inset, y + inset, (int)side, _shape);
+            if (match is not { } arc) return null;
+            tracked = arc;
+            tipY = arc.Rim;
+            tipX = arc.Center(tipY);
+            tipVisible = true;
+            double tangent = arc.Tangent(tipY);
+            nx = 1 / Math.Sqrt(1 + tangent * tangent);
+            ny = -tangent * nx;
+            connectedGap = image.Leading(arc, arc.Rim, arc.Foot) - arc.Rim;
+        }
         x = tipX; y = tipY;
         if (tipX < bar || tipX >= width - bar || tipY < bar || tipY >= height - 2 * bar) return null;
 
@@ -105,13 +128,24 @@ internal sealed partial class NbaMeterDetector
             }
             if (run >= Math.Max(2, .08 * bar) && run <= .5 * bar)
             {
-                WhiteLineGapPx = d - (run + 1) * .5;
+                WhiteLineGapPx = (d - (run + 1) * .5) * (fixedShape ? nx : 1);
                 break;
             }
             run = 0;
         }
         if (tipVisible && side != 0)
-            FillEdge = ReadFillEdge(pixels, width, height, stride, tipX, tipY, nx, ny, bar);
+            FillEdge = ReadFillEdge(pixels, width, height, stride, tipX, tipY, nx, ny, bar, tracked);
+        if (tracked is { } fixedArc)
+        {
+            // Keep the independent, near-rim scan and the full sweep in the
+            // same vertical coordinates used for rise speed. A white marker
+            // across the rails is never a confirmed peak.
+            if (connectedGap is not { } gap) return null;
+            gap = Math.Max(0, gap);
+            if (FillEdge.Masked && gap <= .15 * bar) return null;
+            extent = fixedArc.Shape.Span - gap;
+            return gap;
+        }
         int start = -1, count = 0, last = -1;
         for (int d = 0; tipVisible && d <= 1.65 * bar; d++)
         {
@@ -149,7 +183,7 @@ internal sealed partial class NbaMeterDetector
         {
             double cx = tipX + (shift * nx - depth * ny) * bar, cy = tipY + (shift * ny + depth * nx) * bar;
             if (ReadRibbon(pixels, width, height, stride, cx, cy, side, bar, meterHeight, false, out _)
-                is not { FillTopFromCap: { } edge } ribbon || edge < .8 * bar || ribbon.Height / meterHeight is < .9 or > 1.1)
+                is not { FillTopFromCap: { } edge } ribbon || edge < .8 * bar || Math.Abs(ribbon.FootOffsetPx) > .096 * meterHeight)
                 continue;
             double dx = cx - tipX + side * edge * (.76 * (1 - edge / meterHeight) - .07);
             double dy = cy - tipY + edge;

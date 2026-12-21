@@ -7,6 +7,8 @@ namespace EliteScriptStudio.Packs.Nba2K27;
 
 internal sealed record NbaMeterCalibrationResult(long ReceiptId, string Key, string Timing, string Tempo, long CapturedAt, string RunId, int Width, int Height,
     string? TuningContextKey = null, double? CorrectionMs = null, double? StrokeDurationMs = null, string? ShotType = null, double? TempoCorrectionMs = null, double? EffectiveStrokeDurationMs = null);
+internal sealed record NbaPoseOptions(bool Enabled = true, bool MeterSearch = true, bool ShotGrouping = true);
+
 internal sealed record NbaMeterSettings
 {
     public int Version { get; init; } = 1;
@@ -37,6 +39,11 @@ internal sealed record NbaMeterSettings
     public double TargetProgress { get; init; } = 1;
     public bool SmoothStroke { get; init; }
     public bool AutoOcrTiming { get; init; } = true;
+    public int ConsecutiveMissesRequired { get; init; } = 2;
+    public bool PoseDetection { get; init; } = true;
+    public bool PoseMeterSearch { get; init; } = true;
+    public bool PoseShotGrouping { get; init; } = true;
+    internal NbaPoseOptions PoseOptions => new(PoseDetection, PoseDetection && PoseMeterSearch, PoseDetection && PoseShotGrouping);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, NbaTimingPreset>? TimingPresets { get; init; }
     // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
@@ -89,6 +96,8 @@ internal sealed record NbaMeterSettings
     internal void Validate()
     {
         Viewport.Validate();
+        if (ConsecutiveMissesRequired < 1)
+            throw new InvalidDataException("Choose at least one consecutive miss for automatic timing adjustments.");
         if (TimingPresets?.Any(p => p.Key.Length != 64 || !p.Key.All(char.IsAsciiHexDigit) ||
             p.Value is null || !p.Value.Valid) == true)
             throw new InvalidDataException("The saved shot timing values are invalid.");
