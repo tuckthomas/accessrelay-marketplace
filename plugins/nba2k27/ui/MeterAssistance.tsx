@@ -7,7 +7,7 @@ import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
   GAME_MODES, findGameMode, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
-  meterDefaults, suggestedCopyName, triggerLabels,
+  meterDefaults, triggerLabels,
 } from './ShotProfile.js';
 
 export { meterArguments, meterDefaults };
@@ -44,7 +44,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [copying, setCopying] = useState(false);
-  const [copyName, setCopyName] = useState('');
   const profileEpoch = useRef(0);
   const rearmProfile = useRef('');
   const previousProfileId = useRef(profile?.id ?? '');
@@ -242,15 +241,14 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   }
 
   async function duplicateProfile() {
-    const trimmed = copyName.trim();
-    if (!profile || !trimmed) return;
+    if (!profile) return;
     const wasArmed = !!output.armed;
     cancelPending();
     const epoch = profileEpoch.current;
     try {
       if (wasArmed && !await pauseOutput()) return;
       if (!lifecycle.current.mounted || profileEpoch.current !== epoch) return;
-      const created = await run('profileDuplicate', { id: profile.id, name: trimmed, restart: !!session.running });
+      const created = await run('profileDuplicate', { id: profile.id, name: profile.name, restart: !!session.running });
       rearmProfile.current = wasArmed && created?.id ? created.id : '';
       setCopying(false);
     } catch { rearmProfile.current = ''; }
@@ -405,12 +403,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           onCreate={() => editProfile()}
         />
         <Button disabled={!profile || savingLocked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
-        <Button disabled={!profile || switchingBlocked} onClick={() => { setCopyName(suggestedCopyName(profile.name)); setCopying(true); }}><Icon name="copy" size={16} />Duplicate</Button>
+        <Button disabled={!profile || switchingBlocked} onClick={() => setCopying(true)}><Icon name="copy" size={16} />Duplicate</Button>
       </div>
       {copying && profile && (
         <div className="meter-profile-row meter-copy-row">
-          <Field label="New profile name"><Input value={copyName} maxLength={80} autoFocus placeholder="For example, MyCourt, Rec, or Park" onChange={e => setCopyName(e.target.value)} /></Field>
-          <Button variant="primary" disabled={switchingBlocked || !copyName.trim()} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
+          <p className="subtle">Duplicate <strong>{profile.name}</strong>?</p>
+          <Button variant="primary" disabled={switchingBlocked} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
           <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
         </div>
       )}

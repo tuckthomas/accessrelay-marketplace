@@ -293,12 +293,13 @@ describe('live meter assistance', () => {
     expect(within(editModal).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
   });
 
-  it('keeps the suggested copy name within the native limit without splitting a character', () => {
+  it('infers the build name from Build Type, Position, Height, and Wingspan without a manual name field', () => {
     const state = fixture();
-    state.selectedProfile.name = 'A'.repeat(74) + '\u{1F3C0}' + 'BCDE';
     render(<Workspace mode="live" state={state} status={state.status} command={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
-    expect((screen.getByLabelText('New profile name') as HTMLInputElement).value).toBe('A'.repeat(74) + ' copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
+    expect(within(dialog).queryByRole('textbox', { name: 'Shot profile name' })).toBeNull();
+    expect(within(dialog).getByRole('combobox', { name: 'Position' })).toBeTruthy();
   });
   it('uses the Xbox player as the sole playback surface and shows detection results across the page', () => {
     const state = fixture();
@@ -415,14 +416,14 @@ describe('live meter assistance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
     expect(within(dialog).queryByRole('checkbox', { name: /Online gameplay/ })).toBeNull();
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Updated jumper' } });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Position' }), 'C');
     await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
     const save = within(dialog).getByRole('button', { name: 'Save shot profile' });
     fireEvent.click(save);
     await within(dialog).findByText('Edited settings rejected');
     expect(command).toHaveBeenCalledTimes(1);
     expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
-      profile: expect.objectContaining({ id: 'shot-profile', name: 'Updated jumper' }),
+      profile: expect.objectContaining({ id: 'shot-profile', position: 'C', name: "Custom - Center - 6'6 (6'6 WS)" }),
       controls: expect.objectContaining({ configuration: expect.objectContaining({ activation: 'tap', enabled: true }) }),
     }));
     fireEvent.click(save);
@@ -462,7 +463,7 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Create shot profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Create a shot profile' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'New guard' } });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Position' }), 'PG');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
     const [action, args] = command.mock.calls[0];
@@ -480,7 +481,6 @@ describe('live meter assistance', () => {
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Retry jumper' } });
     await selectValue(within(dialog).getByRole('combobox', { name: 'Shot activation' }), 'tap');
     const save = within(dialog).getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement;
     fireEvent.click(save);
@@ -508,7 +508,7 @@ describe('live meter assistance', () => {
 
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
     expect(saveButton.disabled).toBe(false);
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Force stop build' } });
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Position' }), 'C');
     fireEvent.click(saveButton);
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ stopDetection: true })));
   });
@@ -768,10 +768,9 @@ describe('live meter assistance', () => {
     });
     const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
-    const nameInput = screen.getByLabelText('New profile name') as HTMLInputElement;
-    expect(nameInput.value).toBe('Stretch Big copy');
+    expect(screen.getByText(/Duplicate/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('profileDuplicate', { id: 'shot-profile', name: 'Stretch Big copy', restart: true }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileDuplicate', { id: 'shot-profile', name: 'Stretch Big', restart: true }));
     expect(command.mock.calls.slice(0, 2).map(([a]) => a)).toEqual(['armedSet', 'profileDuplicate']);
     view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: p2, profiles: [state.selectedProfile, p2] }}
       status={{ ...state.status, output: { armed: false } }} command={command} />);

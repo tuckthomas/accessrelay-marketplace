@@ -155,12 +155,12 @@ describe('vision workflows', () => {
     expect(command.mock.calls.some(([action]) => ['start', 'recordStart', 'connectOutput', 'armedSet'].includes(action))).toBe(false);
   });
 
-  it('suggests a valid name for a maximum length shot profile in the training editor', () => {
-    const full = { ...profile, name: 'A'.repeat(80) };
+  it('confirms duplicating a saved profile using its inferred build name', () => {
+    const full = { ...profile, position: 'C', heightInches: 83, wingspanInches: 83 };
     render(<VisionPage mode="training" state={fixture({ selectedProfile: full, profiles: [full] })} status={null} command={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate saved profile' }));
-    expect((screen.getByRole('textbox', { name: 'Copy name' }) as HTMLInputElement).value).toBe('A'.repeat(75) + ' copy');
+    expect(screen.getByText("Custom - Center - 6'11 (6'11 WS)")).toBeTruthy();
   });
 
   it.each([true, false])('keeps the animation method when editing a training binding with meter visibility %s', async usesShotMeter => {
@@ -185,6 +185,7 @@ describe('vision workflows', () => {
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
     fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
     expect(within(dialog).queryByRole('textbox', { name: 'Gamertag' })).toBeNull();
+    await selectValue(within(dialog).getByRole('combobox', { name: 'Position' }), 'C');
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height feet' }), { target: { value: '7' } });
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Height inches' }), { target: { value: '4' } });
@@ -195,7 +196,7 @@ describe('vision workflows', () => {
     expect(within(dialog).getByText('65% release 2')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ expectedFingerprint: 'native-profile-fingerprint',
-      profile: expect.objectContaining({ id: profile.id, heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
+      profile: expect.objectContaining({ id: profile.id, name: "Custom - Center - 7'4 (7'10 WS)", position: 'C', heightInches: 88, wingspanInches: 94, release1Percent: 35, upperRelease1: profile.upperRelease1, upperRelease2: profile.upperRelease2, usesShotMeter: true }) })));
   });
 
   it('defaults Build Type to Custom and locks fixed dimensions and shot animations for GOAT presets', async () => {
@@ -215,7 +216,7 @@ describe('vision workflows', () => {
     const goatSelect = within(dialog).getByRole('combobox', { name: 'GOAT Build' });
     await selectValue(goatSelect, 'wilt-chamberlain');
 
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Shot profile name' }), { target: { value: 'Wilt GOAT' } });
+    expect((within(dialog).getByRole('combobox', { name: 'Position' }) as HTMLSelectElement).disabled).toBe(true);
     fireEvent.click(within(dialog).getByText('Player & jump shot details (optional)'));
     expect((within(dialog).getByRole('spinbutton', { name: 'Height feet' }) as HTMLInputElement).disabled).toBe(true);
     expect((within(dialog).getByRole('spinbutton', { name: 'Wingspan feet' }) as HTMLInputElement).value).toBe('8');
@@ -229,7 +230,8 @@ describe('vision workflows', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
       profile: expect.objectContaining({
-        name: 'Wilt GOAT',
+        name: 'GOAT - Wilt Chamberlain',
+        position: 'C',
         buildType: 'goat',
         goatBuild: 'wilt-chamberlain',
         heightInches: 85,
@@ -352,20 +354,18 @@ describe('vision workflows', () => {
     expect(command).not.toHaveBeenCalled();
   });
 
-  it('keeps the exact unsaved shot profile text when closing is declined and native status refreshes', async () => {
+  it('keeps the exact unsaved shot profile edits when closing is declined and native status refreshes', async () => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
     const view = render(<VisionPage mode="training" state={state} status={null} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const editor = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    const name = within(editor).getByRole('textbox', { name: 'Shot profile name' }) as HTMLInputElement;
-    const exact = '  My unfinished setup — keep this  ';
-    fireEvent.change(name, { target: { value: exact } });
+    await selectValue(within(editor).getByRole('combobox', { name: 'Position' }), 'PF');
     expect(hasUnsavedChanges()).toBe(true);
     fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     view.rerender(<VisionPage mode="training" state={{ ...state, selectedProfile: { ...state.selectedProfile } }} status={{ session: null, busy: false, notice: 'Device status refreshed.' }} command={command} />);
-    expect((within(editor).getByRole('textbox', { name: 'Shot profile name' }) as HTMLInputElement).value).toBe(exact);
+    expect((within(editor).getByRole('combobox', { name: 'Position' }) as HTMLSelectElement).value).toBe('PF');
     expect(hasUnsavedChanges()).toBe(true);
     expect(command).not.toHaveBeenCalled();
   });

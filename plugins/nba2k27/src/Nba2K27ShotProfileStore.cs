@@ -134,6 +134,8 @@ internal sealed class Nba2K27ShotProfileStore
             else profile.Validate();
             if (TryLoadGameSettings() is { } shared)
                 profile = profile with { Gamertag = shared.Gamertag };
+            if (string.IsNullOrWhiteSpace(profile.Position))
+                profile = profile with { Position = profile.EffectivePosition };
             return profile.UsesShotMeter ? profile : profile with { MeterReleaseType = "" };
         }
     }

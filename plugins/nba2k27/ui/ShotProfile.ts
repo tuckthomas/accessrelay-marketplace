@@ -62,6 +62,63 @@ export const GOAT_BUILDS: readonly GoatBuild[] = [
   { id: 'shaquille-oneal', name: "Shaquille O'Neal", position: 'C', heightInches: 85, wingspanInches: 91, threePointRating: 25, base: "Shaquille O'Neal 38", upperRelease1: "Shaquille O'Neal", upperRelease2: "Shaquille O'Neal", release1Percent: 50, defaultShotSpeed: 3 },
 ];
 
+export type PositionCode = 'PG' | 'SG' | 'SF' | 'PF' | 'C';
+export const POSITIONS: readonly { id: PositionCode; label: string }[] = [
+  { id: 'PG', label: 'Point Guard' },
+  { id: 'SG', label: 'Shooting Guard' },
+  { id: 'SF', label: 'Small Forward' },
+  { id: 'PF', label: 'Power Forward' },
+  { id: 'C', label: 'Center' },
+];
+
+export function normalizePosition(value?: string | null, heightInches?: number, legacyName?: string | null): PositionCode {
+  const key = (value ?? '').trim().toUpperCase();
+  if (key === 'PG' || key === 'POINT GUARD' || key === 'POINTGUARD') return 'PG';
+  if (key === 'SG' || key === 'SHOOTING GUARD' || key === 'SHOOTINGGUARD') return 'SG';
+  if (key === 'SF' || key === 'SMALL FORWARD' || key === 'SMALLFORWARD') return 'SF';
+  if (key === 'PF' || key === 'POWER FORWARD' || key === 'POWERFORWARD') return 'PF';
+  if (key === 'C' || key === 'CENTER') return 'C';
+  const legacy = (legacyName ?? '').toLowerCase();
+  if (legacy.includes('center') || legacy.includes('stretch') || legacy.includes('big')) return 'C';
+  if (legacy.includes('power forward') || /\bpf\b/.test(legacy)) return 'PF';
+  if (legacy.includes('small forward') || /\bsf\b/.test(legacy)) return 'SF';
+  if (legacy.includes('shooting guard') || /\bsg\b/.test(legacy)) return 'SG';
+  if (legacy.includes('point guard') || /\bpg\b/.test(legacy)) return 'PG';
+  if (typeof heightInches === 'number' && Number.isFinite(heightInches)) {
+    if (heightInches >= 83) return 'C';
+    if (heightInches >= 81) return 'PF';
+    if (heightInches >= 79) return 'SF';
+    if (heightInches >= 77) return 'SG';
+  }
+  return 'PG';
+}
+
+export function positionDisplayName(code: PositionCode): string {
+  return POSITIONS.find(item => item.id === code)?.label ?? 'Point Guard';
+}
+
+export function formatCompactFeetInches(inches: number) {
+  const safe = Math.max(0, Math.round(inches));
+  return `${Math.floor(safe / 12)}'${safe % 12}`;
+}
+
+export function inferProfileName(params: {
+  buildType: BuildType;
+  goatBuild?: string | null;
+  position?: string | null;
+  heightInches: number;
+  wingspanInches?: number | null;
+}) {
+  if (params.buildType === 'goat') {
+    const preset = findGoatBuild(params.goatBuild) ?? GOAT_BUILDS[0];
+    return `GOAT - ${preset.name}`;
+  }
+  const pos = normalizePosition(params.position, params.heightInches);
+  const h = Number.isFinite(params.heightInches) ? params.heightInches : 78;
+  const w = typeof params.wingspanInches === 'number' && Number.isFinite(params.wingspanInches) ? params.wingspanInches : h;
+  return `Custom - ${positionDisplayName(pos)} - ${formatCompactFeetInches(h)} (${formatCompactFeetInches(w)} WS)`;
+}
+
 export function findGoatBuild(id?: string | null) {
   const key = id?.trim().toLowerCase();
   if (!key) return undefined;

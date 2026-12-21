@@ -151,6 +151,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         if (profile.Id == Guid.Empty) profile = profile with { Id = Guid.NewGuid() };
         // The migration metadata belongs to the saved profile, never the editor.
         profile = profile with { LegacySetup = _profiles.FirstOrDefault(p => p.Id == profile.Id)?.LegacySetup };
+        profile = profile with { Position = profile.EffectivePosition, Name = profile.InferredName };
         profile.Validate();
         if (expectedFingerprint.Length != 0 && _profiles.Any(item => item.Id == profile.Id)
             && _store.Load(profile.Id).ConfigurationFingerprint != expectedFingerprint)

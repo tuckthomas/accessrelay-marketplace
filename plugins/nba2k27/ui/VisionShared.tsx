@@ -19,9 +19,10 @@ export const num = (value: unknown, digits = 1) => typeof value === 'number' && 
 
 export const fresh = () => ({
   id: crypto.randomUUID(),
-  name: '',
+  name: "Custom - Point Guard - 6'6 (6'6 WS)",
   buildType: 'custom',
   goatBuild: '',
+  position: 'PG',
   isOnline: false,
   heightInches: 78,
   wingspanInches: 78,

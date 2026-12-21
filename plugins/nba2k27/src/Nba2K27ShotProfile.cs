@@ -16,7 +16,8 @@ internal sealed record NbaLegacySetup(bool IsOnline, int HeightInches);
 internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches, int ThreePointRating,
     string Base, string UpperRelease1, string UpperRelease2, bool UsesShotMeter = false,
     string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "",
-    bool IsOnline = false, int? WingspanInches = null, string BuildType = "custom", string GoatBuild = "") : IVisionCaptureProfile
+    bool IsOnline = false, int? WingspanInches = null, string BuildType = "custom", string GoatBuild = "",
+    string Position = "") : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
@@ -27,6 +28,13 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     internal string EffectiveBuildType => string.IsNullOrWhiteSpace(BuildType) ? "custom" : BuildType.Trim().ToLowerInvariant();
     internal string EffectiveGoatBuild => (GoatBuild ?? "").Trim().ToLowerInvariant();
     internal bool IsGoatBuild => EffectiveBuildType == "goat";
+    internal string EffectivePosition => IsGoatBuild
+        ? (Nba2K27GoatBuilds.Find(EffectiveGoatBuild)?.Position ?? "PG")
+        : (NormalizePosition(Position) ?? InferLegacyPosition(HeightInches, Name));
+    [JsonIgnore]
+    internal string InferredName => IsGoatBuild
+        ? $"GOAT - {Nba2K27GoatBuilds.Find(EffectiveGoatBuild)?.Name ?? "Unknown"}"
+        : $"Custom - {PositionDisplayName(EffectivePosition)} - {FormatCompactHeight(HeightInches)} ({FormatCompactHeight(EffectiveWingspanInches)} WS)";
 
     public const int MaximumProfiles = 64;
     // NBA 2K27 MyPLAYER Builder height (5' 9"–7' 4") and wingspan (height to height + 6", up to 7' 10").
@@ -37,10 +45,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     public const int GoatMinimumHeightInches = 60;
     public const int GoatMaximumHeightInches = 108;
     public const int GoatMaximumWingspanInches = 120;
+    public static IReadOnlyList<string> Positions { get; } = Array.AsReadOnly(new[] { "PG", "SG", "SF", "PF", "C" });
     public static IReadOnlyList<string> CameraViews { get; } = Array.AsReadOnly(new[] { "2K", "2K Low", "2K Legacy" });
 
     // An incomplete draft can be displayed and edited, but cannot be persisted or selected.
-    public static Nba2K27ShotProfile Create() => new(Guid.NewGuid(), "New shot profile", 78, 80, "", "", "");
+    public static Nba2K27ShotProfile Create() => new(Guid.NewGuid(), "Custom - Point Guard - 6'6 (6'6 WS)", 78, 80, "", "", "", Position: "PG");
 
     public void Validate()
     {
@@ -48,6 +57,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         CheckLabel(Name, 80, "Shot profile name");
         if (EffectiveBuildType is not ("custom" or "goat"))
             throw new InvalidDataException("Build Type must be Custom or GOAT.");
+        if (!string.IsNullOrWhiteSpace(Position) && NormalizePosition(Position) is null)
+            throw new InvalidDataException("Choose a supported player position (PG, SG, SF, PF, or C).");
         if (IsGoatBuild)
         {
             var preset = Nba2K27GoatBuilds.Find(EffectiveGoatBuild)
@@ -393,12 +404,45 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     }
 
     public static string FormatHeight(int inches) => $"{inches / 12}' {inches % 12}\"";
+    public static string FormatCompactHeight(int inches) => $"{inches / 12}'{inches % 12}";
+
+    public static string? NormalizePosition(string? position) => position?.Trim().ToUpperInvariant() switch
+    {
+        "PG" or "POINT GUARD" or "POINTGUARD" => "PG",
+        "SG" or "SHOOTING GUARD" or "SHOOTINGGUARD" => "SG",
+        "SF" or "SMALL FORWARD" or "SMALLFORWARD" => "SF",
+        "PF" or "POWER FORWARD" or "POWERFORWARD" => "PF",
+        "C" or "CENTER" => "C",
+        _ => null
+    };
+
+    public static string PositionDisplayName(string? position) => NormalizePosition(position) switch
+    {
+        "PG" => "Point Guard",
+        "SG" => "Shooting Guard",
+        "SF" => "Small Forward",
+        "PF" => "Power Forward",
+        "C" => "Center",
+        _ => "Point Guard"
+    };
+
+    internal static string InferLegacyPosition(int heightInches, string? name)
+    {
+        string label = name ?? "";
+        if (label.Contains("center", StringComparison.OrdinalIgnoreCase) || label.Contains("stretch", StringComparison.OrdinalIgnoreCase) || label.Contains("big", StringComparison.OrdinalIgnoreCase)) return "C";
+        if (label.Contains("power forward", StringComparison.OrdinalIgnoreCase) || label.Contains("pf", StringComparison.OrdinalIgnoreCase)) return "PF";
+        if (label.Contains("small forward", StringComparison.OrdinalIgnoreCase) || label.Contains("sf", StringComparison.OrdinalIgnoreCase)) return "SF";
+        if (label.Contains("shooting guard", StringComparison.OrdinalIgnoreCase) || label.Contains("sg", StringComparison.OrdinalIgnoreCase)) return "SG";
+        if (label.Contains("point guard", StringComparison.OrdinalIgnoreCase) || label.Contains("pg", StringComparison.OrdinalIgnoreCase)) return "PG";
+        return heightInches >= 83 ? "C" : heightInches >= 81 ? "PF" : heightInches >= 79 ? "SF" : heightInches >= 77 ? "SG" : "PG";
+    }
 
     // Runtime-only state (MeterEvidence / MeterTimingDirectory) must not affect saved-profile equality.
     public bool Equals(Nba2K27ShotProfile? other) => other is not null
         && Id == other.Id && Name == other.Name && HeightInches == other.HeightInches
         && WingspanInches == other.WingspanInches && IsOnline == other.IsOnline && LegacySetup == other.LegacySetup
         && EffectiveBuildType == other.EffectiveBuildType && EffectiveGoatBuild == other.EffectiveGoatBuild
+        && EffectivePosition == other.EffectivePosition
         && ThreePointRating == other.ThreePointRating && Base == other.Base
         && UpperRelease1 == other.UpperRelease1 && UpperRelease2 == other.UpperRelease2
         && UsesShotMeter == other.UsesShotMeter && MeterReleaseType == other.MeterReleaseType
@@ -409,7 +453,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var hash = new HashCode();
         hash.Add(Id); hash.Add(Name); hash.Add(HeightInches); hash.Add(WingspanInches); hash.Add(IsOnline);
-        hash.Add(LegacySetup); hash.Add(EffectiveBuildType); hash.Add(EffectiveGoatBuild);
+        hash.Add(LegacySetup); hash.Add(EffectiveBuildType); hash.Add(EffectiveGoatBuild); hash.Add(EffectivePosition);
         hash.Add(ThreePointRating); hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
         hash.Add(UsesShotMeter); hash.Add(MeterReleaseType); hash.Add(ShotSpeed);
         hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag);
