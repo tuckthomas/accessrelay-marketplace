@@ -10,6 +10,7 @@ internal static class MeterForecastChecks
         CheckRecordedMovement();
         CheckObservedSweeps();
         CheckEarlyPace();
+        CheckMeterSpeedMismatch();
         CheckMinimalGreenStart();
         CheckOpeningCrossing();
         MeterLearningChecks.Run();
@@ -190,6 +191,62 @@ internal static class MeterForecastChecks
             var meter = new NbaMeterDetector.Measurement(new(.4,.4,.04,.12), target * (.24 + ms / 250d), .95, 320, 800, 600)
                 { MeasuredFill = true };
             if (matcher.Observe(meter, false, ms, true) is not null) throw new Exception("Divergent target times qualified early.");
+        }
+    }
+
+    // A shot can fill faster or slower than every saved sweep. Forecasts must
+    // follow its speed or report enough uncertainty for the host to wait.
+    private static void CheckMeterSpeedMismatch()
+    {
+        const double target = .75, cadence = 1000d / 60, minimumLead = 110;
+        const int shots = 200;
+        using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "Fixtures", "meter-upstroke-timings.json")));
+        var references = fixture.RootElement.GetProperty("references").EnumerateArray()
+            .Select(sweep => NbaMeterSweep.FromLegacy(sweep.EnumerateArray().Select(t => t.GetDouble()).ToArray())).ToArray();
+        double[] levels = NbaMeterSweep.StandardLevels.ToArray();
+        double[] curve = levels.Select((_, i) => references.Average(sweep => sweep.Times[i])).ToArray();
+        var matcher = new NbaMeterSweepTiming(target);
+        // Sweep duration relative to the saved references.
+        foreach (double duration in new[] { .80, .85, .90, .92, .96, 1, 1.04, 1.08, 1.10, 1.15, 1.20 })
+        {
+            var random = new Random(27);
+            double end = curve[^1] * duration, sum = 0;
+            int accepted = 0, outside = 0;
+            for (int shot = 0; shot < shots; shot++)
+            {
+                matcher.Restore(references);
+                (double Error, double Uncertainty)? last = null;
+                for (double ms = -40 + random.NextDouble() * cadence; ms < end; ms += cadence)
+                {
+                    // Half a pixel of Gaussian edge noise on a 157 px meter.
+                    double noise = Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble());
+                    double fill = target * Level(ms / duration) + noise * .5 / (157 * .9);
+                    var meter = new NbaMeterDetector.Measurement(new(.4, .4, .04, .15), fill, .96, 157, 800, 600) { MeasuredFill = true };
+                    if (matcher.Observe(meter, false, 1000 + ms, true) is { } estimate && estimate.Tau >= minimumLead &&
+                        estimate.Uncertainty <= (estimate.Tau > 175 ? 8.5 : 12))
+                        last = (ms + estimate.Tau - end, estimate.Uncertainty);
+                }
+                if (last is not { } final) continue;
+                accepted++;
+                sum += final.Error;
+                if (Math.Abs(final.Error) > final.Uncertainty) outside++;
+            }
+            double bias = accepted == 0 ? 0 : sum / accepted;
+            string result = $"duration {duration:F2}: {accepted}/{shots} forecast, {bias:F1} ms average error, {outside} outside the reported uncertainty";
+            // Waiting forever would also avoid a wrong forecast. Ordinary shots
+            // and moderate differences still need a usable one.
+            int needed = duration is >= .96 and <= 1.04 ? shots * 95 / 100 : duration is >= .90 and <= 1.10 ? shots / 2 : 0;
+            if (accepted < needed || Math.Abs(bias) > 4 || outside * 10 > accepted)
+                throw new Exception($"The forecast did not follow the meter speed. {result}.");
+            Console.WriteLine($"SUCCESS Meter speed {result}.");
+        }
+
+        double Level(double ms)
+        {
+            int i = 1;
+            while (i < curve.Length - 1 && ms > curve[i]) i++;
+            return levels[i - 1] + (ms - curve[i - 1]) / (curve[i] - curve[i - 1]) * (levels[i] - levels[i - 1]);
         }
     }
 

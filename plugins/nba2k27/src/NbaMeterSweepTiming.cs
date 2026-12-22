@@ -48,6 +48,11 @@ internal sealed class NbaMeterSweepTiming(double target)
     internal const double PostFadeTarget = .75;
     private bool _postFade;
     private const double MinPace = .92, MaxPace = 1.08;
+    // Measure well past that range, so a shot outside it is recognized
+    // instead of being fitted to the nearest permitted pace.
+    private const double MinForecastPace = .7, MaxForecastPace = 1.4;
+    // Ordinary difference in pace between two shots of the same type.
+    private const double PaceVariation = .02;
 
     // Null means we are still measuring the opening. A fast first interval
     // releases a normal LT-held jumper before its first forecast. The second
@@ -324,14 +329,19 @@ internal sealed class NbaMeterSweepTiming(double target)
             return Match(meter, time);
         if (_sampleCount < 4 || time - _samples[0].Time < 48 ||
             meter.Progress - _samples[0].Progress < .12 * target) return null;
-        return MatchPace(meter, time) ?? Match(meter, time);
+        var paced = MatchPace(meter, time);
+        var aligned = Match(meter, time);
+        // Noise can shrink the interval shared by every edge to almost nothing.
+        // The fit to the same samples shows how much doubt they really leave.
+        return paced is null || aligned is null ? paced ?? aligned
+            : paced with { Uncertainty = Math.Max(paced.Uncertainty, aligned.Uncertainty) };
     }
 
     // For each plausible pace every measured edge must support the SAME target time.
     // Keep the whole surviving interval, including disagreement between reference sweeps.
     private NbaMeterForecast.Estimate? MatchPace(NbaMeterDetector.Measurement meter, double time)
     {
-        const double minScale = MinPace, maxScale = MaxPace;
+        const double minScale = MinForecastPace, maxScale = MaxForecastPace;
         double earliest = double.PositiveInfinity, latest = double.NegativeInfinity;
         double velocitySum = 0;
         int references = 0;
@@ -355,7 +365,7 @@ internal sealed class NbaMeterSweepTiming(double target)
                 double phase = sweep.Times[end - 1] + (_samples[i].Progress - target * sweep.Levels[end - 1]) / velocity;
                 remaining[i] = sweep.Times[^1] - phase;
                 // One pixel in either direction, expressed in milliseconds at the slowest permitted pace.
-                tolerance[i] = Math.Max(1.5, maxScale / (meter.Height * .9 * velocity));
+                tolerance[i] = Math.Max(1.5, MaxPace / (meter.Height * .9 * velocity));
             }
             if (!inRange || velocity is < .00015 or > .03) continue;
 
@@ -377,7 +387,11 @@ internal sealed class NbaMeterSweepTiming(double target)
                 low = Math.Max(low, Math.Min(a, b));
                 high = Math.Min(high, Math.Max(a, b));
             }
-            if (low > high) continue;
+            // A pace beyond the ordinary range still overlaps its edge while the
+            // samples are few. Clipping there would hide most of the real doubt.
+            if (low > high || (low + high) / 2 is < MinPace or > MaxPace) continue;
+            low = Math.Max(low, MinPace - PaceVariation * 2);
+            high = Math.Min(high, MaxPace + PaceVariation * 2);
             double start = double.NegativeInfinity, endTime = double.PositiveInfinity;
             for (int i = first; i < _sampleCount; i++)
             {
@@ -413,8 +427,10 @@ internal sealed class NbaMeterSweepTiming(double target)
     private NbaMeterForecast.Estimate? Match(NbaMeterDetector.Measurement meter, double time,
         Queue<NbaMeterSweep> references)
     {
-        Span<(double Deadline, double Error, double Velocity)> candidates = stackalloc (double, double, double)[Capacity];
+        Span<(double Deadline, double Error, double Velocity, double PaceError)> candidates =
+            stackalloc (double, double, double, double)[Capacity];
         Span<double> offsets = stackalloc double[_sampleCount + 1];
+        Span<double> phases = stackalloc double[_sampleCount + 1];
         Span<double> scratch = stackalloc double[_sampleCount + 1];
         int count = 0;
         foreach (var sweep in references)
@@ -431,7 +447,8 @@ internal sealed class NbaMeterSweepTiming(double target)
             {
                 firstTime = _crossings[0];
                 firstProgress = _levels[0] * target;
-                offsets[usable++] = firstTime;
+                offsets[usable] = firstTime;
+                phases[usable++] = 0;
             }
             for (int i = 0; i < _sampleCount; i++)
             {
@@ -443,7 +460,8 @@ internal sealed class NbaMeterSweepTiming(double target)
                 double startLevel = sweep.Levels[end - 1] * target;
                 velocity = (sweep.Levels[end] * target - startLevel) / (sweep.Times[end] - sweep.Times[end - 1]);
                 double phaseTime = sweep.Times[end - 1] + (sample.Progress - startLevel) / velocity;
-                offsets[usable++] = sample.Time - phaseTime;
+                offsets[usable] = sample.Time;
+                phases[usable++] = phaseTime;
             }
             // A sparse gray rise can span more of the sweep in four readings
             // than five at full frame rate. Require extra travel and time,
@@ -453,6 +471,9 @@ internal sealed class NbaMeterSweepTiming(double target)
             if ((usable < 5 && !grayPrefix) || time - firstTime < 75 || meter.Progress - firstProgress < .15 * target
                 || velocity is < .00015 or > .03) continue;
             var observed = offsets[..usable];
+            double edge = .5 / (meter.Height * .9 * velocity);
+            if (FitPace(observed, phases[..usable], sweep.Times[^1], edge) is not { } fit) continue;
+            for (int i = 0; i < usable; i++) observed[i] -= fit.Pace * phases[i];
             double shift = Median(observed, scratch);
             int flank = grayPrefix ? 2 : 3;
             double drift = Math.Abs(Median(observed[..flank], scratch) - Median(observed[^flank..], scratch));
@@ -461,7 +482,7 @@ internal sealed class NbaMeterSweepTiming(double target)
             double deviation = Median(observed, scratch);
             if (deviation > 8 || drift > 12 || currentError > 16) continue;
             double error = Math.Max(1.4826 * deviation, Math.Max(drift, currentError) / 2);
-            candidates[count++] = (sweep.Times[^1] + shift, error, velocity);
+            candidates[count++] = (fit.Pace * sweep.Times[^1] + shift, error, velocity / fit.Pace, fit.TargetError);
         }
         if (count < 2) return null;
         Span<double> values = stackalloc double[Capacity];
@@ -471,6 +492,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         int agreeing = 0;
         double spread = 0;
         Span<double> velocities = stackalloc double[Capacity];
+        Span<double> paceErrors = stackalloc double[Capacity];
         for (int i = 0; i < count; i++)
         {
             var candidate = candidates[i];
@@ -478,14 +500,53 @@ internal sealed class NbaMeterSweepTiming(double target)
             if (difference > 12) continue;
             spread = Math.Max(spread, difference);
             values[agreeing] = candidate.Error;
+            paceErrors[agreeing] = candidate.PaceError;
             velocities[agreeing++] = candidate.Velocity;
         }
         if (agreeing < 2 || agreeing * 2 <= count) return null;
         double speed = Median(velocities[..agreeing], work);
         double residual = Median(values[..agreeing], work);
         double resolution = 1 / (meter.Height * .9 * speed);
-        double uncertainty = Math.Sqrt(resolution * resolution + spread * spread + residual * residual);
+        double pace = Median(paceErrors[..agreeing], work);
+        double uncertainty = Math.Sqrt(resolution * resolution + spread * spread + residual * residual + pace * pace);
         return new(center - time, speed, uncertainty, spread, "aligned meter sweeps");
+    }
+
+    // Fit this shot's pace against a saved sweep. A short prefix says little
+    // about pace, so stay near the saved one until the samples outweigh its
+    // ordinary variation. Any remaining doubt grows with the time to the target.
+    private static (double Pace, double TargetError)? FitPace(ReadOnlySpan<double> times, ReadOnlySpan<double> phases,
+        double target, double edgeMs)
+    {
+        int count = times.Length;
+        double meanTime = 0, meanPhase = 0;
+        for (int i = 0; i < count; i++) { meanTime += times[i] / count; meanPhase += phases[i] / count; }
+        double xx = 0, xy = 0;
+        for (int i = 0; i < count; i++)
+        {
+            double x = phases[i] - meanPhase;
+            xx += x * x;
+            xy += x * (times[i] - meanTime);
+        }
+        if (xx <= 0) return null;
+        double measured = xy / xx, squared = 0;
+        if (measured is < MinForecastPace or > MaxForecastPace) return null;
+        for (int i = 0; i < count; i++)
+        {
+            double e = times[i] - meanTime - measured * (phases[i] - meanPhase);
+            squared += e * e;
+        }
+        // Dividing by count - 4 widens the estimate for a handful of samples,
+        // whose own scatter can understate the edge noise by chance.
+        double noise = Math.Max(edgeMs * edgeMs * (count - 2), squared) / Math.Max(1, count - 4);
+        double variance = noise / xx, change = (measured - 1) * (measured - 1);
+        // Trust a large difference once the edge noise cannot explain it.
+        double ordinary = Math.Max(PaceVariation * PaceVariation, change - 9 * variance);
+        double pace = 1 + (measured - 1) * ordinary / (ordinary + variance);
+        double disagreement = measured - pace;
+        double unexplained = Math.Max(0, disagreement * disagreement - 4 * variance);
+        double doubt = Math.Sqrt(ordinary * variance / (ordinary + variance) + unexplained);
+        return (pace, doubt * Math.Max(0, target - meanPhase));
     }
 
     private static double Median(ReadOnlySpan<double> values, Span<double> scratch)
