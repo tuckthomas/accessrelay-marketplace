@@ -219,7 +219,7 @@ internal static class DatasetChecks
                 && evidence.GetProperty("droppedControllerSamples").GetInt64() == 0,
             "Visual evidence did not identify its complete controller trace.");
         Check(evidence.GetProperty("labelStatus").GetString()!.Contains("Raw synchronized evidence only", StringComparison.Ordinal)
-                && evidence.GetProperty("shotTokenScope").GetString()!.Contains("not a gameplay shot identifier", StringComparison.Ordinal),
+                && evidence.GetProperty("shotTokenScope").GetString()!.Contains("cannot identify a gameplay shot", StringComparison.Ordinal),
             "Raw meter/feedback observations or arbiter tokens were presented as reviewed shot labels.");
         AssertRegions(recorder, metadata, configured, [first, second]);
         using var controller = JsonDocument.Parse(File.ReadAllText(Path.Combine(recorder.DirectoryPath, "controller-trace.json")));
