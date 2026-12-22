@@ -65,6 +65,16 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         if (profile.Id != profileId || configuration.TuningContextKey(profile, settings) != contextKey) return [];
         string directory = Path.Combine(profileDirectory, "MeterTiming");
         if (!Directory.Exists(directory)) return [];
+        // Older profiles stored measured standing curves before a mode was selected.
+        // Reconstruct that exact key. Only use those curves as a provisional seed,
+        // never as graded results, offsets, or evidence for a competitive mode.
+        if (Nba2K27GameModes.Find(configuration.GameMode) is { IsCompetitive: false } mode &&
+            profile.IsOnline == mode.IsOnline)
+        {
+            string legacyKey = (configuration with { GameMode = "" }).TuningContextKey(profile, settings);
+            var legacy = new NbaMeterTimingStore(profileDirectory, profileId, legacyKey).Load(width, height);
+            if (legacy.Length >= 2) return legacy;
+        }
         var allowed = new Dictionary<Guid, string[]>();
         try
         {

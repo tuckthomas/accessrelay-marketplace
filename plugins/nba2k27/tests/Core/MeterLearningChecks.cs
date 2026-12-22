@@ -419,7 +419,22 @@ internal static class MeterLearningChecks
             // offline profile on its very first attempt, even with an unreadable profile.
             NbaMeterSweep[] matching = [NbaMeterSweep.FromLegacy([0, 36, 78, 132, 180, 240]),
                 NbaMeterSweep.FromLegacy([0, 38, 80, 135, 184, 244])];
+            // A pre-mode profile may already have measured the same rise. Do not
+            // make the first two CrewHQ attempts rebuild that baseline.
+            File.Delete(CachePath(online)); // Remove the incompatible pace fixture above.
+            var crew = config with { GameMode = "crew-hq" };
+            var crewStore = new NbaMeterTimingStore(directory, online.Id, crew.TuningContextKey(online, settings));
+            Write(online, config with { GameMode = "theater" }, matching);
+            if (crewStore.LoadBaseline(Width, Height, online, crew, settings).Length != 0)
+                throw new Exception("A competitive mode supplied CrewHQ timing.");
             Write(online, config, matching);
+            ExpectForecast(crew, 1, online);
+            if (crewStore.Load(Width, Height).Length != 0)
+                throw new Exception("Pre-mode timing was promoted without feedback.");
+            var theater = config with { GameMode = "theater" };
+            var other = new NbaMeterTimingStore(directory, online.Id, theater.TuningContextKey(online, settings));
+            if (other.LoadBaseline(Width, Height, online, theater, settings).Length != 0)
+                throw new Exception("Pre-mode timing leaked into competitive play.");
             ExpectForecast(config, 1);
             File.Delete(CachePath(online));
             Write(legacy, config, matching, tagged: false);
@@ -438,12 +453,12 @@ internal static class MeterLearningChecks
                 store.Save(Width, Height, sweeps);
             }
 
-            void ExpectForecast(NbaMeterSettings cfg, int expectedShot)
+            void ExpectForecast(NbaMeterSettings cfg, int expectedShot, Nba2K27ShotProfile? selected = null)
             {
                 bool hold = cfg.Activation == "hold";
                 var configured = settings with { PluginAssistance = cfg.Export() };
                 int first = 0;
-                using (var predictor = new NbaMeterPredictor(offline, cfg, configured))
+                using (var predictor = new NbaMeterPredictor(selected ?? offline, cfg, configured))
                 {
                     for (int shot = 1; shot <= 3 && first == 0; shot++)
                     {
