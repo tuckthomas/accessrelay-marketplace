@@ -324,7 +324,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         return top;
     }
 
-    private static (double Y, double B, double R)? Jersey(VisionPersonPose person, in VisionSceneInput input)
+    internal static (double Y, double B, double R)? Jersey(VisionPersonPose person, in VisionSceneInput input)
     {
         var k = person.Keypoints;
         if (input.Pixels.IsEmpty || !Valid(k[5]) || !Valid(k[6]) || !Valid(k[11]) || !Valid(k[12])) return null;
@@ -442,7 +442,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         x >= region.Left && x <= region.Left + region.Width && y >= region.Top && y <= region.Top + region.Height;
     private static bool Valid(VisionKeypoint p) => p.Confidence is >= .38 and <= 1 && p.X is >= 0 and <= 1 && p.Y is >= 0 and <= 1;
     private static double Median(Track[] tracks, Func<Track, double> read) => tracks.Select(read).Order().ElementAt(tracks.Length / 2);
-    private static double Difference((double Y, double B, double R) a, (double Y, double B, double R) b) =>
+    internal static double Difference((double Y, double B, double R) a, (double Y, double B, double R) b) =>
         Math.Sqrt(Square(a.Y - b.Y) + Square(a.B - b.B) + Square(a.R - b.R));
     private static double Seconds(long from, long to) => (to - from) / (double)Stopwatch.Frequency;
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;

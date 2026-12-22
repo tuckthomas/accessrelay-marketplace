@@ -61,6 +61,8 @@ if (args is ["--capture-anchors"])
 
 if (args is ["--player-scene"]) { PlayerSceneChecks.Run(); return; }
 
+if (args is ["--defense"]) { DefenseChecks.Run(); return; }
+
 if (args is ["--court-only"])
 {
     AutomaticIdentityChecks.CheckCourt();
@@ -82,4 +84,5 @@ MeterChecks.Calibration();
 MeterContinuityChecks.Run();
 MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
+DefenseChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");

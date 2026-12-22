@@ -9,7 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../../accessrelay.nba2k27.csproj" />
     <Compile Include="../Core/DiagnosticFrames.cs" Link="DiagnosticFrames.cs" />
-    <Compile Include="../Core/MeterDiagnosticChecks.cs;../Core/MeterShotReplay.cs;../Core/RecordedMeterGeometry.cs" />
+    <Compile Include="../Core/MeterDiagnosticChecks.cs;../Core/MeterShotReplay.cs;../Core/RecordedMeterGeometry.cs;../Core/DefenseGhost.cs" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
     <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/RuntimeTestDevices.cs" Link="RuntimeTestDevices.cs" />
     <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/XboxColorConversionBenchmark.cs" Link="XboxColorConversionBenchmark.cs" />
