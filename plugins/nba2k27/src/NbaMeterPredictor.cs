@@ -128,6 +128,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 _minimalGreenSweeps.Restore(minimalGreen);
                 _postFadeSweeps.Restore(postFade);
                 _matchPostFadeSweeps.Restore(matchPostFade);
+                foreach (var (name, curves) in _timingStore.LoadGroups(width, height))
+                    (_groupSweeps[name] = new(configuration.TargetProgress)).Restore(curves);
                 _detector.RestoreRails(rails);
             }
         }
@@ -618,9 +620,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _endpoint.Reset();
         ResolveSweeps();
         if (_standingSweeps.HasNewSweeps || _movingSweeps.HasNewSweeps || _minimalGreenSweeps.HasNewSweeps ||
-            _postFadeSweeps.HasNewSweeps || _matchPostFadeSweeps.HasNewSweeps || _detector.RailsChanged)
+            _postFadeSweeps.HasNewSweeps || _matchPostFadeSweeps.HasNewSweeps ||
+            _groupSweeps.Values.Any(group => group.HasNewSweeps) || _detector.RailsChanged)
             _timingStore?.Save(_width, _height, _standingSweeps.Snapshot(), _detector.Rails,
-                _movingSweeps.Snapshot(), _minimalGreenSweeps.Snapshot(), _postFadeSweeps.Snapshot(), _matchPostFadeSweeps.Snapshot());
+                _movingSweeps.Snapshot(), _minimalGreenSweeps.Snapshot(), _postFadeSweeps.Snapshot(), _matchPostFadeSweeps.Snapshot(),
+                _groupSweeps.ToDictionary(group => group.Key, group => group.Value.Snapshot()));
         ClearAttempt();
         _standingSweeps.Reset();
         _movingSweeps.Reset();

@@ -259,6 +259,37 @@ internal static class ShotTuningChecks
             if (projected.Moving != 66.0 || projected.MinimalGreen != 61.5)
                 throw new Exception($"Mode shift did not move relative shot deltas cleanly: Moving={projected.Moving}, MinimalGreen={projected.MinimalGreen}.");
 
+            // Practice and match timing for the same shot type survive a save as separate values.
+            var learned = new NbaTimingPreset(null, 11, new()
+            {
+                ["pullUp.contest"] = 13, ["match.pullUp.contest"] = 30, [NbaShotTiming.MatchMinimal] = 18
+            });
+            foreach (var preset in new[] { learned, learned with { Variants = new(learned.Variants!.Reverse()) } })
+            {
+                var reopened = Reopen(NbaShotTiming.ExtractGroupDeltas(preset, 10));
+                if (reopened.LaneOffset(0, theaterKey, "pullUp.contest") != 3 ||
+                    reopened.LaneOffset(0, theaterKey, "match.pullUp.contest") != 20 ||
+                    reopened.MinimalGreenOffset(0, theaterKey) != 1 ||
+                    reopened.LaneOffset(0, theaterKey, NbaShotTiming.MatchMinimal) != 8)
+                    throw new Exception("Practice and match timing offsets overwrote each other when saved.");
+                // A saved match offset is relative, so a shift of the shared timing carries all of it.
+                var shifted = reopened.Project(receipt, 25, null, null, shareMatch: true);
+                if (shifted.Variants!["match.pullUp.contest"] != 45 || shifted.Variants["pullUp.contest"] != 28)
+                    throw new Exception("A shared timing change absorbed a saved match offset.");
+            }
+            // Files written before the two were separated still seed a match shot.
+            if (Reopen(new() { ["pullUp.contest"] = 3 }).LaneOffset(0, theaterKey, "match.pullUp.contest") != 3)
+                throw new Exception("An older saved shot offset no longer applies to match shots.");
+            NbaShotTiming Reopen(Dictionary<string, double> deltas)
+            {
+                var saved = NbaMeterSettings.Parse((theaterMeter with { ShotGroupDeltas = null })
+                    .WithShotGroupDeltas(theaterMeter.ShotGroupKey(magic, theaterSettings), deltas).Export());
+                saved.Validate();
+                var result = new NbaShotTiming();
+                result.StartPredictor(theaterKey, theaterSettings, saved, magic);
+                return result;
+            }
+
             // Saving Theater's baseline lets a second jumper inherit +64.5 ms when switching into Theater.
             store.RecordModeTimingOffset("theater", 64.5);
             ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,

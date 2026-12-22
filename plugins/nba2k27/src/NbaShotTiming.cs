@@ -130,17 +130,25 @@ internal sealed class NbaShotTiming
         double? moving = existing?.Moving ?? (deltas.TryGetValue("moving", out double m) ? shared + m : null);
         double? minimalGreen = existing?.MinimalGreen ?? (deltas.TryGetValue("minimalGreen", out double mg) ? shared + mg : null);
         Dictionary<string, double>? variants = existing?.Variants is null ? null : new(existing.Variants, StringComparer.Ordinal);
+        var sharedGroups = existing?.SharedMatchGroups;
         foreach (var (name, delta) in deltas)
         {
             if (name is "moving" or "minimalGreen") continue;
             variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-            if (!variants.ContainsKey(name)) variants[name] = shared + delta;
+            if (!variants.TryAdd(name, shared + delta)) continue;
+            // A saved delta is already relative to the shared timing. Mark it so
+            // the next shared change carries it instead of absorbing it.
+            if (name.StartsWith("match.", StringComparison.Ordinal) && sharedGroups?.Contains(name) != true)
+                sharedGroups = [.. sharedGroups ?? [], name];
         }
         if (moving is null && minimalGreen is null && (variants is null || variants.Count == 0))
             return existing;
-        return new NbaTimingPreset(moving, minimalGreen, variants) { SharedMatchGroups = existing?.SharedMatchGroups };
+        return new NbaTimingPreset(moving, minimalGreen, variants) { SharedMatchGroups = sharedGroups };
     }
 
+    // Match groups keep their prefix, so a match shot cannot replace the practice
+    // value for the same shot type. LaneOffset still falls back to the unprefixed
+    // value, which also covers files saved before the two were separate.
     internal static Dictionary<string, double> ExtractGroupDeltas(NbaTimingPreset preset, double shared,
         Dictionary<string, double>? prior = null)
     {
@@ -150,11 +158,7 @@ internal sealed class NbaShotTiming
         if (preset.MinimalGreen is { } minimal) deltas["minimalGreen"] = minimal - shared;
         if (preset.Variants is not null)
         {
-            foreach (var (name, absolute) in preset.Variants)
-            {
-                string canonical = name.StartsWith("match.", StringComparison.Ordinal) ? name["match.".Length..] : name;
-                deltas[canonical] = absolute - shared;
-            }
+            foreach (var (name, absolute) in preset.Variants) deltas[name] = absolute - shared;
         }
         return deltas;
     }

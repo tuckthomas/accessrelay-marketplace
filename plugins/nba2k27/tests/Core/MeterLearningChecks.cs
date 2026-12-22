@@ -17,6 +17,7 @@ internal static class MeterLearningChecks
         CheckSearchAndMotion();
         CheckSampling();
         CheckOfflineColdStartAndBaselineSeed();
+        CheckGroupSweepsPersist();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
         try
         {
@@ -112,6 +113,72 @@ internal static class MeterLearningChecks
             }
             if (history.CompletedSweeps != completedBeforeNegative) throw new Exception("A near-cap sighting was saved as a full sweep.");
             Console.WriteLine($"SUCCESS two ambiguous openings and first fills above 15% learned from BGRA with an empty cache; a matching shot forecast {earliest:F1} ms ahead after reopening.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Pose and match shot types keep their own meter speeds across sessions.
+    private static void CheckGroupSweepsPersist()
+    {
+        string directory = Directory.CreateTempSubdirectory("nba-group-sweeps-").FullName;
+        try
+        {
+            var profile = Nba2K27ShotProfile.Create() with { Base = "Base", UpperRelease1 = "Upper 1", UpperRelease2 = "Upper 2",
+                IsOnline = true, UsesShotMeter = true, MeterReleaseType = "Release", MeterTimingDirectory = directory };
+            var settings = VisionSettings.Default with { CaptureSourceKey = "direct-test", MinimumConfidence = .65 };
+            var config = new NbaMeterSettings { Enabled = true, GameBuild = "fixture", HoldMs = 0, TargetProgress = Target };
+            var store = new NbaMeterTimingStore(directory, profile.Id, config.TuningContextKey(profile, settings));
+            var pose = NbaMeterSweep.FromLegacy([0, 30, 60, 90, 120, 150]);
+            store.Save(Width, Height, [], groups: new() { ["pullUp.contest"] = [pose] });
+            var pixels = new byte[Width * Height * 4];
+            const string lane = "match.pullUp";
+            for (int session = 1; session <= 2; session++)
+            {
+                using (var predictor = new NbaMeterPredictor(profile, config, settings))
+                    for (int shot = 1; shot <= 2; shot++)
+                    {
+                        long start = shot * Stopwatch.Frequency;
+                        profile.MeterEvidence.Timing.ObserveLayout(new(1, session, shot - 1, 10, 11, 12, 54, .85,
+                            predictor.Action.ConfigurationKey, "run"), true);
+                        for (int ms = 0; ms <= 352; ms += 16)
+                        {
+                            Render(pixels, ms == 0 ? 0 : .18 + .002 * (ms - 16));
+                            long time = start + ms * Stopwatch.Frequency / 1000;
+                            predictor.Observe(pixels, Width, Height, Width * 4, 100 * shot + ms / 16, session, time,
+                                new(default(ControllerState), time, session, shot, start, true)
+                                { HoldStartedTimestamp = start, HeldPaddles = PaddleButtons.LargeRight,
+                                  TriggerSample = new VisionTriggerSample(start, 0, 0, short.MaxValue, 0) });
+                        }
+                    }
+                var groups = store.LoadGroups(Width, Height);
+                if (groups.GetValueOrDefault(lane)?.Length != 2 * session)
+                    throw new Exception($"Session {session} saved {groups.GetValueOrDefault(lane)?.Length ?? 0} match pull-up sweeps instead of {2 * session}.");
+                if (groups.GetValueOrDefault("pullUp.contest") is not [var kept] || !kept.Times.SequenceEqual(pose.Times))
+                    throw new Exception("Saving a match sweep lost another shot type's sweeps.");
+                if (store.Load(Width, Height, out _, out var moving, out _).Length != 0 || moving.Length != 0)
+                    throw new Exception("A match pull-up sweep was saved as an ordinary shot.");
+            }
+
+            // Every pose and match group together must still fit in a readable cache.
+            var full = Enumerable.Range(0, NbaMeterTimingStore.MaximumGroups).ToDictionary(i => $"match.minimalGreen.stationary.catch.contest.{i}",
+                _ => Enumerable.Repeat(new NbaMeterSweep([.2012345678901234, .32, .46, .64, .8, 1],
+                    [0, 81.12345678901234, 156.12345678901234, 237.12345678901234, 292.12345678901234, 367.12345678901234]), NbaMeterSweepTiming.Capacity).ToArray());
+            store.Save(Width, Height, [pose], groups: full);
+            if (store.LoadGroups(Width, Height).Count != full.Count || store.Load(Width, Height).Length != 1)
+                throw new Exception("A full set of shot types made the timing cache unreadable.");
+
+            // One damaged group cannot discard the others.
+            string file = Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Single();
+            var damaged = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            damaged["groups"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["empty"] = null, ["broken"] = System.Text.Json.Nodes.JsonNode.Parse("[{\"levels\":[1],\"times\":[0]}]"),
+                [lane] = System.Text.Json.JsonSerializer.SerializeToNode(new[] { pose }, NbaMeterSettings.Json)
+            };
+            File.WriteAllText(file, damaged.ToJsonString());
+            if (store.LoadGroups(Width, Height) is not { Count: 1 } valid || !valid.ContainsKey(lane) || store.Load(Width, Height).Length != 1)
+                throw new Exception("A damaged group affected the other saved sweeps.");
+            Console.WriteLine("SUCCESS match and pose sweeps survive reopening, stay separate and tolerate a damaged group.");
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
