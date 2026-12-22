@@ -239,14 +239,6 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     description: 'Ranked 1v1–5v5 competitive arena with strict green windows.',
     iconGeometry: 'M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7',
   },
-  {
-    id: 'pro-am',
-    label: 'Pro-Am',
-    isOnline: true,
-    isCompetitive: true,
-    description: 'Organized competitive team arena.',
-    iconGeometry: 'M4,6 H20 V12 C20,16.8 16.5,19.8 12,21.5 C7.5,19.8 4,16.8 4,12 Z M12,9 A3.5,3.5 0 1 1 11.99,9 Z M8.5,12.5 H15.5',
-  },
 ];
 
 export function findGameMode(id?: string | null): NbaGameMode | undefined {

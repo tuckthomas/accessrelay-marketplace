@@ -36,7 +36,6 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
         if (TheaterRegex().IsMatch(combined)) return "theater";
         if (StreetKingsRegex().IsMatch(combined)) return "street-kings";
         if (ProvingGroundsRegex().IsMatch(combined)) return "proving-grounds";
-        if (ProAmRegex().IsMatch(combined)) return "pro-am";
         if (GatoradeRegex().IsMatch(combined)) return "gatorade";
         if (RecRegex().IsMatch(combined)) return "rec";
 
@@ -123,9 +122,6 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
 
     [GeneratedRegex(@"\bPROVING\s+GROUNDS?\b")]
     private static partial Regex ProvingGroundsRegex();
-
-    [GeneratedRegex(@"\bPRO[\s\-]?AM\b")]
-    private static partial Regex ProAmRegex();
 
     [GeneratedRegex(@"\bGATORADE\b")]
     private static partial Regex GatoradeRegex();

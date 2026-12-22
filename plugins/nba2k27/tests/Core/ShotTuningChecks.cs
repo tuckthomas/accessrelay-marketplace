@@ -227,7 +227,7 @@ internal static class ShotTuningChecks
                 throw new Exception("Player menu did not advertise gameMode as its QuickChoiceControlId.");
             var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
                 ?? throw new Exception("Player menu omitted gameMode selector.");
-            if (modeControl.Options is not { Count: 10 } ||
+            if (modeControl.Options is not { Count: 11 } ||
                 modeControl.Options.Any(o => string.IsNullOrWhiteSpace(o.IconGeometry)))
                 throw new Exception("Game mode options in player menu missed icons.");
 
@@ -334,13 +334,13 @@ internal static class ShotTuningChecks
         if (detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null) is not null)
             throw new Exception("Already active Theater mode should not emit an update.");
 
-        // 3. Explicit mode banners: REC, Proving Grounds, Pro-Am, Gatorade, Park.
+        // 3. Explicit mode banners: REC, Proving Grounds, Casual Corner, Gatorade, Park.
         currentMode = "mycareer";
         foreach (var (text, expected) in new[]
         {
             ("THE REC", "rec"),
             ("PROVING GROUNDS", "proving-grounds"),
-            ("PRO-AM", "pro-am"),
+            ("CASUAL CORNER", "casual-corner"),
             ("GATORADE", "gatorade"),
         })
         {

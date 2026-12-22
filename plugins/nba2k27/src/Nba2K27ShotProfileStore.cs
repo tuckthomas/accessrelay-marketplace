@@ -145,7 +145,7 @@ internal sealed class Nba2K27ShotProfileStore
         if (string.IsNullOrWhiteSpace(name)) return false;
         var words = name.Split([' ', '(', ')', '[', ']', '/', '_'], StringSplitOptions.RemoveEmptyEntries);
         if (words.Contains("Offline", StringComparer.OrdinalIgnoreCase)) return false;
-        return words.Any(word => word.ToUpperInvariant() is "ONLINE" or "THEATER" or "CREWHQ" or "PARK" or "REC" or "PRO-AM");
+        return words.Any(word => word.ToUpperInvariant() is "ONLINE" or "THEATER" or "CREWHQ" or "PARK" or "REC");
     }
 
     internal Nba2K27GameSettings? TryLoadGameSettings()

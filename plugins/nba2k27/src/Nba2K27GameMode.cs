@@ -48,9 +48,6 @@ internal static class Nba2K27GameModes
         new("proving-grounds", "Proving Grounds", true, true,
             "Ranked 1v1–5v5 competitive arena with strict green windows.",
             "M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7"),
-        new("pro-am", "Pro-Am", true, true,
-            "Organized competitive team arena.",
-            "M4,6 H20 V12 C20,16.8 16.5,19.8 12,21.5 C7.5,19.8 4,16.8 4,12 Z M12,9 A3.5,3.5 0 1 1 11.99,9 Z M8.5,12.5 H15.5"),
     ];
 
     private static readonly Dictionary<string, Nba2K27GameMode> ById =
@@ -68,7 +65,6 @@ internal static class Nba2K27GameModes
             "casualcorner" or "casual corner" or "casual_corner" => "casual-corner",
             "opencourtathletics" or "open court athletics" or "open_court_athletics" => "open-court-athletics",
             "provinggrounds" or "proving grounds" or "proving_grounds" => "proving-grounds",
-            "proam" or "pro am" or "pro_am" => "pro-am",
             "my career" or "my_career" => "mycareer",
             "my court" or "my_court" => "mycourt",
             "the theater" => "theater",
