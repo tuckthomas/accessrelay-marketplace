@@ -12,16 +12,17 @@ internal static class DefenseChecks
     {
         Floor();
         FindsHoop();
-        FindsMarks();
+        FindsBar();
         Choices();
         double drive = Guard(Drive, 1.8), cross = Guard(Crossover, 2.4);
         Check(drive > .95, $"A straight drive got past the plan ({drive:P0}).");
         // A hard change of direction still wins some ground. This only guards against getting worse.
         Check(cross > .5, $"A crossover got past the plan ({cross:P0}).");
         Overlap();
-        Arrow();
-        Lost();
-        Console.WriteLine($"SUCCESS defense plan, court positions, floor markers and overlapping players. In front: drive {drive:P0}, crossover {cross:P0}.");
+        ClosestOpponent();
+        Teammates();
+        KeepsLock();
+        Console.WriteLine($"SUCCESS defense plan, court positions, stamina bar, closest opponent, uniforms, kept matchup and overlapping players. In front: drive {drive:P0}, crossover {cross:P0}.");
     }
 
     // Reaches 11 ft/s in about half a second, as a player does from a standstill.
@@ -108,18 +109,13 @@ internal static class DefenseChecks
         Check(NbaCourtView.FindHoop(pixels, W, H, W * 4) is { } hoop && Math.Abs(hoop.X * W - 1222) < 6 && Math.Abs(hoop.Y * H - 285) < 6, "The rim was missed or a red shirt replaced it.");
     }
 
-    private static void FindsMarks()
+    private static void FindsBar()
     {
         var pixels = Blank();
         Fill(pixels, 1000, 800, 120, 6, (220, 190, 40)); Fill(pixels, 1120, 800, 30, 6, (60, 170, 180));
         // A gold shirt is not a bar.
         Fill(pixels, 400, 700, 90, 120, (220, 190, 40));
-        for (int i = 0; i < 40; i++) { Fill(pixels, 1500 + i, 900 + i / 2, 6, 5, (40, 35, 140)); Fill(pixels, 1500 + i, 930 - i / 4, 6, 5, (40, 35, 140)); }
-        // Navy clothing is not an arrow.
-        Fill(pixels, 300, 900, 80, 160, (40, 35, 140));
-        var marks = NbaDefenseMarks.Find(pixels, W, H, W * 4, null);
-        Check(marks.Bar is { } bar && Math.Abs(bar.X * W - 1075) < 20 && Math.Abs(bar.Y * H - 802) < 6, "The stamina bar was missed.");
-        Check(marks.Arrows is [var arrow] && Math.Abs(arrow.X * W - 1523) < 20, $"The matchup arrow was missed or clothing replaced it ({marks.Arrows.Length}).");
+        Check(NbaStaminaBar.Find(pixels, W, H, W * 4, null) is { } bar && Math.Abs(bar.X * W - 1075) < 20 && Math.Abs(bar.Y * H - 802) < 6, "The stamina bar was missed.");
     }
 
     // The tracker checks draw simple people on a floor seen by a 25 ft high camera.
@@ -146,7 +142,7 @@ internal static class DefenseChecks
     }
 
     private const int SmallW = 832, SmallH = 468;
-    private static NbaDefenseView Scan(NbaLockdownDefender defender, double seconds, Player[] seen, CourtPoint? bar, CourtPoint? arrow = null, bool hoop = true)
+    private static NbaDefenseView Scan(NbaLockdownDefender defender, double seconds, Player[] seen, CourtPoint? bar, bool hoop = true)
     {
         var pixels = new byte[SmallW * SmallH * 4];
         foreach (var player in seen)
@@ -163,50 +159,101 @@ internal static class DefenseChecks
         if (bar is { } b) { var p = Pose(b).Bounds; mark = new(p.Left + p.Width / 2, p.Top + p.Height * 1.21); }
         var sample = new VisionPoseSample(0, 0, (long)((5 + seconds) * Stopwatch.Frequency), seen.Select(p => Pose(p.At)).ToArray(), 0, "synthetic");
         return defender.Analyze(new(sample, new(0, 0, 1, 1), 2560, 1440) { Pixels = pixels, Width = SmallW, Height = SmallH, Stride = SmallW * 4 },
-            hoop ? Hoop : null, new(mark, arrow is { } a ? [Court.OnScreen(a)] : []));
+            hoop ? Hoop : null, mark);
     }
 
-    // The matchup drives past. For five scans only one body is found.
+    // The matchup drives past. For four scans only one body is found.
     private static void Overlap()
     {
         var defender = new NbaLockdownDefender();
+        defender.Toggle();
         for (int i = 0; i < 24; i++)
         {
             CourtPoint me = new(0, 20), them = new(-7 + .6 * i, 23 - .1 * i);
             Player[] seen = i is >= 10 and < 14 ? [new(them, Teal)] : [new(them, Teal), new(me, Red), new(new(14, 8), White)];
-            var view = Scan(defender, i * .08, seen, i is >= 9 and < 15 ? null : me, i < 6 ? them : null);
+            var view = Scan(defender, i * .08, seen, i is >= 9 and < 15 ? null : me);
             if (i < 4) continue;
             Check(view.Me is { } own && (own.At - me).Length < 2.5, $"The user's player moved to someone else on scan {i}.");
             Check(view.Matchup is { } other && (other.At - them).Length < 2.5, $"The matchup was swapped on scan {i}.");
         }
     }
 
-    private static void Arrow()
+    private static bool Guards(NbaDefenseView view, CourtPoint who) => view is { State: "guarding", Matchup: { } m } && (m.At - who).Length < 1.5;
+
+    private static void ClosestOpponent()
     {
         var defender = new NbaLockdownDefender();
-        CourtPoint me = new(0, 15), near = new(4, 15), assigned = new(12, 25);
-        for (int i = 0; i < 12; i++)
+        CourtPoint first = new(4, 18), second = new(14, 20);
+        Player[] Players(CourtPoint me) => [new(me, Red), new(first, White), new(second, Teal)];
+        NbaDefenseView view = null!;
+        CourtPoint me = new(0, 15);
+        for (int i = 0; i < 6; i++) view = Scan(defender, i * .08, Players(me), me);
+        Check(view is { State: "off", Wish: null, Matchup: null }, "It chose a matchup before it was switched on.");
+        defender.Toggle();
+        for (int i = 6; i < 9; i++) view = Scan(defender, i * .08, Players(me), me);
+        Check(Guards(view, first), "Switching on did not choose the closest opponent.");
+        Check(defender.Region((long)(5.7 * Stopwatch.Frequency)) is { Width: < .8 }, "The next scan did not focus on the two players.");
+        // Running next to someone else must not change the matchup.
+        for (int i = 9; i < 40; i++)
         {
-            var view = Scan(defender, i * .08, [new(me, Red), new(near, White), new(assigned, Teal)], me, assigned + new CourtPoint(-2, 0));
-            if (i > 4) Check(view.Matchup is { } m && (m.At - assigned).Length < 1.5, "The nearest player replaced the game's assignment.");
+            me = new(Math.Min(12, (i - 9) * .6), 15);
+            view = Scan(defender, i * .08, Players(me), me);
+            Check(Guards(view, first), "The matchup changed without a button press.");
         }
-        Check(defender.Region((long)(5.9 * Stopwatch.Frequency)) is { } region && region.Width < .8, "The next scan did not focus on the two players.");
-        // Someone outside the lines is never a matchup.
+        defender.Toggle();
+        view = Scan(defender, 3.2, Players(me), me);
+        Check(view is { State: "off", Wish: null }, "It kept guarding after it was switched off.");
+        defender.Toggle();
+        for (int i = 41; i < 44; i++) view = Scan(defender, i * .08, Players(me), me);
+        Check(Guards(view, second), "Switching on again did not choose the new closest opponent.");
+
+        // Nobody within reach, and a spectator outside the lines: it must not lock on to someone later.
         defender.Reset();
-        for (int i = 0; i < 40; i++)
-            Check(Scan(defender, 10 + i * .08, [new(me, Red), new(new(30, 15), White)], me, new CourtPoint(29, 15)).State != "guarding", "A spectator was guarded.");
+        defender.Toggle();
+        for (int i = 0; i < 30; i++) view = Scan(defender, 10 + i * .08, i < 20 ? [new(me, Red), new(new(30, 15), White)] : Players(me), me);
+        Check(view is { State: "nobodyClose", Wish: null }, "It chose someone long after the button press.");
     }
 
-    private static void Lost()
+    // The closest person wears the user's uniform.
+    private static void Teammates()
     {
-        var defender = new NbaLockdownDefender();
-        CourtPoint me = new(0, 15), them = new(3, 21);
+        CourtPoint me = new(0, 18), near = new(3, 18), rival = new(-7, 21);
+        foreach (bool uniforms in new[] { true, false })
+        {
+            var defender = new NbaLockdownDefender();
+            Player[] seen = [new(me, Red), new(near, Red), new(new(14, 10), Red), new(rival, White), new(new(16, 25), uniforms ? White : Teal), new(new(-16, 8), uniforms ? White : (40, 60, 160))];
+            NbaDefenseView view = null!;
+            for (int i = 0; i < 12; i++) { if (i == 9) defender.Toggle(); view = Scan(defender, i * .08, seen, me); }
+            Check(Guards(view, uniforms ? rival : near), uniforms ? "A teammate in the same uniform was guarded." : "Street clothes hid the closest opponent.");
+        }
+    }
+
+    private static void KeepsLock()
+    {
+        CourtPoint me = new(0, 15), them = new(3, 21), back = new(-12, 24);
         NbaDefenseView view = null!;
-        for (int i = 0; i < 6; i++) view = Scan(defender, i * .08, [new(me, Red), new(them, Teal)], me, them);
-        Check(view.State == "guarding" && view.Wish is not null, "The matchup was not guarded.");
-        for (int i = 6; i < 14; i++) view = Scan(defender, i * .08, [new(me, Red)], me);
+        var defender = new NbaLockdownDefender();
+        defender.Toggle();
+        for (int i = 0; i < 8; i++) view = Scan(defender, i * .08, [new(me, Red), new(them, Teal)], me);
+        Check(Guards(view, them) && view.Wish is not null, "The matchup was not guarded.");
+        // Hidden for four seconds while someone else stands near.
+        for (int i = 8; i < 58; i++)
+        {
+            view = Scan(defender, i * .08, [new(me, Red), new(new(8, 24), White)], me);
+            Check(view.Matchup is not { } other || (other.At - them).Length < 2, "It switched to someone else after losing the matchup.");
+        }
         Check(view is { State: "matchupHidden", Wish: null }, "The plan kept steering after losing the matchup.");
-        for (int i = 14; i < 18; i++) view = Scan(defender, i * .08, [new(me, Red), new(them, Teal)], me, them, hoop: false);
+        for (int i = 58; i < 64; i++) view = Scan(defender, i * .08, [new(me, Red), new(back, Teal), new(new(8, 24), White)], me);
+        Check(Guards(view, back), "The same matchup was not recognized again.");
+        for (int i = 64; i < 68; i++) view = Scan(defender, i * .08, [new(me, Red), new(back, Teal)], me, hoop: false);
         Check(view is { State: "noHoop", Wish: null }, "The plan steered without knowing where the basket is.");
+
+        // Two people dressed alike: nobody can tell which one it was.
+        defender = new NbaLockdownDefender();
+        defender.Toggle();
+        for (int i = 0; i < 8; i++) Scan(defender, i * .08, [new(me, Red), new(them, Teal)], me);
+        for (int i = 8; i < 30; i++) Scan(defender, i * .08, [new(me, Red)], me);
+        for (int i = 30; i < 45; i++) view = Scan(defender, i * .08, [new(me, Red), new(back, Teal), new(new(8, 24), Teal)], me);
+        Check(view.State == "matchupHidden", "It guessed between two players dressed alike.");
     }
 }

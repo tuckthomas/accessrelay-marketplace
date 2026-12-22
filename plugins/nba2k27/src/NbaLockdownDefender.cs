@@ -12,18 +12,19 @@ internal sealed record NbaDefenseView(string State, NbaBody? Me = null, NbaBody?
 }
 
 /// <summary>Follows only the user's player and one matchup, in feet around the basket, and asks the
-/// plan what to do. It keeps its own state, shares nothing with shot timing, and has no output.</summary>
+/// plan what to do. Switching it on picks the closest opponent at that moment and keeps that one
+/// until it is switched off. It shares nothing with shot timing, and has no output.</summary>
 internal sealed class NbaLockdownDefender
 {
-    private const double Bridge = .4, PickRange = 20;
+    private const double Bridge = .4, PickRange = 20, PickSeconds = 1.5;
     // The stamina bar floats this many body heights below the player's feet.
     private const double BarDrop = .21;
 
     private sealed class Motion
     {
         internal CourtPoint At, Velocity, Slow;
-        internal (double Y, double B, double R) Shirt;
-        internal int Shirts;
+        internal (double Y, double B, double R) Shirt, Legs;
+        internal int Shirts, Pants;
         internal long Seen;
 
         internal void Move(CourtPoint next, long now)
@@ -42,11 +43,23 @@ internal sealed class NbaLockdownDefender
             Seen = now;
         }
 
-        internal void Wear((double Y, double B, double R)? color)
+        internal void Wear(Seen body)
         {
-            if (color is not { } c) return;
-            double k = Shirts++ == 0 ? 1 : .15;
-            Shirt = (Shirt.Y + (c.Y - Shirt.Y) * k, Shirt.B + (c.B - Shirt.B) * k, Shirt.R + (c.R - Shirt.R) * k);
+            if (body.Shirt is { } shirt) Shirt = Blend(Shirt, shirt, Shirts++);
+            if (body.Legs is { } legs) Legs = Blend(Legs, legs, Pants++);
+
+            static (double, double, double) Blend((double Y, double B, double R) old, (double Y, double B, double R) next, int count)
+            {
+                double k = count == 0 ? 1 : .15;
+                return (old.Y + (next.Y - old.Y) * k, old.B + (next.B - old.B) * k, old.R + (next.R - old.R) * k);
+            }
+        }
+
+        /// <summary>How different this person's clothes are. Shirt and legs must both match.</summary>
+        internal double? Unlike(Seen body)
+        {
+            double? shirt = Shirts >= 3 && body.Shirt is { } s ? NbaPlayerScene.Difference(s, Shirt) : null, legs = Pants >= 3 && body.Legs is { } l ? NbaPlayerScene.Difference(l, Legs) : null;
+            return shirt is { } a && legs is { } b ? Math.Max(a, b) : shirt ?? legs;
         }
 
         // A large change of velocity within a third of a second is what a fake is made of.
@@ -56,41 +69,54 @@ internal sealed class NbaLockdownDefender
         internal bool Alive(long now) => Seen > 0 && Seconds(Seen, now) <= Bridge;
     }
 
-    private readonly record struct Seen(VisionPersonPose Pose, CourtPoint At, (double Y, double B, double R)? Shirt);
+    private readonly record struct Seen(VisionPersonPose Pose, CourtPoint At, (double Y, double B, double R)? Shirt, (double Y, double B, double R)? Legs);
 
     private Motion _me = new(), _them = new();
     private double _camera;
     private NbaHoop? _hoop;
-    private long _hoopSeen, _arrowSeen, _waiting;
-    private CourtPoint? _pointed;
-    private CourtPoint? _named;
-    private int _namedVotes;
-    private bool _locked, _arrowsKnown;
+    private long _hoopSeen, _pressed;
+    private bool _locked, _gaveUp;
+    private (double Y, double B, double R) _rivals;
+    private int _uniforms;
+    private CourtPoint? _candidate;
+    private int _votes;
 
+    internal bool On { get; private set; }
     internal NbaCourtView? Court { get; private set; }
 
-    internal void Reset() { Release(); _me = new(); _camera = 0; _hoop = null; _arrowSeen = _waiting = 0; _arrowsKnown = false; Court = null; }
+    internal void Reset() { if (On) Toggle(); Cut(); _them = new(); _uniforms = 0; }
 
-    /// <summary>Choose a matchup again the next time the player starts defending.</summary>
-    internal void Release() { _them = new(); _locked = false; _named = _pointed = null; _namedVotes = 0; }
+    /// <summary>The user's button. On picks the closest opponent, off forgets them.</summary>
+    internal void Toggle()
+    {
+        On = !On;
+        (_locked, _gaveUp, _pressed) = (false, false, 0);
+    }
 
-    /// <summary>Where to look next: both players, at more detail than a whole frame gives.</summary>
+    // After a cutaway nobody is where they were. The matchup's clothes are all that still counts.
+    private void Cut() { _me = new(); _them.Seen = 0; _camera = 0; _hoop = null; _hoopSeen = 0; _candidate = null; Court = null; }
+
+    /// <summary>Where to look next: the players that matter, at more detail than a whole frame gives.</summary>
     internal VisionCrop? Region(long now)
     {
         if (Court is not { } court || !_me.Alive(now)) return null;
         var me = court.OnScreen(_me.Expected(now));
-        var them = _locked && _them.Alive(now) ? court.OnScreen(_them.Expected(now)) : _pointed is { } spot ? court.OnScreen(spot) : me;
+        // Without a matchup, everyone within reach has to fit, also those nearer the camera. Looking
+        // closely before the button is pressed makes the choice ready at once.
+        if (!_locked || !_them.Alive(now)) return new(Math.Clamp(me.X - .32, 0, .36), Math.Clamp(me.Y - .36, 0, .22), .64, .78);
+        var them = court.OnScreen(_them.Expected(now));
         double w = Math.Max(.46, Math.Abs(me.X - them.X) + .26), h = Math.Max(.6, Math.Abs(me.Y - them.Y) + .5);
         if (w > .8) return null;
         h = Math.Min(1, h);
         return new(Math.Clamp((me.X + them.X - w) / 2, 0, 1 - w), Math.Clamp(Math.Max(me.Y, them.Y) + .08 - h, 0, 1 - h), w, h);
     }
 
-    internal NbaDefenseView Analyze(in VisionSceneInput input, NbaHoop? hoop, NbaDefenseMarks marks)
+    internal NbaDefenseView Analyze(in VisionSceneInput input, NbaHoop? hoop, VisionPoint? staminaBar)
     {
         long now = input.Sample.CaptureTicks;
         double aspect = input.SourceWidth / (double)input.SourceHeight;
-        if (_hoopSeen > 0 && Seconds(_hoopSeen, now) > 1.5) Reset();
+        if (_hoopSeen > 0 && Seconds(_hoopSeen, now) > 1.5) Cut();
+        if (On && _pressed == 0) _pressed = now;
         if (hoop is not null) (_hoop, _hoopSeen) = (hoop, now);
         MeasureCamera(input.Sample.People);
         // The camera moves, so an old hoop position would shift the whole floor.
@@ -102,37 +128,49 @@ internal sealed class NbaLockdownDefender
         var seen = new List<Seen>();
         foreach (var pose in input.Sample.People)
             if (Hips(pose) is { } hips && Ground(pose, hips, _camera) is var foot && court.OnFloor(hips.X, foot) is var at && Inside(at))
-                seen.Add(new(pose, at, NbaPlayerScene.Jersey(pose, input)));
+                seen.Add(new(pose, at, NbaPlayerScene.Jersey(pose, input), Legs(pose, input)));
 
         CourtPoint? bar = null;
-        if (marks.Bar is { } b)
+        if (staminaBar is { } b)
         {
             double k = BarDrop * NbaCourtView.HeightFrom(1, 1) / (1 - NbaCourtView.Horizon) / _camera;
             var spot = court.OnFloor(b.X, (b.Y + k * NbaCourtView.Horizon) / (1 + k));
             // The bar follows the player. A distant jump is another gold object, unless we lost them.
             if (!_me.Alive(now) || (spot - _me.Expected(now)).Length < 6) bar = spot;
         }
+        // Someone standing on the bar can hide it for a while. The user's clothes still tell.
+        if (bar is null && !_me.Alive(now) && Recognize(seen, _me, null) is { } user) _me.Move(user.At, now);
         if (bar is null && !_me.Alive(now)) return new("noPlayer") { Others = seen.Select(s => s.At).ToArray() };
 
         var mine = bar ?? _me.Expected(now);
         var (me, them) = Assign(seen, mine, bar is not null, now);
         if (bar is { } exact) _me.Move(exact, now);
         else if (me is { } body) _me.Move(body.At, now);
-        if (me is { } worn && bar is not null) _me.Wear(worn.Shirt);
-        if (Named(marks, seen, me, them, court, now) is { } named && named != them) { _them = new(); them = named; _locked = true; }
-        else if (!_locked && !_arrowsKnown && _pointed is null && _waiting > 0 && Seconds(_waiting, now) > 2) { them = Nearest(seen, me); _locked = them is not null; }
-        if (_locked) _waiting = 0; else if (_waiting == 0) _waiting = now;
-        if (them is { } guarded) { _them.Move(guarded.At, now); _them.Wear(guarded.Shirt); }
+        if (me is { } worn && bar is not null) _me.Wear(worn);
+        if (input.Region.Width > .99) LearnUniforms(seen, me);
+
+        if (!_locked && !_gaveUp)
+        {
+            // The closest opponent is already followed before the press, so the choice is who was
+            // closest then, not some scans later. Two scans must agree on anyone new.
+            var closest = Closest(seen, me);
+            if (Agree(closest, 2) is { } near && near != them) { _them = new(); them = near; }
+            _locked = On && them is { } followed && (me is null ? _me.Alive(now) && (followed.At - _me.Expected(now)).Length < PickRange : them == closest);
+            _gaveUp = On && !_locked && Seconds(_pressed, now) > PickSeconds;
+        }
+        else if (_locked && them is null && !Following(now)) them = me is null ? null : Agree(Recognize(seen, _them, me), 2);
+        if (them is { } guarded) { _them.Move(guarded.At, now); _them.Wear(guarded); }
 
         var own = _me.Now(now);
         var others = seen.Where(s => s != me && s != them).Select(s => s.At).ToArray();
-        // The game hides the arrow only while the two players are close together.
-        if (_locked && _arrowsKnown && Seconds(_arrowSeen, now) > 3 && (_them.At - own.At).Length > 9 || _locked && Seconds(_them.Seen, now) > 1.5) Release();
-        if (!_locked) return new("noMatchup", own) { MyPose = me?.Pose, Others = others };
-        if (!_them.Alive(now)) return new("matchupHidden", own) { MyPose = me?.Pose, Others = others };
+        string? waiting = !On ? "off" : _gaveUp ? "nobodyClose" : !_locked ? "choosing" : !_them.Alive(now) ? "matchupHidden" : null;
+        if (waiting is not null) return new(waiting, own) { MyPose = me?.Pose, Others = others };
         var other = _them.Now(now);
-        return new(_arrowsKnown ? "guarding" : "guardingNearest", own, other, NbaDefensePlan.Decide(own, other, others)) { MyPose = me?.Pose, MatchupPose = them?.Pose, Others = others };
+        return new("guarding", own, other, NbaDefensePlan.Decide(own, other, others)) { MyPose = me?.Pose, MatchupPose = them?.Pose, Others = others };
     }
+
+    // Position identifies the matchup for a moment after they disappear. Later it could be anyone.
+    private bool Following(long now) => _them.Seen > 0 && Seconds(_them.Seen, now) <= 1;
 
     // Decides both players together. When their bodies overlap and only one is detected, the
     // other stays where they were heading instead of being swapped for the visible one.
@@ -140,14 +178,17 @@ internal sealed class NbaLockdownDefender
     {
         const double Missing = 1.6;
         int bestMe = -1, bestThem = -1;
+        // After a longer gap, being near is no longer enough. The clothes must agree as well.
+        bool late = Seconds(_them.Seen, now) > Bridge;
         double best = double.PositiveInfinity;
         for (int i = -1; i < seen.Count; i++)
         {
-            double first = i < 0 ? Missing : Cost(seen[i], mine, _me, exact ? 3.5 : 4.5);
+            // Whoever stands on the stamina bar is the user, whatever covers their clothes.
+            double first = i < 0 ? Missing : Cost(seen[i], mine, _me, exact ? 3.5 : 4.5 + 8 * Math.Min(.5, Seconds(_me.Seen, now)), exact ? .3 : 1);
             if (double.IsInfinity(first)) continue;
             for (int j = -1; j < seen.Count; j++)
             {
-                if (j >= 0 && (j == i || !_locked || Mine(seen[j]))) continue;
+                if (j >= 0 && (j == i || !Following(now) || Mine(seen[j], i >= 0) || late && !(_them.Unlike(seen[j]) < 25))) continue;
                 double second = j < 0 ? Missing : Cost(seen[j], _them.Expected(now), _them, 3.5 + 8 * Math.Min(1, Seconds(_them.Seen, now)));
                 if (first + second < best) (best, bestMe, bestThem) = (first + second, i, j);
             }
@@ -155,61 +196,61 @@ internal sealed class NbaLockdownDefender
         return (bestMe < 0 ? null : seen[bestMe], bestThem < 0 ? null : seen[bestThem]);
 
         // Near the rim a jump moves the user's body away from their bar. Never guard yourself.
-        bool Mine(Seen person) => _me.Shirts >= 5 && _them.Shirts >= 5 && person.Shirt is { } shirt &&
-            NbaPlayerScene.Difference(shirt, _me.Shirt) < 14 && NbaPlayerScene.Difference(shirt, _them.Shirt) > 1.6 * NbaPlayerScene.Difference(shirt, _me.Shirt);
+        bool Mine(Seen person, bool found) => _me.Shirts >= 5 && _them.Shirts >= 5 && _me.Unlike(person) is { } own &&
+            (found ? own < 20 && _them.Unlike(person) > 1.6 * own : _them.Unlike(person) > own);
 
-        static double Cost(Seen person, CourtPoint expected, Motion motion, double reach)
+        static double Cost(Seen person, CourtPoint expected, Motion motion, double reach, double trust = 1)
         {
             double distance = (person.At - expected).Length;
             if (distance > reach) return double.PositiveInfinity;
-            double clothes = motion.Shirts >= 3 && person.Shirt is { } shirt ? Math.Min(1.5, NbaPlayerScene.Difference(shirt, motion.Shirt) / 25) : .4;
-            return distance / reach + clothes;
+            double clothes = motion.Unlike(person) is { } unlike ? Math.Min(1.5, unlike / 30) : .4;
+            return distance / reach + trust * clothes;
         }
     }
 
-    // The game points at the assignment. Three scans that agree outrank everything else.
-    private Seen? Named(NbaDefenseMarks marks, List<Seen> seen, Seen? me, Seen? them, in NbaCourtView court, long now)
+    // Teams can only be told apart by uniforms. In street clothes everyone counts as an opponent.
+    private Seen? Closest(List<Seen> seen, Seen? me)
     {
-        Seen? named = null;
-        double closest = 5;
-        _pointed = null;
-        foreach (var arrow in marks.Arrows)
-        {
-            var at = court.OnFloor(arrow.X, arrow.Y);
-            // The user's own arrow sits beside the user.
-            if (!Inside(at) || (at - _me.Expected(now)).Length < 5) continue;
-            _pointed ??= at;
-            foreach (var person in seen)
-            {
-                double distance = (person.At - at).Length;
-                // A switch must be clear: an arrow between two people keeps the current matchup.
-                if (them is { } held && person == held) distance -= 2;
-                // The arrow lies at the feet, not on a cape. A lone body where the user should be is the user.
-                var box = person.Pose.Bounds;
-                bool worn = arrow.Y < box.Top + .5 * box.Height && Math.Abs(arrow.X - box.Left - box.Width / 2) < .5 * box.Width;
-                bool self = me is null && person != them && (person.At - _me.Expected(now)).Length < 4;
-                if (person == me || worn || self || distance >= closest) continue;
-                (closest, named) = (distance, person);
-            }
-        }
-        if (named is not { } who) { if (_named is not null && Seconds(_arrowSeen, now) > .5) (_named, _namedVotes) = (null, 0); return null; }
-        _namedVotes = _named is { } before && (before - who.At).Length < 4 ? _namedVotes + 1 : 1;
-        _named = who.At;
-        if (_namedVotes >= 2) (_arrowSeen, _arrowsKnown) = (now, true);
-        return _namedVotes >= (_locked ? 3 : 2) ? who : null;
-    }
-
-    // Some modes may not draw the arrow. Someone much nearer the basket is rarely our matchup.
-    private Seen? Nearest(List<Seen> seen, Seen? me)
-    {
+        // Without the user's own body in view, the closest person could be the user.
+        if (me is null) return null;
         Seen? pick = null;
-        double cost = PickRange;
+        double closest = PickRange;
         foreach (var person in seen)
         {
-            double c = (person.At - _me.At).Length + Math.Max(0, _me.At.Length - person.At.Length - 2);
-            if (person != me && c < cost) (cost, pick) = (c, person);
+            double distance = (person.At - _me.At).Length;
+            bool teammate = _uniforms >= 3 && person.Shirt is { } shirt && NbaPlayerScene.Difference(shirt, _me.Shirt) < NbaPlayerScene.SameJersey &&
+                NbaPlayerScene.Difference(shirt, _me.Shirt) < NbaPlayerScene.Difference(shirt, _rivals);
+            if (person != me && !teammate && distance < closest) (closest, pick) = (distance, person);
         }
         return pick;
+    }
+
+    private void LearnUniforms(List<Seen> seen, Seen? me)
+    {
+        if (me is null || _me.Shirts < 4) return;
+        var shirts = seen.Where(s => s != me && s.Shirt is not null).Select(s => s.Shirt!.Value).ToArray();
+        if (NbaPlayerScene.RivalUniform(_me.Shirt, shirts) is { } uniform) (_rivals, _uniforms) = (uniform, Math.Min(8, _uniforms + 1));
+        else _uniforms = Math.Max(0, _uniforms - 1);
+    }
+
+    // Finds the same person again by clothes, and only when nobody else on the floor looks like
+    // them. In matching uniforms that never happens, and the user chooses again.
+    private static Seen? Recognize(List<Seen> seen, Motion who, Seen? except)
+    {
+        if (who.Shirts < 5 || who.Pants < 5) return null;
+        var alike = seen.Where(s => s != except && s.Shirt is not null && s.Legs is not null).Select(s => (Person: s, Off: who.Unlike(s)!.Value)).OrderBy(s => s.Off).ToArray();
+        return alike.Length > 0 && alike[0].Off < 12 && (alike.Length == 1 || alike[1].Off > alike[0].Off + 12) ? alike[0].Person : null;
+    }
+
+    // A scan that finds nobody neither confirms nor contradicts the last one.
+    private Seen? Agree(Seen? person, int scans)
+    {
+        if (person is not { } p) return null;
+        _votes = _candidate is { } before && (before - p.At).Length < 5 ? _votes + 1 : 1;
+        _candidate = p.At;
+        if (_votes < scans) return null;
+        (_votes, _candidate) = (0, null);
+        return p;
     }
 
     // Standing people, crowd included, are all about the same height. Their size in the picture
@@ -245,6 +286,18 @@ internal sealed class NbaLockdownDefender
     {
         var k = pose.Keypoints;
         return k.Length == 17 && Valid(k[11]) && Valid(k[12]) ? new((k[11].X + k[12].X) / 2, (k[11].Y + k[12].Y) / 2) : null;
+    }
+
+    // One thigh, the clearer one, so the floor between the legs stays out.
+    private static (double Y, double B, double R)? Legs(VisionPersonPose pose, in VisionSceneInput input)
+    {
+        var k = pose.Keypoints;
+        if (input.Pixels.IsEmpty) return null;
+        int side = k[13].Confidence >= k[14].Confidence ? 11 : 12;
+        var (hip, knee) = (k[side], k[side + 2]);
+        double half = .02 * pose.Bounds.Height * input.SourceHeight / input.SourceWidth;
+        if (!Valid(hip) || !Valid(knee)) return null;
+        return NbaPlayerScene.Patch(hip with { X = hip.X - half }, hip with { X = hip.X + half }, knee with { X = knee.X - half }, knee with { X = knee.X + half }, input);
     }
 
     private static double? Foot(VisionPersonPose pose)

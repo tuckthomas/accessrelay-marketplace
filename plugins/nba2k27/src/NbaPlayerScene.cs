@@ -16,7 +16,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
     // The raised camera squeezes distance toward the basket to about half. Correct most of
     // it, because a jump also moves a player up the picture.
     private const double Depth = 1.6;
-    private const double SameJersey = 22, SameTeam = 30;
+    internal const double SameJersey = 22, SameTeam = 30;
 
     private sealed class Track(int id)
     {
@@ -330,14 +330,19 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         if (input.Pixels.IsEmpty || !Valid(k[5]) || !Valid(k[6]) || !Valid(k[11]) || !Valid(k[12])) return null;
         double height = ((k[11].Y + k[12].Y) - (k[5].Y + k[6].Y)) / 2 * input.Height / input.Region.Height;
         double width = Math.Max(Math.Abs(k[5].X - k[6].X), Math.Abs(k[11].X - k[12].X)) * input.Width / input.Region.Width;
-        if (height < 6 || width < 3) return null;
+        return height < 6 || width < 3 ? null : Patch(k[5], k[6], k[11], k[12], input);
+    }
+
+    // The color of the middle of a body part with these four corners.
+    internal static (double Y, double B, double R) Patch(VisionKeypoint topA, VisionKeypoint topB, VisionKeypoint endA, VisionKeypoint endB, in VisionSceneInput input)
+    {
         Span<int> red = stackalloc int[25], green = stackalloc int[25], blue = stackalloc int[25];
         int count = 0;
         for (int row = 0; row < 5; row++) for (int column = 0; column < 5; column++)
         {
             double v = .15 + row * .15, u = .25 + column * .125;
-            double x = Lerp(Lerp(k[5].X, k[6].X, u), Lerp(k[11].X, k[12].X, u), v);
-            double y = Lerp(Lerp(k[5].Y, k[6].Y, u), Lerp(k[11].Y, k[12].Y, u), v);
+            double x = Lerp(Lerp(topA.X, topB.X, u), Lerp(endA.X, endB.X, u), v);
+            double y = Lerp(Lerp(topA.Y, topB.Y, u), Lerp(endA.Y, endB.Y, u), v);
             int i = Math.Clamp((int)((y - input.Region.Top) / input.Region.Height * input.Height), 0, input.Height - 1) * input.Stride +
                 Math.Clamp((int)((x - input.Region.Left) / input.Region.Width * input.Width), 0, input.Width - 1) * 4;
             blue[count] = input.Pixels[i]; green[count] = input.Pixels[i + 1]; red[count++] = input.Pixels[i + 2];
@@ -356,24 +361,29 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         track.Colors++;
     }
 
-    // Name teams only when two uniforms are plainly visible: two others dressed like the
-    // player and three alike opponents, allowing one exception such as a referee. Street
-    // clothes stay unknown, because calling a defender a teammate is the worse mistake.
     private void NameTeams(Track subject)
     {
         if (subject.Colors < 4) return;
         var others = _tracks.Where(t => t != subject && !t.OffCourt && t.OnCourt && t.Colors >= 4).ToArray();
-        var different = others.Where(t => Difference(t.Jersey, subject.Jersey) >= SameJersey).ToArray();
-        if (others.Length - different.Length < 2 || different.Length < 3) { foreach (var track in others) track.Team -= Math.Sign(track.Team); return; }
-        (double Y, double B, double R) center = (Median(different, t => t.Jersey.Y), Median(different, t => t.Jersey.B), Median(different, t => t.Jersey.R));
-        int uniform = different.Count(t => Difference(t.Jersey, center) < SameTeam);
-        bool clear = Difference(center, subject.Jersey) > 1.5 * SameTeam && uniform >= 3 && uniform >= different.Length - 1;
+        var rivals = RivalUniform(subject.Jersey, others.Select(t => t.Jersey).ToArray());
         foreach (var track in others)
         {
-            int vote = !clear ? 0 : Difference(track.Jersey, subject.Jersey) < SameJersey ? 1 :
-                Difference(track.Jersey, center) < SameTeam ? -1 : 0;
+            int vote = rivals is not { } uniform ? 0 : Difference(track.Jersey, subject.Jersey) < SameJersey ? 1 :
+                Difference(track.Jersey, uniform) < SameTeam ? -1 : 0;
             track.Team = vote == 0 ? track.Team - Math.Sign(track.Team) : Math.Clamp(track.Team + vote, -8, 8);
         }
+    }
+
+    // Name teams only when two uniforms are plainly visible: two others dressed like the
+    // player and three alike opponents, allowing one exception such as a referee. Street
+    // clothes stay unknown, because calling a defender a teammate is the worse mistake.
+    internal static (double Y, double B, double R)? RivalUniform((double Y, double B, double R) mine, (double Y, double B, double R)[] others)
+    {
+        var different = others.Where(c => Difference(c, mine) >= SameJersey).ToArray();
+        if (others.Length - different.Length < 2 || different.Length < 3) return null;
+        (double Y, double B, double R) center = (Median(different, c => c.Y), Median(different, c => c.B), Median(different, c => c.R));
+        int uniform = different.Count(c => Difference(c, center) < SameTeam);
+        return Difference(center, mine) > 1.5 * SameTeam && uniform >= 3 && uniform >= different.Length - 1 ? center : null;
     }
 
     private static VisionSceneRole RoleOf(Track track) => track.OffCourt ? VisionSceneRole.Outside :
@@ -441,7 +451,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
     private static bool Contains(VisionCrop region, double x, double y) =>
         x >= region.Left && x <= region.Left + region.Width && y >= region.Top && y <= region.Top + region.Height;
     private static bool Valid(VisionKeypoint p) => p.Confidence is >= .38 and <= 1 && p.X is >= 0 and <= 1 && p.Y is >= 0 and <= 1;
-    private static double Median(Track[] tracks, Func<Track, double> read) => tracks.Select(read).Order().ElementAt(tracks.Length / 2);
+    private static double Median<T>(T[] items, Func<T, double> read) => items.Select(read).Order().ElementAt(items.Length / 2);
     internal static double Difference((double Y, double B, double R) a, (double Y, double B, double R) b) =>
         Math.Sqrt(Square(a.Y - b.Y) + Square(a.B - b.B) + Square(a.R - b.R));
     private static double Seconds(long from, long to) => (to - from) / (double)Stopwatch.Frequency;

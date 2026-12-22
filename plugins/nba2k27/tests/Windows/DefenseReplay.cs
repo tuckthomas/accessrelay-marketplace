@@ -9,9 +9,9 @@ using AccessRelayStudio.Vision;
 internal static class DefenseReplay
 {
     private const int Width = 2560, Height = 1440;
-    internal sealed record Scan(double Seconds, VisionCrop Region, int W, int H, VisionPersonPose[] People, NbaHoop? Hoop, NbaDefenseMarks Marks);
+    internal sealed record Scan(double Seconds, VisionCrop Region, int W, int H, VisionPersonPose[] People, NbaHoop? Hoop, VisionPoint? Bar);
 
-    internal static void ScanClip(string runtimeRoot, string assets, string clip, string output, string from, string length, string scansPerSecond)
+    internal static void ScanClip(string runtimeRoot, string assets, string clip, string output, string from, string length, string scansPerSecond, string presses)
     {
         AutomaticCaptureModelChecks.LoadRuntime(runtimeRoot);
         using var models = new VisionAnalysisModels(Nba2K27AutomaticCapture.Models, VisionExecutionProvider.Cpu, assets, poseOnly: true);
@@ -29,18 +29,20 @@ internal static class DefenseReplay
         double whole = double.NegativeInfinity;
         var defender = new NbaLockdownDefender();
         NbaHoop? hoop = null;
-        var marks = new NbaDefenseMarks(null, []);
+        VisionPoint? bar = null;
+        var buttons = new Queue<double>(Presses(presses));
         double barSeen = 0;
         var scans = new List<Scan>();
         for (int i = 0; decoder.StandardOutput.BaseStream.ReadAtLeast(pixels, pixels.Length, false) == pixels.Length; i++)
         {
             double now = i / rate;
             hoop = NbaCourtView.FindHoop(pixels, Width, Height, Width * 4, hoop);
-            VisionPoint? recent = now - barSeen < 1 ? marks.Bar : null;
-            var found = NbaDefenseMarks.Find(pixels, Width, Height, Width * 4, recent);
-            if (found.Bar is not null) barSeen = now;
-            marks = found with { Bar = found.Bar ?? recent };
+            VisionPoint? recent = now - barSeen < 1 ? bar : null;
+            var found = NbaStaminaBar.Find(pixels, Width, Height, Width * 4, recent);
+            if (found is not null) barSeen = now;
+            bar = found ?? recent;
             long ticks = (long)((1 + start + now) * Stopwatch.Frequency);
+            while (buttons.TryPeek(out double at) && at <= start + now) { buttons.Dequeue(); defender.Toggle(); }
             // Looks closely at the two players and at the whole floor twice a second.
             var region = defender.Region(ticks) is { } both && now - whole < .45 ? both : new VisionCrop(0, 0, 1, 1);
             if (region.Width > .99) whole = now;
@@ -57,8 +59,9 @@ internal static class DefenseReplay
         Console.WriteLine($"Saved {scans.Count} scans of {Path.GetFileName(clip)}.");
     }
 
-    /// <summary>Replays saved scans through tracking and the defense plan, and reports floor positions in feet.</summary>
-    internal static void Decide(string directory, string report)
+    /// <summary>Replays saved scans through tracking and the defense plan, and reports floor positions in feet.
+    /// Each press of the button switches the defender on or off, in seconds of the recording.</summary>
+    internal static void Decide(string directory, string report, string presses)
     {
         var scans = JsonSerializer.Deserialize<Scan[]>(File.ReadAllText(Path.Combine(directory, "scans.json")))!;
         using var images = File.OpenRead(Path.Combine(directory, "images.bin"));
@@ -66,19 +69,21 @@ internal static class DefenseReplay
         var defender = new NbaLockdownDefender();
         var rows = new List<object>();
         double spent = 0;
+        var buttons = new Queue<double>(Presses(presses));
         var views = new List<(double Seconds, NbaDefenseView View)>();
         foreach (var scan in scans)
         {
             images.ReadExactly(image, 0, scan.W * scan.H * 4);
+            while (buttons.TryPeek(out double at) && at <= scan.Seconds) { buttons.Dequeue(); defender.Toggle(); }
             long started = Stopwatch.GetTimestamp();
-            var view = defender.Analyze(Input(scan, image), scan.Hoop, scan.Marks);
+            var view = defender.Analyze(Input(scan, image), scan.Hoop, scan.Bar);
             spent += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var court = defender.Court;
             views.Add((scan.Seconds, view));
             VisionPoint? At(CourtPoint? p) => p is { } q ? court?.OnScreen(q) : null;
             rows.Add(new
             {
-                seconds = scan.Seconds, region = scan.Region, hoop = scan.Hoop, marks = scan.Marks, camera = court?.CameraHeight, view,
+                seconds = scan.Seconds, region = scan.Region, hoop = scan.Hoop, bar = scan.Bar, camera = court?.CameraHeight, view,
                 myBox = view.MyPose?.Bounds, matchupBox = view.MatchupPose?.Bounds, others = view.Others,
                 basket = At(default(CourtPoint)), me = At(view.Me?.At), matchup = At(view.Matchup?.At), target = At(view.Wish?.Target), expected = At(view.Wish?.Expected),
                 othersAt = view.Others.Select(o => At(o))
@@ -87,7 +92,7 @@ internal static class DefenseReplay
         File.WriteAllText(report, JsonSerializer.Serialize(rows, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         var guarded = Ghosts(views, v => v.State == "guarding" ? (v.Me, v.Matchup) : null, "Your matchup, guarded by you and by the plan");
         // The user's own moves with the ball are a second, harder test of the same plan.
-        Ghosts(views, v => v.State is "noMatchup" or "guardingNearest" ? (null, v.Me) : null, "You with the ball or off it, guarded by the plan");
+        Ghosts(views, v => v.State is "off" ? (null, v.Me) : null, "You while it is off, guarded by the plan");
         File.WriteAllText(Path.ChangeExtension(report, ".ghost.json"), JsonSerializer.Serialize(guarded, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         Console.WriteLine($"Replayed {scans.Length} scans, {spent / scans.Length:0.00} ms each.");
     }
@@ -145,5 +150,6 @@ internal static class DefenseReplay
         new(new(0, 0, (long)((1 + scan.Seconds) * Stopwatch.Frequency), scan.People, 0, "replay"), scan.Region, Width, Height)
         { Pixels = image.AsSpan(0, scan.W * scan.H * 4), Width = scan.W, Height = scan.H, Stride = scan.W * 4 };
 
+    private static double[] Presses(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Number).ToArray();
     private static double Number(string value) => double.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
 }
