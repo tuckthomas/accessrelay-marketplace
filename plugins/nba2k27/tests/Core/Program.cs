@@ -59,6 +59,8 @@ if (args is ["--capture-anchors"])
     return;
 }
 
+if (args is ["--player-scene"]) { PlayerSceneChecks.Run(); return; }
+
 if (args is ["--court-only"])
 {
     AutomaticIdentityChecks.CheckCourt();
@@ -79,4 +81,5 @@ LuaShotCalibrationVerification.Run();
 MeterChecks.Calibration();
 MeterContinuityChecks.Run();
 MeterForecastChecks.Run();
+PlayerSceneChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");

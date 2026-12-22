@@ -18,8 +18,9 @@ internal sealed class PoseMeterReplay(VisionAnalysisModels model) : IMeterReplay
     internal static void CheckWorker(string root, string assets, string backend)
     {
         AutomaticCaptureModelChecks.LoadRuntime(root);
+        var regions = new Regions();
         using var worker = new VisionPoseWorker(Nba2K27AutomaticCapture.Models,
-            Enum.Parse<VisionExecutionProvider>(backend, true), assets);
+            Enum.Parse<VisionExecutionProvider>(backend, true), assets, regions);
         if (!SpinWait.SpinUntil(() => worker.Ready, TimeSpan.FromSeconds(45)))
             throw new Exception("Pose runner was not ready.");
         var tile = new byte[640 * 360 * 4];
@@ -52,8 +53,43 @@ internal sealed class PoseMeterReplay(VisionAnalysisModels model) : IMeterReplay
             } while (Stopwatch.GetElapsedTime(start).TotalMilliseconds < 125);
         }
         if (!worker.Ready || times.Count < 3) throw new Exception("Pose worker did not resume after cancellation.");
+        CheckScene(worker, regions, tile);
         Console.WriteLine($"SUCCESS {backend} cancellation, identity, source changes, immediate lease return and recovery. " +
             $"{times.Count}/5 timely samples, mean inference {times.Average():F2} ms.");
+    }
+
+    private sealed class Regions : IVisionSceneAnalyzer
+    {
+        internal readonly List<(VisionCrop Region, bool Pixels, bool Marked)> Seen = [];
+        internal bool Fail;
+        public VisionSceneView? Analyze(in VisionSceneInput input)
+        {
+            lock (Seen) Seen.Add((input.Region, !input.Pixels.IsEmpty, input.Subject.HasValue));
+            return Fail ? throw new InvalidOperationException("Synthetic analyzer failure.") : new(input.Sample.CaptureTicks, []);
+        }
+        public void Reset() { }
+    }
+
+    // Closer looks alternate with whole frames. A broken analyzer must not stop pose samples.
+    private static void CheckScene(VisionPoseWorker worker, Regions regions, byte[] tile)
+    {
+        if (!SpinWait.SpinUntil(() => { lock (regions.Seen) return regions.Seen.Count >= 3; }, 2000) || regions.Seen.Any(s => s.Pixels))
+            throw new Exception("Shot samples did not reach the scene, or held up the shot for pixels.");
+        long start = Stopwatch.GetTimestamp(), step = Stopwatch.Frequency / 10;
+        regions.Seen.Clear();
+        var focus = new VisionPoseRequest(new(.2, .1, .52, .74), 0) { Subject = new(.4, .7) };
+        for (int i = 0; i < 9; i++)
+        {
+            if (i == 8) regions.Fail = true;
+            using var frame = new CapturedVisionFrame(tile, 640, 360, start + i * step, 100 + i, 2, static () => { });
+            // The marker disappears for a moment without losing the area around the player.
+            worker.OfferOverlay(frame, i == 3 ? null : focus);
+            if (!SpinWait.SpinUntil(() => worker.TakeOverlay() is not null, 1000)) throw new Exception("An overlay scan was lost.");
+        }
+        var whole = regions.Seen.Select(s => s.Region.Width > .99).ToArray();
+        if (!whole.SequenceEqual([true, false, false, false, false, true, false, false, false]) || regions.Seen.Any(s => !s.Pixels) || regions.Seen[3].Marked)
+            throw new Exception("The overlay did not alternate whole and closer scans.");
+        if (!worker.Ready) throw new Exception("An analyzer failure stopped pose detection.");
     }
 
     internal static void Run(string runtimeRoot, string assets, string clips, string timing, string report, string backend)

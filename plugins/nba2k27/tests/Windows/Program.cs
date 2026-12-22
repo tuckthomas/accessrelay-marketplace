@@ -6,6 +6,9 @@ if (args is ["--pose-meter-replay", var root, var captureModels, var clips, var 
 if (args is ["--pose-worker-check", var host, var modelDirectory, var engine])
 { PoseMeterReplay.CheckWorker(host, modelDirectory, engine); return; }
 
+if (args is ["--player-scene-replay", var sceneHost, var sceneModels, var sceneClip, var sceneReport, var sceneEngine, var sceneRate])
+{ PlayerSceneReplay.Run(sceneHost, sceneModels, sceneClip, sceneReport, sceneEngine, sceneRate); return; }
+
 if (args is ["--shot-feedback-replay", var library, var recording, var feedbackReport])
 { ShotFeedbackReplayChecks.Run(library, recording, feedbackReport); return; }
 

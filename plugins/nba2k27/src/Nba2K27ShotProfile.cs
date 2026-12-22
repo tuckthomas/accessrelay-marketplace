@@ -137,6 +137,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 
     bool ITrainingCaptureProfile.UsesSupervisionOverlay => UsesShotMeter;
     VisionCaptureModelSet IVisionCaptureProfile.PoseModels => Nba2K27AutomaticCapture.Models;
+    IVisionSceneAnalyzer IVisionCaptureProfile.CreateSceneAnalyzer(VisionSettings settings) => new NbaPlayerScene();
     bool? IVisionCaptureProfile.IsPoseDetectionEnabled(VisionSettings settings) => NbaMeterSettings.Read(settings).PoseDetection;
     JsonElement IVisionCaptureProfile.ConfigurePoseDetection(VisionSettings current, bool enabled)
     {

@@ -25,6 +25,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     public bool PoseDetectionEnabled => (_opening?.Pose ?? NextPose).Enabled;
     public VisionCaptureModelSet PoseModels => Nba2K27AutomaticCapture.Models;
     public VisionPoseRequest? PoseRequest { get; private set; }
+    public VisionPoseRequest? SceneFocus { get; private set; }
     private NbaMeterSweepTiming _sweepTiming
     {
         get
@@ -109,7 +110,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         long sequence, long generation, long captureTicks, VisionSignalContext context)
     {
         long began = Stopwatch.GetTimestamp();
-        PoseRequest = null;
+        PoseRequest = SceneFocus = null;
         if (width <= 0 || height <= 0 || stride < width * 4 || bgra.Length < checked(stride * height))
             throw new InvalidDataException("The meter predictor needs a complete BGRA frame.");
         if (_generation != generation || _width != width || _height != height)
@@ -163,6 +164,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             ClearAttempt(); _held = false; _holdStart = _hostHoldStart = 0;
             if (context.Armed && context.Physical.HasValue)
                 _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
+            if (_detector.PlayerIndicator is { } mark) SceneFocus = NbaPlayerScene.Focus(mark, captureTicks);
             return Observation(assigned ? "Waiting for your assigned shot control." : "Waiting for your shoot hold.", invalidate: invalid);
         }
         long transition = tap ? context.ShotStartedTimestamp : context.HoldStartedTimestamp;
@@ -218,7 +220,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             {
                 _gather.Observe(context, captureTicks, width, height, mark);
                 if (heldMs >= NbaPoseGather.WindowMs) LockGather();
-                else PoseRequest = new(NbaPoseGather.ModelCrop(mark), _holdStart + Stopwatch.Frequency * NbaPoseGather.WindowMs / 1000);
+                else PoseRequest = new(NbaPoseGather.ModelCrop(mark), _holdStart + Stopwatch.Frequency * NbaPoseGather.WindowMs / 1000)
+                    { Subject = mark is { } point ? new(point.X, point.Y) : null };
             }
             if (poseShot.Pose.MeterSearch) _detector.Prioritize(_gather.Area(captureTicks, mark));
         }
