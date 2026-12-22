@@ -61,7 +61,7 @@ internal sealed partial class NbaMeterDetector
         return null;
     }
 
-    private static Measurement? ReadRibbon(MeterPixels pixels, int width, int height, int stride,
+    private Measurement? ReadRibbon(MeterPixels pixels, int width, int height, int stride,
         double cx, double cy, double side, double bar, double nominal, bool verifyOutline, out double railScore)
     {
         railScore = 0;
@@ -90,7 +90,8 @@ internal sealed partial class NbaMeterDetector
             if(count>bestCount){bestCount=count;shade=level;}
         }
         if(bestCount==0)return null;
-        int body=0, silhouetteRows=0, bodyRows=0, start=-1, end=-1, litRows=0, bestStart=0, bestEnd=0, bestLit=0;
+        double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
+        int covered=0, body=0, silhouetteRows=0, bodyRows=0, start=-1, end=-1, litRows=0, bestStart=0, bestEnd=0, bestLit=0;
         int gap=Math.Max(3,(int)Math.Round(bar*.20));
         Span<bool> rail=stackalloc bool[11];
         ReadOnlySpan<double> offsets=[-.60,-.45,-.33,-.22,-.10,0,.10,.22,.33,.45,.60];
@@ -109,7 +110,12 @@ internal sealed partial class NbaMeterDetector
                 rail[i]=gray && neutral;
                 if(lit && neutral)bright++;
             }
-            if(t is >=.16 and <=.88)
+            // A large green window replaces the upper rails with its own color.
+            // Those rows neither support nor contradict the gray ribbon below.
+            bool window = t <= DeepestWindow && !(rail[1]||rail[2]||rail[3]) && !(rail[7]||rail[8]||rail[9]) &&
+                TargetAt(pixels, row, -1) && TargetAt(pixels, row, 1);
+            if (window && t >= .16) covered++;
+            else if(t is >=.16 and <=.88)
             {
                 bodyRows++;
                 if((rail[1]||rail[2]||rail[3]) && (rail[7]||rail[8]||rail[9]))
@@ -119,13 +125,14 @@ internal sealed partial class NbaMeterDetector
                         silhouetteRows++;
                 }
             }
-            if(bright<2 || !(rail[0]||rail[1]||rail[2]||rail[8]||rail[9]||rail[10]))continue;
+            if(bright<2 || !(window||rail[0]||rail[1]||rail[2]||rail[8]||rail[9]||rail[10]))continue;
             if(start<0 || row-end>gap){start=row;litRows=0;}
             end=row;litRows++;
             if(t is >.83 and <1.12 && litRows>=5 && end-start>=Math.Max(4,.38*bar) && litRows>bestLit)
             {bestStart=start;bestEnd=end;bestLit=litRows;}
         }
         double confidence=body/(double)Math.Max(1,bodyRows);
+        if (covered > 1.25 * bodyRows) return null;
         if (verifyOutline)
         {
             if (confidence < .78 || silhouetteRows < .65 * bodyRows) return null;
@@ -155,6 +162,15 @@ internal sealed partial class NbaMeterDetector
         return new Measurement(new VisionCrop(left/width,top/height,(right-left)/width,(bottom-top)/height),
             progress,confidence,nominal,cx,cy,side*.19*nominal,-side*.07*nominal,bar)
             { MeasuredFill = true, FillTopFromCap = leadingEdge, FootOffsetPx = shift };
+
+        // The fill casts a dark shadow on one rail, so look across its width.
+        bool TargetAt(MeterPixels data, int row, int edge)
+        {
+            var (x,dx,dy) = CrossSection(row / nominal);
+            foreach (double offset in (ReadOnlySpan<double>)[.38, .46, .54])
+                if (MatchesCap(data, PixelOffset(width, height, stride, x + edge * dx * offset, cy + row + edge * dy * offset), hue)) return true;
+            return false;
+        }
 
         double EdgeLuma(MeterPixels data, int w, int h, int pitch, int row)
         {

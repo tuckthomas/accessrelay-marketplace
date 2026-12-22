@@ -311,6 +311,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 _mask[y * columns + x] = MatchesCap(row, x * step * 4, targetHue);
         }
         var caps = new List<Cap>(16);
+        _deepCaps.Clear();
         for (int start = 0; start < count; start++)
         {
             int next = _mask.AsSpan(start, count - start).IndexOf(true);
@@ -318,6 +319,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             start += next;
             var (minX, maxX, minY, maxY, tail, sumX, sumY) = ReadComponent(start, columns, rows);
             double w=(maxX-minX+1)*step,h=(maxY-minY+1)*step;
+            if (green) SeedDeepCap(left, top, step, columns, tail, w, h);
             if(tail<2 || tail>Math.Max(400,height*height*.0003) || w>height*.045 || h>height*.035 || Math.Max(w,h)<Math.Max(2, _shape.Bar * .16))continue;
             caps.Add(new(left+sumX/tail*step,top+sumY/tail*step,Math.Sqrt(w*w+h*h),tail,
                 Math.Max(0,left+minX*step-step+1),Math.Max(0,top+minY*step-step+1),
@@ -360,6 +362,22 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 Progress(pixels, width, height, stride, value) <= .03) continue;
             bool sameMeter = best is { } current && SameCap(value,current);
             if(best is null || value.Score>best.Value.Score){if(!sameMeter)second=best?.Score??0;best=value;}else if(!sameMeter)second=Math.Max(second,value.Score);
+        }
+        // A larger window is only considered when no normal cap has already
+        // located a measured ribbon.
+        if (best is not { MeasuredFill: true })
+        {
+            if (pixels.Classified)
+                foreach (var (x, y, _, _) in _deepCaps)
+                    QueueRibbon(pixels, x, y, _shape.RibbonHeight, _shape.Bar + 4);
+            foreach (var (x, y, side, _) in _deepCaps)
+            {
+                if (ReadDeepCap(pixels, width, height, stride, x, y, side) is not { } value || value.Score < .55) continue;
+                bool sameMeter = best is { } current && SameCap(value, current);
+                if (best is not { MeasuredFill: true } || value.Score > best.Value.Score)
+                { if (!sameMeter) second = best?.Score ?? 0; best = value; }
+                else if (!sameMeter) second = Math.Max(second, value.Score);
+            }
         }
         if(best is { } found && second>found.Score-.06){Ambiguous=true;return null;}
         if(best is not { } selected)return null;

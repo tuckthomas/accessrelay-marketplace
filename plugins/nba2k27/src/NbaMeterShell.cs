@@ -162,6 +162,13 @@ internal sealed partial class NbaMeterDetector
             return At(arc.Center(y) + u, y - k * u);
         }
 
+        // A bright green window beside the fill is not the white marker.
+        private bool Colored(Arc arc, double y, double fraction)
+        {
+            double k = arc.Tangent(y), u = arc.Width * fraction / Math.Sqrt(1 + k * k);
+            return Pixel(pixels, width, height, stride, arc.Center(y) + u, y - k * u).Chroma > 60;
+        }
+
         internal double? Marker(Arc arc, double top, double span)
         {
             int count = 0;
@@ -251,7 +258,8 @@ internal sealed partial class NbaMeterDetector
                 if (start == -1 ? foot - y > .32 * arc.Width : start - y > (marker ? markerGap : gap) + 1) break;
                 var center = Pixel(pixels, width, height, stride, arc.Center(y), y);
                 if (center.Chroma > 44 || center.Luma < 130 || Strip(arc, y) < 143) continue;
-                if (Cross(arc, y, -.37) > 146 && Cross(arc, y, .37) > 146)
+                if (Cross(arc, y, -.37) > 146 && Cross(arc, y, .37) > 146 &&
+                    !Colored(arc, y, -.37) && !Colored(arc, y, .37))
                 {
                     // The moving white line can cross an already filled strip.
                     // Bridge its width only with narrow fill on both sides.

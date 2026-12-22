@@ -14,6 +14,7 @@ internal static class MeterLearningChecks
         CheckGrayAcquisition();
         CheckGrayCourt();
         CheckWhiteLine();
+        CheckDeepWindow();
         CheckSearchAndMotion();
         CheckSampling();
         CheckOfflineColdStartAndBaselineSeed();
@@ -568,8 +569,50 @@ internal static class MeterLearningChecks
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    // Heat check lengthens the green window far beyond the normal thin cap.
+    private static void CheckDeepWindow()
+    {
+        var config = new NbaMeterSettings { Enabled = true };
+        var plain = new byte[Width * Height * 4];
+        var pixels = new byte[plain.Length];
+        long frame = Stopwatch.Frequency / 60;
+        foreach (bool mirror in new[] { false, true })
+        foreach (uint color in new[] { 0xff3cb630u, 0xff5af546u })
+        foreach (double window in new[] { .16, .25, .35, .45 })
+        {
+            var normal = new NbaMeterDetector(config);
+            var boosted = new NbaMeterDetector(config);
+            var classified = new NbaMeterDetector(config);
+            long ticks = Stopwatch.Frequency;
+            for (double progress = .15; progress <= .96; progress += .04, ticks += frame)
+            {
+                Render(plain, progress, mirror: mirror, rim: true);
+                Render(pixels, progress, mirror: mirror, rim: true, capVisible: false, window: window, windowColor: color);
+                if (normal.Detect(plain, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } expected)
+                    throw new Exception($"The normal meter was not measured at {progress:F2}.");
+                if (boosted.Detect(pixels, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } found)
+                    throw new Exception($"A {window:P0} green window hid the meter at {progress:F2} (mirror {mirror}, color {color:x}).");
+                // Live frames reach the detector as a color mask with on-demand pixels.
+                var gpu = new MeterPixels(new ClassifiedMeterFrame(pixels, Width, Height, config), Width, Height);
+                if (classified.Detect(gpu, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } live ||
+                    Math.Abs(live.Progress - found.Progress) > .002)
+                    throw new Exception($"A {window:P0} green window read differently from classified pixels at {progress:F2}.");
+                if (Math.Abs(found.Progress - expected.Progress) > .02 || Math.Abs(found.TargetX - expected.TargetX) > 3 ||
+                    Math.Abs(found.TargetY - expected.TargetY) > 3)
+                    throw new Exception($"A {window:P0} green window moved the reading at {progress:F2}: {found.Progress:F3} instead of {expected.Progress:F3}.");
+            }
+        }
+        // The same green shape without a gray ribbon below it is not a meter.
+        Render(pixels, .3, capVisible: false, window: .35, ribbon: false);
+        var empty = new NbaMeterDetector(config);
+        for (int i = 1; i <= 3; i++)
+            if (empty.Detect(pixels, Width, Height, Width * 4, i * frame) is not null)
+                throw new Exception("A green shape without a ribbon was accepted as a meter.");
+    }
+
     private static void Render(byte[] pixels, double progress, bool twoMeters = false, bool capVisible = true,
-        int shift = 0, bool mirror = false, double capHalfWidth = 8, bool grayCourt = false, bool rim = false)
+        int shift = 0, bool mirror = false, double capHalfWidth = 8, bool grayCourt = false, bool rim = false,
+        double window = 0, bool ribbon = true, uint windowColor = 0xff3cb630)
     {
         // The rails and the moving inner fill are rasterized independently of the detector.
         System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Fill(grayCourt ? 0xff757575 : 0xff262626);
@@ -594,12 +637,16 @@ internal static class MeterLearningChecks
                 int offset = 4 * (y * Width + x);
                 if (rim && t is >= .04 and <= .98 && distance > .55 * bar && distance < .72 * bar)
                     pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = distance < .63 * bar ? (byte)139 : (byte)82;
-                if (t is >= .04 and <= .98 && distance <= .55 * bar)
+                if (ribbon && t is >= .04 and <= .98 && distance <= .55 * bar)
                 {
                     byte shade = t >= .96 - .90 * progress && t <= .96 && distance <= .24 * bar ? (byte)184 : (byte)107;
                     pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = shade;
                     pixels[offset + 3] = 255;
                 }
+                // A boosted window keeps its outer end and grows toward the foot.
+                if (window > 0 && t >= -.02 && t <= window && distance <= .55 * bar &&
+                    !(ribbon && t >= .96 - .90 * progress && distance <= .24 * bar))
+                    BitConverter.TryWriteBytes(pixels.AsSpan(offset), windowColor);
                 if (capVisible && Math.Abs(dx * .8 - dy * .6) <= capHalfWidth && Math.Abs(dx * .6 + dy * .8) <= 2)
                 {
                     pixels[offset] = 95; pixels[offset + 1] = 210; pixels[offset + 2] = 80; pixels[offset + 3] = 255;
