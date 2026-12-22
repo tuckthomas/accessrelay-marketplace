@@ -65,7 +65,7 @@ jobs:
           $version = (Get-Content plugins/nba2k27/package.json | ConvertFrom-Json).version
           $pack = "packages/nba2k27/$version"
           if (-not (Test-Path "$pack/pack.json")) {
-            python tools/package_nba.py --sdk ../AccessRelayStudio-Source --model-cache packages/nba2k27/2.1.5/capture-models
+            python tools/package_nba.py --sdk ../AccessRelayStudio-Source --model-cache packages/nba2k27/2.1.53/capture-models
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           python tools/validate.py
