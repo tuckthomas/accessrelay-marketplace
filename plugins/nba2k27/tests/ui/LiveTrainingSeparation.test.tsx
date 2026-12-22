@@ -20,7 +20,7 @@ it('keeps NBA configuration out of Capture and hosts it on the dedicated NBA 2K2
   expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Back to Add-Ons' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Plugins' }));
   expect(onBack).toHaveBeenCalledOnce();
   expect(command).not.toHaveBeenCalled();
 });
@@ -84,7 +84,7 @@ it('explains unavailable practice on an older trainer and clears the notice afte
     gameDescriptors={[{ id: 'nba2k27', replayPracticeAvailable }]}
     addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={vi.fn()} />;
   const view = render(page(false));
-  expect(screen.getByText(/Check Add-Ons for an update/)).toBeTruthy();
+  expect(screen.getByText(/Check Marketplace for an update/)).toBeTruthy();
   view.rerender(page(true));
-  expect(screen.queryByText(/Check Add-Ons for an update/)).toBeNull();
+  expect(screen.queryByText(/Check Marketplace for an update/)).toBeNull();
 });

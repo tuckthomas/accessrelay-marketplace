@@ -64,20 +64,21 @@ internal static class ProfileMigrationChecks
                 EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15 }).WithFeedbackCorrection(action, 6.25);
             Verify(profile, online);
             if (height == 68) return;
-            profile = Save(profile, "Renamed", online);
-            profile = Save(profile, "Renamed", !online);
-            Save(profile, "Renamed", online);
+            profile = Save(profile, "PG", "Custom - Point Guard - 6'6 (6'6 WS)", online);
+            profile = Save(profile, "PF", "Custom - Power Forward - 6'6 (6'6 WS)", !online);
+            Save(profile, "C", "Custom - Center - 6'6 (6'6 WS)", online);
 
-            Nba2K27ShotProfile Save(Nba2K27ShotProfile current, string newName, bool mode)
+            Nba2K27ShotProfile Save(Nba2K27ShotProfile current, string position, string expectedName, bool mode)
             {
                 var plugin = new Nba2K27VisionPlugin(directory.FullName);
                 var draft = JsonSerializer.SerializeToNode(plugin.SelectedProfile!.ExportProfile(), JsonSerializerOptions.Web)!.AsObject();
-                draft["name"] = newName;
+                draft["name"] = "Typed name"; // Saved names come from the player's position and size.
+                draft["position"] = position;
                 draft["isOnline"] = mode;
                 draft.Remove("legacySetup"); // The editor need not echo private migration data.
                 var result = plugin.SaveProfile(JsonSerializer.SerializeToElement(draft), current.ConfigurationFingerprint);
                 var reopened = (Nba2K27ShotProfile)new Nba2K27VisionPlugin(directory.FullName).SelectedProfile!;
-                Check(result.Id == id && reopened.Id == id && reopened.Name == newName && reopened.WingspanInches == height &&
+                Check(result.Id == id && reopened.Id == id && reopened.Name == expectedName && reopened.Position == position && reopened.WingspanInches == height &&
                     reopened.IsOnline == mode, "The saved profile lost an edit on reopen.");
                 Verify(reopened, mode);
                 return reopened;
