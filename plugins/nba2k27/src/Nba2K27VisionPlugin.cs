@@ -9,6 +9,19 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     private Nba2K27ShotProfile[] _profiles;
     private Nba2K27ShotProfile? _selected;
     private static readonly JsonSerializerOptions Format = new() { PropertyNameCaseInsensitive = true, MaxDepth = 8 };
+    private static readonly VisionPlayerControlOption[] ModeOptions = Nba2K27GameModes.All
+        .Select(mode => new VisionPlayerControlOption(mode.Id, mode.Label, ModeIcon(mode)))
+        .ToArray();
+
+    private static string ModeIcon(Nba2K27GameMode mode)
+    {
+        using var stream = typeof(Nba2K27GameModes).Assembly.GetManifestResourceStream($"Modes.{mode.Id}.png");
+        if (stream is null) return mode.IconGeometry;
+        byte[] bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return "data:image/png;base64," + Convert.ToBase64String(bytes);
+    }
+
     private const string BasketballIconGeometry =
         "M12,2 A10,10 0 1 1 11.99,2 Z M2,12 H22 M12,2 V22 M5.2,4.7 A11,11 0 0 1 5.2,19.3 M18.8,4.7 A11,11 0 0 0 18.8,19.3";
 
@@ -46,9 +59,6 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
             .Select(p => new VisionPlayerControlOption(p.Id.ToString(), p.Name))
             .ToArray();
         var activeMode = ResolveActiveMode(settings) ?? Nba2K27GameModes.All[0];
-        var modeOptions = Nba2K27GameModes.All
-            .Select(m => new VisionPlayerControlOption(m.Id, m.Label, m.IconGeometry))
-            .ToArray();
         return new(Name, BasketballIconGeometry,
         [
             new("profile", "Shot profile", VisionPlayerControlKind.Choice,
@@ -58,7 +68,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
             new("gameMode", "Game mode", VisionPlayerControlKind.Choice,
                 Enabled: hasProfile,
                 SelectedOptionId: activeMode.Id,
-                Options: modeOptions),
+                Options: ModeOptions),
             new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle,
                 Enabled: usesMeter,
                 BoolValue: outputArmed),

@@ -31,6 +31,8 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
             .Select(r => NormalizeText(r.Text)));
         if (combined.Length == 0) return null;
 
+        if (CasualCornerRegex().IsMatch(combined)) return "casual-corner";
+        if (OpenCourtRegex().IsMatch(combined)) return "open-court-athletics";
         if (TheaterRegex().IsMatch(combined)) return "theater";
         if (StreetKingsRegex().IsMatch(combined)) return "street-kings";
         if (ProvingGroundsRegex().IsMatch(combined)) return "proving-grounds";
@@ -131,7 +133,13 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
     [GeneratedRegex(@"\b(?:THE\s+)?REC\b")]
     private static partial Regex RecRegex();
 
-    [GeneratedRegex(@"\b(?:THE\s+)?PARK\b|\bCASUAL\s+CORNER\b")]
+    [GeneratedRegex(@"\bCASUAL\s+CORNER\b")]
+    private static partial Regex CasualCornerRegex();
+
+    [GeneratedRegex(@"\bOPEN\s+COURT\s+ATHLETICS\b")]
+    private static partial Regex OpenCourtRegex();
+
+    [GeneratedRegex(@"\b(?:THE\s+)?PARK\b")]
     private static partial Regex ParkRegex();
 
     [GeneratedRegex(@"\b\d{1,3}\b")]
