@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.49 requires Studio runtime contract 17 so shared and shot-specific corrections can be saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.54 requires Studio runtime contract 18 for defender tracking in the pose overlay. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -22,9 +22,9 @@ At the top of **Shot meter**, check the selected profile under **Meter assistanc
 To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
 With **Auto-tune shot timing** on, Studio saves every accepted adjustment
 immediately for the selected shot profile and setup. Practice and competitive
-stationary shots use the same normal correction. Competitive shots can
-adjust that shared value and retain an additional offset for the shot type.
-Both carry over when you switch profiles or restart Studio.
+stationary shots use the same normal correction. In every game mode, a
+change to that shared value also moves each learned shot type, which keeps
+its own offset. Both carry over when you switch profiles or restart Studio.
 Switch tuning off to keep playing with fixed timings.
 Assistance and shot feedback stay available.
 
@@ -113,6 +113,23 @@ uses the distance traveled back down divided by the measured return speed.
 The tuner learns how much to adjust that estimate by comparing actual
 handoffs relative to half fill. If the speed is missing, a corroborated gap
 still sizes the adjustment in proportion to the meter width.
+
+The learned sensitivity compares settings at least 4 ms apart, starts from
+one millisecond of handoff per millisecond of travel and stays between
+0.5 and 1.5. More evidence moves it further from 1.
+
+One result moves live timing by at most 8 ms. A setup without a proven
+setting can catch up faster. After a second change in the same direction,
+each further full Early or Late grade raises that limit to 16 and then
+32 ms. A measured shortfall is never exceeded. Late grades and shots without
+a fill speed use steps of 8 and then 16 ms, because they cannot show how far
+off the timing was. An Excellent, an opposite grade or a slight grade
+returns to normal steps.
+
+Each game mode keeps its own delay, apart from the timing of each jump shot.
+A jump shot that is new to a mode starts from the delay other jump shots
+showed there. If both were also tuned in another mode, their difference is
+included.
 
 The tuner remembers which settings repeatedly produced near-top Excellent
 finishes. If subsequent misses point back toward a successful setting, it

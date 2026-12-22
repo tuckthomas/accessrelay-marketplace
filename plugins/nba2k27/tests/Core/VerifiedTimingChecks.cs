@@ -325,6 +325,32 @@ internal static class VerifiedTimingChecks
             sweeps.Resolve(timing);
         }
         if (sweeps.Snapshot().Length != 1) throw new Exception("The classified ordinary sweep was lost.");
+
+        // A grade can arrive after the next press, or together with the next grade.
+        sweeps = new(.75);
+        timing = new();
+        void Rise(int shot, long generation = 1)
+        {
+            sweeps.StartShot(timing, new(default(ControllerState), 1, generation, shot, 1, true), true);
+            for (int i = 0; i <= 15; i++)
+                sweeps.Observe(new NbaMeterDetector.Measurement(default, .03 + .05 * i, .95, 175, 50, 50)
+                    { MeasuredFill = true }, false, i * 20, true);
+        }
+        void Grade(int shot, long generation = 1) => timing.Confirm(new(shot, generation, shot, 1, 2, 3, 54, .85, "key"));
+        Rise(1); Rise(2);
+        Grade(1);
+        sweeps.Resolve(timing);
+        if (sweeps.CompletedSweeps != 1) throw new Exception("The next press discarded a sweep before its grade arrived.");
+        Rise(3);
+        Grade(2); Grade(3);
+        sweeps.Resolve(timing);
+        sweeps.Resolve(timing);
+        if (sweeps.CompletedSweeps != 3) throw new Exception("Two grades read together did not keep both sweeps.");
+        Rise(4, generation: 2);
+        for (int shot = 5; shot <= 12; shot++) Rise(shot, generation: 2);
+        Grade(4, generation: 2);
+        sweeps.Resolve(timing);
+        if (sweeps.CompletedSweeps != 3) throw new Exception("An abandoned sweep stayed in the queue.");
     }
 
     private static void DelayedGather()

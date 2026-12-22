@@ -105,10 +105,9 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
             return settings.FeedbackCorrection(actionKey, true);
         string modeId = Nba2K27GameModes.Normalize(meter.GameMode) ?? "";
-        if (modeId.Length != 0 && SharedGameSettings?.ModeTimingOffsets is { } offsets &&
-            offsets.TryGetValue(modeId, out double modeOffset) && double.IsFinite(modeOffset) && Math.Abs(modeOffset) <= 1000)
-            return modeOffset;
-        return null;
+        // An estimate from two saved differences can exceed the range of either.
+        return modeId.Length != 0 && SharedGameSettings?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
+            Math.Abs(start) <= 1000 ? start : null;
     }
     internal NbaMeterSettings ResolveMeter(VisionSettings settings)
     {

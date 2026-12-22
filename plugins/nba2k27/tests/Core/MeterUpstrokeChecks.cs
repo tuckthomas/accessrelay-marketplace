@@ -148,6 +148,32 @@ internal static class MeterUpstrokeChecks
         }
         if (store.Load(width, height).Length != 2)
             throw new Exception("Restarting after practice discarded the two observed meter sweeps.");
+        // A shot type released much earlier can put its first target in the past while the fit
+        // is still settling. Without a scheduled stroke that must wait, as other early fits do.
+        string key = config.Key(profile, settings);
+        var shifted = config.WithTimingPreset(key, new(-500, null, null));
+        profile.MeterEvidence.Timing.StartPredictor(key, settings, shifted);
+        using (var live = new NbaMeterPredictor(profile, shifted, settings, detector))
+        {
+            long start = Stopwatch.Frequency * 5;
+            bool past = false;
+            for (int ms = 80; ms < 330; ms += 16)
+            {
+                long time = start + ms * Stopwatch.Frequency / 1000;
+                detector.Meter = new(new(.3, .4, .03, .15), .08 + (ms - 80) * .002, .98, 145, 52, 50, Bow: .1) { MeasuredFill = true };
+                var signal = live.Observe(pixels, width, height, width * 4, 5000 + ms, 1, time,
+                    new(default(ControllerState), time, 1, 9, start, true)
+                    {
+                        HoldStartedTimestamp = start, HeldPaddles = PaddleButtons.LargeRight,
+                        TriggerSample = new(start, 0, 0, short.MinValue, 0)
+                    });
+                past |= signal.UncertaintyMs <= settings.MaximumUncertaintyMs;
+                if (signal.InvalidateAttempt || signal.TimeToTargetMs.HasValue)
+                    throw new Exception($"An early shot was cancelled or released before any forecast: {signal.Message}");
+            }
+            if (!past || profile.MeterEvidence.Timing.Find(1, 9) is not { Offset: < -400 })
+                throw new Exception("The early shot type never reached its shifted target.");
+        }
         Console.WriteLine("SUCCESS practice timing persisted across predictor disposal with its profile, source and capture size.");
     }
 

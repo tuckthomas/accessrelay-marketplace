@@ -99,30 +99,39 @@ internal sealed class NbaMeterSweepTiming(double target)
         _postFade && _completed.Count < 2 ? PostFadeReferences :
         _gray && _completed.Count < 2 ? _graySweeps : _completed;
     private (long Generation, long Token)? _awaitGrade;
-    private (long Generation, long Token, NbaMeterSweep Sweep, bool Gray)? _pending;
+    private readonly record struct UngradedSweep(long Generation, long Token, NbaMeterSweep Sweep, bool Gray);
+    // A grade often arrives after the next press. Keep a few sweeps until then.
+    private const int UngradedCapacity = 4;
+    private readonly List<UngradedSweep> _ungraded = [];
 
     // Only keep a pending sweep once the host accepts its own feedback.
     internal void StartShot(NbaShotTiming timing, VisionSignalContext context, bool awaitGrade)
     {
         Resolve(timing);
-        _pending = null;
         _awaitGrade = awaitGrade ? (context.SessionGeneration, context.ShotToken) : null;
         BeginHold();
     }
 
     internal void Resolve(NbaShotTiming timing)
     {
-        if (_pending is not { } p || !timing.Confirmed(p.Generation, p.Token)) return;
-        Add(p.Sweep, p.Gray);
-        _pending = null;
+        for (int i = 0; i < _ungraded.Count; i++)
+        {
+            var shot = _ungraded[i];
+            if (!timing.Confirmed(shot.Generation, shot.Token)) continue;
+            Add(shot.Sweep, shot.Gray);
+            _ungraded.RemoveAt(i--);
+        }
     }
 
     // When a profile stalls without firing a stroke (or borrowed sibling curves
     // fail to schedule), replace seeded curves and rotate in own observed rises.
     internal void ResolveUnstroked()
     {
-        if (_pending is not { Gray: false } pending) return;
-        _pending = null;
+        // Earlier sweeps in the list did fire a stroke and still await a grade.
+        int latest = _ungraded.FindIndex(shot => _awaitGrade == (shot.Generation, shot.Token) && !shot.Gray);
+        if (latest < 0) return;
+        var pending = _ungraded[latest];
+        _ungraded.RemoveAt(latest);
         if (_completed.Count >= 2) return;
         if (_baselineSeeded)
         {
@@ -140,7 +149,6 @@ internal sealed class NbaMeterSweepTiming(double target)
     // landmark. Retain all of this rise without sharing either group's cache.
     internal void AdoptOpening(NbaMeterSweepTiming source)
     {
-        _pending = null;
         _awaitGrade = source._awaitGrade;
         _previous = source._previous;
         _crossingCount = source._crossingCount;
@@ -195,7 +203,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     {
         BeginHold();
         _awaitGrade = null;
-        _pending = null;
+        _ungraded.Clear();
         _completed.Clear();
         _baseline.Clear();
         _baselineSeeded = false;
@@ -301,7 +309,11 @@ internal sealed class NbaMeterSweepTiming(double target)
                 var sweep = new NbaMeterSweep(_levels[.._crossingCount], times);
                 if (NbaMeterSweep.IsValid(sweep))
                 {
-                    if (_awaitGrade is { } shot) _pending = (shot.Generation, shot.Token, sweep, _gray);
+                    if (_awaitGrade is { } shot)
+                    {
+                        _ungraded.Add(new(shot.Generation, shot.Token, sweep, _gray));
+                        if (_ungraded.Count > UngradedCapacity) _ungraded.RemoveAt(0);
+                    }
                     else Add(sweep, _gray);
                 }
             }

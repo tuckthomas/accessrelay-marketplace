@@ -495,18 +495,20 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // difference for the group selected before the first forecast. A
         // backup already includes the correction of its verified reference.
         tau += groupOffset;
-        if (tau < 0) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
+        // Before the first forecast, only the lead check below decides
+        // whether to keep waiting. A settling fit must not cancel the hold.
+        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
+        if (tau < 0 && !unscheduled) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
         // An accelerating fit can briefly put the target in the past while the fill
         // is still near the bottom. Sending that estimate would cancel the physical
         // hold permanently. Allow the next real frame to establish a usable estimate.
-        if (!_forecasted && Action.Kind == VisionActionKind.RightStickStroke
-            && context.StrokeAnchorTimestamp == 0)
+        if (unscheduled)
         {
             double minimumLead = context.MinimumStrokeLeadMs ?? (settings.EstimatedVideoDelayMs + settings.EstimatedInputDelayMs - settings.CorrectionMs
                 + Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings) - settings.MaximumLatenessMs);
             // The host supplied the frame age at entry. Charge this frame's analysis once.
             minimumLead += Stopwatch.GetElapsedTime(began).TotalMilliseconds;
-            if (tau < minimumLead)
+            if (tau < Math.Max(0, minimumLead))
             {
                 _firstShortForecast ??= $"The first qualified forecast left {tau:F1} ms. A complete stroke required at least {minimumLead:F1} ms.";
                 if (meter.Progress >= configuration.TargetProgress * .8)

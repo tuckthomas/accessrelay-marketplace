@@ -36,6 +36,11 @@ internal sealed class NbaReleaseResponse
     private const int Capacity = 48;
     // Only for recovering old history when the profile has no saved timing.
     private const int HistoryRecoveryCount = 4;
+    // Settings closer than this differ by less than one shot varies.
+    private const double MinimumSpreadMs = 4;
+    // Recorded shortfalls at one unchanged setting differ by about this much.
+    private const double TravelScatterMs = 9;
+    private const double PriorDeviation = .5, MinimumTravelGain = .5, MaximumTravelGain = 1.5;
     private sealed record Point(double Correction, double? AnchorMs, double? Error, double Noise,
         double? NearTop, bool Success, bool Miss, int Epoch, bool? Settled = null,
         double? Travel = null, double? TravelNoise = null);
@@ -246,27 +251,50 @@ internal sealed class NbaReleaseResponse
                 Median(g.Select(p => travel ? p.Travel!.Value : p.Error!.Value)),
                 Median(g.Select(p => travel ? p.TravelNoise!.Value : p.Noise)), g.Key.Epoch, g.Count()))
             .ToArray();
-        var ratios = new List<double>();
+        // Fit every setting together instead of keeping only the pairs that agree.
+        // The commanded correction is the reference, so ordinary variation in the
+        // observed handoff cannot flatten the slope.
+        double spread = 0, moved = 0, fell = 0, noise = 0;
+        int pairs = 0, shots = 0;
         bool replicated = false;
-        for (int i = 0; i < levels.Length; i++)
-        for (int j = 0; j < i; j++)
+        foreach (var epoch in levels.GroupBy(level => level.Epoch))
         {
-            var a = levels[i];
-            var b = levels[j];
-            if (a.Epoch != b.Epoch) continue;
-            double shift = b.Anchor - a.Anchor;
-            double response = a.Error - b.Error;
-            double commanded = b.Correction - a.Correction;
-            // Reject pairs where the unexplained variation in actual handoff
-            // is as large as the change we deliberately made.
-            if (Math.Abs(shift - commanded) >= Math.Abs(commanded) || shift * response <= 0 ||
-                Math.Abs(response) <= a.Noise + b.Noise) continue;
-            double ratio = shift / response;
-            if (!double.IsFinite(ratio)) continue;
-            ratios.Add(ratio);
-            replicated |= a.Count > 1 && b.Count > 1;
+            var settings = epoch.ToArray();
+            int before = pairs;
+            for (int i = 0; i < settings.Length; i++)
+            for (int j = 0; j < i; j++)
+            {
+                if (Math.Abs(settings[i].Correction - settings[j].Correction) < MinimumSpreadMs) continue;
+                pairs++;
+                replicated |= settings[i].Count > 1 && settings[j].Count > 1;
+            }
+            if (pairs == before) continue;
+            double weight = settings.Sum(level => level.Count);
+            double correction = settings.Sum(level => level.Count * level.Correction) / weight;
+            double anchor = settings.Sum(level => level.Count * level.Anchor) / weight;
+            double error = settings.Sum(level => level.Count * level.Error) / weight;
+            foreach (var level in settings)
+            {
+                double change = level.Count * (level.Correction - correction);
+                spread += change * (level.Correction - correction);
+                moved += change * (level.Anchor - anchor);
+                fell -= change * (level.Error - error);
+                noise += level.Count * level.Noise * level.Noise;
+                shots += level.Count;
+            }
         }
-        return (replicated || ratios.Count >= 2 ? Median(ratios) : null, ratios.Count);
+        // Without a second comparison, or when the handoff did not follow the
+        // commanded change, the readings say nothing about the response.
+        if (!replicated && pairs < 2 || moved < .5 * spread) return (null, pairs);
+        if (!travel) return (fell > 0 ? moved / fell : null, pairs);
+        // One millisecond of travel should need one of handoff. Move away from
+        // that only as far as the evidence outweighs shot-to-shot variation.
+        double variance = noise / shots + TravelScatterMs * TravelScatterMs;
+        double evidence = moved * moved / spread / variance;
+        const double prior = 1 / (PriorDeviation * PriorDeviation);
+        double slope = (evidence * (fell / moved) + prior) / (evidence + prior);
+        return (slope <= 1 / MaximumTravelGain ? MaximumTravelGain
+            : Math.Max(MinimumTravelGain, 1 / slope), pairs);
     }
 
     private static double Median(IEnumerable<double> values)

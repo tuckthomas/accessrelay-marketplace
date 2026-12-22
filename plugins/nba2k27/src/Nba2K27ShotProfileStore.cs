@@ -14,8 +14,35 @@ internal sealed record Nba2K27GameSettings(
     string ShotMeterSize = "Large",
     string ShotMeterPlacement = "To The Side",
     string GameMode = "",
-    Dictionary<string, double>? ModeTimingOffsets = null)
+    Dictionary<string, double>? ModeTimingOffsets = null,
+    Dictionary<string, Dictionary<string, double>>? ModeShotTimings = null)
 {
+    internal const int MaximumShotTimings = 64;
+
+    /// <summary>Where a jump shot without its own result in this mode should start.
+    /// The mode's delay comes from other jump shots tuned there. The difference between
+    /// two jump shots comes from modes where both were tuned.</summary>
+    internal double? StartingCorrection(string modeId, string shotKey)
+    {
+        if (ModeShotTimings?.GetValueOrDefault(modeId) is not { Count: > 0 } here)
+            return ModeTimingOffsets?.TryGetValue(modeId, out double saved) == true ? saved : null;
+        if (here.TryGetValue(shotKey, out double known)) return known;
+        var estimates = new List<double>();
+        foreach (var (mode, shots) in ModeShotTimings)
+        {
+            if (mode == modeId || !shots.TryGetValue(shotKey, out double elsewhere)) continue;
+            foreach (var (other, correction) in here)
+                if (shots.TryGetValue(other, out double reference)) estimates.Add(correction + elsewhere - reference);
+        }
+        return Median(estimates.Count > 0 ? estimates : here.Values);
+    }
+
+    internal static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Order().ToArray();
+        return .5 * sorted[(sorted.Length - 1) / 2] + .5 * sorted[sorted.Length / 2];
+    }
+
     public void Validate()
     {
         if (Gamertag is null || Gamertag.Length > 32 || Gamertag.Any(char.IsControl))
@@ -29,6 +56,10 @@ internal sealed record Nba2K27GameSettings(
         if (ModeTimingOffsets?.Any(pair => Nba2K27GameModes.Find(pair.Key) is null
             || !double.IsFinite(pair.Value) || Math.Abs(pair.Value) > 1000) == true)
             throw new InvalidDataException("Saved game mode timing offsets are invalid.");
+        if (ModeShotTimings?.Any(mode => Nba2K27GameModes.Find(mode.Key) is null || mode.Value is null
+            || mode.Value.Count > MaximumShotTimings
+            || mode.Value.Any(shot => !double.IsFinite(shot.Value) || Math.Abs(shot.Value) > 1000)) == true)
+            throw new InvalidDataException("Saved jump-shot timings are invalid.");
     }
 }
 
@@ -188,7 +219,8 @@ internal sealed class Nba2K27ShotProfileStore
             {
                 Gamertag = (settings.Gamertag ?? "").Trim().Normalize(),
                 GameMode = mode,
-                ModeTimingOffsets = mergedOffsets is { Count: > 0 } ? new(mergedOffsets, StringComparer.OrdinalIgnoreCase) : null
+                ModeTimingOffsets = mergedOffsets is { Count: > 0 } ? new(mergedOffsets, StringComparer.OrdinalIgnoreCase) : null,
+                ModeShotTimings = settings.ModeShotTimings ?? existing?.ModeShotTimings
             };
             normalized.Validate();
             Directory.CreateDirectory(DirectoryPath);
@@ -198,18 +230,26 @@ internal sealed class Nba2K27ShotProfileStore
         }
     }
 
-    internal void RecordModeTimingOffset(string modeId, double offsetMs)
+    internal void RecordModeTiming(string modeId, string shotKey, double correctionMs)
     {
-        if (Nba2K27GameModes.Normalize(modeId) is not { } mode || !double.IsFinite(offsetMs) || Math.Abs(offsetMs) > 1000)
+        if (Nba2K27GameModes.Normalize(modeId) is not { } mode || !double.IsFinite(correctionMs) || Math.Abs(correctionMs) > 1000)
             return;
         lock (_gate)
         {
             var current = TryLoadGameSettings() ?? new Nba2K27GameSettings();
+            var timings = current.ModeShotTimings is null
+                ? new Dictionary<string, Dictionary<string, double>>()
+                : new Dictionary<string, Dictionary<string, double>>(current.ModeShotTimings);
+            // Rewrite the entry last, so the oldest ones are dropped first.
+            var shots = (timings.GetValueOrDefault(mode) ?? []).Where(shot => shot.Key != shotKey)
+                .TakeLast(Nba2K27GameSettings.MaximumShotTimings - 1).ToDictionary();
+            shots[shotKey] = correctionMs;
+            timings[mode] = shots;
             var offsets = current.ModeTimingOffsets is null
                 ? new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, double>(current.ModeTimingOffsets, StringComparer.OrdinalIgnoreCase);
-            offsets[mode] = offsetMs;
-            SaveGameSettings(current with { ModeTimingOffsets = offsets });
+            offsets[mode] = Nba2K27GameSettings.Median(shots.Values);
+            SaveGameSettings(current with { ModeTimingOffsets = offsets, ModeShotTimings = timings });
         }
     }
 

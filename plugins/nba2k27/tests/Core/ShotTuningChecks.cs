@@ -291,7 +291,7 @@ internal static class ShotTuningChecks
             }
 
             // Saving Theater's baseline lets a second jumper inherit +64.5 ms when switching into Theater.
-            store.RecordModeTimingOffset("theater", 64.5);
+            store.RecordModeTiming("theater", "magic", 64.5);
             ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
                 ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("theater"))!.Value);
             ivp.SelectProfile(stretch.Id);
@@ -303,10 +303,52 @@ internal static class ShotTuningChecks
             ivp.SelectProfile(magic.Id);
             if (ivp.InitialFeedbackCorrection(crewSettings, crewKey) is not null)
                 throw new Exception("Unrelated CrewHQ baseline inherited Theater timing.");
+            ModeDelayChecks();
             GameModeAutoDetectionChecks();
             Console.WriteLine("PASS Game mode isolation, player menu icons, mode baseline inheritance, relative shot deltas, and auto-check.");
         }
         finally { dir.Delete(recursive: true); }
+    }
+
+    private static void ModeDelayChecks()
+    {
+        var dir = Directory.CreateTempSubdirectory("AccessRelay.ModeDelay.");
+        try
+        {
+            var store = new Nba2K27ShotProfileStore(dir.FullName);
+            void Expect(string mode, string shot, double? expected, string reason)
+            {
+                double? actual = store.TryLoadGameSettings()?.StartingCorrection(mode, shot);
+                if (actual != expected) throw new Exception($"{reason}: {actual} instead of {expected}.");
+            }
+            // Files from earlier versions only hold the last value tuned in each mode.
+            store.SaveGameSettings(new(GameMode: "theater", ModeTimingOffsets: new() { ["street-kings"] = 95 }));
+            Expect("street-kings", "center", 95, "An earlier saved mode value was lost");
+            store.RecordModeTiming("crew-hq", "center", -26);
+            store.RecordModeTiming("theater", "center", 50);
+            Expect("theater", "guard", 50, "A new jump shot did not start from the mode's delay");
+            // The guard releases 10 ms later than the center in CrewHQ, so also in Theater.
+            store.RecordModeTiming("crew-hq", "guard", -16);
+            Expect("theater", "guard", 60, "A jump shot's own timing did not follow it into another mode");
+            Expect("theater", "center", 50, "Tuning another jump shot changed a saved starting point");
+            Expect("theater", "wing", 50, "One jump shot's timing leaked into the mode's delay");
+            Expect("rec", "guard", null, "A mode without any result received a starting point");
+            store.RecordModeTiming("theater", "guard", 61);
+            Expect("theater", "guard", 61, "A measured starting point was replaced by an estimate");
+            var saved = store.TryLoadGameSettings()!;
+            if (saved.ModeTimingOffsets!["theater"] != 55.5 || saved.ModeTimingOffsets["crew-hq"] != -21 ||
+                saved.ModeTimingOffsets["street-kings"] != 95 || saved.GameMode != "theater")
+                throw new Exception("The mode's own delay did not combine every jump shot tuned there.");
+            // Saving the meter appearance keeps both, and the file stays bounded.
+            store.SaveGameSettings(new(ShotMeterSize: "Large", GameMode: "crew-hq"));
+            Expect("theater", "guard", 61, "Saving game settings discarded the jump-shot timing");
+            for (int i = 0; i < 200; i++) store.RecordModeTiming("theater", "shot" + i, i);
+            if (store.TryLoadGameSettings()!.ModeShotTimings!["theater"].Count != 64)
+                throw new Exception("Saved jump-shot timings were not limited.");
+            Expect("theater", "shot199", 199, "The newest jump shot was dropped");
+        }
+        finally { dir.Delete(recursive: true); }
+        Console.WriteLine("PASS Mode delay stays separate from each jump shot's own timing.");
     }
 
     private static void GameModeAutoDetectionChecks()

@@ -25,8 +25,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         internal readonly NbaLiveTiming MatchDistance = new(false, minimalGreen), Unlabeled = new(false, minimalGreen);
         internal NbaLiveTiming? Track;
         internal int Direction, TempoDirection, Excellent, VerifiedTops, BaselineFinishes;
-        internal bool SettledAt(double correction) =>
-            BaselineFinishes > 0 && Track?.ExpectedCorrection == correction;
         private long _lastEvidence, _generation;
         private string? _key, _run;
         private Guid? _profile;
@@ -167,7 +165,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var active = context.Settings;
         double savedTiming = active.FeedbackCorrection(latestReceipt.ConfigurationKey, true);
         bool saveGroup = false;
-        bool shareMatch = false;
         bool rhythmMode = active.PluginAssistance is { } modeJson
             && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
         var opening = evidence?.Timing.Find(latestReceipt.SessionGeneration, latestReceipt.ShotToken);
@@ -207,7 +204,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var assignedTrigger = context.AssignedTrigger;
         var meterSettings = profile?.ResolveMeter(active) ?? NbaMeterSettings.Read(active);
         string? activeModeId = Nba2K27GameModes.Normalize(meterSettings.GameMode);
-        bool competitiveMode = Nba2K27GameModes.Find(activeModeId)?.IsCompetitive == true;
         bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming;
         int required = meterSettings.ConsecutiveMissesRequired;
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
@@ -216,6 +212,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             ? Stopwatch.GetElapsedTime(latestReceipt.ActualStartedTimestamp, latestReceipt.ActualAnchorTimestamp).TotalMilliseconds
             : null;
         bool strokeClamped = expectedPreAnchorMs > 0 && actualPreAnchorMs + 2.5 < expectedPreAnchorMs;
+        bool shareMatch = false;
         double backupDelta = 0;
         string? learningBlocked = read.Disposition ?? (!current ? "A newer attempt or session superseded this grade."
             : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
@@ -341,20 +338,12 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 }
                 // A streamed frame can miss the peak. Honor the grade without
                 // promoting this frame to a verified backup release.
-                else if (competitiveMode) adjustmentMethod = "gameGrade";
-                else if (position == "short") effectiveTiming = "slightlyEarly";
-                else if (position == "reversed") effectiveTiming = "slightlyLate";
-                else
-                {
-                    history.Unclear();
-                    effectiveTiming = "unresolved";
-                    return Plan(null, "2K reported Excellent. The final fill position was unclear, so timing was held.");
-                }
+                else adjustmentMethod = "gameGrade";
             }
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
                 read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track, finish: finish,
-                consecutiveMissesRequired: required, response: response, competitiveMode: competitiveMode);
+                consecutiveMissesRequired: required, response: response);
             calculation = track?.Calculation;
             observations = track?.Observations ?? default;
             adjustmentMethod ??= track?.Method;
@@ -366,9 +355,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             history.Confirm(read.CaptureTicks, baselineEligible && finish!.VerifiedTop, baselineEligible && settledNearRim);
             string note = adjustmentMethod == "settled" ? "The fill settled near the top. " :
                 adjustmentMethod == "uncertainty" ? "The gap is within the meter’s measurement uncertainty. " :
-                adjustmentMethod == "recovery" ? "Returning to a previously successful release. " :
-                effectiveTiming == read.Timing ? "" : effectiveTiming == "slightlyEarly"
-                ? "2K reported Excellent. The fill stopped short. " : "2K reported Excellent. The fill backed away from the top. ";
+                adjustmentMethod == "recovery" ? "Returning to a previously successful release. " : "";
             if (isolated)
             {
                 string group = opening?.PostFade == true ? "Post fade" : minimalGreen ? "Minimal-green" : opening?.Variant is not null ? "Pose-specific" :
@@ -377,26 +364,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     return Plan(null, group + " shot recorded. Timing held.");
                 if (minimalGreen) minimalGreenNext = step.Timing.NextCorrectionMs;
                 else movingNext = step.Timing.NextCorrectionMs;
-                // A measured miss can contain both a common delay and a
-                // shot-specific error. Use the minimum squared change to
-                // those two terms (equal shares) until a settled stationary
-                // shot establishes the current base. First undo any opposing
-                // local offset. The group's own target always moves in full.
-                // Named competitive modes keep learned shot groups independent.
-                if (!competitiveMode && opening?.Competitive == true && variant is not null && MeasuredMatchChange() &&
-                    !_standing.SettledAt(currentTiming))
-                {
-                    double delta = step.Timing.DeltaMs;
-                    double common = offset * delta < 0
-                        ? Math.CopySign(Math.Max(0, Math.Abs(delta) - Math.Abs(offset)), delta) : delta;
-                    double shift = Math.Round(common / (2 * NbaLiveTiming.Quantum)) * NbaLiveTiming.Quantum;
-                    if (shift != 0 && context.CanAdjust(currentTiming + shift))
-                    {
-                        shareMatch = true;
-                        return Plan(currentTiming + shift, group + " shot. " + note + step.Message,
-                            step.SuggestedPracticeTempoMs);
-                    }
-                }
+                // Learned shot groups stay independent. One shot type's miss
+                // never moves the timing shared by the others.
                 var preset = meterSettings.TimingPresets?.GetValueOrDefault(latestReceipt.ConfigurationKey);
                 double? savedGroup = variant is not null
                     ? preset?.Variants is { } values && values.TryGetValue(variant, out double value) ? value : null
@@ -409,7 +378,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             }
             // Ask Studio to save each accepted shared adjustment, including a
             // matching cold start or an earlier correction whose write failed.
-            shareMatch = !competitiveMode && (activeModeId is not null || opening?.Competitive == true) &&
+            shareMatch = (activeModeId is not null || opening?.Competitive == true) &&
                 step.Changed && !strokeClamped &&
                 (activeModeId is not null || MeasuredMatchChange());
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
@@ -455,7 +424,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 evidence!.Timing.PublishTiming(latestReceipt, shared, projection);
                 published = true;
                 if (activeModeId is not null && profile?.MeterTimingDirectory is { } dir)
-                    new Nba2K27ShotProfileStore(dir).RecordModeTimingOffset(activeModeId, shared);
+                    new Nba2K27ShotProfileStore(dir).RecordModeTiming(activeModeId, meterSettings.ShotGroupKey(profile, active), shared);
                 bool hasPresets = projection is not { Moving: null, MinimalGreen: null, Variants: null };
                 if (!hasPresets && activeModeId is null) return null;
                 var updated = hasPresets ? meterSettings.WithTimingPreset(latestReceipt.ConfigurationKey, projection) : meterSettings;

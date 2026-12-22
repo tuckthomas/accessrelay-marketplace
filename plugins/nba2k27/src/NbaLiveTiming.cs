@@ -53,6 +53,8 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private bool _mixed;
     private int _lastAdjustment;
     private double _fineStep;
+    // Consecutive corrections in one direction, and Excellent grades so far.
+    private int _sameDirection, _excellent;
     internal void StopAcceleration()
     {
         FullMissRun = 0;
@@ -70,6 +72,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         Calculation = null;
         StopAcceleration();
         _lastAdjustment = 0;
+        _sameDirection = 0;
         _fineStep = 0;
         _mixed = false;
     }
@@ -175,7 +178,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
-        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, bool competitiveMode = false)
+        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
@@ -184,7 +187,11 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (clamped || timing == "excellent")
         {
             Restart();
-            if (!clamped) ExpectedCorrection = current;
+            if (!clamped)
+            {
+                ExpectedCorrection = current;
+                _excellent++;
+            }
             return step;
         }
         int full = FullDirection(timing);
@@ -246,7 +253,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (!minimalGreen && opposite is { } boundary && measured is { } estimateMs &&
             response is { ReliableFinish: true } &&
             (method is "learned" or "learnedTravel" ||
-                (competitiveMode && method == "travel" && Math.Abs(FullMissRun) >= 2)) &&
+                (method == "travel" && Math.Abs(FullMissRun) >= 2)) &&
             (required == 1 || Observations.Gaps >= 2 || streak > required) &&
             estimateMs >= Math.Abs(boundary - current))
         {
@@ -263,7 +270,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         bool reversal = _lastAdjustment == -direction;
         if (_mixed || reversal) _fineStep = _fineStep == 0 ? .5 : Math.Max(quantum, _fineStep / 2);
         else if (!minimalGreen || !opposite.HasValue) _fineStep = 0;
+        _sameDirection = _lastAdjustment == direction ? _sameDirection + 1 : 1;
         _lastAdjustment = direction;
+        // Nothing has worked here yet, so repeated full misses in one direction
+        // mean the base timing is far off. Delay differs by up to 120 ms
+        // between game modes, too far for steps of half a frame.
+        bool searching = !minimalGreen && !slight && !_mixed && !opposite.HasValue && _sameDirection > 1 &&
+            _excellent < 2 && response is { SuccessfulLowMs: null };
         double magnitude;
         if (measured is { } estimate)
             magnitude = estimate;
@@ -299,12 +312,22 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             if (half < magnitude) BracketDecision = "narrowed";
             magnitude = Math.Min(half, magnitude);
         }
-        // Limit a single streamed result to about half a 60 Hz frame.
-        const double maxMatchStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
-        if (competitiveMode && magnitude > maxMatchStep)
+        // Limit a single streamed result to about half a 60 Hz frame. While
+        // searching, double that for each further miss, up to the time a
+        // shortfall measured. A reversal shows only a few milliseconds of its
+        // error, and a gap without a speed has no time at all. For those,
+        // repeated grades set a minimum step instead.
+        double maxStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
+        if (searching)
         {
-            magnitude = maxMatchStep;
-            BracketDecision = "matchStepLimited";
+            double limit = maxStep * (_sameDirection == 2 ? 2 : 4);
+            if (earlier || Method is "grade" or "proportional") magnitude = Math.Max(magnitude, limit / 2);
+            maxStep = limit;
+        }
+        if (magnitude > maxStep)
+        {
+            magnitude = maxStep;
+            BracketDecision = "stepLimited";
         }
         double next = current + direction * magnitude;
         ExpectedCorrection = next;

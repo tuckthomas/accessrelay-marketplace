@@ -90,7 +90,7 @@ internal sealed class NbaShotTiming
     private string? _predictorKey;
     private bool _modeActive;
     private Dictionary<string, double>? _seedDeltas;
-    private volatile VisionActionReceipt? _confirmed;
+    private volatile (long Generation, long Token)[] _confirmed = [];
     internal volatile NbaPoseOptions? PoseOptions;
 
     internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter, Nba2K27ShotProfile? profile = null)
@@ -98,7 +98,7 @@ internal sealed class NbaShotTiming
         _predictorKey = key;
         _modeActive = Nba2K27GameModes.Find(meter.GameMode) is not null;
         PoseOptions = meter.PoseOptions;
-        _confirmed = null;
+        _confirmed = [];
         _layout = null;
         Array.Clear(_attempts);
         double shared = (profile is not null ? profile.InitialCorrectionForMode(meter, settings, key) : null)
@@ -363,7 +363,8 @@ internal sealed class NbaShotTiming
     internal void Applied(VisionActionReceipt receipt, double shared, double? moving, double? minimalGreen = null) =>
         PublishTiming(receipt, shared, Project(receipt, shared, moving, minimalGreen, shareMatch: false));
 
-    internal void Confirm(VisionActionReceipt receipt) => _confirmed = receipt;
-    internal bool Confirmed(long generation, long token) =>
-        _confirmed is { } shot && shot.SessionGeneration == generation && shot.ShotToken == token;
+    // Two grades can be read before the next press asks for them.
+    internal void Confirm(VisionActionReceipt receipt) =>
+        _confirmed = [.. _confirmed.TakeLast(HistorySize - 1), (receipt.SessionGeneration, receipt.ShotToken)];
+    internal bool Confirmed(long generation, long token) => _confirmed.Contains((generation, token));
 }
