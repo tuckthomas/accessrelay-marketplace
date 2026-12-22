@@ -31,7 +31,7 @@ AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://githu
 2. Choose **Install**. After installation, use **Open** on the game card for live tools or **Open training** for its training workspace.
 3. For an existing installation, choose **Review updates** to update one or more packages. **Later** leaves the installed versions in place.
 
-If Studio reports an unsupported runtime contract, [update Studio](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/windows-updates.md) first. Then return to **Add-Ons** and retry the package update.
+If Studio reports an unsupported runtime contract, [update Studio](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md) first. Then return to **Add-Ons** and retry the package update.
 
 ## NBA 2K27
 
