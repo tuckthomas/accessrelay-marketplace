@@ -43,6 +43,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const hasDraft = Object.keys(draft).length !== 0;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [startingDiagnostics, setStartingDiagnostics] = useState(false);
+  const [diagnosticError, setDiagnosticError] = useState('');
   const [copying, setCopying] = useState(false);
   const profileEpoch = useRef(0);
   const rearmProfile = useRef('');
@@ -151,14 +153,19 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       await run('diagnosticStop').catch(() => {});
       return;
     }
+    // Recording only observes. It never waits for other actions or changes a running session,
+    // and it uses the saved settings, so unsaved edits stay as they are.
+    setStartingDiagnostics(true); setDiagnosticError('');
     try {
-      if (!session.running || session.modelReady === false) {
-        if (session.running) await run('stop');
-        if (!saved.pluginAssistance?.enabled) await save();
-        await run('start', { loadModel: true, armed: false });
+      if (!session.running && !working) {
+        const analyze = !!profile?.usesShotMeter;
+        if (analyze && !saved.pluginAssistance?.enabled) await save();
+        await run('start', { loadModel: analyze, armed: false });
       }
-      await run('diagnosticStart');
-    } catch { /* shown beside actions */ }
+      await commandRef.current('diagnosticStart', undefined);
+    } catch (e) {
+      if (lifecycle.current.mounted) { setError(''); setDiagnosticError(e instanceof Error ? e.message : String(e)); }
+    } finally { if (lifecycle.current.mounted) setStartingDiagnostics(false); }
   }
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
@@ -293,8 +300,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
     </div>
   );
-
-  const diagnosticsReady = session.running ? !session.sourceStale : (!!profile?.usesShotMeter && !!source && !dirty);
 
   return <div className="page-stack meter-workflow">
     <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
@@ -529,8 +534,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       </p>
       <div className="button-group">
         <Button active={recordingDiagnostics} aria-pressed={undefined}
-          disabled={savingDiagnostics || (!recordingDiagnostics && (working || !diagnosticsReady || !!s.stopping || !!s.training?.isRecording))}
-          busy={busy === 'diagnosticStart' || busy === 'start' || busy === 'signalConfigure'}
+          busy={startingDiagnostics}
           onClick={() => void toggleDiagnostics()}>
           {recordingDiagnostics ? 'Stop diagnostic recording' : 'Record diagnostics'}
         </Button>
@@ -538,6 +542,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
           <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
         )}
       </div>
+      {diagnosticError && <Notice tone="danger">{diagnosticError}</Notice>}
       {diagnostic && (
         <div className="stack-sm">
           <StatusText live>{diagnostic.message}</StatusText>

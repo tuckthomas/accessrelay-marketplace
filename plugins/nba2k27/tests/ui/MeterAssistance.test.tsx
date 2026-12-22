@@ -619,12 +619,49 @@ describe('live meter assistance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStop', undefined));
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: { ...diagnostic, isRecording: false } }} command={command} />);
-    expect((screen.getByRole('button', { name: 'Record diagnostics' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Record diagnostics' }) as HTMLButtonElement).disabled).toBe(false);
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, diagnosticShotClips: true, diagnosticRecording: { ...diagnostic, isRecording: false, isFinalized: true } }} command={command} />);
     expect(screen.getByText('2 clips saved · 80 unique frames saved · 3 frames skipped')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open diagnostic folder' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('openDiagnosticFolder', undefined));
     expect(command.mock.calls.some(([action]) => action === 'armedSet')).toBe(false);
+  });
+  it.each([
+    ['the picture is still', { session: { running: true, modelReady: true, sourceStale: true } }],
+    ['another action is running', { busy: true }],
+    ['detection is only previewing', { session: { running: true, modelReady: false } }],
+    ['the last recording is saving', { diagnosticRecording: { isRecording: false, isFinalized: false } }],
+  ])('records diagnostics without interrupting live assistance while %s', async (_, change) => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture();
+    render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true }, ...change }} command={command} />);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
+    await waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {});
+    expect(command.mock.calls).toEqual([['diagnosticStart', undefined]]);
+  });
+  it('records with the saved settings while other changes are unsaved, and keeps those changes', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture({
+      status: { session: { running: false }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }
+    });
+    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Consecutive misses required' }), { target: { value: '1' } });
+    expect(screen.getAllByRole('button', { name: 'Apply settings' })).not.toHaveLength(0);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', undefined));
+    expect(command.mock.calls).toEqual([['start', { loadModel: true, armed: false }], ['diagnosticStart', undefined]]);
+    expect(screen.getAllByRole('button', { name: 'Apply settings' })).not.toHaveLength(0);
+  });
+  it('says why diagnostics could not start next to the button, and lets you try again', async () => {
+    const command = vi.fn().mockRejectedValue(new Error('Connect to the Xbox first.')), state = fixture({ selectedSourceId: '' });
+    render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: false } }} command={command} />);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    const record = screen.getByRole('button', { name: 'Record diagnostics' }) as HTMLButtonElement;
+    fireEvent.click(record);
+    const reason = await screen.findByText('Connect to the Xbox first.');
+    expect(record.closest('details')!.contains(reason)).toBe(true);
+    expect(record.disabled).toBe(false);
   });
   it('auto-starts detection with assistance off when Record diagnostics is pressed while stopped', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture({
