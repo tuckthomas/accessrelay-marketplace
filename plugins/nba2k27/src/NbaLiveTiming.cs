@@ -175,7 +175,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
-        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null)
+        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, bool competitiveMode = false)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
@@ -244,7 +244,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             opposite = null;
         }
         if (!minimalGreen && opposite is { } boundary && measured is { } estimateMs &&
-            response is { ReliableFinish: true } && method is ("learned" or "learnedTravel") &&
+            response is { ReliableFinish: true } &&
+            (method is "learned" or "learnedTravel" ||
+                (competitiveMode && method == "travel" && Math.Abs(FullMissRun) >= 2)) &&
             (required == 1 || Observations.Gaps >= 2 || streak > required) &&
             estimateMs >= Math.Abs(boundary - current))
         {
@@ -296,6 +298,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             double half = Math.Min(gap, Math.Max(quantum, Math.Round(gap / (2 * quantum)) * quantum));
             if (half < magnitude) BracketDecision = "narrowed";
             magnitude = Math.Min(half, magnitude);
+        }
+        // Limit a single streamed result to about half a 60 Hz frame.
+        const double maxMatchStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
+        if (competitiveMode && magnitude > maxMatchStep)
+        {
+            magnitude = maxMatchStep;
+            BracketDecision = "matchStepLimited";
         }
         double next = current + direction * magnitude;
         ExpectedCorrection = next;

@@ -207,6 +207,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var assignedTrigger = context.AssignedTrigger;
         var meterSettings = profile?.ResolveMeter(active) ?? NbaMeterSettings.Read(active);
         string? activeModeId = Nba2K27GameModes.Normalize(meterSettings.GameMode);
+        bool competitiveMode = Nba2K27GameModes.Find(activeModeId)?.IsCompetitive == true;
         bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming;
         int required = meterSettings.ConsecutiveMissesRequired;
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
@@ -338,6 +339,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     effectiveTiming = "unresolved";
                     return Plan(null, "2K reported Excellent. The fill movement was uncertain, so timing was held.");
                 }
+                // A streamed frame can miss the peak. Honor the grade without
+                // promoting this frame to a verified backup release.
+                else if (competitiveMode) adjustmentMethod = "gameGrade";
                 else if (position == "short") effectiveTiming = "slightlyEarly";
                 else if (position == "reversed") effectiveTiming = "slightlyLate";
                 else
@@ -350,7 +354,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
                 read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track, finish: finish,
-                consecutiveMissesRequired: required, response: response);
+                consecutiveMissesRequired: required, response: response, competitiveMode: competitiveMode);
             calculation = track?.Calculation;
             observations = track?.Observations ?? default;
             adjustmentMethod ??= track?.Method;
@@ -378,7 +382,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 // those two terms (equal shares) until a settled stationary
                 // shot establishes the current base. First undo any opposing
                 // local offset. The group's own target always moves in full.
-                if (opening?.Competitive == true && variant is not null && MeasuredMatchChange() &&
+                // Named competitive modes keep learned shot groups independent.
+                if (!competitiveMode && opening?.Competitive == true && variant is not null && MeasuredMatchChange() &&
                     !_standing.SettledAt(currentTiming))
                 {
                     double delta = step.Timing.DeltaMs;
@@ -404,7 +409,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             }
             // Ask Studio to save each accepted shared adjustment, including a
             // matching cold start or an earlier correction whose write failed.
-            shareMatch = (activeModeId is not null || opening?.Competitive == true) &&
+            shareMatch = !competitiveMode && (activeModeId is not null || opening?.Competitive == true) &&
                 step.Changed && !strokeClamped &&
                 (activeModeId is not null || MeasuredMatchChange());
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);

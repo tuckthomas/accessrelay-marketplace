@@ -459,7 +459,13 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         double tau = forecast.Tau, uncertainty = forecast.Uncertainty;
         double confidence = Math.Clamp(meter.Score, 0, 1);
-        if (tau < 0)
+        // A rising fill can pass the raw target while a previously qualified
+        // shot still has time left on its group-specific release.
+        double groupOffset = _opening?.Offset ?? 0;
+        bool pendingRelease = _forecasted && measuredRise && adjacent &&
+            Action.Kind == VisionActionKind.RightStickStroke && tau + groupOffset > 0 &&
+            (captureTicks - _lastForecast) * 1000d / Stopwatch.Frequency <= Math.Min(IdentityGraceMs, settings.MaximumFrameAgeMs);
+        if (tau < 0 && !pendingRelease)
         {
             if (_forecasted) return Fail("The forecast target passed without a validated completion. Return to neutral.", meter, velocity);
             if (meter.Progress >= configuration.TargetProgress && double.IsFinite(_bestUncertainty)) return UnforecastedCompletion(meter, velocity);
@@ -485,7 +491,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // The host adds the shared saved correction once. Apply only the learned
         // difference for the group selected before the first forecast. A
         // backup already includes the correction of its verified reference.
-        tau += _opening?.Offset ?? 0;
+        tau += groupOffset;
         if (tau < 0) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
         // An accelerating fit can briefly put the target in the past while the fill
         // is still near the bottom. Sending that estimate would cancel the physical
