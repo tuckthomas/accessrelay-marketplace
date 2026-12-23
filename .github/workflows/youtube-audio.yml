@@ -1,0 +1,49 @@
+name: YouTube links add-on
+on:
+  push:
+    paths: ['plugins/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py', '.github/workflows/youtube-audio.yml']
+  pull_request:
+    paths: ['plugins/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py', '.github/workflows/youtube-audio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AccessRelayMarketplace-Source
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: AccessRelayMarketplace-Source
+      - uses: actions/checkout@v5
+        with:
+          repository: tuckthomas/accessrelay-studio
+          path: AccessRelayStudio-Source
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check links, downloads, limits and the real tools
+        run: |
+          $checks = 'plugins/youtube-audio/tests/YouTubeAudioVerification.csproj'
+          dotnet run --project $checks -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project $checks -c Release --no-build -- --live "$env:RUNNER_TEMP/youtube"
+      - name: Build the package and load it the way Studio does
+        run: |
+          # Publishing here only changes this checkout. It checks the exact files that a release would contain.
+          $version = ([xml](Get-Content plugins/youtube-audio/accessrelay.youtube-audio.csproj)).Project.PropertyGroup.Version
+          $pack = "packages/youtube-audio/$version"
+          if (-not (Test-Path "$pack/pack.json")) {
+            python tools/package_youtube_audio.py --publish
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python tools/validate.py --package youtube-audio
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification -c Release -- --installed-audio-source "$pack/pack.json"

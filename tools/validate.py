@@ -8,6 +8,7 @@ from package_sources import implementation_files
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
+parser.add_argument('--package', help='Validate only this package id.')
 args = parser.parse_args()
 
 root = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ for item in catalog['entries']:
     identity = (item['id'], item['version'])
     assert identity not in seen
     seen.add(identity)
+    if args.package and item['id'] != args.package: continue
     assert item['kind'] in ('script', 'plugin', 'controller-profile', 'training-plugin')
     assert item['manifestPath'] == f"packages/{item['id']}/{item['version']}/pack.json"
     path = root / item['manifestPath']
@@ -65,20 +67,31 @@ for item in catalog['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 21)
+        assert runtime['contractVersion'] in range(1, 22)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
-        for key, kind in [('assembly','runtime'), ('uiEntry','ui'), ('trainingEntry','workflow'), ('auditEntry','workflow'), ('experimentsEntry','workflow')]:
-            assert declared[runtime[key]] == kind
-        assert runtime['modelDirectory'] == 'capture-models'
+        assert declared[runtime['assembly']] == 'runtime'
+        if manifest.get('gameId'):
+            for key, kind in [('uiEntry','ui'), ('trainingEntry','workflow'), ('auditEntry','workflow'), ('experimentsEntry','workflow')]:
+                assert declared[runtime[key]] == kind
+            assert runtime['modelDirectory'] == 'capture-models'
+        else:
+            # Supplies audio to the Voice page and belongs to no game.
+            assert runtime['contractVersion'] >= 21 and item['kind'] == 'plugin'
+            assert all(runtime.get(key, '') == '' for key in ('uiEntry', 'trainingEntry', 'auditEntry', 'experimentsEntry', 'modelDirectory'))
+            assert set(declared.values()) <= {'runtime', 'data'} and not manifest['bindings']
         provenance = json.loads((path.parent / 'data/source.json').read_text())
         assert provenance['contractVersion'] == runtime['contractVersion']
-        assert provenance['plugin'] == "plugins/" + manifest['gameId']
+        assert provenance['plugin'] == "plugins/" + (manifest.get('gameId') or manifest['id'])
         plugin = (root / provenance['plugin']).resolve()
         assert plugin.parent == (root / 'plugins').resolve() and provenance['sources']
         if not args.catalog_only:
             expected = {file.relative_to(root).as_posix() for file in implementation_files(plugin)}
             assert set(provenance['sources']) == expected, 'Package source inventory changed. Publish a new immutable version.'
-            assert json.loads((plugin / 'package.json').read_text(encoding='utf-8'))['version'] == manifest['version']
+            if (plugin / 'package.json').is_file():
+                source_version = json.loads((plugin / 'package.json').read_text(encoding='utf-8'))['version']
+            else:
+                source_version = re.search(r'<Version>([^<]+)</Version>', next(plugin.glob('*.csproj')).read_text(encoding='utf-8'))[1]
+            assert source_version == manifest['version']
         for name, digest in provenance['sources'].items():
             source = (root / name).resolve()
             assert source.is_relative_to(plugin), name
@@ -92,4 +105,6 @@ for item in catalog['entries']:
         files = {str(f.relative_to(path.parent)).replace('\\','/') for f in path.parent.rglob('*') if f.is_file()}
         assert files == set(declared) | {'pack.json'}, 'Unlisted package resources'
 scope = "catalog assets" if args.catalog_only else "catalog assets and current source hashes"
-print(f"SUCCESS: {len(seen)} versioned marketplace packages validated ({scope}).")
+checked = sum(not args.package or package == args.package for package, _ in seen)
+assert checked or not args.package, 'That package is not listed.'
+print(f"SUCCESS: {checked} versioned marketplace packages validated ({scope}).")

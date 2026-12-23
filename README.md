@@ -23,6 +23,7 @@ AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://githu
 - **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Add-Ons page and check for updates.
 - **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
 - **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
+- **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It is built from source and is not listed in the catalog.
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
 
 ## Install an add-on
@@ -143,6 +144,7 @@ plugins/nba2k27/
   tests/                       Runtime, interface, Python, and desktop checks
   docs/                        Setup, recording, and training guides
   notices/                     Capture model sources and licenses
+plugins/youtube-audio/         YouTube links for the Voice page
 tools/                         Package builder, model installer, and validator
 docs/                          Benchmark reports and evaluation results
 ```
