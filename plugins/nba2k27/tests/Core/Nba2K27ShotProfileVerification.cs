@@ -14,6 +14,7 @@ internal static class Nba2K27ShotProfileVerification
         CameraViewsAndMigration();
         ProfileMigrationChecks.Run();
         PluginOwnsProfileData();
+        Nicknames();
         SharedGameSettingsAcrossProfiles();
         GoatBuildValidationAndPersistence();
     }
@@ -44,6 +45,28 @@ internal static class Nba2K27ShotProfileVerification
         Check(copy.Id != original.Id, "Duplicating a plugin profile creates a new identity.");
         plugin.DeleteProfile(copy.Id);
         Check(plugin.SelectedProfile is null && plugin.Profiles.Count == 1, "Deleting the selected plugin profile leaves other saved data intact.");
+    });
+
+    private static void Nicknames() => WithDirectory(directory =>
+    {
+        IVisionGamePlugin plugin = new Nba2K27VisionPlugin(directory);
+        Nba2K27ShotProfile Save(Nba2K27ShotProfile p) => (Nba2K27ShotProfile)plugin.SaveProfile(System.Text.Json.JsonSerializer.SerializeToElement(p), "").ExportProfile();
+        var plain = Save(Complete());
+        Equal("Custom - Point Guard - 6'6 (6'6 WS)", plain.Name);
+        var named = Save(plain with { Nickname = "  Quick pull-up " });
+        Equal("Quick pull-up", named.Nickname);
+        Equal("Quick pull-up · Custom - Point Guard - 6'6 (6'6 WS)", named.Name);
+        Equal(plain.ConfigurationFingerprint, named.ConfigurationFingerprint);
+        var copies = Enumerable.Range(0, 2).Select(_ => (Nba2K27ShotProfile)plugin.DuplicateProfile(plain.Id, "Copy").ExportProfile()).ToArray();
+        Equal("Quick pull-up copy", copies[0].Nickname);
+        Equal("Quick pull-up copy 2", copies[1].Nickname);
+        var other = Save(copies[0] with { Nickname = "Deep threes", Base = "Another base" });
+        Equal("Another base", ((Nba2K27ShotProfile)new Nba2K27VisionPlugin(directory).Profiles.Single(p => p.Id == other.Id)).Base);
+        Equal(plain.Base, ((Nba2K27ShotProfile)plugin.Profiles.Single(p => p.Id == plain.Id)).Base);
+        Expect<InvalidDataException>(() => Save(plain with { Nickname = new string('a', 33) }));
+        string longest = new('a', 32);
+        Check(((Nba2K27ShotProfile)plugin.DuplicateProfile(Save(plain with { Nickname = longest }).Id, "Copy").ExportProfile()).Nickname.Length == 32, "A copy of a long nickname is too long.");
+        Equal("Copy", ((Nba2K27ShotProfile)plugin.DuplicateProfile(Save(plain with { Nickname = "" }).Id, "Copy").ExportProfile()).Nickname);
     });
 
     private static Nba2K27ShotProfile Complete(string name = "Standing jumper") =>

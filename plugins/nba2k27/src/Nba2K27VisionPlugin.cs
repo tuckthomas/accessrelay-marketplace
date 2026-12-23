@@ -161,7 +161,8 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         if (profile.Id == Guid.Empty) profile = profile with { Id = Guid.NewGuid() };
         // The migration metadata belongs to the saved profile, never the editor.
         profile = profile with { LegacySetup = _profiles.FirstOrDefault(p => p.Id == profile.Id)?.LegacySetup };
-        profile = profile with { Position = profile.EffectivePosition, Name = profile.InferredName };
+        profile = profile with { Position = profile.EffectivePosition, Nickname = (profile.Nickname ?? "").Trim() };
+        profile = profile with { Name = profile.InferredName };
         profile.Validate();
         if (expectedFingerprint.Length != 0 && _profiles.Any(item => item.Id == profile.Id)
             && _store.Load(profile.Id).ConfigurationFingerprint != expectedFingerprint)
@@ -172,7 +173,21 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public IVisionCaptureProfile DuplicateProfile(Guid id, string name)
     {
-        var copy = _store.Duplicate(id, name); Reload(); SelectProfile(copy.Id); return _selected!;
+        // The build name of a copy is the same, so its nickname is what tells the two apart.
+        var original = _store.Load(id);
+        original = original with { Position = original.EffectivePosition };
+        string nickname = (original.Nickname ?? "").Trim();
+        string Numbered(int n)
+        {
+            string ending = n == 1 ? "copy" : $"copy {n}";
+            int room = Nba2K27ShotProfile.MaximumNicknameLength - ending.Length - 1;
+            return nickname.Length == 0 ? char.ToUpperInvariant(ending[0]) + ending[1..] : $"{(nickname.Length > room ? nickname[..room].TrimEnd() : nickname)} {ending}";
+        }
+        string free = Enumerable.Range(1, _profiles.Length + 1).Select(Numbered)
+            .First(n => !_profiles.Any(p => string.Equals(p.Nickname, n, StringComparison.OrdinalIgnoreCase)));
+        var copy = original with { Id = Guid.NewGuid(), Nickname = free };
+        copy = copy with { Name = copy.InferredName };
+        _store.Save(copy); Reload(); SelectProfile(copy.Id); return _selected!;
     }
 
     public void DeleteProfile(Guid id)

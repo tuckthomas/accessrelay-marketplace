@@ -4,7 +4,7 @@ import {
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
 import {
-  DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, POSITIONS,
+  DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, MAX_NICKNAME_LENGTH, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, POSITIONS,
   findGoatBuild, formatFeetInches, inferProfileName, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
   normalizePosition, paddleTriggers, parseFeetInches, splitFeetInches, triggerLabels,
   type BuildType, type PositionCode,
@@ -187,6 +187,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const minWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight;
   const maxWingspan = activeGoat ? activeGoat.wingspanInches : activeHeight + MAX_WINGSPAN_OFFSET_INCHES;
   const inferredName = inferProfileName({
+    nickname: p.nickname,
     buildType: isGoat ? 'goat' : 'custom',
     goatBuild: activeGoat?.id,
     position: activePosition,
@@ -233,6 +234,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     const nextProfile = {
       ...p,
       name: inferredName,
+      nickname: (p.nickname ?? '').trim(),
       position: activePosition,
       isOnline: !!p.isOnline,
       buildType: isGoat ? 'goat' : 'custom',
@@ -290,9 +292,12 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
         {operation === 'delete' ? (
           <p>Delete <strong>{profile.name}</strong> from AccessRelay Studio?</p>
         ) : operation === 'copy' ? (
-          <p>Create a duplicate of <strong>{inferredName}</strong>?</p>
+          <p>Create a duplicate of <strong>{inferredName}</strong>? You can change its nickname afterward.</p>
         ) : (
           <>
+            <Field label="Nickname (optional)" hint="Shown before the build name. Use it to tell apart two shot setups for the same player.">
+              <Input value={p.nickname ?? ''} maxLength={MAX_NICKNAME_LENGTH} onChange={e => edit('nickname', e.target.value)} />
+            </Field>
             <Field label="Build Type">
               <div className="nba-build-type-switch" role="group" aria-label="Build Type">
                 <Button

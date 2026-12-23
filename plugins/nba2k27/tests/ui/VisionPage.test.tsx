@@ -163,6 +163,17 @@ describe('vision workflows', () => {
     expect(screen.getByText("Custom - Center - 6'11 (6'11 WS)")).toBeTruthy();
   });
 
+  it('saves a nickname in front of the build name', async () => {
+    const command = vi.fn().mockResolvedValue(profile);
+    render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: ' Quick pull-up ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
+      profile: expect.objectContaining({ nickname: 'Quick pull-up', name: expect.stringMatching(/^Quick pull-up · Custom - /) }),
+    })));
+  });
+
   it.each([true, false])('keeps the animation method when editing a training binding with meter visibility %s', async usesShotMeter => {
     const saved = { ...profile, usesShotMeter };
     const state = fixture({ selectedProfile: saved, profiles: [saved], supportsProfileControls: true });

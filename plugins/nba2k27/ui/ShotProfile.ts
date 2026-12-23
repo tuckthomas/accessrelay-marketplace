@@ -102,21 +102,26 @@ export function formatCompactFeetInches(inches: number) {
   return `${Math.floor(safe / 12)}'${safe % 12}`;
 }
 
+export const MAX_NICKNAME_LENGTH = 32;
+
 export function inferProfileName(params: {
+  nickname?: string | null;
   buildType: BuildType;
   goatBuild?: string | null;
   position?: string | null;
   heightInches: number;
   wingspanInches?: number | null;
 }) {
+  const nickname = params.nickname?.trim();
+  const prefix = nickname ? `${nickname} · ` : '';
   if (params.buildType === 'goat') {
     const preset = findGoatBuild(params.goatBuild) ?? GOAT_BUILDS[0];
-    return `GOAT - ${preset.name}`;
+    return `${prefix}GOAT - ${preset.name}`;
   }
   const pos = normalizePosition(params.position, params.heightInches);
   const h = Number.isFinite(params.heightInches) ? params.heightInches : 78;
   const w = typeof params.wingspanInches === 'number' && Number.isFinite(params.wingspanInches) ? params.wingspanInches : h;
-  return `Custom - ${positionDisplayName(pos)} - ${formatCompactFeetInches(h)} (${formatCompactFeetInches(w)} WS)`;
+  return `${prefix}Custom - ${positionDisplayName(pos)} - ${formatCompactFeetInches(h)} (${formatCompactFeetInches(w)} WS)`;
 }
 
 export function findGoatBuild(id?: string | null) {

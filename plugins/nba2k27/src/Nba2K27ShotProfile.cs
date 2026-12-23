@@ -17,7 +17,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     string Base, string UpperRelease1, string UpperRelease2, bool UsesShotMeter = false,
     string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "",
     bool IsOnline = false, int? WingspanInches = null, string BuildType = "custom", string GoatBuild = "",
-    string Position = "") : IVisionCaptureProfile
+    string Position = "", string Nickname = "") : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
@@ -32,11 +32,13 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         ? (Nba2K27GoatBuilds.Find(EffectiveGoatBuild)?.Position ?? "PG")
         : (NormalizePosition(Position) ?? InferLegacyPosition(HeightInches, Name));
     [JsonIgnore]
-    internal string InferredName => IsGoatBuild
+    internal string InferredName => string.IsNullOrWhiteSpace(Nickname) ? BuildName : $"{Nickname.Trim()} · {BuildName}";
+    private string BuildName => IsGoatBuild
         ? $"GOAT - {Nba2K27GoatBuilds.Find(EffectiveGoatBuild)?.Name ?? "Unknown"}"
         : $"Custom - {PositionDisplayName(EffectivePosition)} - {FormatCompactHeight(HeightInches)} ({FormatCompactHeight(EffectiveWingspanInches)} WS)";
 
     public const int MaximumProfiles = 64;
+    public const int MaximumNicknameLength = 32;
     // NBA 2K27 MyPLAYER Builder height (5' 9"–7' 4") and wingspan (height to height + 6", up to 7' 10").
     public const int MinimumHeightInches = 69;
     public const int MaximumHeightInches = 88;
@@ -55,6 +57,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         if (Id == Guid.Empty) throw new InvalidDataException("A shot profile needs an ID.");
         CheckLabel(Name, 80, "Shot profile name");
+        CheckOptionalLabel(Nickname ?? "", MaximumNicknameLength, "Nickname");
         if (EffectiveBuildType is not ("custom" or "goat"))
             throw new InvalidDataException("Build Type must be Custom or GOAT.");
         if (!string.IsNullOrWhiteSpace(Position) && NormalizePosition(Position) is null)
