@@ -6,7 +6,7 @@ Common NBA 2K27 dribble moves as Lua scripts for AccessRelay Studio. One button 
 > or for accessibility. This pack is made for offline modes.
 
 **Status: not yet tested in the game.** Automated tests confirm the inputs Studio sends. The timings are guesses, and
-each move still needs ten tries per hand in Practice. The pack is not in the catalog until that is done.
+each move still needs ten tries per hand in Practice. The Marketplace listing says so too.
 
 | Move | What it sends, with the ball in the right hand | In Practice, right / left |
 | --- | --- | --- |
@@ -35,12 +35,12 @@ which gives no timings.
 
 Size up always starts from the starting ball hand.
 
-## Try it before it is listed
+## Add the moves
 
-You need a Studio build that shows **Moves** under **Controller → Plugins** for a script pack.
+You need Studio 1.9.0-beta.62 or later.
 
-1. Get this repository, then open **Controller → Plugins → Import package** in Studio.
-2. Choose `packages/nba2k27-dribble-moves/1.0.0/pack.json`.
+1. Install **Dribble Moves** from **Marketplace** in Studio.
+2. Open **Controller → Plugins** and choose the pack.
 3. Tick the moves you want, pick a button for each, and choose **Add moves**.
 
 ## Change a move

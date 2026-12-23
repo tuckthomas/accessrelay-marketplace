@@ -22,6 +22,23 @@
       "nativeCode": true,
       "coverPath": "packages/nba2k27/2.1.55/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
+    },
+    {
+      "id": "nba2k27-dribble-moves",
+      "name": "Dribble Moves",
+      "description": "Common NBA 2K27 dribble moves, one button each: crossover, between the legs, behind the back, hesitation, in and out, stepback, spins, escape, breakdown, size-up and your own combo. Paddles work well. Not tried in 2K yet: timings are starting points, so adjust them in Practice. Made for offline modes. 2K bans accounts for scripts that manipulate input, and names no exception for any mode.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "script",
+      "gameId": "nba2k27",
+      "license": "0BSD",
+      "manifestPath": "packages/nba2k27-dribble-moves/1.0.0/pack.json",
+      "manifestSha256": "54ac51ec970e3ef6aa6bff77d7e761a0df0179b9c029b25f61d0a89c9ff5669a",
+      "tags": [
+        "nba2k27",
+        "dribble",
+        "lua"
+      ]
     }
   ]
 }
