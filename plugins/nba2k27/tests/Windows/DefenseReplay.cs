@@ -97,6 +97,21 @@ internal static class DefenseReplay
         Console.WriteLine($"Replayed {scans.Length} scans, {spent / scans.Length:0.00} ms each.");
     }
 
+    /// <summary>Follows the user's player through saved scans with the defender switched off.</summary>
+    internal static IEnumerable<(double Seconds, NbaDefenseView View, NbaCourtView? Court)> Views(string directory)
+    {
+        var scans = JsonSerializer.Deserialize<Scan[]>(File.ReadAllText(Path.Combine(directory, "scans.json")))!;
+        using var images = File.OpenRead(Path.Combine(directory, "images.bin"));
+        var image = new byte[VisionPoseWorker.Size * VisionPoseWorker.Size * 4];
+        var defender = new NbaLockdownDefender();
+        foreach (var scan in scans)
+        {
+            images.ReadExactly(image, 0, scan.W * scan.H * 4);
+            var view = defender.Analyze(Input(scan, image), scan.Hoop, scan.Bar);
+            yield return (scan.Seconds, view, defender.Court);
+        }
+    }
+
     private static List<object> Ghosts(List<(double Seconds, NbaDefenseView View)> views, Func<NbaDefenseView, (NbaBody? Me, NbaBody? Them)?> pick, string title)
     {
         var points = new List<object>();

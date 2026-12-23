@@ -63,6 +63,8 @@ if (args is ["--player-scene"]) { PlayerSceneChecks.Run(); return; }
 
 if (args is ["--defense"]) { DefenseChecks.Run(); return; }
 
+if (args is ["--mid-range"]) { MidRangeChecks.Run(); return; }
+
 if (args is ["--court-only"])
 {
     AutomaticIdentityChecks.CheckCourt();
@@ -85,4 +87,5 @@ MeterContinuityChecks.Run();
 MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
 DefenseChecks.Run();
+MidRangeChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");
