@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.56 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.57 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
