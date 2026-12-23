@@ -55,6 +55,10 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private double _fineStep;
     // Consecutive corrections in one direction, and Excellent grades so far.
     private int _sameDirection, _excellent;
+    // Where the last move from a short Excellent started and ended, and the
+    // timing that then proved Late. Only another layout or session clears them.
+    private (double From, double To)? _shortMove;
+    private double? _shortLimit;
     internal void StopAcceleration()
     {
         FullMissRun = 0;
@@ -62,6 +66,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
 
     // Switching layouts or a rejected host update breaks a run of misses.
     internal void Restart()
+    {
+        _shortMove = null;
+        _shortLimit = null;
+        ClearMisses();
+    }
+
+    private void ClearMisses()
     {
         _early = _late = ExpectedCorrection = null;
         _pending = null;
@@ -175,6 +186,81 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal const double Quantum = .125;
     internal static double RoundedMagnitude(double ms) => Math.Max(Quantum, Math.Round(ms / Quantum) * Quantum);
 
+    // A wide green window grades a release Excellent several frames before the
+    // top. Under pressure the window shrinks and that same timing misses. One
+    // frame of fill is about .4 of the bar's width. Require a clean, settled
+    // reading beyond that, since the grade itself reports nothing wrong.
+    private const double ShortExcellentWidths = .4;
+    internal static FillAdjustment? ShortExcellent(NbaMeterFinish? finish)
+    {
+        if (finish is not { InferredCap: false, Position: "short", Conflicting: false, CapRetreat: false,
+                DiscontinuousRise: false, CapWidthPx: >= 5, Samples: >= 6 } f || f.Turn is { Reliable: true } ||
+            f.ClosestPx < ShortExcellentWidths * f.CapWidthPx || f.StoppedPx < f.ClosestPx ||
+            f.StoppedPx - f.ClosestPx > .25 * f.CapWidthPx || !double.IsFinite(f.StoppedPx) ||
+            f.Fill?.PeakGapPx is { } peak && Math.Abs(peak - f.ClosestPx) > Math.Max(2.5, .14 * f.CapWidthPx)) return null;
+        if ((f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs) is not (> 0 and var speed)) return null;
+        return Calculate(f.ClosestPx / f.CapWidthPx, f.CapWidthPx, speed, false,
+            f.FillSpeedPxPerMs.HasValue ? "endpoint" : "approach");
+    }
+
+    // Largest correction one press may make. A longer gap than this is a
+    // different meter or a misread, not one shot's timing.
+    private const double MaximumReviewMs = 100;
+
+    internal static (double DeltaMs, string Description)? MeasureReview(string timing, NbaMeterFinish? finish, out string reason)
+    {
+        reason = "The meter could not be measured clearly. Timing held.";
+        if (finish is not { InferredCap: false, Conflicting: false, CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
+            f.StoppedPx < f.ClosestPx || !double.IsFinite(f.StoppedPx + f.CapWidthPx)) return null;
+        // The meter's outer edge is within about a pixel of the top.
+        double rim = .06 * f.CapWidthPx, retreat = f.StoppedPx - f.ClosestPx, settled = Math.Max(2.5, .14 * f.CapWidthPx);
+        bool isShort = f.ClosestPx > rim && retreat <= settled && f.Position is "short" or "unresolved" && !f.CapRetreat && f.Turn is not { Reliable: true };
+        bool past = f.Position == "reversed" && f.ClosestPx <= settled && retreat > settled;
+        if (!isShort && !past)
+        {
+            if (f.Position == "top" || f.ClosestPx <= rim) reason = "The fill reached the top. Nothing to change.";
+            return null;
+        }
+        if (isShort ? timing is "late" or "slightlyLate" : timing is "early" or "slightlyEarly")
+        {
+            reason = "The measured finish and the game’s grade disagree. Timing held.";
+            return null;
+        }
+        double gap = isShort ? f.ClosestPx : retreat;
+        double? speed = f.DiscontinuousRise ? null : isShort ? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs : f.RetractionSpeedPxPerMs;
+        var reading = Calculate(gap / f.CapWidthPx, f.CapWidthPx, speed, !isShort, null);
+        double delta = RoundedMagnitude(Math.Min(MaximumReviewMs, Math.Abs(reading.CalculatedDeltaMs)));
+        reason = "";
+        return isShort ? (delta, $"stopped {gap:0.#} px short") : (-delta, $"went past the top and dropped {gap:0.#} px");
+    }
+
+    private AdaptiveTimingStep RefineExcellent(AdaptiveTimingStep step, NbaMeterFinish? finish)
+    {
+        double current = step.PreviousCorrectionMs;
+        ClearMisses();
+        ExpectedCorrection = current;
+        if (ShortExcellent(finish) is not { } reading)
+        {
+            _excellent++;
+            _shortMove = null;
+            return step;
+        }
+        Calculation = reading;
+        double next = current + Math.Min(2 * ShotFeedbackAnalysis.RepeatedMissMs, RoundedMagnitude(reading.CalculatedDeltaMs));
+        if (_shortLimit is { } limit && next >= limit)
+        {
+            Method = "shortExcellentLimit";
+            return step with { Reason = $"Excellent, but {reading.GapPx:0.#} px short of the top. " +
+                "Timing held, because the next step was already Late." };
+        }
+        _shortMove = (current, next);
+        ConfirmedMagnitudeMs = Math.Abs(reading.CalculatedDeltaMs);
+        Method = "shortExcellent";
+        ExpectedCorrection = next;
+        return new(current, next, next - current, $"Excellent, but the fill stopped {reading.GapPx:0.#} px short of the top. " +
+            $"Timing {current:+0.###;-0.###;0} → {next:+0.###;-0.###;0} ms.");
+    }
+
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
@@ -184,16 +270,12 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         ConfirmedMagnitudeMs = null;
         BracketDecision = null;
         double current = step.PreviousCorrectionMs;
-        if (clamped || timing == "excellent")
+        if (clamped)
         {
-            Restart();
-            if (!clamped)
-            {
-                ExpectedCorrection = current;
-                _excellent++;
-            }
+            ClearMisses();
             return step;
         }
+        if (timing == "excellent") return RefineExcellent(step, finish);
         int full = FullDirection(timing);
         bool earlier = timing is "late" or "slightlyLate";
         // Conflicting grades invalidate the interval on measured shots.
@@ -231,6 +313,18 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             return step;
         }
 
+        if (step.DeltaMs < 0 && _shortMove is { } move && move.To == current)
+        {
+            // The move toward the top went too far. Go back to the Excellent
+            // it came from, and do not try this timing again.
+            ClearMisses();
+            _shortMove = null;
+            _shortLimit = current;
+            ExpectedCorrection = move.From;
+            Method = "recovery";
+            return new(current, move.From, move.From - current,
+                $"Returning to the last Excellent timing, {move.From:+0.###;-0.###;0} ms.");
+        }
         // Retain the streak, but start the next measurement at the new timing.
         bool slight = timing is "slightlyEarly" or "slightlyLate" || _pending is "slightlyEarly" or "slightlyLate";
         // At one, or after a prior adjustment, use only this stroke's frame

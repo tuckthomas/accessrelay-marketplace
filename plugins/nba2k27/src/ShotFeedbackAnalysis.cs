@@ -211,6 +211,9 @@ internal static class ShotFeedbackAnalysis
             timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
                 consecutiveMissesRequired, finish, response);
 
+        // The game's grade was fine, but the measured fill was well short.
+        if (read.Timing == "excellent" && timingStep.DeltaMs != 0) timingAdjusted = true;
+
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;
         var tempoStep = !hasTempo
@@ -233,7 +236,7 @@ internal static class ShotFeedbackAnalysis
         bool timingMoved = timingAdjusted && timingStep.DeltaMs != 0;
         bool tempoMoved = tempoStep.DeltaMs != 0;
         string summary;
-        if (!timingMoved && !tempoMoved)
+        if (!tempoMoved && (!timingMoved || read.Timing == "excellent"))
         {
             summary = timingStep.Reason;
         }

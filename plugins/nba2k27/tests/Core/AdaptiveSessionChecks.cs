@@ -28,6 +28,31 @@ internal static class AdaptiveSessionChecks
             _policy = new(_settings, _evidence, online);
         }
 
+        // Live assistance starts here. It lets learned timing survive a pause.
+        internal void Start() => _evidence.Timing.StartPredictor("key", _settings, NbaMeterSettings.Read(_settings));
+        internal FeedbackContext? LastShot;
+
+        // Studio passes the last shot again, with the correction now in use.
+        internal FeedbackDecision Review()
+        {
+            var context = LastShot! with
+            {
+                Receipt = LastShot.Receipt with { CorrectionMs = Current }, Settings = _settings, CurrentCorrectionMs = Current
+            };
+            var plan = _policy.ReviewLast(context) ?? throw new Exception("The plugin did not review the last shot.");
+            if (plan.ProposedCorrectionMs is { } next)
+            {
+                if (!context.CanAdjust(next) || plan.SessionOnly) throw new Exception("The review cannot be saved.");
+                Current = next;
+                _settings = _settings.WithFeedbackCorrection("key", next);
+                if (plan.AcceptTimingSettings?.Invoke() is { } combined)
+                    _settings = _settings with { PluginAssistance = combined };
+            }
+            Entry = JsonSerializer.SerializeToElement(plan.Describe(Current, plan.Message), NbaMeterSettings.Json);
+            if (!Entry.GetProperty("manualReview").GetBoolean()) throw new Exception("The review was recorded as another shot.");
+            return plan;
+        }
+
         internal FeedbackDecision Shot(string grade, string? position, double gap = 0, int seconds = 2,
             bool changing = false, double stream = 0, long generation = 1, bool accepted = true, double bar = 18,
             bool minimal = false, bool coverage = false, NbaFillTrajectory? fill = null, bool inferred = false,
@@ -80,6 +105,7 @@ internal static class AdaptiveSessionChecks
                 coverage || !labeled ? null : "25'0", coverage ? "Open" : null);
             var context = new FeedbackContext(receipt, result, _clock + Stopwatch.Frequency, 0, null,
                 _settings, Current, true, true, null, null);
+            LastShot = context;
             var plan = _policy.Evaluate(context);
             if (plan.ProposedCorrectionMs is { } proposed && accepted)
             {
@@ -104,6 +130,109 @@ internal static class AdaptiveSessionChecks
                 throw new Exception("Diagnostic timing did not match the session and saved settings.");
             return plan;
         }
+    }
+
+    // Shots from December 23. A wide green window graded every one of these
+    // Excellent, so a timing about 50 ms too low was never corrected.
+    private static void ClearlyShortExcellents()
+    {
+        static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
+        var f = new Fixture(required: 2) { Current = 36 };
+        f.Shot("excellent", "short", 20.43, closest: 19.77, bar: 17.5, speed: .38);
+        Check(f.Current == 44 && f.Entry.GetProperty("adjustmentMethod").GetString() == "shortExcellent",
+            $"A clearly short Excellent kept its timing: {f.Current}.");
+        f.Shot("excellent", "short", 13.46, closest: 12.77, bar: 17.5, speed: .36);
+        Check(f.Current == 52, "The next short Excellent did not continue toward the top.");
+        // Street Kings and MyCourt finishes that were close to the top.
+        foreach (var (position, stopped, closest) in new[] { ("short", 5.46, 5.13), ("short", 3.5, 2.5), ("short", 7.35, 6.91),
+            ("reversed", 6.9, .63), ("unresolved", 8.77, 1.86), ("top", .5, 0d) })
+            f.Shot("excellent", position, stopped, closest: closest, bar: 17.5, speed: .4);
+        Check(f.Current == 52, "An Excellent near the top changed the timing.");
+        foreach (var plan in new Action<Fixture>[] {
+            x => x.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, inferred: true),
+            x => x.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, samples: 5),
+            x => x.Shot("excellent", "short", 28, closest: 19.5, bar: 17.5, speed: .38),
+            x => x.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, discontinuous: true),
+            x => x.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38,
+                fill: new NbaFillTrajectory(1, 113, 1, 0, 17, 1, "unresolved", false)) })
+        {
+            var unsure = new Fixture { Current = 36 };
+            plan(unsure);
+            Check(unsure.Current == 36, "An uncertain short reading moved an Excellent.");
+        }
+        // The move went too far. Return to what worked, and stay there.
+        var late = new Fixture(required: 1) { Current = 36 };
+        late.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38);
+        late.Shot("late", "reversed", 12, bar: 17.5, retraction: .4);
+        Check(late.Current == 36, $"A Late after the move did not return to the last Excellent: {late.Current}.");
+        late.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38);
+        Check(late.Current == 36, "The timing moved back to a setting that was already Late.");
+        // Shot groups learn on their own.
+        var moving = new Fixture { Current = 36 };
+        moving.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, motion: "sprint");
+        Check(moving.Current == 36 && moving.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() == 44,
+            "A short moving Excellent changed the standing timing or missed its own.");
+    }
+
+    // The player asks for one correction from the last measured gap.
+    private static void ManualReview()
+    {
+        static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
+        var f = new Fixture(required: 2) { Current = 50 };
+        f.Shot("excellent", "short", 5.4, closest: 5, bar: 17.5, speed: .4);
+        Check(f.Current == 50, "A small gap moved without a review.");
+        f.Review();
+        Check(f.Current == 62.5, $"The review did not close the measured gap: {f.Current}.");
+        var again = f.Review();
+        Check(again.ProposedCorrectionMs is null && f.Current == 62.5, "A second press repeated the same correction.");
+        f.Shot("excellent", "short", 5.4, closest: 5, bar: 17.5, speed: .4);
+        f.Review();
+        Check(f.Current == 75, "The next shot could not be reviewed.");
+
+        // The automatic step for this shot counts toward the same gap.
+        f = new Fixture { Current = 36 };
+        f.Shot("excellent", "short", 20.4, closest: 20, bar: 17.5, speed: .4);
+        Check(f.Current == 44, "The short Excellent did not move first.");
+        f.Review();
+        Check(f.Current == 86, $"The review ignored the automatic step: {f.Current}.");
+        f.Shot("excellent", "top", bar: 17.5);
+        Check(f.Current == 86 && f.Review().ProposedCorrectionMs is null, "A finish at the top moved.");
+
+        // Past the top goes earlier. Unclear or contradictory readings hold.
+        f = new Fixture { Current = 20 };
+        f.Shot("excellent", "reversed", 6, closest: 0, bar: 17.5, retraction: .5);
+        f.Review();
+        Check(f.Current == 8, $"A shot past the top did not move earlier: {f.Current}.");
+        foreach (var shot in new Action<Fixture>[] {
+            x => x.Shot("excellent", null),
+            x => x.Shot("excellent", "short", 5, bar: 17.5, speed: .4, inferred: true),
+            x => x.Shot("excellent", "unresolved", 9, closest: 5, bar: 17.5, speed: .4),
+            x => x.Shot("late", "short", 5, bar: 17.5, speed: .4),
+            x => x.Shot("excellent", "unresolved", 2.4, closest: .7, bar: 17.5, speed: .4) })
+        {
+            f = new Fixture(required: 3) { Current = 20 };
+            shot(f);
+            Check(f.Review().ProposedCorrectionMs is null && f.Current == 20, "An unclear finish moved the timing.");
+        }
+
+        // A moving shot corrects its own group.
+        f = new Fixture { Current = 20 };
+        f.Start();
+        f.Shot("excellent", "short", 5.4, closest: 5, bar: 17.5, speed: .4, motion: "sprint");
+        f.Review();
+        Check(f.Current == 20 && f.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() == 32.5,
+            "The review changed the wrong shot group.");
+        Check(f.Review().ProposedCorrectionMs is null && f.Entry.GetProperty("nextMovingCorrectionMs").ValueKind == JsonValueKind.Null,
+            "A second press moved the shot group again.");
+        // Player controls start a new session generation. The group keeps the review.
+        f.Shot("excellent", "top", bar: 17.5, motion: "sprint", generation: 2);
+        Check(f.Entry.GetProperty("effectiveCorrectionMs").GetDouble() == 32.5, "The reviewed group timing was lost.");
+        // A reviewed timing is the player's choice. The next grade starts from it.
+        f = new Fixture(required: 1) { Current = 50 };
+        f.Shot("excellent", "short", 5.4, closest: 5, bar: 17.5, speed: .4);
+        f.Review();
+        f.Shot("late", "reversed", 6, closest: 0, bar: 17.5, retraction: .5);
+        Check(f.Current < 62.5 && f.Current > 50, $"A Late after a review did not adjust normally: {f.Current}.");
     }
 
     private static void StripEvidence()
@@ -174,6 +303,8 @@ internal static class AdaptiveSessionChecks
     {
         StripEvidence();
         LearnedResponse();
+        ClearlyShortExcellents();
+        ManualReview();
         SameRulesInEveryMode();
         NewTimingCatchesUp();
         SharedTimingCarriesGroups();

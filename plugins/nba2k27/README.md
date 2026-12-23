@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.54 requires Studio runtime contract 18 for defender tracking in the pose overlay. Shared and shot-specific corrections are saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.55 requires Studio runtime contract 19 for re-examining the last shot. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -188,8 +188,20 @@ or override a released hold, a controller disconnect or a setup change.
 
 For an Excellent rhythm grade, the add-on checks where the fill settled.
 A gap within measurement uncertainty leaves the correction unchanged.
-A clear shortfall or reversal beyond that uncertainty can still refine
-timing. Only a verified finish at the physical top can supply a backup.
+A wide green window can grade a release Excellent well before the top.
+One Excellent is enough to move timing when the fill settled more than
+0.4 meter widths short (7 px on a 17.5 px meter), both readings agree and its
+speed was measured. Each shot moves timing by its measured travel, up to
+8 ms. If the new timing grades Late, the tuner returns to the previous one
+and stops moving later for that session. Smaller gaps and reversals on an
+Excellent leave timing unchanged.
+
+To close a smaller gap, use **Re-examine last shot**. Assign the script to a
+button in **Controller → Button mapping**, or choose it in the player's
+plugin controls. It corrects the last shot's group by the whole measured gap
+in one step, up to 100 ms. A shot that went past the top moves earlier.
+A second press for the same shot changes nothing. An unclear meter reading
+or a grade that disagrees with it holds timing. Only a verified finish at the physical top can supply a backup.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, pausing assistance, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 
