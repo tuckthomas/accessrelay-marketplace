@@ -253,7 +253,12 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (_detector.Ambiguous)
         {
             _sweepTiming.Observe(null, true, sampleMs, _acquired || _forecasted);
-            return _acquired || _forecasted ? Fail(LostMatch) : Observation(UncertainMatch);
+            if (!_acquired && !_forecasted) return Observation(UncertainMatch);
+            if (_last is not { } uncertain || !CanRestartSearch(uncertain)) return Fail(LostMatch);
+            // One unclear frame keeps an established rise. A weak or expired one starts over.
+            if (uncertain.Score < .78 && _count <= 2 ||
+                (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency > IdentityGraceMs) RestartSearch();
+            return Observation(UncertainMatch);
         }
         if (_last is { MeasuredFill:true } && measured is { MeasuredFill:false }) measured=null;
         if (measured is not { } meter)
@@ -280,18 +285,18 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             if (!_acquired) _sawPreShotClear = true;
             if (_last is { } missedLast && (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency > IdentityGraceMs)
             {
-                if (!CanRecoverWeakCandidate(missedLast))
+                if (!CanRestartSearch(missedLast))
                     return Fail("Meter identity expired while detection was missing. Return to neutral.");
-                ClearWeakCandidate();
+                RestartSearch();
             }
             return Observation(_last is null ? Searching
                 : "Meter temporarily missing; retaining identity without a timing forecast.");
         }
         if (_last is { } staleLast && (captureTicks - _lastDetection) * 1000d / Stopwatch.Frequency > IdentityGraceMs)
         {
-            if (!CanRecoverWeakCandidate(staleLast))
+            if (!CanRestartSearch(staleLast))
                 return Fail("Meter identity expired before reacquisition. Return to neutral.", meter);
-            ClearWeakCandidate();
+            RestartSearch();
         }
         bool PriorFill() => meter.Progress >= .70 || (meter.Progress > .5 && !_sawPreShotClear)
             || (heldMs < 250 && meter.Progress + 1 / Math.Max(1, meter.Height * .9) >= Math.Min(.5, configuration.TargetProgress / 2));
@@ -340,10 +345,10 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             }
             else if (posJump || badScale || backward)
             {
-                if (CanRecoverWeakCandidate(previous) && (meter.Score >= .80 || backward))
+                if (CanRestartSearch(previous))
                 {
-                    ClearWeakCandidate();
-                    if (backward && meter.Score < .80)
+                    RestartSearch();
+                    if (meter.Score < .80)
                         return Observation(Searching);
                     if (PriorFill())
                         return Observation("Waiting for a newly appearing meter, rather than a prior shot's result.");
@@ -584,15 +589,19 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup };
         }
     }
-    private bool CanRecoverWeakCandidate(NbaMeterDetector.Measurement candidate)
-        => !_forecasted && !_backupOffered && _count <= 2 && candidate.Score < .78;
-    private void ClearWeakCandidate()
+    // The held stick is what keeps the player gathering, and letting it go early
+    // plays a pump fake. Until a stroke has been offered, a lost match only shows
+    // that the tracker followed the wrong thing or lost sight of it, so look again.
+    // The acquisition window still bounds the hold. A finished rise has nothing left.
+    private bool CanRestartSearch(NbaMeterDetector.Measurement candidate)
+        => !_forecasted && !_backupOffered && candidate.Progress < configuration.TargetProgress;
+    private void RestartSearch()
     {
         _landmark = _earlyLandmark = _halfLandmark = 0;
         if (_opening is { AwaitingGreen: true, Ratios.Length: > 0 } shot)
             _opening = profile.MeterEvidence.Timing.RestartOpening(shot);
         _sweepTiming.BeginHold();
-        _firstShortForecast = null;
+        _timingLimit = _firstShortForecast = null;
         _count = 0; _acquired = false; _curvedMeter = false; _last = null; _lastDetection = 0;
         _bestConfidence = 0; _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();

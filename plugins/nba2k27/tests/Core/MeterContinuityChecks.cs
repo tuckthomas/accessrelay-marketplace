@@ -21,6 +21,7 @@ internal static class MeterContinuityChecks
         ForecastTimeIsNotShifted();
         CurvedForecastRequiresEnoughEvidence();
         WeakEarlyFalseLockRecoversCleanly();
+        FalseLockBeforeForecastKeepsTheHold();
         FirstMeasuredFillStartsItsOwnRise();
         MovingMeterTracksAcrossHorizontalShift();
         DelayedOffDribbleMeterAcquiresAfterClearSearch();
@@ -74,6 +75,10 @@ internal static class MeterContinuityChecks
         }
     }
 
+    // A replaced lock keeps the hold but starts measuring from its own first frame.
+    private static bool Restarted(VisionSignalObservation seen) =>
+        seen is { Acquired: true, Samples: 1, InvalidateAttempt: false, TimeToTargetMs: null };
+
     private static void ShortAndExpiredIdentity()
     {
         using var f = new Fixture();
@@ -84,15 +89,16 @@ internal static class MeterContinuityChecks
         Check(returned.Acquired && returned.Samples == 1 && !returned.InvalidateAttempt, "A short miss lost the meter identity or reused its fit history.");
         using var swapped = new Fixture();
         swapped.At(0, .2); swapped.At(20, null);
-        Check(swapped.At(40, .3, x: 60).InvalidateAttempt, "A meter at a new position was accepted after a missed frame.");
-        Check(swapped.At(60, .4).InvalidateAttempt, "A rejected identity revived on the same hold.");
+        Check(Restarted(swapped.At(40, .3, x: 60)), "A meter at a new position inherited the old one after a missed frame.");
+        Check(Restarted(swapped.At(60, .4)), "A replaced identity revived with its old history.");
         using var expired = new Fixture();
         expired.At(0, .2);
         foreach (int time in new[] { 20, 40, 60 }) Check(!expired.At(time, null).InvalidateAttempt, "Identity expired before the bounded grace interval.");
-        Check(expired.At(80, null).InvalidateAttempt, "Repeated misses kept an old identity indefinitely.");
+        Check(expired.At(80, null) is { Acquired: false, InvalidateAttempt: false } && Restarted(expired.At(100, .3)),
+            "Repeated misses kept an old identity indefinitely or cancelled an unscheduled hold.");
         using var returnedLate = new Fixture();
         returnedLate.At(0, .2); returnedLate.At(30, null); returnedLate.At(60, null);
-        Check(returnedLate.At(90, .3).InvalidateAttempt, "Late reacquisition bypassed identity expiry.");
+        Check(Restarted(returnedLate.At(90, .3)), "Late reacquisition bypassed identity expiry.");
 
         // Pre-fill empty outlines (progress <= 0.03) must not lock identity before the meter starts filling:
         // neither a long pre-shot gap nor a brief residual flash (p=1.0) may invalidate the upcoming shot.
@@ -422,6 +428,60 @@ internal static class MeterContinuityChecks
         Check(jumped.Acquired && !jumped.InvalidateAttempt, $"Direct jump to high-confidence meter failed: {jumped.Message}");
     }
 
+    // Shot reports from December 22: the first video frame after the press matched
+    // background as a weak meter. The next frame dropped it and let the stick go
+    // long before the real meter appeared, so the game played a pump fake.
+    private static void FalseLockBeforeForecastKeepsTheHold()
+    {
+        static void RealMeterStillSchedules(Fixture shot, int start, string what)
+        {
+            VisionSignalObservation seen = shot.At(start, null);
+            for (int ms = start + 20; ms < start + 120; ms += 20)
+                Check(!shot.At(ms, null).InvalidateAttempt, $"{what} let the stick go before the real meter appeared.");
+            for (int i = 0; i < 8 && seen.TimeToTargetMs is null; i++)
+                seen = shot.At(start + 120 + 20 * i, .12 + .04 * i, x: 50, height: 172, measured: true);
+            Check(seen.TimeToTargetMs.HasValue && !seen.InvalidateAttempt, $"{what} stopped the real meter from scheduling a stroke: {seen.Message}");
+        }
+
+        using var uncertain = new Fixture(targetProgress: .75);
+        uncertain.At(12, .3038, score: .57, x: 90, height: 172);
+        Check(!uncertain.At(29, null, ambiguous: true).InvalidateAttempt, "An uncertain match after a background lock cancelled the hold.");
+        RealMeterStillSchedules(uncertain, 46, "An uncertain match");
+
+        // Once several frames agree the lock is no longer weak, but nothing has
+        // been scheduled yet. Losing it must restart the search, not the shot.
+        foreach (string loss in new[] { "jump", "dim jump", "scale", "drop", "uncertain", "missing" })
+        {
+            using var shot = new Fixture(targetProgress: .75);
+            for (int i = 0; i < 3; i++)
+                Check(shot.At(12 + 17 * i, .30 + .001 * i, score: .9, x: 90, height: 172).TimeToTargetMs is null, "The background lock scheduled a stroke.");
+            var lost = loss switch
+            {
+                "jump" => shot.At(63, .1, x: 50, height: 172),
+                "dim jump" => shot.At(63, .1, score: .7, x: 50, height: 172),
+                "scale" => shot.At(63, .3, x: 90, height: 90),
+                "drop" => shot.At(63, .1, x: 90, height: 172),
+                "uncertain" => shot.At(63, null, ambiguous: true),
+                _ => shot.At(63, null)
+            };
+            Check(!lost.InvalidateAttempt && lost.TimeToTargetMs is null, $"A {loss} before any forecast cancelled the hold: {lost.Message}");
+            RealMeterStillSchedules(shot, 80, $"A {loss}");
+        }
+
+        // The hold still ends when no real meter ever follows.
+        using var never = new Fixture(targetProgress: .75);
+        never.At(12, .3038, score: .57, x: 90, height: 172);
+        never.At(29, null, ambiguous: true);
+        VisionSignalObservation last = never.At(46, null);
+        for (int ms = 66; ms < 1100 && !last.InvalidateAttempt; ms += 20) last = never.At(ms, null);
+        Check(last.InvalidateAttempt, "A false lock removed the acquisition limit.");
+
+        // A finished rise has no release left. Its loss still returns the stick.
+        using var finished = new Fixture(targetProgress: .75);
+        for (int i = 0; i < 3; i++) finished.At(12 + 17 * i, .30 + .24 * i, height: 172);
+        Check(finished.At(63, .3, height: 172).InvalidateAttempt, "A meter that passed the target kept the hold.");
+    }
+
     private static void FirstMeasuredFillStartsItsOwnRise()
     {
         using var shot = new Fixture(targetProgress: .75);
@@ -446,7 +506,7 @@ internal static class MeterContinuityChecks
 
         using var different = new Fixture();
         different.At(389, .244); different.At(406, .267);
-        Check(different.At(421, .119, x: 60, measured: true).InvalidateAttempt,
+        Check(Restarted(different.At(421, .119, x: 60, measured: true)),
             "A measured fill at a different position inherited the old meter.");
 
         using var scheduled = new Fixture();
@@ -595,9 +655,9 @@ internal static class MeterContinuityChecks
         }
         internal static long Ticks(int ms) => Stopwatch.Frequency * 2 + (long)(ms * Stopwatch.Frequency / 1000d);
         internal VisionSignalObservation At(int ms, double? progress, double x = 20, double height = 160, bool ambiguous = false, int? inputMs = null,
-            long shotToken = 1, bool armed = true, long? holdStart = null, bool rails = false, bool measured = false, double? lead = null)
+            long shotToken = 1, bool armed = true, long? holdStart = null, bool rails = false, bool measured = false, double? lead = null, double score = .95)
         {
-            Time = ms; _detector.Next = progress is { } p ? new(new(.1, .1, .2, .6), p, .95, height, x, 20) { MeasuredFill = measured } : null;
+            Time = ms; _detector.Next = progress is { } p ? new(new(.1, .1, .2, .6), p, score, height, x, 20) { MeasuredFill = measured } : null;
             _detector.HasRailIdentity = rails;
             _detector.IsAmbiguous = ambiguous;
             long effectiveHoldStart = holdStart ?? HostStart;
