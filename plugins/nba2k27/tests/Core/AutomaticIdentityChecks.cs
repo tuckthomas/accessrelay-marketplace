@@ -128,6 +128,17 @@ internal static class AutomaticIdentityChecks
         Check(!Nba2K27AutomaticTracker.MatchesTag("drakulavlad2", "DrakulaVlad2")
             && !Nba2K27AutomaticTracker.MatchesTag("OtherDrakulaVlad2", "DrakulaVlad2")
             && Nba2K27AutomaticTracker.MatchesTag("★ DrakulaVlad2", "DrakulaVlad2"), "Tag capitalization or token-boundary rules failed.");
+        models.People = [player];
+        models.Text = [new("DrakulaVlad2", .98, new(.4, .78, .14, .025)), new("TEPES lll", .98, new(.4, .78, .14, .025)),
+            new("TIMING", .98, new(.7, .05, .1, .025)), new("TEMPO", .98, new(.7, .1, .1, .025))];
+        using var named = new Nba2K27AutomaticTracker(new() { Gamertag = "Someone else" }, () => models, new("Tepes III", IsLastName: true));
+        named.Track(pixels, width, height, width * 4, 1, 1, at);
+        var byName = named.Track(pixels, width, height, width * 4, 2, 1, at + Stopwatch.Frequency * 36 / 100);
+        Check(byName.Valid && byName.Identity is { ExpectedTag: "Tepes III", ObservedTag: "Tepes III", RecognizedLine: "TEPES lll" }, "The Last Name did not identify the player.");
+        var lastName = new NbaPlayerLabel("Tepes III", IsLastName: true);
+        Check(lastName.Matches("TEPES III") && lastName.Matches("★ Tepeslll") && lastName.Matches("88 Tepes 1l|")
+            && !lastName.Matches("Tepes II") && !lastName.Matches("Tepes IIII") && !lastName.Matches("OtherTepes III")
+            && !new NbaPlayerLabel("", IsLastName: true).Matches("Tepes III"), "Last Name matching rules failed.");
         Console.WriteLine("SUCCESS: automatic identity association, repeated exact-tag confirmation, 17-joint crop, floor/HUD proposals and ambiguous-body rejection. Synthetic association checks, not gameplay acceptance.");
     }
     private sealed class Models : IVisionAnalysisModels

@@ -34,10 +34,47 @@ internal sealed record Nba2K27AutomaticCapture
     }
 }
 
+/// <summary>The text shown under the controlled player: the gamertag, or the build's Last Name in some modes.</summary>
+internal sealed record NbaPlayerLabel(string Text, bool IsLastName)
+{
+    internal string Description => IsLastName ? "Last Name" : "gamertag";
+
+    internal bool Matches(string observed)
+    {
+        if (!IsLastName) return Nba2K27AutomaticTracker.MatchesTag(observed, Text);
+        // A Last Name can be drawn in capitals, and text recognition drops spaces and
+        // confuses I, l, 1 and | in names such as "Tepes III".
+        observed = observed.Normalize(NormalizationForm.FormC);
+        var (seen, positions) = Fold(observed);
+        var (expected, _) = Fold(Text.Normalize(NormalizationForm.FormC));
+        if (expected.Length == 0) return false;
+        for (int at = seen.IndexOf(expected, StringComparison.Ordinal); at >= 0; at = seen.IndexOf(expected, at + 1, StringComparison.Ordinal))
+        {
+            int first = positions[at], last = positions[at + expected.Length - 1];
+            if ((first == 0 || !char.IsLetterOrDigit(observed[first - 1])) && (last == observed.Length - 1 || !char.IsLetterOrDigit(observed[last + 1])))
+                return true;
+        }
+        return false;
+    }
+
+    private static (string Text, int[] Positions) Fold(string value)
+    {
+        var text = new StringBuilder(value.Length); var positions = new List<int>(value.Length);
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (char.IsWhiteSpace(value[i])) continue;
+            char c = char.ToUpperInvariant(value[i]);
+            text.Append(c is 'L' or '1' or '|' ? 'I' : c); positions.Add(i);
+        }
+        return (text.ToString(), positions.ToArray());
+    }
+}
+
 /// <summary>Detect bodies/keypoints, acquire by exact displayed identity and periodically reverify.
 /// Court and meter proposals are image-derived estimates, not certified game detections.</summary>
-internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configuration, Func<IVisionAnalysisModels> createModels) : IVisionRegionTracker
+internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configuration, Func<IVisionAnalysisModels> createModels, NbaPlayerLabel? label = null) : IVisionRegionTracker
 {
+    private readonly NbaPlayerLabel _label = label ?? new(configuration.Gamertag, IsLastName: false);
     private IVisionAnalysisModels? _models;
     private readonly bool _diagnostic = configuration.Feedback is null;
     private VisionPersonPose[] _people = [];
@@ -63,7 +100,7 @@ internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configurat
             _text = _models.ReadText(bgra, width, height, stride); _lastOcr = now;
             _feedback ??= FindFeedback(_text);
         }
-        var namedTags = _text.Where(t => t.Confidence >= .8 && MatchesTag(t.Text, configuration.Gamertag)).ToArray();
+        var namedTags = _text.Where(t => t.Confidence >= .8 && _label.Matches(t.Text)).ToArray();
         VisionCrop? search = null;
         if (_previous is { } prior)
             search = Clip(prior.Bounds.Left - prior.Bounds.Width, prior.Bounds.Top - prior.Bounds.Height * .5,
@@ -78,25 +115,24 @@ internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configurat
         }
         var people = _people = _models.DetectPeople(bgra, width, height, stride, search);
         VisionPersonPose? selected;
-        if (namedTags.Length > 1) return Missing(sequence, "The displayed gamertag is ambiguous.");
+        if (namedTags.Length > 1) return Missing(sequence, $"The displayed {_label.Description} is ambiguous.");
         if ((freshText || _identity is null) && namedTags.Length == 1)
         {
             var tags = namedTags;
             var ranked = people.Select(person => (Person: person, Distance: AssociationDistance(person, tags[0].Bounds)))
                 .Where(item => double.IsFinite(item.Distance)).OrderBy(item => item.Distance).ToArray();
             if (ranked.Length == 0 || ranked[0].Distance > 1.25 || (ranked.Length > 1 && ranked[1].Distance - ranked[0].Distance < .3))
-                return Missing(sequence, "The gamertag cannot be assigned uniquely to a detected player's feet.");
+                return Missing(sequence, $"The {_label.Description} cannot be assigned uniquely to a detected player's feet.");
             selected = ranked[0].Person;
             if (_previous is not null && CenterDistance(selected.Bounds, _previous.Bounds) > .8) _confirmations = 0;
             _confirmations++; _verifiedAt = now; _verifiedSequence = sequence;
-            string recognized = tags[0].Text.Normalize(NormalizationForm.FormC).Trim();
-            int tagStart = recognized.IndexOf(configuration.Gamertag, StringComparison.Ordinal);
-            _identity = new(configuration.Gamertag, recognized.Substring(tagStart, configuration.Gamertag.Length), true, tags[0].Confidence, sequence, tags[0].Text);
+            // Studio accepts only an exact tag, so report the label it matched. RecognizedLine keeps the raw text.
+            _identity = new(_label.Text, _label.Text, true, tags[0].Confidence, sequence, tags[0].Text);
         }
         else
         {
             if (_identity is null || _previous is null || (now - _verifiedAt) * 1000d / Stopwatch.Frequency > 700)
-                return Missing(sequence, "Player identity needs a fresh gamertag confirmation.");
+                return Missing(sequence, $"Player identity needs a fresh {_label.Description} confirmation.");
             var ranked = people.Select(person => (Person: person, Distance: CenterDistance(person.Bounds, _previous.Bounds)))
                 .OrderBy(item => item.Distance).ToArray();
             if (ranked.Length == 0 || ranked[0].Distance > .5 || (ranked.Length > 1 && ranked[1].Distance - ranked[0].Distance < .3))
@@ -104,7 +140,7 @@ internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configurat
             selected = ranked[0].Person;
         }
         _previous = selected;
-        if (_confirmations < 2) return Missing(sequence, "Confirming the gamertag/body association on a second observation.", reset: false);
+        if (_confirmations < 2) return Missing(sequence, $"Confirming the {_label.Description}/body association on a second observation.", reset: false);
         if (selected.Keypoints.Count(p => p.Confidence >= .35) < 8 || selected.Keypoints[5].Confidence < .25 || selected.Keypoints[6].Confidence < .25)
             return Missing(sequence, "The player's body joints are occluded or insufficiently confident.");
         var body = selected.Bounds;

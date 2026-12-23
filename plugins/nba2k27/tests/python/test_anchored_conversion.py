@@ -76,6 +76,15 @@ class AutomaticConversionTests(AnchoredConversionTests):
             fixtures.EvidenceConversionTests.write(directory / 'session.json', session)
         self.fixture.review.unlink(); self.fixture.approve(self.fixture.teacher, self.fixture.student, self.fixture.review)
 
+    def test_last_name_identifies_the_player_only_when_the_profile_has_it(self):
+        source = read_json(self.fixture.teacher / 'session.json')
+        for frame in source['frames']: frame['tracking']['identity'].update(expectedTag='Tepes III', observedTag='Tepes III')
+        with self.assertRaises(ValueError): validate_source(source)
+        source['shotProfile']['lastName'] = 'Tepes III'
+        validate_source(source)
+        source['frames'][1]['tracking']['identity']['observedTag'] = 'Tepes II'
+        with self.assertRaises(ValueError): validate_source(source)
+
     def test_changed_case_or_missing_pose_cannot_enter_training(self):
         source = read_json(self.fixture.teacher / 'session.json')
         for change in (lambda frame: frame['tracking']['identity'].update(observedTag='drakulavlad2'),

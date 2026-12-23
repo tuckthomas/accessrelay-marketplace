@@ -5,7 +5,7 @@ import {
   hasUnsavedChanges, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { MeterAssistance, meterArguments } from './MeterAssistance.js';
-import { initialConfig } from './ShotProfile.js';
+import { findGameMode, initialConfig } from './ShotProfile.js';
 import { AnchorOverlay, NumberField, areas, categories, fresh, num, type Run } from './VisionShared.js';
 import { ProfileEditorModal } from './ProfileEditorModal.js';
 import { AutomaticCaptureReview, LayoutEditor } from './CaptureReviewModals.js';
@@ -165,6 +165,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
   const [nextAction, setNextAction] = useState<(() => void) | null>(null);
   const [draftEpoch, setDraftEpoch] = useState(0);
   const savedGamertag = String(state?.assistance?.gameSettings?.gamertag ?? state?.settings?.pluginAssistance?.gamertag ?? state?.selectedProfile?.gamertag ?? '');
+  const showsLastName = !!findGameMode(initialConfig(state?.settings, state?.assistance).gameMode)?.showsLastName;
   const [gamertagDraft, setGamertagDraft] = useState(savedGamertag);
   useEffect(() => { setGamertagDraft(savedGamertag); }, [savedGamertag]);
   useUnsavedChanges(dirty);
@@ -323,7 +324,9 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         <div className="vision-aside">
           <Card title="Capture areas" description={state?.settings?.trainingCapture?.configured && state.settings.trainingCapture.evidenceMode === 'anchored'
             ? 'Manual appearance setup; player identity is not verified.'
-            : 'Detect your player by gamertag and body joints.'}>
+            : showsLastName
+              ? `Detect your player by Last Name (${profile?.lastName || 'add it in Edit profile'}) and body joints.`
+              : 'Detect your player by gamertag and body joints.'}>
             <div className="stack">
               <div className="vision-areas">
                 {[areas[1], areas[2], areas[4], areas[3]].map(([label, color]) => (

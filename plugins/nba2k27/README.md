@@ -6,7 +6,7 @@ Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plug
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
-Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, five release speeds from 0/4 to 4/4, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**), while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
+Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, five release speeds from 0/4 to 4/4, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**) and **Last Name**, while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
@@ -491,7 +491,10 @@ capture settings and recordings remain compatible. Live processing is C#; Python
 is used only for explicit offline jobs. Installing the plugin starts no processing.
 
 Automatic acquisition associates the exact, case-sensitive gamertag with a detected
-body/pose, rechecks identity and rejects ambiguity. Player/meter regions move; floor
+body/pose. MyCAREER, Street Kings, Open Court Athletics and Starting 5 show the build's
+Last Name there instead, so the plugin looks for the profile's **Last Name** in those modes.
+That match ignores capitals and spaces, and treats I, l, 1 and | as the same letter. Adding
+a Last Name keeps saved timing. The tracker rechecks identity and rejects ambiguity. Player/meter regions move; floor
 geometry constrains ground position without masking hands above the sideline.
 Feedback is fixed. These proposals still require gameplay review; acquisition pose
 is not a shot-type classifier or timing predictor. Retained original scene/input

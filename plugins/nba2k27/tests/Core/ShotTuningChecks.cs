@@ -227,7 +227,7 @@ internal static class ShotTuningChecks
                 throw new Exception("Player menu did not advertise gameMode as its QuickChoiceControlId.");
             var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
                 ?? throw new Exception("Player menu omitted gameMode selector.");
-            if (modeControl.Options is not { Count: 11 } ||
+            if (modeControl.Options is not { Count: 12 } ||
                 modeControl.Options.Any(o => string.IsNullOrWhiteSpace(o.IconGeometry)))
                 throw new Exception("Game mode options in player menu missed icons.");
 
@@ -390,6 +390,8 @@ internal static class ShotTuningChecks
             ("PROVING GROUNDS", "proving-grounds"),
             ("CASUAL CORNER", "casual-corner"),
             ("GATORADE", "gatorade"),
+            ("THE REC STARTING 5", "starting-5"),
+            ("OPENRUN ATHLETICS", "open-court-athletics"),
         })
         {
             var hit = detector.Observe(crop, blank, 120, 40, 120 * 4, [new(text, 0.9, new VisionCrop(0.2, 0.4, 0.15, 0.2))], null);

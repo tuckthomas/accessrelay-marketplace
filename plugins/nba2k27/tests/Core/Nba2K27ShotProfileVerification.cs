@@ -15,6 +15,7 @@ internal static class Nba2K27ShotProfileVerification
         ProfileMigrationChecks.Run();
         PluginOwnsProfileData();
         Nicknames();
+        LastNames();
         SharedGameSettingsAcrossProfiles();
         GoatBuildValidationAndPersistence();
     }
@@ -45,6 +46,42 @@ internal static class Nba2K27ShotProfileVerification
         Check(copy.Id != original.Id, "Duplicating a plugin profile creates a new identity.");
         plugin.DeleteProfile(copy.Id);
         Check(plugin.SelectedProfile is null && plugin.Profiles.Count == 1, "Deleting the selected plugin profile leaves other saved data intact.");
+    });
+
+    private static void LastNames() => WithDirectory(directory =>
+    {
+        IVisionGamePlugin plugin = new Nba2K27VisionPlugin(directory);
+        Nba2K27ShotProfile Save(Nba2K27ShotProfile p) => (Nba2K27ShotProfile)plugin.SaveProfile(System.Text.Json.JsonSerializer.SerializeToElement(p), "").ExportProfile();
+        var store = new Nba2K27ShotProfileStore(directory);
+        store.SaveGameSettings(new("DrakulaVlad2"));
+        var settings = VisionSettings.Default;
+        var plain = Save(Complete());
+        var meter = new NbaMeterSettings { GameMode = "mycareer" };
+        var (fingerprint, key, group) = (plain.ConfigurationFingerprint, meter.Key(plain, settings), meter.ShotGroupKey(plain, settings));
+        var named = Save(plain with { LastName = "  Tepes III " });
+        Equal("Tepes III", ((Nba2K27ShotProfile)new Nba2K27VisionPlugin(directory).Profiles.Single()).LastName);
+        Check(plain != named, "A Last Name edit was not a profile change.");
+        // Saved timing is found through these keys.
+        Equal((fingerprint, key, group), (named.ConfigurationFingerprint, meter.Key(named, settings), meter.ShotGroupKey(named, settings)));
+        Expect<InvalidDataException>(() => Save(plain with { LastName = new string('a', 33) }));
+        Equal("Tepes III", ((Nba2K27ShotProfile)plugin.DuplicateProfile(named.Id, "Copy").ExportProfile()).LastName);
+
+        string[] byLastName = ["mycareer", "street-kings", "open-court-athletics", "starting-5"];
+        foreach (var mode in Nba2K27GameModes.All)
+        {
+            store.SaveGameSettings(store.TryLoadGameSettings()! with { GameMode = mode.Id });
+            plugin.SelectProfile(named.Id);
+            Equal(byLastName.Contains(mode.Id) ? new NbaPlayerLabel("Tepes III", true) : new NbaPlayerLabel("DrakulaVlad2", false),
+                ((Nba2K27ShotProfile)plugin.SelectedProfile!).PlayerLabel(settings));
+        }
+        IVisionCaptureProfile Unnamed(string mode)
+        {
+            store.SaveGameSettings(store.TryLoadGameSettings()! with { GameMode = mode });
+            Save(plain with { LastName = "" });
+            return plugin.SelectedProfile!;
+        }
+        Unnamed("rec").PrepareAutomaticCapture(settings);
+        Expect<InvalidDataException>(() => Unnamed("starting-5").PrepareAutomaticCapture(settings));
     });
 
     private static void Nicknames() => WithDirectory(directory =>

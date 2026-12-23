@@ -17,7 +17,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     string Base, string UpperRelease1, string UpperRelease2, bool UsesShotMeter = false,
     string MeterReleaseType = "", int ShotSpeed = 4, int Release1Percent = 50, string CameraView = "2K", string Gamertag = "",
     bool IsOnline = false, int? WingspanInches = null, string BuildType = "custom", string GoatBuild = "",
-    string Position = "", string Nickname = "") : IVisionCaptureProfile
+    string Position = "", string Nickname = "", string LastName = "") : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
@@ -39,6 +39,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 
     public const int MaximumProfiles = 64;
     public const int MaximumNicknameLength = 32;
+    public const int MaximumLastNameLength = 32;
     // NBA 2K27 MyPLAYER Builder height (5' 9"–7' 4") and wingspan (height to height + 6", up to 7' 10").
     public const int MinimumHeightInches = 69;
     public const int MaximumHeightInches = 88;
@@ -58,6 +59,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         if (Id == Guid.Empty) throw new InvalidDataException("A shot profile needs an ID.");
         CheckLabel(Name, 80, "Shot profile name");
         CheckOptionalLabel(Nickname ?? "", MaximumNicknameLength, "Nickname");
+        CheckOptionalLabel(LastName ?? "", MaximumLastNameLength, "Last Name");
         if (EffectiveBuildType is not ("custom" or "goat"))
             throw new InvalidDataException("Build Type must be Custom or GOAT.");
         if (!string.IsNullOrWhiteSpace(Position) && NormalizePosition(Position) is null)
@@ -104,6 +106,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     internal Nba2K27GameSettings? SharedGameSettings => Nba2K27ShotProfileStore.TryReadGameSettings(MeterTimingDirectory);
     internal NbaShotNotices ShotNotices => Nba2K27ShotProfileStore.ReadShotNotices(MeterTimingDirectory);
     internal string EffectiveGamertag => SharedGameSettings is { } game ? game.Gamertag : Gamertag;
+    internal string EffectiveLastName => (LastName ?? "").Trim().Normalize(NormalizationForm.FormC);
+    /// <summary>The text the game draws under this player in the selected mode.</summary>
+    internal NbaPlayerLabel PlayerLabel(VisionSettings settings) =>
+        Nba2K27GameModes.Find(ResolveMeter(settings).GameMode)?.ShowsLastName == true
+            ? new(EffectiveLastName, IsLastName: true) : new(EffectiveGamertag, IsLastName: false);
     internal double? InitialCorrectionForMode(NbaMeterSettings meter, VisionSettings settings, string actionKey)
     {
         if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
@@ -317,7 +324,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             var automatic = Nba2K27AutomaticCapture.Read(settings.TrainingCapture.PluginConfiguration);
             automatic.Validate(this, settings.TrainingCapture.Configured);
             if (models is null) throw new InvalidOperationException("The host does not provide automatic pose/text detection.");
-            return new Nba2K27AutomaticTracker(automatic, () => models(Nba2K27AutomaticCapture.Models));
+            return new Nba2K27AutomaticTracker(automatic, () => models(Nba2K27AutomaticCapture.Models), PlayerLabel(settings));
         }
         if (settings.TrainingCapture is not { Configured: true, EvidenceMode: VisionEvidenceMode.Anchored } capture) return null;
         var configuration = Nba2K27CaptureConfiguration.Read(capture.PluginConfiguration);
@@ -329,6 +336,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         var configuration = new Nba2K27AutomaticCapture { Gamertag = EffectiveGamertag, Camera = CameraView, MeterOn = UsesShotMeter };
         configuration.Validate(this, complete: false);
+        if (PlayerLabel(settings) is { IsLastName: true, Text.Length: 0 })
+            throw new InvalidDataException("This game mode shows your build's Last Name instead of your gamertag. Add the Last Name in Edit profile, then detect capture areas again.");
         return settings with { Crop = new(0, 0, 1, 1), TrainingCapture = settings.TrainingCapture with {
             Configured = false, EvidenceMode = VisionEvidenceMode.Automatic, GameplayRegion = new(0, 0, 1, 1),
             Purpose = UsesShotMeter ? VisionTrainingPurpose.MeterSupervisedTraining : VisionTrainingPurpose.MeterOffValidation,
@@ -348,7 +357,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     }
     VisionSettings IVisionCaptureProfile.CompleteAutomaticCapture(VisionSettings settings, VisionRegionObservation observation, int width, int height)
     {
-        if (!observation.Valid || !observation.AcquisitionComplete || observation.Identity?.ExpectedTag != EffectiveGamertag || observation.BodyBounds is not { } body)
+        if (!observation.Valid || !observation.AcquisitionComplete || observation.Identity?.ExpectedTag != PlayerLabel(settings).Text || observation.BodyBounds is not { } body)
             throw new InvalidDataException("Automatic capture acquisition has not confirmed this player and the required regions.");
         var configuration = Nba2K27AutomaticCapture.Read(settings.TrainingCapture.PluginConfiguration) with { Feedback = observation.Feedback,
             RelativeMeter = observation.Meter is { } meter ? new((meter.Left - body.Left) / body.Width, (meter.Top - body.Top) / body.Height, meter.Width / body.Width, meter.Height / body.Height) : null };
@@ -386,6 +395,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             Validate();
             // Fixed-property canonical payload excludes display name and ID so duplicates of the
             // same game configuration share an identity; actual game-setting edits invalidate it.
+            // LastName is left out too: it only locates the player, so adding one keeps saved timing.
             var identity = JsonSerializer.SerializeToNode(new
             {
                 version = 3, heightInches = HeightInches, wingspanInches = EffectiveWingspanInches,
@@ -458,7 +468,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         && UpperRelease1 == other.UpperRelease1 && UpperRelease2 == other.UpperRelease2
         && UsesShotMeter == other.UsesShotMeter && MeterReleaseType == other.MeterReleaseType
         && ShotSpeed == other.ShotSpeed && Release1Percent == other.Release1Percent
-        && CameraView == other.CameraView && Gamertag == other.Gamertag;
+        && CameraView == other.CameraView && Gamertag == other.Gamertag
+        && EffectiveLastName == other.EffectiveLastName;
 
     public override int GetHashCode()
     {
@@ -467,7 +478,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         hash.Add(LegacySetup); hash.Add(EffectiveBuildType); hash.Add(EffectiveGoatBuild); hash.Add(EffectivePosition);
         hash.Add(ThreePointRating); hash.Add(Base); hash.Add(UpperRelease1); hash.Add(UpperRelease2);
         hash.Add(UsesShotMeter); hash.Add(MeterReleaseType); hash.Add(ShotSpeed);
-        hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag);
+        hash.Add(Release1Percent); hash.Add(CameraView); hash.Add(Gamertag); hash.Add(EffectiveLastName);
         return hash.ToHashCode();
     }
 

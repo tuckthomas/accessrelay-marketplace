@@ -37,6 +37,7 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
         if (StreetKingsRegex().IsMatch(combined)) return "street-kings";
         if (ProvingGroundsRegex().IsMatch(combined)) return "proving-grounds";
         if (GatoradeRegex().IsMatch(combined)) return "gatorade";
+        if (StartingFiveRegex().IsMatch(combined)) return "starting-5";
         if (RecRegex().IsMatch(combined)) return "rec";
 
         // Only match Park when it appears alongside numeric scorebug tokens inside the center scoreboard strip.
@@ -129,10 +130,13 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
     [GeneratedRegex(@"\b(?:THE\s+)?REC\b")]
     private static partial Regex RecRegex();
 
+    [GeneratedRegex(@"\bSTARTING\s*(?:5|FIVE)\b")]
+    private static partial Regex StartingFiveRegex();
+
     [GeneratedRegex(@"\bCASUAL\s+CORNER\b")]
     private static partial Regex CasualCornerRegex();
 
-    [GeneratedRegex(@"\bOPEN\s+COURT\s+ATHLETICS\b")]
+    [GeneratedRegex(@"\bOPEN\s*(?:COURT|RUN)\s+ATHLETICS\b")]
     private static partial Regex OpenCourtRegex();
 
     [GeneratedRegex(@"\b(?:THE\s+)?PARK\b")]

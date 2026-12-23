@@ -6,7 +6,9 @@ internal sealed record Nba2K27GameMode(
     bool IsOnline,
     bool IsCompetitive,
     string Description,
-    string IconGeometry);
+    string IconGeometry,
+    // The text under the controlled player is the build's Last Name, not the gamertag.
+    bool ShowsLastName = false);
 
 /// <summary>Catalog of NBA 2K27 shooting environments so latency/mode baselines stay separate from jump-shot settings.</summary>
 internal static class Nba2K27GameModes
@@ -17,13 +19,13 @@ internal static class Nba2K27GameModes
     [
         new("mycareer", "MyCAREER", false, false,
             "Offline NBA / story games with zero server delay.",
-            "M12,2 L14.5,7.2 L20.2,8 L16,12 L17,17.8 L12,15 L7,17.8 L8,12 L3.8,8 L9.5,7.2 Z M7,21 H17"),
+            "M12,2 L14.5,7.2 L20.2,8 L16,12 L17,17.8 L12,15 L7,17.8 L8,12 L3.8,8 L9.5,7.2 Z M7,21 H17", ShowsLastName: true),
         new("mycourt", "MyCOURT", false, false,
             "Private apartment court for local shootaround or linked practice.",
             "M3,11 L12,3 L21,11 M5,10 V20 H19 V10 M9,20 V15 A3,3 0 0 1 15,15 V20"),
         new("street-kings", "Street Kings", false, false,
             "3v3 CPU boss streetball courts across The City.",
-            "M6,8.5 L7.5,3.5 L12,6.5 L16.5,3.5 L18,8.5 Z M12,9 A6.5,6.5 0 1 1 11.99,9 Z M6,15.5 H18 M12,9 V22"),
+            "M6,8.5 L7.5,3.5 L12,6.5 L16.5,3.5 L18,8.5 Z M12,9 A6.5,6.5 0 1 1 11.99,9 Z M6,15.5 H18 M12,9 V22", ShowsLastName: true),
         new("gatorade", "Gatorade", true, false,
             "Gatorade Training Facility rental courts and workout spaces.",
             "M13.5,2 L6,13 H12 L10.5,22 L18,11 H12 Z"),
@@ -41,10 +43,13 @@ internal static class Nba2K27GameModes
             "M3,20 V4 H21 V20 Z M3,12 H21 M12,4 V20"),
         new("open-court-athletics", "Open Court Athletics", true, false,
             "Open Court Athletics courts in The City.",
-            "M3,20 L12,4 L21,20 Z M8,14 H16"),
+            "M3,20 L12,4 L21,20 Z M8,14 H16", ShowsLastName: true),
         new("rec", "REC", true, true,
             "5v5 online pickup matchmaking arena.",
             "M3,5 H21 V19 H3 Z M9,5 V19 M6,10.5 A1.2,1.2 0 1 1 5.99,10.5 Z M4.5,16 C4.5,13.2 7.5,13.2 7.5,16 M12,9.5 H18 M12,12.5 H17 M12,15.5 H18"),
+        new("starting-5", "Starting 5", true, true,
+            "5v5 online matchmaking with a full squad.",
+            "M12,3 A2,2 0 1 1 11.99,3 Z M5,8 A2,2 0 1 1 4.99,8 Z M19,8 A2,2 0 1 1 18.99,8 Z M8,16 A2,2 0 1 1 7.99,16 Z M16,16 A2,2 0 1 1 15.99,16 Z", ShowsLastName: true),
         new("proving-grounds", "Proving Grounds", true, true,
             "Ranked 1v1–5v5 competitive arena with strict green windows.",
             "M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7"),
@@ -63,12 +68,13 @@ internal static class Nba2K27GameModes
             "crewhq" or "crew hq" or "crew_hq" => "crew-hq",
             "streetkings" or "street kings" or "street_kings" => "street-kings",
             "casualcorner" or "casual corner" or "casual_corner" => "casual-corner",
-            "opencourtathletics" or "open court athletics" or "open_court_athletics" => "open-court-athletics",
+            "openrunathletics" or "openrun athletics" or "open run athletics" or "opencourtathletics" or "open court athletics" or "open_court_athletics" => "open-court-athletics",
             "provinggrounds" or "proving grounds" or "proving_grounds" => "proving-grounds",
             "my career" or "my_career" => "mycareer",
             "my court" or "my_court" => "mycourt",
             "the theater" => "theater",
             "the rec" => "rec",
+            "starting5" or "starting 5" or "starting_5" or "starting five" => "starting-5",
             "gatorade training center" or "gatorade training facility" => "gatorade",
             var key => key
         };

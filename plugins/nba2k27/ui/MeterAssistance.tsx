@@ -370,7 +370,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
 
     <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
       <div className="meter-game-grid">
-        <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup.">
+        <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup. Some game modes show the build's Last Name instead, which you set in Edit profile.">
           <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
             onChange={e => edit('gamertag', e.target.value)} />
         </Field>

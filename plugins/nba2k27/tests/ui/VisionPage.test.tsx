@@ -163,6 +163,24 @@ describe('vision workflows', () => {
     expect(screen.getByText("Custom - Center - 6'11 (6'11 WS)")).toBeTruthy();
   });
 
+  it('saves the last name shown under the player', async () => {
+    const command = vi.fn().mockResolvedValue(profile);
+    render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Last Name'), { target: { value: ' Tepes III ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({
+      profile: expect.objectContaining({ lastName: 'Tepes III' }),
+    })));
+  });
+
+  it.each([['street-kings', /Last Name \(Tepes III\)/], ['rec', /by gamertag/]])('says which name identifies the player in %s', (gameMode, text) => {
+    const named = { ...profile, lastName: 'Tepes III' };
+    const state = fixture({ selectedProfile: named, profiles: [named], assistance: { gameSettings: { gamertag: 'Player one', gameMode } } });
+    render(<VisionPage mode="training" state={state} status={null} command={vi.fn()} />);
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
   it('saves a nickname in front of the build name', async () => {
     const command = vi.fn().mockResolvedValue(profile);
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);

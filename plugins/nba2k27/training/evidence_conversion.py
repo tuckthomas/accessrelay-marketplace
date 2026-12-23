@@ -181,8 +181,10 @@ def validate_source(session, directory=None):
                 raise ValueError("Missing per-frame court projection")
             if automatic:
                 identity, keypoints = tracking.get("identity"), tracking.get("keypoints")
-                if (not isinstance(identity, dict) or identity.get("expectedTag") != profile.get("gamertag")
-                        or identity.get("observedTag") != profile.get("gamertag") or identity.get("caseSensitive") is not True
+                # Some game modes show the build's Last Name instead of the gamertag.
+                names = [name for name in (profile.get("gamertag"), profile.get("lastName")) if name]
+                if (not isinstance(identity, dict) or identity.get("expectedTag") not in names
+                        or identity.get("observedTag") != identity["expectedTag"] or identity.get("caseSensitive") is not True
                         or type(identity.get("confidence")) not in (int, float) or not math.isfinite(identity["confidence"]) or not 0 <= identity["confidence"] <= 1
                         or not 1 <= integer(identity.get("verifiedSequence"), "identity sequence", 1) <= sequence):
                     raise ValueError("Automatic capture lost exact player identity")

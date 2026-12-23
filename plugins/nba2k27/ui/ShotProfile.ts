@@ -103,6 +103,7 @@ export function formatCompactFeetInches(inches: number) {
 }
 
 export const MAX_NICKNAME_LENGTH = 32;
+export const MAX_LAST_NAME_LENGTH = 32;
 
 export function inferProfileName(params: {
   nickname?: string | null;
@@ -153,6 +154,8 @@ export type NbaGameMode = {
   isCompetitive: boolean;
   description: string;
   iconGeometry: string;
+  /** The game shows the build's Last Name under the player instead of the gamertag. */
+  showsLastName?: boolean;
 };
 
 export const GAME_MODES: readonly NbaGameMode[] = [
@@ -163,6 +166,7 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     isCompetitive: false,
     description: 'Offline NBA / story games with zero server delay.',
     iconGeometry: 'M12,2 L14.5,7.2 L20.2,8 L16,12 L17,17.8 L12,15 L7,17.8 L8,12 L3.8,8 L9.5,7.2 Z M7,21 H17',
+    showsLastName: true,
   },
   {
     id: 'mycourt',
@@ -179,6 +183,7 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     isCompetitive: false,
     description: '3v3 CPU boss streetball courts across The City.',
     iconGeometry: 'M6,8.5 L7.5,3.5 L12,6.5 L16.5,3.5 L18,8.5 Z M12,9 A6.5,6.5 0 1 1 11.99,9 Z M6,15.5 H18 M12,9 V22',
+    showsLastName: true,
   },
   {
     id: 'gatorade',
@@ -227,6 +232,7 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     isCompetitive: false,
     description: 'Open Court Athletics courts in The City.',
     iconGeometry: 'M3,20 L12,4 L21,20 Z M8,14 H16',
+    showsLastName: true,
   },
   {
     id: 'rec',
@@ -237,6 +243,15 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     iconGeometry: 'M3,5 H21 V19 H3 Z M9,5 V19 M6,10.5 A1.2,1.2 0 1 1 5.99,10.5 Z M4.5,16 C4.5,13.2 7.5,13.2 7.5,16 M12,9.5 H18 M12,12.5 H17 M12,15.5 H18',
   },
   {
+    id: 'starting-5',
+    label: 'Starting 5',
+    isOnline: true,
+    isCompetitive: true,
+    description: '5v5 online matchmaking with a full squad.',
+    iconGeometry: 'M12,3 A2,2 0 1 1 11.99,3 Z M5,8 A2,2 0 1 1 4.99,8 Z M19,8 A2,2 0 1 1 18.99,8 Z M8,16 A2,2 0 1 1 7.99,16 Z M16,16 A2,2 0 1 1 15.99,16 Z',
+    showsLastName: true,
+  },
+  {
     id: 'proving-grounds',
     label: 'Proving Grounds',
     isOnline: true,
@@ -245,6 +260,10 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     iconGeometry: 'M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7',
   },
 ];
+
+/** "MyCAREER, Street Kings and Starting 5", for hints. */
+export const LAST_NAME_MODES = GAME_MODES.filter(mode => mode.showsLastName).map(mode => mode.label)
+  .join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 export function findGameMode(id?: string | null): NbaGameMode | undefined {
   const key = id?.trim().toLowerCase();
