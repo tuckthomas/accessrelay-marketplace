@@ -1,18 +1,27 @@
-# Dribble Moves
+# Dribble moves
 
-Common NBA 2K27 dribble moves as Lua scripts for AccessRelay Studio. One button plays one move.
+The **Dribble moves** page plays common NBA 2K27 dribble moves. One button plays one move.
 
 > **Account risk.** 2K permanently bans accounts for scripts that manipulate input, and names no exception for any mode
-> or for accessibility. This pack is made for offline modes.
+> or for accessibility. These moves are made for offline modes.
 
 **Status: not yet tested in the game.** Automated tests confirm the inputs Studio sends. The timings are guesses, and
-each move still needs ten tries per hand in Practice. The Marketplace listing says so too.
+each move still needs ten tries per hand in Practice.
+
+## Use the moves
+
+1. Open the NBA 2K27 plugin in Studio and choose **Dribble moves**.
+2. Pick a button for each move you want, then choose **Save moves**. The moves join your current controller profile. Its
+   other scripts and buttons stay as they are.
+3. Start the controller and turn on **Run scripts**.
+
+Choose **Not used** to remove a move. If you edited its Lua, your copy stays in the profile without a button.
 
 | Move | What it sends, with the ball in the right hand | In Practice, right / left |
 | --- | --- | --- |
 | Crossover | Right stick up-left | Not tested |
-| Between legs | Right stick left | Not tested |
-| Behind back | Right stick down-left | Not tested |
+| Between the legs | Right stick left | Not tested |
+| Behind the back | Right stick down-left | Not tested |
 | Hesitation | Right stick right | Not tested |
 | In and out | Right stick up, quick release | Not tested |
 | Stepback | Right stick down, while you drive | Not tested |
@@ -31,26 +40,18 @@ which gives no timings.
 - **Flick length** and **Gap between moves** start at 60 and 120 ms. A downward flick that is too long may start a shot.
 - **Left stick picks the side:** push toward the side you want to go. The script then assumes the hand that move needs.
 - **Starting ball hand** applies when the left stick is centered, or when the setting above is off. Scripts can't see the
-  game, so they can't know which hand has the ball.
+  game, so they can't know which hand has the ball. Size up always starts from this hand.
 
-Size up always starts from the starting ball hand.
-
-## Add the moves
-
-You need Studio 1.9.0-beta.62 or later.
-
-1. Install **Dribble Moves** from **Marketplace** in Studio.
-2. Open **Controller → Plugins** and choose the pack.
-3. Tick the moves you want, pick a button for each, and choose **Add moves**.
+All moves in one controller profile share these settings.
 
 ## Change a move
 
-Edit `scripts/*.lua` or `pack.source.json`, then run these from the repository root:
+Edit the Lua files or `moves.json` in [dribble-moves](../dribble-moves). Never change a move's ID: saved profiles use it.
+The page manages the scripts through Studio's ordinary Lua and button commands, so it needs nothing in Studio's own
+interface. Check a change from the repository root:
 
 ```powershell
-python tools/package_scripts.py scripts/nba2k27/dribble-moves
-python tools/validate.py --catalog-only
-dotnet run --project scripts/nba2k27/tests/ScriptVerification.csproj -c Release
+pnpm --dir plugins/nba2k27 build
+pnpm --dir plugins/nba2k27 test
+dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --dribble-moves
 ```
-
-Add `--list` to the first command to publish the pack in the catalog. A listed version can't change, so choose a new one.

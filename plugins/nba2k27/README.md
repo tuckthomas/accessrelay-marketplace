@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.55 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.56 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -10,7 +10,7 @@ Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
-Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
+Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Open **Dribble moves** to [play a dribble move from one button](docs/dribble-moves.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
 ## Engineering records
 

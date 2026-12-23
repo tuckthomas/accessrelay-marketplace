@@ -5,7 +5,6 @@ import json
 import re
 from pathlib import Path
 from package_sources import implementation_files
-from script_packs import check, listing, script_pack_folders
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
@@ -92,11 +91,5 @@ for item in catalog['entries']:
             assert not re.search(r"from\s+['\"]react(?:/|['\"])", text), file
         files = {str(f.relative_to(path.parent)).replace('\\','/') for f in path.parent.rglob('*') if f.is_file()}
         assert files == set(declared) | {'pack.json'}, 'Unlisted package resources'
-# Script packs need no build tools, so their packages are always compared with their source.
-for folder in script_pack_folders():
-    source, files = check(folder)
-    for item in catalog['entries']:
-        if (item['id'], item['version']) == (source['id'], source['version']):
-            assert item == listing(source, files), f"The listing for {item['id']} does not match its source."
 scope = "catalog assets" if args.catalog_only else "catalog assets and current source hashes"
 print(f"SUCCESS: {len(seen)} versioned marketplace packages validated ({scope}).")

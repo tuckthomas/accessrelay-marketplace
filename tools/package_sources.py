@@ -5,7 +5,7 @@ from pathlib import Path
 def implementation_files(plugin: Path) -> list[Path]:
     # Keep the list identical for publication and verification. Detect additions as well as edits and deletions.
     files = {plugin / "package.json", plugin / "build-ui.mjs", *plugin.glob("*.csproj")}
-    for directory, patterns in (("src", ("*.cs",)), ("ui", ("*.tsx", "*.ts")), ("icons", ("*.png",)), ("training", ("*.py",))):
+    for directory, patterns in (("src", ("*.cs",)), ("ui", ("*.tsx", "*.ts")), ("icons", ("*.png",)), ("dribble-moves", ("*.lua", "*.json")), ("training", ("*.py",))):
         for pattern in patterns:
             files.update((plugin / directory).rglob(pattern))
     if (plugin / "controller-trainer.json").is_file():

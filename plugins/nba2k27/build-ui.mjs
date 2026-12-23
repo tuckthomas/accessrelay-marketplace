@@ -22,10 +22,16 @@ if (diagnostics.length) {
   process.exit(1);
 }
 await mkdir(path.join(root, 'dist/ui'), { recursive: true });
-for (const name of files) {
+for (const name of files.filter(name => !name.endsWith('.d.ts'))) {
   const result = ts.transpileModule(await readFile(path.join(ui, name), 'utf8'), {
     fileName: name, compilerOptions: { ...options, jsx: ts.JsxEmit.React, noEmit: false, allowImportingTsExtensions: false } });
   if (/from\s+['"]react(?:\/|['"])/.test(result.outputText)) throw new Error('Plugin must use the host React singleton.');
   await writeFile(path.join(root, 'dist/ui', name.replace(/\.tsx?$/, '.js')), result.outputText);
 }
+// Lua is kept as real files so it can be tested, and carried to the page as text.
+const dribble = path.join(root, 'dribble-moves');
+const { moves, settings } = JSON.parse(await readFile(path.join(dribble, 'moves.json'), 'utf8'));
+for (const move of moves) move.source = (await readFile(path.join(dribble, move.file + '.lua'), 'utf8')).replaceAll('\r\n', '\n');
+await writeFile(path.join(root, 'dist/ui/dribbleScripts.js'),
+  `export const moves = ${JSON.stringify(moves, null, 2)};\nexport const settings = ${JSON.stringify(settings, null, 2)};\n`);
 console.log('SUCCESS NBA interface compiled against Studio shared UI API; no bundled React runtime.');

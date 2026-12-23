@@ -4,6 +4,7 @@ if (args is ["--check-upgrade", var prior, var current, var fixture])
 { PackageUpgradeVerification.Run(prior, current, fixture); return; }
 
 if (args is ["--lua-shot-calibration"]) { LuaShotCalibrationVerification.Run(); return; }
+if (args is ["--dribble-moves"]) { DribbleMoveChecks.Run(); return; }
 if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
 if (args is ["--meter-forecast"]) { MeterForecastChecks.Run(); return; }
 if (args is ["--meter-continuity"]) { MeterContinuityChecks.Run(); return; }
@@ -88,4 +89,5 @@ MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
 DefenseChecks.Run();
 MidRangeChecks.Run();
+DribbleMoveChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");
