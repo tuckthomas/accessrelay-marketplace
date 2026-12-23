@@ -45,6 +45,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [error, setError] = useState('');
   const [startingDiagnostics, setStartingDiagnostics] = useState(false);
   const [diagnosticError, setDiagnosticError] = useState('');
+  const [wholeGame, setWholeGame] = useState(true);
   const [copying, setCopying] = useState(false);
   const profileEpoch = useRef(0);
   const rearmProfile = useRef('');
@@ -91,6 +92,10 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const strokeCorrection = session.running && session.modelReady && Number.isFinite(s.ocrEffectiveTimingMs) ? s.ocrEffectiveTimingMs : savedCorrection;
   const diagnostic = s.diagnosticRecording;
   const recordingDiagnostics = !!diagnostic?.isRecording;
+  // Older Studio versions save shot clips only.
+  const game = s.gameRecording;
+  const recordingGame = !!game?.current && !game.current.isFinished;
+  const diagnosticsOn = recordingDiagnostics || (recordingGame && !!game.forDiagnostics && game.current.isRecording);
   const savingDiagnostics = !!diagnostic && !diagnostic.isRecording && !diagnostic.isFinalized;
   const { consecutiveMissesRequired: missCount, poseDetection, poseMeterSearch, poseShotGrouping } = { ...config, ...draft };
   const validCount = Number.isInteger(missCount) && missCount >= 1 && missCount <= maxMissCount;
@@ -149,7 +154,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     await pauseOutput();
   }
   async function toggleDiagnostics() {
-    if (recordingDiagnostics) {
+    if (diagnosticsOn) {
       await run('diagnosticStop').catch(() => {});
       return;
     }
@@ -162,7 +167,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         if (analyze && !saved.pluginAssistance?.enabled) await save();
         await run('start', { loadModel: analyze, armed: false });
       }
-      await commandRef.current('diagnosticStart', undefined);
+      await commandRef.current('diagnosticStart', game && wholeGame
+        ? { wholeGame: true, context: { gameMode: saved.pluginAssistance?.gameMode ?? null } } : undefined);
     } catch (e) {
       if (lifecycle.current.mounted) { setError(''); setDiagnosticError(e instanceof Error ? e.message : String(e)); }
     } finally { if (lifecycle.current.mounted) setStartingDiagnostics(false); }
@@ -533,15 +539,21 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         {' '}{output.armed ? 'Automatic reversal is on.' : 'Automatic reversal is off. Recording captures observations only.'}
       </p>
       <div className="button-group">
-        <Button active={recordingDiagnostics} aria-pressed={undefined}
+        <Button active={diagnosticsOn} aria-pressed={undefined}
           busy={startingDiagnostics}
           onClick={() => void toggleDiagnostics()}>
-          {recordingDiagnostics ? 'Stop diagnostic recording' : 'Record diagnostics'}
+          {diagnosticsOn ? 'Stop diagnostic recording' : 'Record diagnostics'}
         </Button>
         {diagnostic?.isFinalized && (
           <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
         )}
       </div>
+      {game && <>
+        <Toggle label="Also record the whole game" checked={wholeGame} disabled={diagnosticsOn || startingDiagnostics} onChange={setWholeGame} />
+        <StatusText>Uses about 11.5 GB an hour from an Xbox. Open or delete recordings on the Capture page.</StatusText>
+        {recordingGame && <StatusText live>Whole game: {game.current.message} {Math.floor(game.current.seconds / 60)} min · {(game.current.bytes / 1e9).toFixed(1)} GB</StatusText>}
+        {!recordingGame && game.forDiagnostics && game.current && <StatusText tone={game.current.failed ? 'danger' : 'muted'}>Whole game: {game.current.message}</StatusText>}
+      </>}
       {diagnosticError && <Notice tone="danger">{diagnosticError}</Notice>}
       {diagnostic && (
         <div className="stack-sm">

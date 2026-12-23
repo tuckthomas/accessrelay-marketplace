@@ -653,6 +653,27 @@ describe('live meter assistance', () => {
     expect(command.mock.calls).toEqual([['start', { loadModel: true, armed: false }], ['diagnosticStart', undefined]]);
     expect(screen.getAllByRole('button', { name: 'Apply settings' })).not.toHaveLength(0);
   });
+  it('records the whole game with diagnostics, and keeps Stop available after the shot clips end', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture();
+    const status = { ...state.status, gameRecording: { available: true, current: null } };
+    const view = render(<Workspace mode="live" state={state} status={status} command={command} />);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', expect.objectContaining({ wholeGame: true, context: expect.anything() })));
+    view.rerender(<Workspace mode="live" state={state} command={command} status={{ ...status, diagnosticRecording: { isRecording: false, isFinalized: true, message: 'Saved.' },
+      gameRecording: { available: true, forDiagnostics: true, current: { isRecording: true, isFinished: false, message: 'Recording.', seconds: 130, bytes: 4e8 } } }} />);
+    expect(screen.getByText('Whole game: Recording. 2 min · 0.4 GB')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStop', undefined));
+  });
+  it('records shot clips only when the whole game is turned off', async () => {
+    const command = vi.fn().mockResolvedValue(null), state = fixture();
+    render(<Workspace mode="live" state={state} status={{ ...state.status, gameRecording: { available: true, current: null } }} command={command} />);
+    fireEvent.click(screen.getByText('Diagnostic recording'));
+    fireEvent.click(screen.getByLabelText('Also record the whole game'));
+    fireEvent.click(screen.getByRole('button', { name: 'Record diagnostics' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('diagnosticStart', undefined));
+  });
   it('says why diagnostics could not start next to the button, and lets you try again', async () => {
     const command = vi.fn().mockRejectedValue(new Error('Connect to the Xbox first.')), state = fixture({ selectedSourceId: '' });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: false } }} command={command} />);

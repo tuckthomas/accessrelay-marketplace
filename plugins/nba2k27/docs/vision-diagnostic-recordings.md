@@ -15,6 +15,15 @@ Choose **Stop diagnostic recording** and **Open diagnostic folder**. Pair each M
 file of the same name for its exact trigger time, detector observations, output receipt and feedback.
 The video is compressed. Use the recorded observations to check what the detector actually saw.
 
+## Recording the whole game
+
+With a Studio version that has game recording, **Record diagnostics** also saves the whole game. Turn off
+**Also record the whole game** to keep shot clips only. Start before tip-off and stop after the end recap.
+Turning assistance off, stopping the preview or finishing a shot does not end the game video. **Stop
+diagnostic recording** ends both. The clip report's `gameRecording` names the game folder. Its
+`recording.json` holds the shot profile, and the game mode in `context.notes.gameMode`. `frames.csv` and
+`controller.csv` use the same PC clock as the clip reports. See the Studio guide for the format.
+
 ## Identifying post fades
 
 `leftTriggerHeld` records whether LT was pressed at least halfway on the trigger poll.
