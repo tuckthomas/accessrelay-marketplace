@@ -324,7 +324,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             var automatic = Nba2K27AutomaticCapture.Read(settings.TrainingCapture.PluginConfiguration);
             automatic.Validate(this, settings.TrainingCapture.Configured);
             if (models is null) throw new InvalidOperationException("The host does not provide automatic pose/text detection.");
-            return new Nba2K27AutomaticTracker(automatic, () => models(Nba2K27AutomaticCapture.Models), PlayerLabel(settings));
+            return new Nba2K27AutomaticTracker(automatic, () => models(Nba2K27AutomaticCapture.Models), PlayerLabel(settings),
+                MeterEvidence.Names, MeterTimingDirectory);
         }
         if (settings.TrainingCapture is not { Configured: true, EvidenceMode: VisionEvidenceMode.Anchored } capture) return null;
         var configuration = Nba2K27CaptureConfiguration.Read(capture.PluginConfiguration);

@@ -500,6 +500,17 @@ Feedback is fixed. These proposals still require gameplay review; acquisition po
 is not a shot-type classifier or timing predictor. Retained original scene/input
 traces remain the source of truth. Manual calibration is an explicit alternative.
 
+**Name image.** Text recognition finds the name under the player once. Two readings
+must agree. The plugin then keeps an image of the white letters and black outline, and
+matches only that image in live play and capture setup. One image is redrawn at every
+size, so distance and 1080p or 720p need no second reading. A new name, a resolution
+well above the one it was read at, or about ten seconds of the bar without a match
+starts a new reading. In live play the name selects the player's stamina bar when
+several gold shapes look like one, and stands in for the bar when it is hidden. Without
+an image the lone stamina bar is used as before. A lost name is not searched for while
+a shot is held. Images are stored in `NameImages` beside the shot profiles as letter and
+outline marks only, with no picture and no readable name in the file name.
+
 Training requires reviewed independent footage, appropriate meter-on supervision,
 a separate meter-off configuration reference, held-out evaluation and physical timing
 acceptance. No trained or hardware-accepted NBA release model is claimed by this move.

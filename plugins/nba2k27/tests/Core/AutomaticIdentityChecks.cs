@@ -139,6 +139,8 @@ internal static class AutomaticIdentityChecks
         Check(lastName.Matches("TEPES III") && lastName.Matches("★ Tepeslll") && lastName.Matches("88 Tepes 1l|")
             && !lastName.Matches("Tepes II") && !lastName.Matches("Tepes IIII") && !lastName.Matches("OtherTepes III")
             && !new NbaPlayerLabel("", IsLastName: true).Matches("Tepes III"), "Last Name matching rules failed.");
+        Check(lastName.Resembles("*Tepesl") && lastName.Resembles("TEPES III") && !lastName.Resembles("*Tepes") && !lastName.Resembles("Tepes V")
+            && !new NbaPlayerLabel("Boook", IsLastName: false).Resembles("Bok"), "A merged reading of the Last Name was not handled.");
         Console.WriteLine("SUCCESS: automatic identity association, repeated exact-tag confirmation, 17-joint crop, floor/HUD proposals and ambiguous-body rejection. Synthetic association checks, not gameplay acceptance.");
     }
     private sealed class Models : IVisionAnalysisModels

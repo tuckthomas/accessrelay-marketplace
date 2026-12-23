@@ -8,6 +8,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal interface INbaMeterDetector
 {
     (double X, double Y)? PlayerIndicator => null;
+    NbaNameTracker? Names { get => null; set { } }
     void Prioritize(VisionCrop? torso) { }
     NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride);
     NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride, long captureTicks)

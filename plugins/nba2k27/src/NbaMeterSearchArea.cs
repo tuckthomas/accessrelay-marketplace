@@ -9,6 +9,7 @@ internal sealed partial class NbaMeterDetector
     private (double X, double Y)? _indicator;
     private int _localMisses;
     internal VisionCrop? AcquisitionArea { get; private set; }
+    public NbaNameTracker? Names { get; set; }
 
     // Cropping must not shift the detector's subsampling grid. A one-pixel
     // change at the foot of a gray ribbon can delay acquisition by a frame.
@@ -41,7 +42,7 @@ internal sealed partial class NbaMeterDetector
             ClearSearchHint();
         if (_lastIndicatorScan > 0 && ticks - _lastIndicatorScan < Stopwatch.Frequency * .04) return;
         _lastIndicatorScan = ticks;
-        var found = FindIndicator(pixels, width, height, stride);
+        var found = Names is { } names ? names.Find(pixels, width, height, stride, ticks) : FindIndicator(pixels, width, height, stride);
         if (found is not { } center)
         {
             AcquisitionArea = null;
@@ -64,10 +65,14 @@ internal sealed partial class NbaMeterDetector
     }
 
     internal static (double X, double Y)? FindIndicator(MeterPixels pixels, int width, int height, int stride)
+        => FindIndicators(pixels, width, height, stride, 2) is [var only] ? only : null;
+
+    /// <summary>Every separate gold strip that has the shape of a stamina bar, up to a limit.</summary>
+    internal static List<(double X, double Y)> FindIndicators(MeterPixels pixels, int width, int height, int stride, int limit)
     {
         int dx = Math.Max(2, height / 144), dy = Math.Max(1, height / 480);
         int offset = dy * 3;
-        (double X, double Y)? found = null;
+        var found = new List<(double X, double Y)>();
         for (int y = Math.Max(offset, height / 3); y < height - offset; y += dy)
         {
             int start = -1;
@@ -85,9 +90,10 @@ internal sealed partial class NbaMeterDetector
                 int at = y * stride + mid * 4;
                 if (Gold(pixels, at - offset * stride) || Gold(pixels, at + offset * stride)) continue;
                 double cx = (double)mid / width, cy = (double)y / height;
-                if (found is { } other && (Math.Abs(cx - other.X) > .055 || Math.Abs(cy - other.Y) > .018))
-                    return null;
-                found = (cx, cy);
+                int same = found.FindIndex(other => Math.Abs(cx - other.X) <= .055 && Math.Abs(cy - other.Y) <= .018);
+                if (same >= 0) { found[same] = (cx, cy); continue; }
+                found.Add((cx, cy));
+                if (found.Count >= limit) return found;
             }
         }
         return found;

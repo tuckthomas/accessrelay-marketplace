@@ -7,7 +7,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSettings configuration, VisionSettings settings,
     INbaMeterDetector? detector = null) : IVisionClassifiedPredictor, IVisionCaptureGapTiming, IVisionPosePredictor
 {
-    private readonly INbaMeterDetector _detector = detector ?? NbaMeterDetectorFactory.Create(configuration);
+    private readonly INbaMeterDetector _detector = FollowName(detector ?? NbaMeterDetectorFactory.Create(configuration), profile, settings);
     internal const string Searching = "Searching for the shot meter.";
     internal const string UncertainMatch = "Waiting for a clearer view of the shot meter.";
     internal const string LostMatch = "Could not confirm the shot meter's position. Return to neutral.";
@@ -39,6 +39,14 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return timing;
         }
     }
+    private static INbaMeterDetector FollowName(INbaMeterDetector detector, Nba2K27ShotProfile profile, VisionSettings settings)
+    {
+        var names = profile.MeterEvidence.Names;
+        names.Select(profile.PlayerLabel(settings), profile.MeterTimingDirectory);
+        detector.Names = new(names);
+        return detector;
+    }
+
     private NbaShotTiming.Attempt? _opening;
     private readonly NbaMeterTimingStore? _timingStore = profile.MeterTimingDirectory is { } directory
         ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings),
@@ -162,6 +170,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             bool invalid = _forecasted;
             if (_hostShotToken > 0 && !_strokeAnchored) _sweepTiming.ResolveUnstroked();
             ClearAttempt(); _held = false; _holdStart = _hostHoldStart = 0;
+            if (_detector.Names is { } idleNames) idleNames.DuringShot = false;
             if (context.Armed && context.Physical.HasValue)
                 _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
             if (_detector.PlayerIndicator is { } mark) SceneFocus = NbaPlayerScene.Focus(mark, captureTicks);
@@ -209,6 +218,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _lastSequence = sequence;
         _lastCapture = captureTicks;
         double heldMs = Math.Max(0, (captureTicks - _holdStart) * 1000d / Stopwatch.Frequency);
+        if (_detector.Names is { } names) names.DuringShot = true;
         if (!_acquired && context.Armed && _attemptFailure is null)
             _detector.ObserveIndicator(bgra, width, height, stride, captureTicks);
         if (captureTicks >= _holdStart && heldMs <= settings.MaximumShotDurationMs &&

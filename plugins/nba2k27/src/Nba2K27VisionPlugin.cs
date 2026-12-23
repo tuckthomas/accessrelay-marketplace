@@ -32,8 +32,12 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         var mode = ResolveActiveMode(settings);
         return new NbaFeedbackSession(settings, _selected?.MeterEvidence, mode?.IsOnline ?? _selected?.IsOnline, _selected);
     }
-    public IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings) =>
-        new Nba2K27GameModeDetector(() => ResolveActiveMode(settings)?.Id ?? Nba2K27GameModes.DefaultId);
+    public IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings)
+    {
+        var profile = _selected;
+        return new Nba2K27GameModeDetector(() => ResolveActiveMode(settings)?.Id ?? Nba2K27GameModes.DefaultId,
+            profile?.MeterEvidence.Names, () => profile?.PlayerLabel(settings), profile?.MeterTimingDirectory);
+    }
     public bool UseSavedFeedback(VisionSettings settings) => true;
     public double? InitialFeedbackCorrection(VisionSettings settings, string actionKey)
     {

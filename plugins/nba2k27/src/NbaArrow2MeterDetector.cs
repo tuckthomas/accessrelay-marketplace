@@ -33,6 +33,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     public (double X, double Y)? PlayerIndicator => _indicator;
     public void Prioritize(VisionCrop? torso) => _poseArea = torso.HasValue ? ClipToViewport(torso.Value) : null;
     private VisionCrop? _acquisitionArea;
+    public NbaNameTracker? Names { get; set; }
     private int _localMisses;
     private NbaMeterRails? _savedRails;
 
@@ -77,7 +78,8 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
         }
         if (_lastIndicatorScan > 0 && captureTicks - _lastIndicatorScan < Stopwatch.Frequency * .04) return;
         _lastIndicatorScan = captureTicks;
-        var found = NbaMeterDetector.FindIndicator(pixels, width, height, stride);
+        var found = Names is { } names ? names.Find(pixels, width, height, stride, captureTicks)
+            : NbaMeterDetector.FindIndicator(pixels, width, height, stride);
         if (found is not { } center)
         {
             _acquisitionArea = null;

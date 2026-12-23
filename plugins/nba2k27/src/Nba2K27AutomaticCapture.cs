@@ -57,6 +57,17 @@ internal sealed record NbaPlayerLabel(string Text, bool IsLastName)
         return false;
     }
 
+    /// <summary>Text recognition often merges repeated letters, so "Tepes III" can be read as "Tepes l".
+    /// Good enough to try an image of the name, which two pictures must then confirm.</summary>
+    internal bool Resembles(string observed) => Matches(observed) ||
+        IsLastName && Merge(Text) is { Length: > 2 } expected && Merge(observed.TrimStart('*', '★', ' ')) == expected;
+
+    private static string Merge(string value)
+    {
+        var (folded, _) = Fold(value.Normalize(NormalizationForm.FormC));
+        return string.Concat(folded.Where((c, i) => i == 0 || folded[i - 1] != c));
+    }
+
     private static (string Text, int[] Positions) Fold(string value)
     {
         var text = new StringBuilder(value.Length); var positions = new List<int>(value.Length);
@@ -72,13 +83,17 @@ internal sealed record NbaPlayerLabel(string Text, bool IsLastName)
 
 /// <summary>Detect bodies/keypoints, acquire by exact displayed identity and periodically reverify.
 /// Court and meter proposals are image-derived estimates, not certified game detections.</summary>
-internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configuration, Func<IVisionAnalysisModels> createModels, NbaPlayerLabel? label = null) : IVisionRegionTracker
+internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configuration, Func<IVisionAnalysisModels> createModels, NbaPlayerLabel? label = null,
+    NbaNameTracking? names = null, string? directory = null) : IVisionRegionTracker
 {
     private readonly NbaPlayerLabel _label = label ?? new(configuration.Gamertag, IsLastName: false);
+    private readonly NbaNameTracking _names = names ?? new();
+    private NbaNameTracker? _nameTracker;
+    private NbaNameReader? _nameReader;
     private IVisionAnalysisModels? _models;
     private readonly bool _diagnostic = configuration.Feedback is null;
     private VisionPersonPose[] _people = [];
-    private VisionTextRegion[] _text = [];
+    private VisionTextRegion[] _text = [], _namedTags = [];
     private long _lastOcr, _verifiedAt, _verifiedSequence, _generation = -1, _sequence = -1;
     private int _width, _height, _confirmations;
     private VisionPersonPose? _previous;
@@ -97,10 +112,24 @@ internal sealed class Nba2K27AutomaticTracker(Nba2K27AutomaticCapture configurat
         bool freshText = _lastOcr == 0 || (now - _lastOcr) * 1000d / Stopwatch.Frequency >= 350;
         if (freshText)
         {
-            _text = _models.ReadText(bgra, width, height, stride); _lastOcr = now;
-            _feedback ??= FindFeedback(_text);
+            _lastOcr = now;
+            _names.Select(_label, directory);
+            // Match the saved image of the name first. Text is read for the shot feedback area,
+            // and for the name only while there is no image that matches.
+            _nameTracker ??= new(_names); _nameReader ??= new(_names);
+            var match = _nameTracker.FindAnywhere(bgra, width, height, stride);
+            if (match is null || _diagnostic || _feedback is null)
+            {
+                _text = _models.ReadText(bgra, width, height, stride);
+                _feedback ??= FindFeedback(_text);
+                if (match is null || _names.NeedsImage) _nameReader.Offer(_label, _text, bgra, width, height, stride, height);
+            }
+            _namedTags = match is { } name
+                ? [new(_label.Text, Math.Clamp(name.Score, 0, 1), Clip(name.X / (double)width, name.Y / (double)height,
+                    (name.X + name.Level.Width) / (double)width, (name.Y + name.Level.Height) / (double)height))]
+                : _text.Where(t => t.Confidence >= .8 && _label.Matches(t.Text)).ToArray();
         }
-        var namedTags = _text.Where(t => t.Confidence >= .8 && _label.Matches(t.Text)).ToArray();
+        var namedTags = _namedTags;
         VisionCrop? search = null;
         if (_previous is { } prior)
             search = Clip(prior.Bounds.Left - prior.Bounds.Width, prior.Bounds.Top - prior.Bounds.Height * .5,

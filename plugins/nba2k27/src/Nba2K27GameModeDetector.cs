@@ -1,17 +1,85 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-/// <summary>Periodically inspects the NBA 2K27 scoreboard/HUD strip when armed and idle to detect mode transitions.</summary>
-internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId) : IVisionEnvironmentMonitor
+/// <summary>Periodically inspects the NBA 2K27 scoreboard/HUD strip when armed and idle to detect mode transitions.
+/// Between those checks it reads the name under the player, but only until there is an image of it to match.</summary>
+internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId, NbaNameTracking? names = null,
+    Func<NbaPlayerLabel?>? currentLabel = null, string? directory = null, Func<long>? clock = null) : IVisionEnvironmentMonitor
 {
-    public VisionCrop SearchRegion { get; } = new(0.32f, 0.82f, 0.66f, 0.18f);
-    public TimeSpan CheckInterval { get; } = TimeSpan.FromSeconds(60);
+    private static readonly VisionCrop Scoreboard = new(0.32f, 0.82f, 0.66f, 0.18f);
+    private static readonly TimeSpan ModeInterval = TimeSpan.FromSeconds(60);
+    private const int QuickReads = 16, CourtParts = 4;
+    private readonly NbaNameReader? _reader = names is null ? null : new(names);
+    private NbaPlayerLabel? _label;
+    private VisionCrop? _nameArea;
+    private long _modeCheckedAt;
+    private bool _confirmingMode;
+    private int _reads, _part = -1;
+
+    private long Now => clock?.Invoke() ?? Stopwatch.GetTimestamp();
+    private bool ReadsName => _label is { Text.Length: > 0 } && names?.NeedsImage == true;
+
+    public VisionCrop SearchRegion
+    {
+        get
+        {
+            _nameArea = null;
+            if (names is null) return Scoreboard;
+            if (currentLabel?.Invoke() is { } label && label != _label)
+            {
+                _label = label; _reads = 0;
+                names.Select(label, directory);
+            }
+            long now = Now;
+            bool modeDue = _modeCheckedAt == 0 || _confirmingMode || Stopwatch.GetElapsedTime(_modeCheckedAt, now) >= ModeInterval;
+            if (modeDue || !ReadsName) return Scoreboard;
+            // Studio's text reader skips lines taller than 12% of the picture it is given,
+            // so this area is much taller than the name itself.
+            // Gold floors can hide which bar is the player's. Then look at one part of the court at a time,
+            // and stay there once a name was seen. The parts overlap by more than the width of a name.
+            if (names.RecentBar(now) is { } bar)
+                _nameArea = new VisionCrop(Math.Clamp(bar.X - .15, 0, .7), Math.Clamp(bar.Y - .3, 0, .5), .3, .5);
+            else
+            {
+                if (_reader!.Waiting is false) _part = (_part + 1) % CourtParts;
+                _nameArea = new VisionCrop(_part * .64 / (CourtParts - 1), .45, .36, .53);
+            }
+            return _nameArea.Value;
+        }
+    }
+
+    public TimeSpan CheckInterval
+    {
+        get
+        {
+            if (!ReadsName) return ModeInterval;
+            return TimeSpan.FromSeconds(_reads < QuickReads ? 1.5 : 15);
+        }
+    }
     public bool UsesTextRecognition => true;
 
     public VisionEnvironmentUpdate? Observe(VisionCrop crop, ReadOnlySpan<byte> pixels, int width, int height,
         int stride, VisionTextRegion[]? text, StreamTelemetryAssessment? telemetry)
+    {
+        if (ReadsName) _reads++;
+        if (_nameArea == crop)
+        {
+            if (text is not null && _label is { } label &&
+                _reader!.Offer(label, text, pixels, width, height, stride, names!.FrameHeight ?? (int)Math.Round(height / crop.Height)))
+                _reads = 0;
+            return null;
+        }
+        _modeCheckedAt = Now;
+        var update = ObserveMode(crop, pixels, width, height, stride, text);
+        _confirmingMode = update is not null;
+        return update;
+    }
+
+    private VisionEnvironmentUpdate? ObserveMode(VisionCrop crop, ReadOnlySpan<byte> pixels, int width, int height,
+        int stride, VisionTextRegion[]? text)
     {
         string? detected = ClassifyFromText(crop, text);
         detected ??= DetectStreetKingsScoreboard(crop, pixels, width, height, stride);

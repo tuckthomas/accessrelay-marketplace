@@ -61,6 +61,7 @@ if (args is ["--capture-anchors"])
 }
 
 if (args is ["--player-scene"]) { PlayerSceneChecks.Run(); return; }
+if (args is ["--name-tracking"]) { NameTrackingChecks.Run(); return; }
 
 if (args is ["--defense"]) { DefenseChecks.Run(); return; }
 
@@ -87,6 +88,7 @@ MeterChecks.Calibration();
 MeterContinuityChecks.Run();
 MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
+NameTrackingChecks.Run();
 DefenseChecks.Run();
 MidRangeChecks.Run();
 DribbleMoveChecks.Run();

@@ -40,6 +40,36 @@ internal readonly ref struct MeterPixels
 
     internal int FlagsAt(int x, int y) => (int)(_mask[y * _pitch + (x >> 3)] >> ((x & 7) * 4)) & 15;
 
+    internal static bool IsNeutralBright(byte b, byte g, byte r)
+    {
+        int low = Math.Min(b, Math.Min(g, r)), high = Math.Max(b, Math.Max(g, r));
+        return low >= 148 && high - low < 22;
+    }
+
+    /// <summary>One bit per pixel of a row, from a left edge that is a multiple of 64.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    internal void ReadNeutral(Span<ulong> bits, int left, int y, int right, int stride)
+    {
+        bits.Clear();
+        if (_frame == null)
+        {
+            var row = Cpu.Slice(y * stride + left * 4, (right - left) * 4);
+            for (int x = 0; x < right - left; x++)
+                if (IsNeutralBright(row[x * 4], row[x * 4 + 1], row[x * 4 + 2])) bits[x >> 6] |= 1UL << (x & 63);
+            return;
+        }
+        int offset = y * _pitch;
+        for (int word = left >> 3; word <= (right - 1) >> 3; word++)
+        {
+            // Gather the second flag of eight pixels into one byte.
+            uint v = _mask[offset + word] >> 1 & 0x11111111u;
+            v = (v | v >> 3) & 0x03030303u;
+            v = (v | v >> 6) & 0x000F000Fu;
+            int at = word * 8 - left;
+            bits[at >> 6] |= (ulong)((v | v >> 12) & 0xFF) << (at & 63);
+        }
+    }
+
     // The destination is cleared by the component search. Skip entire empty words
     // without changing the detector's sampling grid, even for an odd crop origin.
     internal void SeedCaps(Span<bool> row, int left, int y, int step, double hue, double tolerance)
