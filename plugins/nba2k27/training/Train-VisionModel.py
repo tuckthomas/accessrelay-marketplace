@@ -172,11 +172,11 @@ def load_sessions(directories: list[Path], split: str, history: int, interval_ms
             is_target = shot.get("isTargetShot") is True
             identity = shot.get("playerIdentityConfirmed") is True
             target = finite(shot.get("targetReleaseTicks"), "targetReleaseTicks") if is_target else None
-            if is_target and (not identity or not start <= target <= end):
+            if target is not None and (not identity or not start <= target <= end):
                 raise ValueError("Target shots need confirmed identity and a reviewed target inside the interval")
             for last_index in range(history - 1, len(frames)):
                 last = frames[last_index]["captureTicks"]
-                if not start <= last <= end or (is_target and last > target):
+                if not start <= last <= end or (target is not None and last > target):
                     continue
                 selected = [last_index]
                 cursor = last_index
@@ -196,12 +196,12 @@ def load_sessions(directories: list[Path], split: str, history: int, interval_ms
                 intervals = [(frames[b]["captureTicks"] - frames[a]["captureTicks"]) * 1000 / frequency for a, b in zip(selected, selected[1:])]
                 if any(gap < .85 * interval_ms or gap > 2.5 * interval_ms for gap in intervals):
                     continue
-                horizon = (target - last) * 1000 / frequency if is_target else 0.0
+                horizon = (target - last) * 1000 / frequency if target is not None else 0.0
                 if horizon > 2000:
                     continue
-                phase = (last - start) / max(1, target - start) if is_target else 0.0
+                phase = (last - start) / max(1, target - start) if target is not None else 0.0
                 samples.append((session_index, selected, [float(identity), float(is_target), horizon, 0.0, min(1.0, phase)]))
-    if not samples:
+    if not samples or fingerprint is None or camera is None:
         raise ValueError(f"No usable reviewed temporal windows in {split} data")
     return sessions, samples, ids, fingerprint, camera
 
@@ -324,7 +324,8 @@ def main() -> int:
                     tensors.append(value)
                 return torch.stack(tensors), torch.tensor(target, dtype=torch.float32)
 
-        loader = torch.utils.data.DataLoader(Windows(train), batch_size=args.batch_size, shuffle=True, num_workers=0)
+        training_windows = Windows(train)
+        loader = torch.utils.data.DataLoader(training_windows, batch_size=args.batch_size, shuffle=True, num_workers=0)
         validation_loader = torch.utils.data.DataLoader(Windows(validation), batch_size=args.batch_size, shuffle=False, num_workers=0)
         # An uninformative half-horizon (1000 ms) initialization can saturate the
         # sigmoid near zero on short cue intervals. Use only training labels for
@@ -353,7 +354,7 @@ def main() -> int:
                     output = model(frames.to(args.device)).cpu()
                     mask = target[:, 1] > .5
                     errors.extend((output[mask, 2] - target[mask, 2]).abs().tolist())
-            entry = {"epoch": epoch + 1, "trainingLoss": total / len(loader.dataset),
+            entry = {"epoch": epoch + 1, "trainingLoss": total / len(training_windows),
                      "validationTimingMAEms": float(np.mean(errors)) if errors else None}
             training_log.append(entry)
             print(json.dumps(entry), flush=True)

@@ -51,6 +51,7 @@ def main():
     if args.out.exists(): raise ValueError("Choose a fresh experiment directory; prior plans/results are never overwritten")
     root = Path(__file__).resolve().parent
     spec = importlib.util.spec_from_file_location("experiment_training", root / "Train-VisionModel.py")
+    if spec is None or spec.loader is None: raise ImportError("Could not load Train-VisionModel.py")
     training = importlib.util.module_from_spec(spec); spec.loader.exec_module(training)
     train = training.load_sessions(args.train, "train", args.history, args.interval_ms)
     validation = training.load_sessions(args.validation, "validation", args.history, args.interval_ms)
@@ -84,6 +85,7 @@ def main():
     for job in jobs:
         output = args.out.resolve() / job["name"]; output.mkdir()
         result = {key: job[key] for key in ("name", "head", "uncertainty", "seed")}
+        run = {}
         try:
             for phase in ("training", "evaluation"):
                 with (output / f"{phase}.log").open("w", encoding="utf-8") as log:

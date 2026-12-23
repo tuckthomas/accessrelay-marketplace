@@ -63,7 +63,7 @@ def integer(value, name, minimum=0):
 def rectangle(value):
     if not isinstance(value, dict) or set(value) != {"left", "top", "width", "height"}:
         raise ValueError("Malformed evidence crop")
-    parts = [value.get(key) for key in ("left", "top", "width", "height")]
+    parts = [value[key] for key in ("left", "top", "width", "height")]
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in parts):
         raise ValueError("Evidence crop values must be finite")
     left, top, width, height = parts
@@ -174,7 +174,7 @@ def validate_source(session, directory=None):
                 if overlay is not None and (not contains(scene, overlay) or overlaps(tracked_player, overlay, width, height)):
                     raise ValueError("Tracked player crop contains meter/feedback; review anchors and record overlay-disjoint evidence")
             confidence = tracking.get("confidence")
-            if type(confidence) not in (int, float) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
+            if confidence is None or type(confidence) not in (int, float) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
                 raise ValueError("Invalid anchor confidence")
             court = tracking.get("court")
             if not isinstance(court, list) or (not 3 <= len(court) <= 64 if automatic else len(court) != 4) or any(not isinstance(p, dict) or any(type(p.get(axis)) not in (int, float) or not math.isfinite(p[axis]) or not -.2 <= p[axis] <= 1.2 for axis in ("x", "y")) for p in court):
@@ -202,11 +202,13 @@ def validate_source(session, directory=None):
             if (region.get("file"), region.get("offsetBytes"), region.get("byteLength")) != (filename, index * size, size):
                 raise ValueError("Auxiliary evidence offset/length is inconsistent")
     if len(generations) != 1: raise ValueError("Source changed during the take")
-    expected_files = {filename: size * len(frames) for filename, size in definitions.values()}
-    if sum(expected_files.values()) > (2 * MAX_VISUAL_BYTES if anchored else MAX_VISUAL_BYTES): raise ValueError("Evidence exceeds the 2 GiB capture bound")
+    visual_files = {filename: size * len(frames) for filename, size in definitions.values()}
+    if sum(visual_files.values()) > (2 * MAX_VISUAL_BYTES if anchored else MAX_VISUAL_BYTES): raise ValueError("Evidence exceeds the 2 GiB capture bound")
     if directory is not None:
-        for filename, size in expected_files.items():
+        for filename, size in visual_files.items():
             if child(directory, filename).stat().st_size != size: raise ValueError("Truncated/extra evidence stream data")
+    # Trace and preparation files have no size fixed by the stream layout.
+    expected_files: dict[str, int | None] = dict(visual_files)
     trace = evidence.get("controllerTraceFile")
     if trace is not None:
         if trace != "controller-trace.json": raise ValueError("Unexpected controller trace filename")

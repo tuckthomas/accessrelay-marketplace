@@ -14,6 +14,7 @@ def audit(directories):
         raise ValueError("Choose 1-8 registered sessions per audit")
     root = Path(__file__).resolve().parent
     spec = importlib.util.spec_from_file_location("audit_training", root / "Train-VisionModel.py")
+    if spec is None or spec.loader is None: raise ImportError("Could not load Train-VisionModel.py")
     training = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(training)
     groups = {"train": [], "validation": []}

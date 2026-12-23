@@ -71,6 +71,7 @@ def main() -> int:
     import onnxruntime as ort
 
     spec = importlib.util.spec_from_file_location("vision_training", Path(__file__).with_name("Train-VisionModel.py"))
+    if spec is None or spec.loader is None: raise ImportError("Could not load Train-VisionModel.py")
     training = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(training)
     manifest = training.read_json(args.manifest)
@@ -132,7 +133,7 @@ def main() -> int:
                                             manifest["rgbMean"], manifest["rgbStandardDeviation"]))
         input_tensor = np.stack(frames)[None]
         began = time.perf_counter_ns()
-        output = session.run([manifest["outputName"]], {manifest["inputName"]: input_tensor})[0].reshape(-1)
+        output = np.asarray(session.run([manifest["outputName"]], {manifest["inputName"]: input_tensor})[0]).reshape(-1)
         cpu_inference_ms.append((time.perf_counter_ns() - began) / 1e6)
         if output.shape != (5,) or not np.isfinite(output).all() or np.any(output[[0, 1, 4]] < 0) or np.any(output[[0, 1, 4]] > 1) or np.any(output[2:4] < 0) or np.any(output[2:4] > manifest["maximumPredictionHorizonMs"]):
             raise ValueError("Model returned invalid observation values")
@@ -174,7 +175,7 @@ def main() -> int:
             else:
                 negative_shots += 1
                 false_releases += int(key in accepted)
-    if not target_shots or not negative_shots or not observation_count:
+    if capture_configuration is None or not target_shots or not negative_shots or not observation_count:
         raise ValueError("Evaluation requires target and negative intervals with usable temporal samples")
     errors.sort()
     if source_files(loaded) != evaluation_sources or footage_index(sessions, min(4, manifest["historyLength"])) != evaluation_footage:
