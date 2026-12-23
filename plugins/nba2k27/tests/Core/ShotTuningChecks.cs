@@ -231,6 +231,12 @@ internal static class ShotTuningChecks
                 modeControl.Options.Any(o => string.IsNullOrWhiteSpace(o.IconGeometry)))
                 throw new Exception("Game mode options in player menu missed icons.");
 
+            // Tuning is shown on only while assistance is on, and keeps the saved choice for when it returns.
+            foreach (bool armed in new[] { false, true })
+                if (ivp.DescribePlayerMenu(baseSettings, armed)!.Controls.Single(c => c.Id == "autoTune") is var tune &&
+                    (tune.Enabled != armed || tune.BoolValue != armed))
+                    throw new Exception($"Auto-tune did not follow auto-assistance in the player menu: assistance {armed}, tuning {tune.BoolValue}.");
+
             // CrewHQ and Theater must resolve to distinct ConfigurationKeys even when both are online.
             var theaterSettings = baseSettings with
             {

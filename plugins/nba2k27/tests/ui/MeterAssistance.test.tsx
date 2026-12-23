@@ -35,7 +35,7 @@ describe('live meter assistance', () => {
     expect(assistanceToggle().checked).toBe(false);
     expect(assistanceToggle().disabled).toBe(false);
     expect(tuningToggle().checked).toBe(false);
-    expect(tuningToggle().disabled).toBe(false);
+    expect(tuningToggle().disabled).toBe(true);
 
     fireEvent.click(assistanceToggle());
     await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
@@ -89,17 +89,32 @@ describe('live meter assistance', () => {
     expect(command).toHaveBeenCalledTimes(2);
   });
 
+  it('turns auto-tuning off with assistance and brings the saved choice back with it', () => {
+    const command = vi.fn(), state = fixture({ supportsFeedbackTuning: true });
+    const show = (armed: boolean) => <Workspace mode="live" state={state} status={{ ...state.status, output: { armed } }} command={command} />;
+    const view = render(show(true));
+    expect(tuningToggle().checked).toBe(true);
+    view.rerender(show(false));
+    expect(tuningToggle().checked).toBe(false);
+    expect(tuningToggle().disabled).toBe(true);
+    expect(screen.getByText('Off until auto-assistance is on. Your timings stay as they are.')).toBeTruthy();
+    view.rerender(show(true));
+    expect(tuningToggle().checked).toBe(true);
+    expect(tuningToggle().disabled).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it('keeps the saved tuning choice after a failed write and switches it with the profile', async () => {
     const command = vi.fn().mockRejectedValue(new Error('Could not save timing'));
     const state = fixture({ supportsFeedbackTuning: true });
     const off = { ...state, settings: { ...state.settings, pluginAssistance: { enabled: true, AutoOcrTiming: false } } };
-    const view = render(<Workspace mode="live" state={off} status={off.status} command={command} />);
+    const view = render(<Workspace mode="live" state={off} status={{ ...off.status, output: { armed: true } }} command={command} />);
     expect(tuningToggle().checked).toBe(false);
     fireEvent.click(tuningToggle());
     expect(await screen.findByText('Could not save timing')).toBeTruthy();
     expect(tuningToggle().checked).toBe(false);
     view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: { ...state.selectedProfile, id: 'other' } }}
-      status={state.status} command={command} />);
+      status={{ ...state.status, output: { armed: true } }} command={command} />);
     expect(tuningToggle().checked).toBe(true);
     expect(command).toHaveBeenCalledTimes(1);
   });
@@ -332,14 +347,15 @@ describe('live meter assistance', () => {
     }
     expect(command.mock.calls).toEqual([['armedSet', { armed: true }]]);
   });
-  it('aborts a live profile change if disarming fails', async () => {
+  it('keeps the copy open for a retry if a live profile change fails', async () => {
     const state = fixture();
-    const command = vi.fn(async (action: string) => { if (action === 'armedSet') throw Error('Cannot pause'); });
+    const command = vi.fn(async (action: string) => { if (action === 'profileDuplicate') throw Error('Cannot copy'); });
     render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save copy' })));
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'stop']);
-    expect(screen.getByText(/Cannot pause/)).toBeTruthy();
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['profileDuplicate']);
+    expect(screen.getByText(/Cannot copy/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save copy' })).toBeTruthy();
   });
   it('graphs the applied auto-green stroke offline and moves the release point when tuning changes', () => {
     const state = fixture(), command = vi.fn();
@@ -382,7 +398,7 @@ describe('live meter assistance', () => {
     await selectValue(picker(), 'tap');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ trigger, activation: 'tap', confirmed: true }), restart: false })));
+      configuration: expect.objectContaining({ trigger, activation: 'tap', confirmed: true }), restart: true })));
     const persisted = command.mock.calls.find(([name]) => name === 'signalConfigure')![1].configuration;
     view.unmount();
     const saved = { ...state, settings: { ...state.settings, pluginAssistance: persisted } };
@@ -481,9 +497,11 @@ describe('live meter assistance', () => {
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(command.mock.calls.map(([action]) => action)).toEqual(['profileSave', 'signalConfigure', 'signalConfigure']);
+    expect(command.mock.calls[2][1]).toMatchObject({ controlsOnly: true, restart: true });
+    expect(command.mock.calls[2][1]).not.toHaveProperty('stopDetection');
   });
 
-  it('allows saving inside the profile editor while detection is active (force-stopping detection) and only blocks during an active recording', async () => {
+  it('allows saving inside the profile editor while detection is active (Studio resumes it afterwards) and only blocks during an active recording', async () => {
     const state = fixture();
     const command = vi.fn().mockResolvedValue(null);
     const view = render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true, canArm: true } }} command={command} />);
@@ -500,7 +518,9 @@ describe('live meter assistance', () => {
     expect(saveButton.disabled).toBe(false);
     await selectValue(within(dialog).getByRole('combobox', { name: 'Position' }), 'C');
     fireEvent.click(saveButton);
-    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.objectContaining({ stopDetection: true })));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', expect.anything()));
+    // Asking Studio to stop would leave detection and assistance off.
+    expect(command.mock.calls.find(([action]) => action === 'profileSave')![1]).not.toHaveProperty('stopDetection');
   });
   it('shows feedback from the shot HUD without asking for a distance or configuring output', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
@@ -806,7 +826,7 @@ describe('live meter assistance', () => {
     expect(screen.getByText(/Rhythm \(P3 · Large left paddle\)/)).toBeTruthy();
   });
 
-  it('duplicates a calibrated shot profile from Profile presets while preview is running and re-arms', async () => {
+  it('duplicates a calibrated shot profile from Profile presets while preview is running and leaves assistance to Studio', async () => {
     const p2 = { id: 'shot-copy', name: 'Stretch Big copy', cameraView: '2K', meterReleaseType: 'Push', usesShotMeter: true };
     const command = vi.fn((action: string) => action === 'profileDuplicate' ? Promise.resolve(p2) : Promise.resolve(null));
     const state = fixture({
@@ -818,10 +838,9 @@ describe('live meter assistance', () => {
     expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === 'Duplicate Stretch Big?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileDuplicate', { id: 'shot-profile', name: 'Stretch Big', restart: true }));
-    expect(command.mock.calls.slice(0, 2).map(([a]) => a)).toEqual(['armedSet', 'profileDuplicate']);
     view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: p2, profiles: [state.selectedProfile, p2] }}
       status={{ ...state.status, output: { armed: false } }} command={command} />);
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
+    expect(command.mock.calls.map(([a]) => a)).toEqual(['profileDuplicate']);
   });
 
   it('switches shot profiles live without stopping capture and updates displayed timing correction', async () => {
@@ -836,11 +855,11 @@ describe('live meter assistance', () => {
     const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true } }} command={command} />);
     await selectValue(screen.getByRole('combobox', { name: 'Shot profile' }), 'online');
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSelect', { id: 'online', restart: true }));
-    expect(command.mock.calls.slice(0, 2).map(([a]) => a)).toEqual(['armedSet', 'profileSelect']);
     view.rerender(<Workspace mode="live" state={{ ...state, selectedProfile: p2,
       settings: { correctionMs: 22, shootButton: 'x', pluginAssistance: { enabled: true, confirmed: true, calibrationTrial: false, gameBuild: '2.0.0.12' }, trainingCapture: {} } }}
       status={{ ...state.status, output: { armed: false } }} command={command} />);
-    await waitFor(() => expect(command).toHaveBeenCalledWith('armedSet', { armed: true }));
+    // Pausing first would hide from Studio that assistance was on.
+    expect(command.mock.calls.map(([a]) => a)).toEqual(['profileSelect']);
     fireEvent.click(screen.getByText('Advanced settings'));
     expect((screen.getByRole('spinbutton', { name: 'Timing correction · ms' }) as HTMLInputElement).value).toBe('22');
   });

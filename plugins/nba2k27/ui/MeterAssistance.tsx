@@ -48,7 +48,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [wholeGame, setWholeGame] = useState(true);
   const [copying, setCopying] = useState(false);
   const profileEpoch = useRef(0);
-  const rearmProfile = useRef('');
   const previousProfileId = useRef(profile?.id ?? '');
   const [connectionConfirmed, setConnectionConfirmed] = useState(false);
   const commandRef = useRef(command);
@@ -82,6 +81,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const output = s.output ?? {};
   const calibration = state.assistance ?? {};
   const tuning = config.autoOcrTiming !== false;
+  // The saved choice waits while assistance is off, so nothing tunes unseen.
+  const tuningActive = !!profile?.usesShotMeter && !!output.armed && tuning;
   const liveTuning = !!state.supportsFeedbackTuning && !!saved.pluginAssistance?.enabled;
   const livePreferences = !!state.supportsFeedbackPreferences && !!saved.pluginAssistance?.enabled && !!calibration.key;
   const preset = saved.pluginAssistance?.timingPresets?.[calibration.key];
@@ -148,7 +149,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const currentStart = (operation: AssistanceStart) => lifecycle.current.mounted && !operation.cancelled
     && operation.epoch === lifecycle.current.epoch && starting.current === operation;
   function cancelStart() { if (starting.current) starting.current.cancelled = true; }
-  function cancelPending() { profileEpoch.current++; cancelStart(); rearmProfile.current = ''; }
+  function cancelPending() { profileEpoch.current++; cancelStart(); }
   async function pauseAssistance() {
     cancelPending();
     await pauseOutput();
@@ -200,11 +201,6 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   async function changeTuning(enabled: boolean) {
     const epoch = profileEpoch.current;
     try {
-      if (!liveTuning) {
-        // Initial setup and older hosts use the normal stopped profile save.
-        if (!session.running) await save({ ...config, autoOcrTiming: enabled });
-        return;
-      }
       await run('feedbackTuningSet', { profileId: profile.id, configurationKey: calibration.key, enabled });
       if (lifecycle.current.mounted && epoch === profileEpoch.current)
         setConfig((old: any) => ({ ...old, autoOcrTiming: enabled }));
@@ -236,37 +232,20 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     } finally { if (starting.current === operation) starting.current = null; }
   }
 
-  useEffect(() => {
-    if (!rearmProfile.current || profile?.id !== rearmProfile.current || !session.running || !session.canArm || output.armed) return;
-    rearmProfile.current = '';
-    void begin();
-  }, [profile?.id, session.running, session.canArm, output.armed]);
-
   async function switchProfile(id: string) {
     if (!id || id === profile?.id) return;
-    const wasArmed = !!output.armed;
     cancelPending();
-    const epoch = profileEpoch.current;
-    try {
-      if (wasArmed && !await pauseOutput()) return;
-      if (!lifecycle.current.mounted || profileEpoch.current !== epoch) return;
-      rearmProfile.current = wasArmed ? id : '';
-      await run('profileSelect', { id, restart: !!session.running });
-    } catch { rearmProfile.current = ''; }
+    // Studio turns assistance back on afterwards if it was on. Pausing it here would hide that.
+    await run('profileSelect', { id, restart: !!session.running }).catch(() => {});
   }
 
   async function duplicateProfile() {
     if (!profile) return;
-    const wasArmed = !!output.armed;
     cancelPending();
-    const epoch = profileEpoch.current;
     try {
-      if (wasArmed && !await pauseOutput()) return;
-      if (!lifecycle.current.mounted || profileEpoch.current !== epoch) return;
-      const created = await run('profileDuplicate', { id: profile.id, name: profile.name, restart: !!session.running });
-      rearmProfile.current = wasArmed && created?.id ? created.id : '';
-      setCopying(false);
-    } catch { rearmProfile.current = ''; }
+      await run('profileDuplicate', { id: profile.id, name: profile.name, restart: !!session.running });
+      if (lifecycle.current.mounted) setCopying(false);
+    } catch { /* Keep the copy open for retry. */ }
   }
 
   const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !dirty && !s.stopping
@@ -317,12 +296,13 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               : 'Off. Turn on to time your release when you press the shot control.'}
             disabled={!output.armed && (working || !ready)}
             onChange={enabled => { if (enabled) void begin(); else void pauseAssistance(); }} />
-          <Toggle label="Auto-tune shot timing" checked={!!profile?.usesShotMeter && tuning}
+          <Toggle label="Auto-tune shot timing" checked={tuningActive}
             description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
-              : !liveTuning && session.running ? 'Stop detection to change this setting in this version of Studio.'
+              : !output.armed ? 'Off until auto-assistance is on. Your timings stay as they are.'
+              : !liveTuning ? 'Update Studio to change this setting during play.'
               : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
               : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
-            disabled={!profile?.usesShotMeter || working || !!s.stopping || (!liveTuning && (dirty || locked))}
+            disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning}
             onChange={enabled => void changeTuning(enabled)} />
         </div>
         {error && <Notice tone="danger">{error}</Notice>}
@@ -482,7 +462,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
               <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
                 configurationKey={calibration.key} generation={output.sessionGeneration}
                 normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
-                tuning={tuning} savedMinimalMs={preset?.minimalGreen} />
+                tuning={tuningActive} savedMinimalMs={preset?.minimalGreen} />
             )}
             {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
               {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (

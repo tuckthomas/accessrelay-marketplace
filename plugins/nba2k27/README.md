@@ -26,6 +26,8 @@ stationary shots use the same normal correction. In every game mode, a
 change to that shared value also moves each learned shot type, which keeps
 its own offset. Both carry over when you switch profiles or restart Studio.
 Switch tuning off to keep playing with fixed timings.
+Auto-tuning is off whenever **Auto-assistance** is off, and no timing changes on its own.
+Your choice for the profile returns when you turn assistance back on.
 Assistance and shot feedback stay available.
 
 For **Post fade**, hold LT as you press the rhythm shot control. At the
@@ -421,6 +423,9 @@ width in Studio. Window capture still provides its own preview.
 Connect your controller and turn on **Auto-assistance**. Keep playing normally.
 The add-on reads feedback from each shot and keeps assistance on between shots.
 If it misses a result, it keeps the current timing and continues automatically.
+Switching, editing or duplicating a shot profile restarts detection. **Auto-assistance**
+turns itself back on afterwards if it was on, and stays off if you paused it.
+
 Turn off **Auto-assistance** to pause. **Start detection** by itself observes the meter
 without activating controller output. Opening the page does not start assistance.
 

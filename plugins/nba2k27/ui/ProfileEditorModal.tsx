@@ -225,7 +225,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
       ...meterArguments(nextConfig, nextTiming), initialize: nextConfig.enabled && !source?.pluginAssistance,
     };
     const configureControls = () => run('signalConfigure', {
-      ...binding, restart: false, stopDetection: true, controlsOnly: true, profileId: p.id,
+      ...binding, restart: true, controlsOnly: true, profileId: p.id,
     }, close);
     const nextHeight = parseFeetInches(feet, inches);
     const nextWingspan = parseFeetInches(wingspanFeet, wingspanInches);
@@ -253,7 +253,8 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
       void configureControls();
       return;
     }
-    const args = { profile: nextProfile, expectedFingerprint: fingerprint, stopDetection: true };
+    // Studio resumes detection and assistance after the save if they were on.
+    const args = { profile: nextProfile, expectedFingerprint: fingerprint };
     if (!shouldSaveControls || supportsProfileControls) {
       void run('profileSave', shouldSaveControls ? { ...args, controls: binding } : args, close);
       return;
