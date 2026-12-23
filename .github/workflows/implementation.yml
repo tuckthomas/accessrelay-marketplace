@@ -51,6 +51,7 @@ jobs:
       - run: pnpm --dir plugins/nba2k27 build
       - run: python tools/validate.py --catalog-only
       - run: dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
+      - run: dotnet run --project scripts/nba2k27/tests/ScriptVerification.csproj -c Release
       - run: pnpm --dir plugins/nba2k27 test
       - name: Check add-on verification scripts
         run: |

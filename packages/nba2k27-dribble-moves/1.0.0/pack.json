@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "nba2k27-dribble-moves",
+  "version": "1.0.0",
+  "name": "Dribble Moves",
+  "description": "Common NBA 2K27 dribble moves, one button each: crossover, between the legs, behind the back, hesitation, in and out, stepback, spins, escape, breakdown, size-up and your own combo. Paddles work well. Timings are untested starting points, so adjust them in Practice. Made for offline modes. 2K bans accounts for scripts that manipulate input, and names no exception for any mode.",
+  "license": "0BSD",
+  "gameId": "nba2k27",
+  "visionAdapter": "none",
+  "assets": [
+    {
+      "path": "scripts/crossover.lua",
+      "kind": "lua",
+      "bytes": 566,
+      "sha256": "3a54417300d30bcd0835eb08dbf5f1474106042e780df7dd06b1e7c1414a2553"
+    },
+    {
+      "path": "scripts/between-legs.lua",
+      "kind": "lua",
+      "bytes": 560,
+      "sha256": "71a704a27696d8a8498373f6a292a38644fef80888c03cc49755f3fb255efa44"
+    },
+    {
+      "path": "scripts/behind-back.lua",
+      "kind": "lua",
+      "bytes": 569,
+      "sha256": "60fcb9437c3ebf4413c6c3349180f9a67c76d75858911da43610b29edb0178c8"
+    },
+    {
+      "path": "scripts/hesitation.lua",
+      "kind": "lua",
+      "bytes": 551,
+      "sha256": "693e567a901f141c93ace1aae39fcfec8aa00f0fccf23f476b271cfd2614e510"
+    },
+    {
+      "path": "scripts/in-and-out.lua",
+      "kind": "lua",
+      "bytes": 140,
+      "sha256": "b5cde920747b22fff29949f0ec32028f0df0dc7f1d245074b27155f45c36a3a1"
+    },
+    {
+      "path": "scripts/stepback.lua",
+      "kind": "lua",
+      "bytes": 171,
+      "sha256": "703137805683f4be167ae280c27a8657997fb91b4a22149f8aa19ba1320b59ca"
+    },
+    {
+      "path": "scripts/spin.lua",
+      "kind": "lua",
+      "bytes": 832,
+      "sha256": "317f049dc56b0c415a46ca9e5acdeba8f8ce246f7a00c75c0188dc11752f66a7"
+    },
+    {
+      "path": "scripts/half-spin.lua",
+      "kind": "lua",
+      "bytes": 801,
+      "sha256": "b4b2370eebacd430772bfcb7c3318e08d7eaf46a26edb5bcee4480cf7f15e6a4"
+    },
+    {
+      "path": "scripts/escape.lua",
+      "kind": "lua",
+      "bytes": 956,
+      "sha256": "2eed08622b8d67be1f1247fc2b8dd1fd31efab7afd1b72c7d591c3cf81256720"
+    },
+    {
+      "path": "scripts/breakdown.lua",
+      "kind": "lua",
+      "bytes": 205,
+      "sha256": "f190eb19637676b4227b841b9793b56ef1607a2735250682fe184ba55be9f33c"
+    },
+    {
+      "path": "scripts/size-up.lua",
+      "kind": "lua",
+      "bytes": 659,
+      "sha256": "f0f496a766acc064516292412a492cb00e6a02b59550a667ed4f14e3089dc5da"
+    },
+    {
+      "path": "scripts/combo.lua",
+      "kind": "lua",
+      "bytes": 1293,
+      "sha256": "ddcc083c9c5be953d9decc1cd3b0c52df4554fc2355aeba059f8693118337d5f"
+    }
+  ],
+  "bindings": [],
+  "tuning": [
+    {
+      "id": "flick-ms",
+      "label": "Flick length (ms)",
+      "kind": "range",
+      "minimum": 20,
+      "maximum": 200,
+      "step": 5,
+      "default": 60,
+      "choices": []
+    },
+    {
+      "id": "gap-ms",
+      "label": "Gap between moves (ms)",
+      "kind": "range",
+      "minimum": 20,
+      "maximum": 500,
+      "step": 5,
+      "default": 120,
+      "choices": []
+    },
+    {
+      "id": "ball-hand",
+      "label": "Starting ball hand",
+      "kind": "choice",
+      "minimum": -1,
+      "maximum": 1,
+      "step": 1,
+      "default": 1,
+      "choices": [
+        {
+          "label": "Right",
+          "value": 1
+        },
+        {
+          "label": "Left",
+          "value": -1
+        }
+      ]
+    },
+    {
+      "id": "use-left-stick",
+      "label": "Left stick picks the side",
+      "kind": "choice",
+      "minimum": 0,
+      "maximum": 1,
+      "step": 1,
+      "default": 1,
+      "choices": [
+        {
+          "label": "On",
+          "value": 1
+        },
+        {
+          "label": "Off",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "escape-move",
+      "label": "Escape move",
+      "kind": "choice",
+      "minimum": 1,
+      "maximum": 3,
+      "step": 1,
+      "default": 1,
+      "choices": [
+        {
+          "label": "Crossover",
+          "value": 1
+        },
+        {
+          "label": "Hesitation",
+          "value": 2
+        },
+        {
+          "label": "Behind the back",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "combo-1",
+      "label": "Combo move 1",
+      "kind": "choice",
+      "minimum": 0,
+      "maximum": 6,
+      "step": 1,
+      "default": 1,
+      "choices": [
+        {
+          "label": "None",
+          "value": 0
+        },
+        {
+          "label": "Crossover",
+          "value": 1
+        },
+        {
+          "label": "Between the legs",
+          "value": 2
+        },
+        {
+          "label": "Behind the back",
+          "value": 3
+        },
+        {
+          "label": "Hesitation",
+          "value": 4
+        },
+        {
+          "label": "In and out",
+          "value": 5
+        },
+        {
+          "label": "Stepback",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "id": "combo-2",
+      "label": "Combo move 2",
+      "kind": "choice",
+      "minimum": 0,
+      "maximum": 6,
+      "step": 1,
+      "default": 3,
+      "choices": [
+        {
+          "label": "None",
+          "value": 0
+        },
+        {
+          "label": "Crossover",
+          "value": 1
+        },
+        {
+          "label": "Between the legs",
+          "value": 2
+        },
+        {
+          "label": "Behind the back",
+          "value": 3
+        },
+        {
+          "label": "Hesitation",
+          "value": 4
+        },
+        {
+          "label": "In and out",
+          "value": 5
+        },
+        {
+          "label": "Stepback",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "id": "combo-3",
+      "label": "Combo move 3",
+      "kind": "choice",
+      "minimum": 0,
+      "maximum": 6,
+      "step": 1,
+      "default": 0,
+      "choices": [
+        {
+          "label": "None",
+          "value": 0
+        },
+        {
+          "label": "Crossover",
+          "value": 1
+        },
+        {
+          "label": "Between the legs",
+          "value": 2
+        },
+        {
+          "label": "Behind the back",
+          "value": 3
+        },
+        {
+          "label": "Hesitation",
+          "value": 4
+        },
+        {
+          "label": "In and out",
+          "value": 5
+        },
+        {
+          "label": "Stepback",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "id": "combo-4",
+      "label": "Combo move 4",
+      "kind": "choice",
+      "minimum": 0,
+      "maximum": 6,
+      "step": 1,
+      "default": 0,
+      "choices": [
+        {
+          "label": "None",
+          "value": 0
+        },
+        {
+          "label": "Crossover",
+          "value": 1
+        },
+        {
+          "label": "Between the legs",
+          "value": 2
+        },
+        {
+          "label": "Behind the back",
+          "value": 3
+        },
+        {
+          "label": "Hesitation",
+          "value": 4
+        },
+        {
+          "label": "In and out",
+          "value": 5
+        },
+        {
+          "label": "Stepback",
+          "value": 6
+        }
+      ]
+    }
+  ],
+  "presets": []
+}

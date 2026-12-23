@@ -22,6 +22,7 @@ AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://githu
 
 - **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Add-Ons page and check for updates.
 - **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
+- **Game script packs.** Lua moves for one game are written in `scripts/<game>/<pack>` and packaged with [package_scripts.py](tools/package_scripts.py). [Dribble Moves](scripts/nba2k27/dribble-moves/README.md) is the first, and is not listed in the catalog yet.
 - **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
 
