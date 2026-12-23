@@ -70,6 +70,8 @@ internal sealed class Nba2K27ShotProfileStore
     private const int MaximumFileBytes = 64 * 1024;
     private const string SelectionFile = "selected-shot-profile.txt";
     private const string GameSettingsFile = "game-settings.json";
+    // Not .json: those files count toward the shot profile limit.
+    private const string ShotNoticesFile = "shot-notices.config";
     private readonly object _gate = new();
     private sealed record Document(int Version, Nba2K27ShotProfile Profile);
     private sealed record GameSettingsDocument(int Version, Nba2K27GameSettings Settings);
@@ -227,6 +229,27 @@ internal sealed class Nba2K27ShotProfileStore
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new GameSettingsDocument(Version, normalized), Format);
             if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("The game settings file is too large.");
             WriteAtomically(path, bytes);
+        }
+    }
+
+    // An unreadable file falls back to the defaults, so a notification can never hold up a shot.
+    internal static NbaShotNotices ReadShotNotices(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return new();
+        try
+        {
+            string path = Path.Combine(directory, ShotNoticesFile);
+            return File.Exists(path) && JsonSerializer.Deserialize<NbaShotNotices>(File.ReadAllBytes(path), Format) is { } saved ? saved : new();
+        }
+        catch (Exception error) when (IsInvalidOrUnavailable(error) || error is JsonException) { return new(); }
+    }
+
+    internal void SaveShotNotices(NbaShotNotices notices)
+    {
+        lock (_gate)
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            WriteAtomically(Path.Combine(DirectoryPath, ShotNoticesFile), JsonSerializer.SerializeToUtf8Bytes(notices, Format));
         }
     }
 

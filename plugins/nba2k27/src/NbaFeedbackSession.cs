@@ -259,11 +259,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (learningBlocked is null && assignedTrigger && !strokeClamped && !latestReceipt.UsedTimingBackup &&
                 read is { ShotType: "rhythm", Timing: "excellent" } && finish is { VerifiedTop: true })
                 evidence?.Remember(latestReceipt, finish);
-            string grade = read.Timing switch
-            {
-                "slightlyEarly" => "Slightly early", "slightlyLate" => "Slightly late",
-                "early" => "Early", "late" => "Late", "excellent" => "Excellent", _ => "Feedback unavailable"
-            };
+            string grade = NbaShotNotices.Grade(read.Timing) ?? "Feedback unavailable";
             return Plan(null, read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
                 ? CancellationMessage(latestReceipt.CancellationReason)
                 : $"{grade}. Auto-tuning is off. Timing held at {shotTiming:+0.0##;-0.0##;0.0} ms."));
@@ -371,8 +367,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 adjustmentMethod == "recovery" ? "Returning to a previously successful release. " : "";
             if (isolated)
             {
-                string group = opening?.PostFade == true ? "Post fade" : minimalGreen ? "Minimal-green" : opening?.Variant is not null ? "Pose-specific" :
-                    variant == "match.quickStop" ? "Quick-stop" : variant == "match.sprintRelease" ? "Sprint release" : "Moving";
+                string group = GroupName();
                 if (evidence is null || !context.CanAdjust(step.Timing.NextCorrectionMs))
                     return Plan(null, group + " shot recorded. Timing held.");
                 if (minimalGreen) minimalGreenNext = step.Timing.NextCorrectionMs;
@@ -410,6 +405,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             ? $"OCR ignored non-rhythm TIMING result ({read.Timing}); correction unchanged."
             : $"OCR read: {read.ShotType.ToUpperInvariant()} · {read.Timing}{(read.Tempo is not ("none" or "") ? $" · {read.Tempo}" : "")}");
         return Plan(null, passiveMessage);
+
+        string GroupName() => opening?.PostFade == true ? "Post fade" : minimalGreen ? "Minimal-green" : opening?.Variant is not null ? "Pose-specific" :
+            variant == "match.quickStop" ? "Quick-stop" : variant == "match.sprintRelease" ? "Sprint release" : "Moving";
 
         // One full correction from the measured gap, however small. It ignores
         // the grade's thresholds, but not a finish that could not be measured.
@@ -516,7 +514,27 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
                     history.BaselineFinishes, bracketDecision, review);
-            }) { SessionOnly = !saveTiming, AcceptTimingSettings = projection is null ? null : Accepted };
+            }) { SessionOnly = !saveTiming, AcceptTimingSettings = projection is null ? null : Accepted, Notify = review ? null : Notice };
+
+            // Contract 20. Studio calls this after Describe, with the timing now in use.
+            string? Notice(double applied, string status)
+            {
+                if (!current || read.Disposition is not null || latestReceipt.Outcome != VisionActionOutcome.Completed ||
+                    NbaShotNotices.Grade(read.Timing) is not { } grade) return null;
+                double before = isolated ? shotTiming : currentTiming;
+                double after = !isolated ? applied : projection is not null && !published ? before : minimalGreenNext ?? movingNext ?? before;
+                bool backup = latestReceipt.UsedTimingBackup;
+                // Studio replaces the message when it could not apply or save the change.
+                bool problem = status != message;
+                bool adjusted = problem || (backup ? backupDelta != 0 : after != before);
+                if (!(profile?.ShotNotices ?? new()).Wants(read.Timing == "excellent", adjusted)) return null;
+                string lead = (isolated ? GroupName() + " shot. " : "") + NbaShotNotices.Result(grade, finish) + ". ";
+                if (problem || backup) return lead + status;
+                if (adjusted) return lead + NbaShotNotices.Change(before, after);
+                var pending = history.Snapshot(latestReceipt.SessionGeneration, shotTiming, required);
+                return lead + NbaShotNotices.Held(after) +
+                    (autoAdjust && pending.PendingCount > 0 ? $" Miss {pending.PendingCount} of {required} before it changes." : "");
+            }
         }
     }
 

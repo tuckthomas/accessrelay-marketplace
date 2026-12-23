@@ -102,6 +102,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     }
 
     internal Nba2K27GameSettings? SharedGameSettings => Nba2K27ShotProfileStore.TryReadGameSettings(MeterTimingDirectory);
+    internal NbaShotNotices ShotNotices => Nba2K27ShotProfileStore.ReadShotNotices(MeterTimingDirectory);
     internal string EffectiveGamertag => SharedGameSettings is { } game ? game.Gamertag : Gamertag;
     internal double? InitialCorrectionForMode(NbaMeterSettings meter, VisionSettings settings, string actionKey)
     {
@@ -187,6 +188,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = NbaMeterSettings.Read(current);
         var seen = new HashSet<string>();
         string? newMode = null;
+        NbaShotNotices? newNotices = null;
         foreach (var property in preferences.EnumerateObject())
         {
             if (!seen.Add(property.Name)) throw new InvalidDataException("Duplicate plugin setting.");
@@ -216,11 +218,16 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                     break;
                 case "gameMode":
                     throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
+                case "shotNotices":
+                    newNotices = ShotNotices.With(value);
+                    break;
                 default:
                     throw new InvalidDataException("Invalid plugin setting.");
             }
         }
         meter.Validate();
+        if (newNotices is not null && MeterTimingDirectory is { } folder)
+            new Nba2K27ShotProfileStore(folder).SaveShotNotices(newNotices);
         if (newMode is not null && MeterTimingDirectory is { } directory)
         {
             var store = new Nba2K27ShotProfileStore(directory);
@@ -251,7 +258,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         return new { key, minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
             gameSettings = new { gamertag = meter.Gamertag, shotMeterGraphic = meter.ShotMeterGraphic,
                 shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement,
-                gameMode, modeTimingOffsets = shared?.ModeTimingOffsets },
+                gameMode, modeTimingOffsets = shared?.ModeTimingOffsets,
+                shotNotices = ShotNotices },
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),

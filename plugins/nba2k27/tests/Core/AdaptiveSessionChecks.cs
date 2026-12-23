@@ -20,17 +20,18 @@ internal static class AdaptiveSessionChecks
         // The size that was measured, before the limit on a single step.
         internal double Confirmed => Entry.GetProperty("confirmedMagnitudeMs").GetDouble();
         internal double Baseline => _settings.FeedbackCorrection("key", true);
-        internal Fixture(bool? online = null, int required = 2, string mode = "")
+        internal Fixture(bool? online = null, int required = 2, string mode = "", Nba2K27ShotProfile? profile = null)
         {
             _settings = VisionSettings.Default with
                 { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = required, GameMode = mode }.Export() };
             _online = online != false;
-            _policy = new(_settings, _evidence, online);
+            _policy = new(_settings, _evidence, online, profile);
         }
 
         // Live assistance starts here. It lets learned timing survive a pause.
         internal void Start() => _evidence.Timing.StartPredictor("key", _settings, NbaMeterSettings.Read(_settings));
         internal FeedbackContext? LastShot;
+        internal string? Notice;
 
         // Studio passes the last shot again, with the correction now in use.
         internal FeedbackDecision Review()
@@ -119,6 +120,7 @@ internal static class AdaptiveSessionChecks
                 }
             }
             var entry = Entry = JsonSerializer.SerializeToElement(plan.Describe(Current, plan.Message), NbaMeterSettings.Json);
+            Notice = plan.Notify?.Invoke(Current, accepted ? plan.Message : "Timing update was not applied.");
             if (entry.GetProperty("nextCorrectionMs").GetDouble() != Current ||
                 entry.GetProperty("normalTiming").GetProperty("correctionMs").GetDouble() != Current ||
                 MinimalMs != Current + (opening.MinimalGreen ? _evidence.Timing.Offset(opening, "key") :
@@ -172,6 +174,66 @@ internal static class AdaptiveSessionChecks
         moving.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, motion: "sprint");
         Check(moving.Current == 36 && moving.Entry.GetProperty("nextMovingCorrectionMs").GetDouble() == 44,
             "A short moving Excellent changed the standing timing or missed its own.");
+    }
+
+    // What Studio shows over the game after a shot, and which results stay quiet.
+    private static void ShotNotices()
+    {
+        static void Expect(string? expected, string? actual)
+        { if (actual != expected) throw new Exception($"Shot notification was \"{actual}\" instead of \"{expected}\"."); }
+        var folder = Directory.CreateTempSubdirectory("AccessRelay.ShotNotices.");
+        try
+        {
+            var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Notices", 78, 85, "Base", "A", "B", true, "Push")
+                { MeterTimingDirectory = folder.FullName };
+            void Choose(object choices) => profile.ConfigureFeedbackPreferences(VisionSettings.Default,
+                JsonSerializer.SerializeToElement(new { shotNotices = choices }));
+            Fixture Start() => new(required: 2, profile: profile) { Current = 36 };
+            void Short(Fixture x, string? motion = null, bool accepted = true) =>
+                x.Shot("excellent", "short", 20.4, closest: 20, bar: 17.5, speed: .38, motion: motion, accepted: accepted);
+
+            // By default only a changed timing appears.
+            var f = Start();
+            Short(f);
+            Expect("Excellent, 20 px short. Timing 8 ms later (+36 → +44 ms).", f.Notice);
+            f.Shot("excellent", "top", bar: 17.5);
+            Expect(null, f.Notice);
+            if (f.Review() is not { Notify: null }) throw new Exception("A review was announced twice.");
+            f = Start();
+            Short(f, motion: "sprint");
+            Expect("Moving shot. Excellent, 20 px short. Timing 8 ms later (+36 → +44 ms).", f.Notice);
+            f = Start();
+            Short(f, accepted: false);
+            Expect("Excellent, 20 px short. Timing update was not applied.", f.Notice);
+
+            Choose(new { excellentHeld = true, missHeld = true });
+            f = Start();
+            f.Shot("excellent", "top", bar: 17.5);
+            Expect("Excellent, at the top. Timing held at +36 ms.", f.Notice);
+            f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
+            Expect("Early, 12 px short. Timing held at +36 ms. Miss 1 of 2 before it changes.", f.Notice);
+            f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
+            Expect($"Early, 12 px short. Timing {f.Current - 36:0.###} ms later (+36 → +{f.Current:0.###} ms).", f.Notice);
+
+            // Each choice keeps the others, survives a restart, and reaches another profile.
+            Choose(new { missAdjusted = false });
+            var other = profile with { Id = Guid.NewGuid(), Name = "Other" };
+            if (other.ShotNotices != new NbaShotNotices(MissAdjusted: false, MissHeld: true, ExcellentHeld: true))
+                throw new Exception($"Shot notification choices were not kept: {other.ShotNotices}.");
+            Choose(new { enabled = false });
+            f = Start();
+            Short(f);
+            Expect(null, f.Notice);
+            foreach (var invalid in new object[] { new { }, new { enabled = 1 }, new { other = true } })
+            {
+                try { Choose(invalid); }
+                catch (InvalidDataException) { continue; }
+                throw new Exception("An invalid shot notification choice was saved.");
+            }
+            File.WriteAllText(Path.Combine(folder.FullName, "shot-notices.config"), "{");
+            if (profile.ShotNotices != new NbaShotNotices()) throw new Exception("A damaged file did not fall back to the defaults.");
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     // The player asks for one correction from the last measured gap.
@@ -305,6 +367,7 @@ internal static class AdaptiveSessionChecks
         LearnedResponse();
         ClearlyShortExcellents();
         ManualReview();
+        ShotNotices();
         SameRulesInEveryMode();
         NewTimingCatchesUp();
         SharedTimingCarriesGroups();

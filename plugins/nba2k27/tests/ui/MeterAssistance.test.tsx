@@ -168,6 +168,45 @@ describe('live meter assistance', () => {
     expect(tuningToggle().checked).toBe(false);
   });
 
+  it('saves each shot notification on its own, during play, and shows the saved choices after a reload', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ supportsFeedbackPreferences: true });
+    const status = { ...state.status, output: { armed: true } };
+    const view = render(<Workspace mode="live" state={state} status={status} command={command} />);
+    const toggle = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+    const names = ['Show shot notifications', 'Missed shot, timing changed', 'Excellent shot, timing changed',
+      'Missed shot, timing kept', 'Excellent shot, timing kept'];
+    expect(names.map(name => toggle(name).checked)).toEqual([true, true, true, false, false]);
+    fireEvent.click(toggle('Missed shot, timing kept'));
+    await waitFor(() => expect(toggle('Missed shot, timing kept').checked).toBe(true));
+    await waitFor(() => expect(toggle('Show shot notifications').disabled).toBe(false));
+    fireEvent.click(toggle('Show shot notifications'));
+    await waitFor(() => expect(names.map(name => toggle(name).checked)).toEqual([false, false, false, false, false]));
+    expect(toggle('Excellent shot, timing changed').disabled).toBe(true);
+    expect(command.mock.calls).toEqual([{ missHeld: true }, { enabled: false }].map(shotNotices => ['feedbackTuningSet', {
+      profileId: 'shot-profile', configurationKey: 'current-setup', preferences: { shotNotices } }]));
+    expect(assistanceToggle().checked).toBe(true);
+
+    view.unmount();
+    const shotNotices = { enabled: true, missAdjusted: false, excellentAdjusted: true, missHeld: false, excellentHeld: true };
+    const reopened = { ...state, assistance: { ...state.assistance, gameSettings: { shotNotices } } };
+    render(<Workspace mode="live" state={reopened} status={status} command={command} />);
+    expect(names.map(name => toggle(name).checked)).toEqual([true, false, true, false, true]);
+  });
+
+  it('keeps the saved shot notification when saving fails, and waits for a set up profile', async () => {
+    const command = vi.fn().mockRejectedValue(new Error('Could not save.'));
+    const state = fixture({ supportsFeedbackPreferences: true });
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    const master = () => screen.getByRole('checkbox', { name: 'Show shot notifications' }) as HTMLInputElement;
+    fireEvent.click(master());
+    await screen.findByText('Could not save.');
+    expect(master().checked).toBe(true);
+    const fresh = { ...state, settings: { ...state.settings, pluginAssistance: null } };
+    view.rerender(<Workspace mode="live" state={fresh} status={state.status} command={command} />);
+    expect(master().disabled).toBe(true);
+  });
+
   it('lets a live profile use pose for diagnostics only without touching assistance or auto-tuning', async () => {
     const state = fixture({ supportsFeedbackPreferences: true, supportsFeedbackTuning: true });
     const command = vi.fn().mockResolvedValue(null);

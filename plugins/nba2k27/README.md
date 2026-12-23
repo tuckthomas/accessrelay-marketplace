@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.55 requires Studio runtime contract 19 for re-examining the last shot. Shared and shot-specific corrections are saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.55 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -45,6 +45,13 @@ three eligible Early grades in the same timing group let the tuner adjust
 after shot two and again after shot three. Choose **1** to adjust after the
 first eligible miss. A verified top finish clears the count. An opposite
 grade starts a new count.
+
+**Shot notifications** show a short message over the game in Studio's native
+player after a graded shot, such as "Excellent, 20 px short. Timing 8 ms later
+(+36 → +44 ms)." Choose which results appear: missed or Excellent, with or
+without a timing change. By default, only shots that changed the timing appear.
+The choices save as you switch them, apply to every shot profile, and stay
+after Studio closes. **Re-examine last shot** always answers in the player.
 
 **Pose detection** tracks the shooter at the start of a rhythm shot. Choose
 **Use pose to find the meter** to search near the shooter first, or **Use pose

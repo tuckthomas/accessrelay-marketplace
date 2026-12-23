@@ -22,6 +22,15 @@ const fmt = (v: unknown, digits = 1) => typeof v === 'number' && Number.isFinite
 
 type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean };
 const emptySettings = {};
+// Matches the plugin's defaults, which apply until a choice is saved.
+const noticeDefaults = { enabled: true, missAdjusted: true, excellentAdjusted: true, missHeld: false, excellentHeld: false };
+type NoticeKey = keyof typeof noticeDefaults;
+const noticeEvents: readonly [NoticeKey, string, string][] = [
+  ['missAdjusted', 'Missed shot, timing changed', 'An Early or Late result that moved your timing.'],
+  ['excellentAdjusted', 'Excellent shot, timing changed', 'An Excellent that finished far enough from the top to move your timing.'],
+  ['missHeld', 'Missed shot, timing kept', 'An Early or Late result that did not move your timing yet.'],
+  ['excellentHeld', 'Excellent shot, timing kept', 'An Excellent that needed no change.'],
+];
 const maxMissCount = 2_147_483_647; // The plugin stores this as an Int32.
 const preferenceKeys = ['consecutiveMissesRequired', 'poseDetection', 'poseMeterSearch', 'poseShotGrouping'] as const;
 type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKeys[number], 'consecutiveMissesRequired'>> & {
@@ -45,6 +54,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const [error, setError] = useState('');
   const [startingDiagnostics, setStartingDiagnostics] = useState(false);
   const [diagnosticError, setDiagnosticError] = useState('');
+  const savedNotices = state.assistance?.gameSettings?.shotNotices;
+  const [notices, setNotices] = useState<typeof noticeDefaults>({ ...noticeDefaults, ...savedNotices });
   const [wholeGame, setWholeGame] = useState(true);
   const [copying, setCopying] = useState(false);
   const profileEpoch = useRef(0);
@@ -75,6 +86,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     setConfig(initialConfig(saved, state.assistance));
     setTiming(initialTiming(saved));
   }, [saved, state.assistance, dirty, profile?.id]);
+
+  useEffect(() => { setNotices({ ...noticeDefaults, ...savedNotices }); }, [savedNotices]);
 
   const locked = !!session.running || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized);
   const working = !!busy || !!s.busy;
@@ -108,6 +121,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     : output.armed ? 'Pause auto-assistance to change these settings.' : '';
   const savingLocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording;
   const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
+  const noticesDisabled = working || !!s.stopping || !profile || !livePreferences;
   const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount) || (preferencesChanged && !!preferencesBlocked);
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const nativeStats = s.streamTelemetry?.direct;
@@ -205,6 +219,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       if (lifecycle.current.mounted && epoch === profileEpoch.current)
         setConfig((old: any) => ({ ...old, autoOcrTiming: enabled }));
     } catch { /* Keep the last saved setting and show the host error. */ }
+  }
+  async function changeNotice(key: NoticeKey, on: boolean) {
+    try {
+      await run('feedbackTuningSet', { profileId: profile.id, configurationKey: calibration.key, preferences: { shotNotices: { [key]: on } } });
+      if (lifecycle.current.mounted) setNotices((old: typeof noticeDefaults) => ({ ...old, [key]: on }));
+    } catch { /* Keep the last saved choice and show the host error. */ }
   }
   async function connect() {
     try { const result = await run('connectOutput'); if (result?.connected === true) setConnectionConfirmed(true); }
@@ -381,6 +401,20 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
       )}
       {!preferencesChanged && settingsActions}
+    </Card>
+
+    <Card title="Shot notifications" description={!profile ? 'Choose a shot profile to change these settings.'
+      : !livePreferences ? 'Turn on auto-assistance once with this profile to change these settings.'
+      : 'Messages over the game in the native player. These choices save right away and apply to every shot profile.'}>
+      <div className="meter-shot-controls" role="group" aria-label="Shot notifications">
+        <Toggle label="Show shot notifications" checked={notices.enabled} disabled={noticesDisabled}
+          description="Shows the result, the gap from the top of the meter and your timing before and after."
+          onChange={on => void changeNotice('enabled', on)} />
+        {noticeEvents.map(([key, label, description]) => (
+          <Toggle key={key} label={label} description={description} checked={notices.enabled && notices[key]}
+            disabled={noticesDisabled || !notices.enabled} onChange={on => void changeNotice(key, on)} />
+        ))}
+      </div>
     </Card>
 
     <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
