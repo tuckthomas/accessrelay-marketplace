@@ -88,12 +88,17 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
   const [wingspanInches, setWingspanInches] = useState(initialWingspan.inches);
   const [controls, setControls] = useState(initialControls);
   const [humanization, setHumanization] = useState(initialHumanization);
+  const [targetFlicks, setTargetFlicks] = useState(15);
   const [captureError, setCaptureError] = useState('');
   const [captureBusy, setCaptureBusy] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
-  const strokeCapture = status?.strokeCapture;
+  const rawCapture = status?.strokeCapture;
+  const strokeCapture = rawCapture && (!rawCapture.profileId || rawCapture.profileId === p.id) ? rawCapture : null;
   const capturingFlicks = !!strokeCapture?.active;
+  const captureRunning = !!status?.session?.running;
+  const assistanceArmed = !!status?.output?.armed;
+  const canStartFlickCapture = captureRunning && !assistanceArmed && !!command;
   const capturingRef = useRef(capturingFlicks);
   capturingRef.current = capturingFlicks;
 
@@ -107,12 +112,14 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
 
   useEffect(() => {
     const incoming = strokeCapture?.templates as RecordedFlickTemplate[] | undefined;
-    if (!Array.isArray(incoming) || incoming.length === 0) return;
+    const shouldAutoEnable = !!strokeCapture?.completed;
     setHumanization(old => {
-      const merged = mergeFlicks(old.recordedFlicks, incoming);
-      return merged === old.recordedFlicks ? old : { ...old, recordedFlicks: merged };
+      const merged = Array.isArray(incoming) && incoming.length > 0 ? mergeFlicks(old.recordedFlicks, incoming) : old.recordedFlicks;
+      const nextUse = shouldAutoEnable && merged.length > 0 ? true : old.useRecordedFlicks;
+      if (merged === old.recordedFlicks && nextUse === old.useRecordedFlicks) return old;
+      return { ...old, recordedFlicks: merged, useRecordedFlicks: nextUse };
     });
-  }, [strokeCapture?.count]);
+  }, [strokeCapture?.count, strokeCapture?.completed, strokeCapture?.profileId]);
 
   useEffect(() => () => {
     if (capturingRef.current && command) void command('strokeCaptureStop').catch(() => {});
@@ -200,9 +207,20 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
     if (!command) return;
     setCaptureBusy(true); setCaptureError('');
     try {
-      const reply = await command(capturingFlicks ? 'strokeCaptureStop' : 'strokeCaptureStart');
-      if (Array.isArray(reply?.templates) && reply.templates.length > 0) {
-        setHumanization(old => ({ ...old, recordedFlicks: mergeFlicks(old.recordedFlicks, reply.templates) }));
+      const reply = capturingFlicks
+        ? await command('strokeCaptureStop')
+        : await command('strokeCaptureStart', {
+            profileId: p.id,
+            targetCount: Math.max(5, Math.min(20, Math.round(targetFlicks || 15))),
+            existingCount: humanization.recordedFlicks.length,
+            countdownSeconds: 3,
+          });
+      if (Array.isArray(reply?.templates) && reply.templates.length > 0 && (!reply.profileId || reply.profileId === p.id)) {
+        setHumanization(old => {
+          const merged = mergeFlicks(old.recordedFlicks, reply.templates);
+          const nextUse = reply.completed && merged.length > 0 ? true : old.useRecordedFlicks;
+          return { ...old, recordedFlicks: merged, useRecordedFlicks: nextUse };
+        });
       }
     } catch (e) {
       setCaptureError(e instanceof Error ? e.message : String(e));
@@ -639,25 +657,54 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
 
                   <div className="nba-flick-recorder">
                     <div className="nba-flick-recorder-head">
-                      <p className="nba-flick-recorder-title">Recorded human flicks</p>
-                      <Badge tone={humanization.recordedFlicks.length >= 10 ? 'success' : 'neutral'}>
-                        {`${humanization.recordedFlicks.length} / 20 flicks`}
+                      <p className="nba-flick-recorder-title">Recorded human flicks (this shot profile)</p>
+                      <Badge tone={humanization.recordedFlicks.length >= targetFlicks ? 'success' : 'neutral'}>
+                        {`${humanization.recordedFlicks.length} / ${targetFlicks} flicks`}
                       </Badge>
                     </div>
                     <Toggle
                       label="Replay recorded physical flicks"
-                      description="Randomly picks a real captured flick per shot and time-stretches it to match the live shot speed."
+                      description="Randomly picks a verified Excellent Tempo flick for this profile and time-stretches it to match the live shot speed."
                       checked={!!humanization.useRecordedFlicks}
                       disabled={busy || locked || humanization.recordedFlicks.length === 0}
                       onChange={checked => editHumanization('useRecordedFlicks', checked)}
                     />
+                    <div className="nba-humanization-grid">
+                      <Field label="Target flicks" info="How many verified Excellent Tempo flicks to capture before auto-completing (5–20 recommended).">
+                        <Input type="number" min={5} max={20} step={1}
+                          value={targetFlicks}
+                          disabled={busy || locked || capturingFlicks}
+                          onChange={e => {
+                            const n = Math.round(+e.target.value);
+                            if (Number.isFinite(n)) setTargetFlicks(Math.max(5, Math.min(20, n)));
+                          }} />
+                      </Field>
+                    </div>
                     <p className="nba-flick-recorder-count">
-                      {humanization.recordedFlicks.length} / 20 flicks captured · Recommended: 10–20 real flicks
+                      {`${humanization.recordedFlicks.length} / ${targetFlicks} Excellent Tempo flicks captured${strokeCapture?.discardedCount ? ` · ${strokeCapture.discardedCount} discarded` : ''}`}
                     </p>
-                    {strokeCapture?.message && <StatusText live={capturingFlicks}>{strokeCapture.message}</StatusText>}
+                    {!captureRunning && !capturingFlicks && (
+                      <StatusText>Start live gameplay capture (with Auto-assistance off) to record verified Excellent Tempo flicks for this profile.</StatusText>
+                    )}
+                    {captureRunning && assistanceArmed && !capturingFlicks && (
+                      <StatusText>Turn off Auto-assistance first so you can shoot manually.</StatusText>
+                    )}
+                    {strokeCapture?.completed && humanization.recordedFlicks.length > 0 && (
+                      <Notice tone="success">
+                        {`Capture complete! ${humanization.recordedFlicks.length} Excellent Tempo flicks captured for this shot profile. Click Save shot profile to keep them.`}
+                      </Notice>
+                    )}
+                    {strokeCapture?.message && !strokeCapture.completed && (
+                      <StatusText live={capturingFlicks}>
+                        {strokeCapture.phase === 'Countdown' && strokeCapture.countdownSeconds > 0
+                          ? `Starting in ${strokeCapture.countdownSeconds}…`
+                          : strokeCapture.message}
+                      </StatusText>
+                    )}
                     {captureError && <Notice tone="danger">{captureError}</Notice>}
                     <div className="nba-flick-recorder-actions">
-                      <Button variant={capturingFlicks ? 'danger' : 'secondary'} disabled={busy || locked || captureBusy || !command}
+                      <Button variant={capturingFlicks ? 'danger' : 'secondary'}
+                        disabled={busy || locked || captureBusy || (!capturingFlicks && !canStartFlickCapture)}
                         onClick={() => void toggleFlickCapture()}>
                         <Icon name={capturingFlicks ? 'stop' : 'radio'} size={16} />
                         {capturingFlicks ? 'Stop recording' : 'Record physical flicks'}

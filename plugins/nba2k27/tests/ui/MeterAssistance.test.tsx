@@ -1176,7 +1176,7 @@ describe('live meter assistance', () => {
     expect(dialog.getByText('Uniform flat')).toBeTruthy();
   });
 
-  it('configures control-point spread, hold variance bounds, and recorded physical flicks in Edit profile', async () => {
+  it('configures control-point spread, hold variance bounds, and OCR-gated recorded flicks in Edit profile', async () => {
     const flick = {
       id: 'f1',
       durationMs: 56,
@@ -1185,14 +1185,14 @@ describe('live meter assistance', () => {
     };
     const command = vi.fn().mockImplementation((action: string) =>
       action === 'strokeCaptureStart'
-        ? Promise.resolve({ active: true, count: 0, maxCount: 32, message: 'Pull down and flick up.', templates: [] })
+        ? Promise.resolve({ active: true, phase: 'Countdown', countdownSeconds: 3, profileId: 'shot-profile', count: 0, totalKept: 0, targetCount: 15, discardedCount: 0, completed: false, message: 'Starting in 3...', templates: [] })
         : action === 'strokeCaptureStop'
-          ? Promise.resolve({ active: false, count: 1, maxCount: 32, message: 'Captured 1 flick.', templates: [flick] })
+          ? Promise.resolve({ active: false, phase: 'Idle', countdownSeconds: 0, profileId: 'shot-profile', count: 1, totalKept: 1, targetCount: 15, discardedCount: 0, completed: false, message: 'Stopped.', templates: [flick] })
           : Promise.resolve(null),
     );
     const state = fixture({
       settings: { shootButton: 'x', pluginAssistance: { enabled: true, humanizationEnabled: true }, trainingCapture: {} },
-      status: { ...fixture().status, output: { armed: false } },
+      status: { ...fixture().status, session: { running: false }, output: { armed: false } },
     });
     const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
@@ -1209,16 +1209,34 @@ describe('live meter assistance', () => {
     fireEvent.change(dialog.getByRole('spinbutton', { name: 'Curve shape spread · %' }), { target: { value: '20' } });
     expect((dialog.getByRole('checkbox', { name: /Replay recorded physical flicks/ }) as HTMLInputElement).disabled).toBe(true);
 
-    // Record and stop merges newly captured flick into the profile editor state.
-    fireEvent.click(dialog.getByRole('button', { name: 'Record physical flicks' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('strokeCaptureStart'));
-    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: false },
-      strokeCapture: { active: true, count: 0, maxCount: 32, message: 'Pull down and flick up.', templates: [] } }} command={command} />);
-    fireEvent.click(dialog.getByRole('button', { name: 'Stop recording' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('strokeCaptureStop'));
-    await waitFor(() => expect(dialog.getByText('1 / 20 flicks')).toBeTruthy());
+    // Requires live capture running (and assistance off) before recording can start.
+    expect((dialog.getByRole('button', { name: 'Record physical flicks' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.getByText(/Start live gameplay capture \(with Auto-assistance off\)/)).toBeTruthy();
 
-    fireEvent.click(dialog.getByRole('checkbox', { name: /Replay recorded physical flicks/ }));
+    // Templates belonging to another shot profile are ignored.
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true }, output: { armed: false },
+      strokeCapture: { active: true, phase: 'Listening', countdownSeconds: 0, profileId: 'other-profile', count: 1, totalKept: 1, targetCount: 15, discardedCount: 0, completed: true, message: 'Other.', templates: [flick] } }} command={command} />);
+    expect(dialog.getByText('0 / 15 flicks')).toBeTruthy();
+
+    // Start recording for this profile passes profileId, targetCount, existingCount, and 3s countdown.
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Target flicks' }), { target: { value: '10' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Record physical flicks' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('strokeCaptureStart', {
+      profileId: 'shot-profile', targetCount: 10, existingCount: 0, countdownSeconds: 3,
+    }));
+
+    // Countdown renders while active.
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true }, output: { armed: false },
+      strokeCapture: { active: true, phase: 'Countdown', countdownSeconds: 2, profileId: 'shot-profile', count: 0, totalKept: 0, targetCount: 10, discardedCount: 1, completed: false, message: 'Starting in 2...', templates: [] } }} command={command} />);
+    expect(dialog.getByText('Starting in 2…')).toBeTruthy();
+
+    // Completing capture merges templates, shows completion Notice, and auto-enables replay.
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: true }, output: { armed: false },
+      strokeCapture: { active: false, phase: 'Completed', countdownSeconds: 0, profileId: 'shot-profile', count: 1, totalKept: 1, targetCount: 10, discardedCount: 1, completed: true, message: 'Capture complete!', templates: [flick] } }} command={command} />);
+    await waitFor(() => expect(dialog.getByText('1 / 10 flicks')).toBeTruthy());
+    expect(dialog.getByText(/Capture complete! 1 Excellent Tempo flicks captured for this shot profile/)).toBeTruthy();
+    expect((dialog.getByRole('checkbox', { name: /Replay recorded physical flicks/ }) as HTMLInputElement).checked).toBe(true);
+
     fireEvent.click(dialog.getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
       controlsOnly: true,

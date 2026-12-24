@@ -161,6 +161,21 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         return new(fresh?.StartedAt ?? 0, fresh?.Banner, heading);
     }
 
+    public StrokeFeedbackVerdict? EvaluateCapturedStroke(object result)
+    {
+        if (result is not ShotFeedbackAnalysis.ParsedBanner banner) return null;
+        if (banner.ShotType == "timing") return new(false, "Button shot — use the right stick");
+        return banner.Tempo switch
+        {
+            "excellent" => new(true, "Excellent Tempo"),
+            "slightlyFast" => new(false, "Slightly Fast"),
+            "fast" => new(false, "Too Fast"),
+            "slightlySlow" => new(false, "Slightly Slow"),
+            "slow" => new(false, "Too Slow"),
+            _ => new(false, "Tempo not read"),
+        };
+    }
+
     public FeedbackDecision Evaluate(FeedbackContext context) => Evaluate(context, review: false);
 
     // Contract 19. The player asked to correct the timing from the last shot.

@@ -144,6 +144,16 @@ internal static class MeterForecastChecks
             if (!threw) throw new Exception($"Invalid organic NbaMeterSettings was accepted: {bad}.");
         }
         Console.WriteLine("SUCCESS Organic motion settings validate, preserve shot Key, and forward control-point jitter, hold spread, and recorded flicks.");
+        // Verify EvaluateCapturedStroke accepts Excellent Tempo (regardless of Timing) and rejects all other grades.
+        var session = new NbaFeedbackSession(host);
+        var excel = session.EvaluateCapturedStroke(new ShotFeedbackAnalysis.ParsedBanner("rhythm", "slightlyEarly", "excellent", "SLIGHTLY EARLY EXCELLENT", null));
+        if (excel is not { Accepted: true }) throw new Exception($"Expected Excellent Tempo to be accepted, got {excel}.");
+        foreach (var (type, tempo) in new[] { ("rhythm", "fast"), ("rhythm", "slightlyFast"), ("rhythm", "slow"), ("rhythm", "slightlySlow"), ("rhythm", "none"), ("timing", "excellent") })
+        {
+            var verdict = session.EvaluateCapturedStroke(new ShotFeedbackAnalysis.ParsedBanner(type, "excellent", tempo, "TEST", null));
+            if (verdict is not { Accepted: false }) throw new Exception($"Expected ({type}, {tempo}) to be rejected, got {verdict}.");
+        }
+        Console.WriteLine("SUCCESS EvaluateCapturedStroke keeps only Excellent Tempo stick flicks.");
     }
 
     private static void CheckRecordedMovement()
