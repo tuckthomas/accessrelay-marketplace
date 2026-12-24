@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GameAddonPage } from './TestHost';
 import { moves } from '../../dist/ui/dribbleScripts.js';
-import { comboIds, readCombo, writeCombo } from '../../dist/ui/comboScript.js';
+import { comboIds, readCombo, writeCombo } from '../../dist/ui/DribbleMoves.js';
 
 afterEach(cleanup);
 const vision = { plugins: [{ id: 'nba2k27', name: 'NBA 2K27' }], selectedPluginId: 'nba2k27', profiles: [], settings: {}, sources: [], status: {} };
