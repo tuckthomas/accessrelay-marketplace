@@ -3,15 +3,15 @@
   "entries": [
     {
       "id": "nba2k27",
-      "name": "NBA 2K27",
-      "description": "NBA 2K27 auto-green assistance.",
+      "name": "NBA 2K27 Auto-Green",
+      "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
       "author": "AccessRelay",
-      "version": "2.1.64",
+      "version": "2.1.65",
       "kind": "training-plugin",
       "gameId": "nba2k27",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27/2.1.64/pack.json",
-      "manifestSha256": "2c3af528b1ecc3b92e612ca971b46ff0ed2de7920b9c2757a92bc925adb38a7b",
+      "manifestPath": "packages/nba2k27/2.1.65/pack.json",
+      "manifestSha256": "2e488899176842fb012aec9756c3837067cae23d7b3379f7a3e8496597768118",
       "tags": [
         "nba2k27",
         "vision",
@@ -20,7 +20,7 @@
         "lua"
       ],
       "nativeCode": true,
-      "coverPath": "packages/nba2k27/2.1.64/data/cover.jpg",
+      "coverPath": "packages/nba2k27/2.1.65/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {
@@ -39,6 +39,25 @@
         "audio"
       ],
       "nativeCode": true
+    },
+    {
+      "id": "nba2k27-dribble-moves",
+      "gameId": "nba2k27-dribble-moves",
+      "version": "2.0.0",
+      "name": "NBA 2K27 Dribble Moves",
+      "license": "0BSD",
+      "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+      "author": "AccessRelay",
+      "kind": "plugin",
+      "nativeCode": true,
+      "tags": [
+        "nba2k27",
+        "dribble",
+        "lua",
+        "controller"
+      ],
+      "manifestPath": "packages/nba2k27-dribble-moves/2.0.0/pack.json",
+      "manifestSha256": "739e158f95adf63f878d2ec029cc944cabd4d663d7cbe4230c507a5b72a63e48"
     }
   ]
 }

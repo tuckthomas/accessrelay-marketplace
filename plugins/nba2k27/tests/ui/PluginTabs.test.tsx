@@ -20,7 +20,8 @@ const selected = (name: string) => tab(name).getAttribute('aria-selected') === '
 
 it('opens every tab while Auto-assistance runs, without touching it', () => {
   const { command } = open(running);
-  for (const name of ['Animation model', 'Lua shot trainer', 'Dribble moves', 'Shot meter']) {
+  expect(screen.queryByRole('tab', { name: 'Dribble moves' })).toBeNull();
+  for (const name of ['Animation model', 'Lua shot trainer', 'Shot meter']) {
     fireEvent.click(tab(name));
     expect(selected(name)).toBe(true);
   }
@@ -61,9 +62,9 @@ it('lets Auto-assistance finish starting before it opens another tab', async () 
   open({ controllerConnection: { connected: true } }, { command: command as any });
   fireEvent.click(screen.getByRole('checkbox', { name: /^Auto-assistance/ }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: true, armed: true }));
-  fireEvent.click(tab('Dribble moves'));
-  expect(screen.getByText('Opening Dribble moves when Auto-assistance has started.')).toBeTruthy();
+  fireEvent.click(tab('Animation model'));
+  expect(screen.getByText('Opening Animation model when Auto-assistance has started.')).toBeTruthy();
   started();
-  await waitFor(() => expect(selected('Dribble moves')).toBe(true));
+  await waitFor(() => expect(selected('Animation model')).toBe(true));
   expect(command.mock.calls.map(([action]) => action)).toEqual(['start']);
 });

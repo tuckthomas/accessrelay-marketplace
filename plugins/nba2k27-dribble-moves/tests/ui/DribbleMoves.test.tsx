@@ -6,7 +6,7 @@ import { moves } from '../../dist/ui/dribbleScripts.js';
 import { comboIds, readCombo, writeCombo } from '../../dist/ui/DribbleMoves.js';
 
 afterEach(cleanup);
-const vision = { plugins: [{ id: 'nba2k27', name: 'NBA 2K27' }], selectedPluginId: 'nba2k27', profiles: [], settings: {}, sources: [], status: {} };
+const vision = { plugins: [{ id: 'nba2k27-dribble-moves', name: 'NBA 2K27' }], selectedPluginId: 'nba2k27-dribble-moves', profiles: [], settings: {}, sources: [], status: {} };
 const move = (file: string) => moves.find(item => item.file === file)!;
 const own = { id: 'own', name: 'My script', source: 'wait(5)', tuning: {} };
 const binding = (control: string, luaScriptId: string | null = null) =>
@@ -44,10 +44,9 @@ function open({ scripts = [own], bindings = [], fail, live = {}, status = {}, se
     const state = { activeProfile: { ...active, luaScripts: active.luaScripts.map(({ id, name }: any) => ({ id, name })) },
       controls: active.bindings.map((item: any) => ({ id: item.control, label: names[item.control] })) };
     return <GameAddonPage state={{ ...vision, settings }} status={status} command={visionCommand} controller={{ state, status: live, command }}
-      addon={{ gameId: 'nba2k27', pluginId: 'nba2k27', title: 'NBA 2K27' }} onBack={vi.fn()} />;
+      addon={{ gameId: 'nba2k27-dribble-moves', pluginId: 'nba2k27-dribble-moves', title: 'NBA 2K27' }} onBack={vi.fn()} />;
   }
   render(<Page />);
-  fireEvent.click(screen.getByRole('tab', { name: 'Dribble moves' }));
   return { command, profile: () => profile, changes: () => command.mock.calls.filter(call => call[0] !== 'luaGet') };
 }
 

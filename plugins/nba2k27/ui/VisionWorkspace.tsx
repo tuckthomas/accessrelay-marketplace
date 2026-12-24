@@ -9,7 +9,6 @@ import { findGameMode, initialConfig } from './ShotProfile.js';
 import { AnchorOverlay, NumberField, areas, categories, fresh, num, type Run } from './VisionShared.js';
 import { ProfileEditorModal } from './ProfileEditorModal.js';
 import { AutomaticCaptureReview, LayoutEditor } from './CaptureReviewModals.js';
-import { DribbleMoves } from './DribbleMoves.js';
 import { ClipReviewPanel } from './ClipReviewPanel.js';
 import { nbaPluginStyles } from './pluginStyles.js';
 
@@ -17,7 +16,6 @@ const tools = [
   { id: 'meter', label: 'Shot meter' },
   { id: 'animation', label: 'Animation model' },
   { id: 'trainer', label: 'Lua shot trainer' },
-  { id: 'dribble', label: 'Dribble moves' },
 ];
 
 export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
@@ -60,8 +58,6 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
       <MeterAssistance {...props} onStarting={setStarting} editProfile={profile => setEditor(profile ? { ...profile } : fresh())} />
     ) : method === 'animation' ? (
       <AnimationWorkspace {...props} />
-    ) : method === 'dribble' ? (
-      <DribbleMoves controller={props.controller} status={s} settings={props.state?.settings} />
     ) : (
       <NbaLuaShotTrainer controller={props.controller} />
     )}

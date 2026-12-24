@@ -41,13 +41,15 @@ If Studio reports an unsupported runtime contract, [update Studio](https://githu
 
 ## NBA 2K27
 
+Install **NBA 2K27 Auto-Green** for shot assistance and training. **NBA 2K27 Dribble Moves** is an independent add-on. Either works on its own.
+
 A shot profile keeps player height, three-point rating, jump shot, release blend, speed, and camera together. Choose the profile that matches the current camera before using assistance. Changing cameras invalidates the previous model and calibration match.
 
 | In Studio | What you can do |
 | --- | --- |
 | [Shot meter](plugins/nba2k27/README.md) | Select Curve or Arrow 2, match the in-game meter settings, and choose the shot trigger. The add-on tracks the fill and reads timing feedback during play. |
 | [Lua shot trainer](plugins/nba2k27/docs/controller-shot-trainer.md) | Record separate standing, off-dribble, and fade-away shots. Convert a baseline into a standalone Lua script and assign it to a control. |
-| [Dribble moves](plugins/nba2k27/docs/dribble-moves.md) | Drag moves onto your controller buttons, or build your own combos. Not yet tested in the game. |
+| [Dribble moves](plugins/nba2k27-dribble-moves/README.md) | Assign moves to your controller buttons, or build your own combos. Not yet tested in the game. |
 | [Model Training](plugins/nba2k27/docs/vision-model-workflow.md) | Record clips, review the evidence, and train a model for a specific profile and camera. |
 | [Record diagnostics](plugins/nba2k27/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each configured shot input. Review the trigger, detector observations, and feedback together. |
 

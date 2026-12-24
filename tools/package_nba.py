@@ -1,4 +1,4 @@
-"""Build the unified NBA 2K27 add-on package (vision, custom UI, training, and Lua shot trainer)."""
+"""Build the NBA 2K27 Auto-Green add-on package (vision, custom UI, training, and Lua shot trainer)."""
 import argparse, hashlib, json, os, subprocess
 from pathlib import Path
 from typing import Any
@@ -72,8 +72,8 @@ add(provenance, 'data/source.json', 'data')
 controller_trainer = json.loads((PLUGIN / 'controller-trainer.json').read_text(encoding='utf-8'))
 manifest = dict(
     schemaVersion=2, apiVersion=2, id='nba2k27', version=version,
-    name='NBA 2K27',
-    description='NBA 2K27 auto-green assistance.',
+    name='NBA 2K27 Auto-Green',
+    description='Shot meter assistance, animation models, model training and the Lua shot trainer.',
     license='0BSD; capture models Apache-2.0', gameId='nba2k27',
     trainingAdapter='nba2k27-training-v1', visionAdapter='temporal-release-v1',
     runtime=dict(

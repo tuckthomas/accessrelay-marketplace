@@ -84,6 +84,7 @@ for item in catalog['entries'] + themes['entries']:
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
             for key, kind in [('uiEntry','ui'), ('trainingEntry','workflow'), ('auditEntry','workflow'), ('experimentsEntry','workflow')]:
+                if key in ('auditEntry', 'experimentsEntry') and not runtime.get(key): continue
                 assert declared[runtime[key]] == kind
             assert runtime['modelDirectory'] == 'capture-models'
         else:

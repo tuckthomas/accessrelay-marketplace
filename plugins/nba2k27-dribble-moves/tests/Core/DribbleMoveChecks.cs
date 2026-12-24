@@ -8,12 +8,13 @@ using AccessRelayStudio.Core;
 /// This checks what Studio sends. It cannot show how the game responds.</summary>
 internal static class DribbleMoveChecks
 {
-    internal static void Run()
+    public static async Task Main(string[] args)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "catalog.json"))) root = root.Parent;
         if (root is null) throw new Exception("Cannot locate the Marketplace folder.");
-        string folder = Path.Combine(root.FullName, "plugins/nba2k27/dribble-moves");
+        if (args is ["--packages"]) { await PackageChecks.Run(root.FullName); return; }
+        string folder = Path.Combine(root.FullName, "plugins/nba2k27-dribble-moves/dribble-moves");
         var page = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "moves.json"))).RootElement;
         var sources = page.GetProperty("moves").EnumerateArray().ToDictionary(move => move.GetProperty("file").GetString()!, move =>
             new LuaControllerScript(move.GetProperty("id").GetGuid(), move.GetProperty("label").GetString()!, File.ReadAllText(Path.Combine(folder, move.GetProperty("file").GetString() + ".lua"))));

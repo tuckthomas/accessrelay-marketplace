@@ -10,7 +10,7 @@ Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
-Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). Open **Dribble moves** to [put dribble moves and combos on your buttons](docs/dribble-moves.md). Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
+Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). [Dribble Moves](../nba2k27-dribble-moves/README.md) is a separate Marketplace add-on. Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
 ## Engineering records
 

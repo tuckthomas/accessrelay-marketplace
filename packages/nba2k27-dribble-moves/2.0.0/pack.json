@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-dribble-moves",
+  "gameId": "nba2k27-dribble-moves",
+  "version": "2.0.0",
+  "name": "NBA 2K27 Dribble Moves",
+  "license": "0BSD",
+  "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+  "visionAdapter": "none",
+  "trainingAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.dribble.dll",
+    "factory": "AccessRelay.Dribble.DribbleFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Moves.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.dribble.dll",
+      "kind": "runtime",
+      "bytes": 5632,
+      "sha256": "2b2539accf6a6b1963424b54049aa0f233ae9ab34da328e0f3ffa0c87b8228c0"
+    },
+    {
+      "path": "ui/DribbleMoves.js",
+      "kind": "ui",
+      "bytes": 32094,
+      "sha256": "be13d45bc9dc89ae22d1bddfde6cdd1e3534426932a16666bc45d06af75a91b9"
+    },
+    {
+      "path": "ui/dribbleScripts.js",
+      "kind": "ui",
+      "bytes": 15246,
+      "sha256": "e07e510e3697392a7632c2f26dc8babaa7c62f8eda54522760f42224c6917e70"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1634,
+      "sha256": "bab42d2d20192f631c95f764ee99f7c93f7ccfc866245101ed80c4e942ff2d3c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 185,
+      "sha256": "580143472d012d1ce21c00b5d84b3342be614e154dde6981ec8c0d68902fcd88"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 5899,
+      "sha256": "c499719fd7683bc7a779aafb0a98f553ce9ba32fab95db4a364a80fbd297a8d4"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 461,
+      "sha256": "8747e10ac45479d24a356d2863b4f7c7925e84140a8eaee5e0a0c2316152f801"
+    },
+    {
+      "path": "training/Check-Moves.py",
+      "kind": "workflow",
+      "bytes": 628,
+      "sha256": "cf79817ba48eab6ccb824500f2ba896d29e99d4d966222a2497f0bf30900de00"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 3308,
+      "sha256": "f44322ff14b2860815c14c746675a02375d403219aed06b480010612505832a1"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

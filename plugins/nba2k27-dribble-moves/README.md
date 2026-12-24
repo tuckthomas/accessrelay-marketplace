@@ -10,7 +10,7 @@ each move still needs ten tries per hand in Practice.
 
 ## Put moves on buttons
 
-1. Open the NBA 2K27 add-on in Studio and choose **Dribble moves**.
+1. Install **NBA 2K27 Dribble Moves** from Marketplace and open it in Add-ons.
 2. In **Button assignments**, open the dropdown next to any paddle, button, bumper, or stick control and choose a single
    move or one of your combos. Choose **Clear** to return a control to normal input. Every control works with a mouse,
    keyboard, switch scanner, voice commands, or touch—no drag-and-drop required.
@@ -63,14 +63,17 @@ All moves in one controller profile share these settings.
 
 ## Change a move
 
-Edit the Lua files or `moves.json` in [dribble-moves](../dribble-moves). Never change a move's ID: saved profiles use it.
+Edit the Lua files or `moves.json` in [dribble-moves](dribble-moves). Never change a move's ID: saved profiles use it.
 Combos are made from `builder/combo.lua`. After a change to that file, the page treats combos saved before it as edited by
 hand, so avoid changing it.
 The page manages the scripts through Studio's ordinary Lua and button commands, so it needs nothing in Studio's own
 interface. Check a change from the repository root:
 
 ```powershell
-pnpm --dir plugins/nba2k27 build
-pnpm --dir plugins/nba2k27 test
-dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --dribble-moves
+pnpm --dir plugins/nba2k27-dribble-moves build
+pnpm --dir plugins/nba2k27-dribble-moves test
+dotnet run --project plugins/nba2k27-dribble-moves/tests/Core -c Release
+python tools/package_dribble.py
+python tools/validate.py
+dotnet run --project plugins/nba2k27-dribble-moves/tests/Core -c Release -- --packages
 ```
