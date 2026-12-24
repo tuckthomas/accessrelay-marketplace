@@ -1,7 +1,18 @@
 // Single scoped stylesheet for NBA 2K27-specific diagrams, overlays, and capture editors.
 // Uses exclusively Studio theme tokens (no hardcoded hex/rgb colors, no sub-14px text, unified radii).
 export const nbaPluginStyles = `
-.dribble-moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--space-4) var(--space-5); align-items: start; }
+.dribble-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: var(--space-6); align-items: start; }
+.dribble-card { width: 100%; user-select: none; }
+.dribble-card:not(:disabled) { cursor: grab; }
+.dribble-page.dragging, .dribble-page.dragging .dribble-card { cursor: grabbing; }
+.dribble-button { position: relative; min-width: 0; border-radius: var(--radius-md); }
+.dribble-button > .icon-button { position: absolute; right: var(--space-1); top: 50%; transform: translateY(-50%); }
+.dribble-button:has(> .icon-button) > .dribble-card { padding-right: var(--space-8, 48px); }
+.dribble-page.dragging [data-drop] { outline: 1px dashed var(--line-strong); outline-offset: 1px; }
+.dribble-page.dragging [data-drop].over { outline: 2px solid var(--accent); }
+.dribble-track { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-4); min-height: 96px; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-inset); }
+.dribble-step { display: flex; flex-direction: column; gap: var(--space-2); width: 176px; border-radius: var(--radius-md); }
+.dribble-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--accent); color: var(--on-accent); font-weight: var(--weight-semibold); }
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); align-items: start; }

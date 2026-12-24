@@ -32,6 +32,7 @@ for (const name of files.filter(name => !name.endsWith('.d.ts'))) {
 const dribble = path.join(root, 'dribble-moves');
 const { moves, settings } = JSON.parse(await readFile(path.join(dribble, 'moves.json'), 'utf8'));
 for (const move of moves) move.source = (await readFile(path.join(dribble, move.file + '.lua'), 'utf8')).replaceAll('\r\n', '\n');
+const comboSource = (await readFile(path.join(dribble, 'builder/combo.lua'), 'utf8')).replaceAll('\r\n', '\n');
 await writeFile(path.join(root, 'dist/ui/dribbleScripts.js'),
-  `export const moves = ${JSON.stringify(moves, null, 2)};\nexport const settings = ${JSON.stringify(settings, null, 2)};\n`);
+  `export const comboSource = ${JSON.stringify(comboSource)};\nexport const moves = ${JSON.stringify(moves, null, 2)};\nexport const settings = ${JSON.stringify(settings, null, 2)};\n`);
 console.log('SUCCESS NBA interface compiled against Studio shared UI API; no bundled React runtime.');

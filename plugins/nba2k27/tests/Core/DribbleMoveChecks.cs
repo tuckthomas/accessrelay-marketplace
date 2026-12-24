@@ -73,6 +73,36 @@ internal static class DribbleMoveChecks
         var empty = Play("combo", new() { ["combo-1"] = 0, ["combo-2"] = 0 });
         Check(empty.Outputs.All(o => o.State.RightX == 0 && o.State.RightY == 0), "An empty combo moved the stick.");
 
+        // The page replaces only the step list of this file, so test it with every move and with a long combo.
+        string builder = File.ReadAllText(Path.Combine(folder, "builder/combo.lua")).ReplaceLineEndings("\n");
+        var steppable = page.GetProperty("moves").EnumerateArray().Where(move => move.TryGetProperty("combo", out var combo) && combo.GetBoolean())
+            .Select(move => move.GetProperty("file").GetString()!).ToArray();
+        Check(steppable.Length == 8, "The page offers a different set of combo moves.");
+        foreach (string name in steppable)
+        foreach (int hand in new[] { 1, -1 })
+        foreach (int steer in new[] { 0, 1, -1 })
+            Expect(Play(Built((name, 0)), new() { ["ball-hand"] = hand }, steer: steer),
+                Play(name, new() { ["ball-hand"] = hand }, steer: steer).Steps.Select(step => (step.X, step.Y)), $"built {name}, hand {hand}, steering {steer}");
+        foreach (int hand in new[] { 1, -1 })
+        {
+            var built = Play(Built(("hesitation", 60), ("crossover", 200), ("stepback", 40), ("crossover", 0)), new() { ["ball-hand"] = hand, ["gap-ms"] = 500 });
+            Expect(built, [(hand, 0), (0, 0), (-hand, 1), (0, 0), (0, -1), (0, 0), (hand, 1)], "built combo hand " + hand);
+            Check(built.Steps[1].Duration is >= 60 and <= 68 && built.Steps[3].Duration is >= 200 and <= 208 && built.Steps[5].Duration is >= 40 and <= 48,
+                "A built combo did not keep its own waits: " + string.Join(" ", built.Steps));
+        }
+        var full = Play(Built(Enumerable.Repeat(("spin", 1000), 12).ToArray()), new() { ["flick-ms"] = 200 }, until: 20000);
+        Check(full.EndedAt < 20000, "The longest built combo did not end.");
+        for (int stop = 14; stop < 400; stop += 24) Play(Built(("crossover", 60), ("spin", 60)), [], stopAt: stop);
+
+        string Built(params (string Move, int Wait)[] steps)
+        {
+            int start = builder.IndexOf("local steps = {\n", StringComparison.Ordinal), end = builder.IndexOf("\n}\n", start, StringComparison.Ordinal);
+            string source = builder[..start] + "local steps = {\n" + string.Join("\n", steps.Select(step => $"    {{ \"{step.Move}\", {step.Wait} }},")) + builder[end..];
+            string name = "built " + string.Join(", ", steps);
+            sources[name] = new(Guid.NewGuid(), "Built combo", source);
+            return name;
+        }
+
         // The size-up repeats while held and stops at once on release.
         foreach (int hand in new[] { 1, -1 })
         {
@@ -87,7 +117,7 @@ internal static class DribbleMoveChecks
         foreach (string name in singles.Keys.Append("combo").Append("size-up"))
             for (int stop = 14; stop < 400; stop += 24) Play(name, [], heldFor: 400, stopAt: stop);
 
-        Console.WriteLine($"SUCCESS dribble moves: directions for both hands, steering, timing limits, combos, held size-up, untouched inputs and stopping.");
+        Console.WriteLine($"SUCCESS dribble moves: directions for both hands, steering, timing limits, combos, built combos, held size-up, untouched inputs and stopping.");
 
         Trace Play(string name, Dictionary<string, double> tuning, int steer = 0, int heldFor = 8, int? stopAt = null, int until = 3000)
         {

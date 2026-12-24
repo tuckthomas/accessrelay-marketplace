@@ -13,6 +13,13 @@ import { DribbleMoves } from './DribbleMoves.js';
 import { ClipReviewPanel } from './ClipReviewPanel.js';
 import { nbaPluginStyles } from './pluginStyles.js';
 
+const tools = [
+  { id: 'meter', label: 'Shot meter' },
+  { id: 'animation', label: 'Animation model' },
+  { id: 'trainer', label: 'Lua shot trainer' },
+  { id: 'dribble', label: 'Dribble moves' },
+];
+
 export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const [method, setMethod] = useState(props.state?.settings?.pluginAssistance?.enabled === false ? 'animation' : 'meter');
   const [editor, setEditor] = useState<any>(null);
@@ -20,27 +27,17 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [pendingMethod, setPendingMethod] = useState<string | null>(null);
   const s = props.status ?? props.state?.status ?? {};
-  const locked = !!s.session?.running || !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
   const modalLocked = !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
 
-  async function switchMethod(next: string) {
-    if (next === method) return;
-    setError('');
-    if (next === 'meter' || next === 'animation') {
-      setBusy(true);
-      try {
-        if (props.state?.selectedProfile) {
-          await props.command('signalConfigure', meterArguments({
-            ...initialConfig(props.state?.settings, props.state?.assistance), enabled: next === 'meter',
-          }, props.state?.settings ?? {}));
-        }
-        setMethod(next);
-      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-      finally { setBusy(false); }
-    } else {
-      setMethod(next);
-    }
-  }
+  // A tab only shows a tool. It never stops, starts or configures one.
+  // Leaving the meter page cancels a start that is still under way, so that one case waits.
+  const [starting, setStarting] = useState(false);
+  const [waitingTab, setWaitingTab] = useState<string | null>(null);
+  useEffect(() => {
+    if (starting || waitingTab === null) return;
+    setMethod(waitingTab); setWaitingTab(null);
+  }, [starting, waitingTab]);
+  const openTab = (next: string) => { if (starting) setWaitingTab(next); else setMethod(next); };
 
   // Training owns clip recording and review regardless of the selected Live
   // assistance method. Opening training must never configure or enable output.
@@ -51,29 +48,25 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     <Tabs
       value={method}
       onChange={next => {
-        if (next === method || busy || !!s.session?.running || !!s.stopping) return;
-        if (hasUnsavedChanges()) setPendingMethod(next); else void switchMethod(next);
+        if (next === method) { setWaitingTab(null); return; }
+        if (hasUnsavedChanges()) setPendingMethod(next); else openTab(next);
       }}
       ariaLabel="NBA 2K27 tools"
-      items={[
-        { id: 'meter', label: 'Shot meter' },
-        { id: 'animation', label: 'Animation model' },
-        { id: 'trainer', label: 'Lua shot trainer' },
-        { id: 'dribble', label: 'Dribble moves' },
-      ]}
+      items={tools}
     />
+    {waitingTab && <StatusText live>Opening {tools.find(tool => tool.id === waitingTab)?.label} when Auto-assistance has started.</StatusText>}
     {error && <Notice tone="danger">{error}</Notice>}
     {method === 'meter' ? (
-      <MeterAssistance {...props} editProfile={profile => setEditor(profile ? { ...profile } : fresh())} />
+      <MeterAssistance {...props} onStarting={setStarting} editProfile={profile => setEditor(profile ? { ...profile } : fresh())} />
     ) : method === 'animation' ? (
       <AnimationWorkspace {...props} />
     ) : method === 'dribble' ? (
-      <DribbleMoves controller={props.controller} />
+      <DribbleMoves controller={props.controller} status={s} settings={props.state?.settings} />
     ) : (
       <NbaLuaShotTrainer controller={props.controller} />
     )}
     <DiscardDialog open={pendingMethod !== null} onKeep={() => setPendingMethod(null)} onDiscard={() => {
-      const next = pendingMethod; setPendingMethod(null); if (next) void switchMethod(next);
+      const next = pendingMethod; setPendingMethod(null); if (next) openTab(next);
     }} />
     {editor && (
       <ProfileEditorModal
@@ -183,6 +176,8 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
   const job = s.trainingJob ?? state.trainingJob ?? {};
   const working = !!busy || !!s.busy || job.state === 'running';
   const context = !!profile && !!selectedSourceId;
+  // One method times shots at a time. The shot meter takes over again when Auto-assistance is turned on.
+  const meterInUse = mode === 'live' && state?.settings?.pluginAssistance?.enabled === true;
   const ready = (s.captureLayoutConfirmed ?? !!state?.settings?.trainingCapture?.configured)
     && (mode !== 'training' || ['automatic', 'anchored'].includes(state?.settings?.trainingCapture?.evidenceMode));
   const gpuPreparation = settings.preprocessingBackend === 'd3D11Cuda';
@@ -456,6 +451,16 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
       </Card>
     )}
 
+    {meterInUse && (
+      <Card title="The shot meter times your shots" description={locked
+        ? 'You can look around here. Stop capture to change it to the animation model.'
+        : 'Change it to the animation model to analyze shots here. Auto-assistance changes it back.'}>
+        <Button variant="primary" disabled={locked || working || !profile} busy={busy === 'signalConfigure'}
+          onClick={() => transition(() => run('signalConfigure', meterArguments({
+            ...initialConfig(state?.settings, state?.assistance), enabled: false,
+          }, state?.settings ?? {})))}>Use the animation model</Button>
+      </Card>
+    )}
     {mode === 'live' && <>
       <GameplayPreview status={s} window={captureWindow} onError={setError} actions={locked
         ? <Button active={true} aria-pressed={undefined} disabled={!!s.stopping} onClick={() => run('stop')}><Icon name="stop" size={17} />Stop capture</Button>
@@ -496,7 +501,7 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
         <Card title="Live analysis" description="Observe the model before enabling release assistance.">
           <div className="stack">
             <div className="button-group">
-              <Button active={!!session.running && !!session.modelReady} aria-pressed={undefined} disabled={!state?.selectedModelId || !context || locked || working} onClick={() => run('start', { loadModel: true })}>
+              <Button active={!meterInUse && !!session.running && !!session.modelReady} aria-pressed={undefined} disabled={!state?.selectedModelId || !context || locked || working || meterInUse} onClick={() => run('start', { loadModel: true })}>
                 <Icon name="play" size={17} />Start analysis
               </Button>
               <Button variant="secondary" disabled={!locked} onClick={() => run('stop')}>Stop</Button>
@@ -507,8 +512,8 @@ function AnimationWorkspace({ state = {}, status, command, mode, captureWindow, 
             <Toggle
               label="Automatic release"
               description="Off by default. The model must pass accuracy and hardware timing checks."
-              checked={!!s.output?.armed}
-              disabled={gpuPreparation || !session.canArm || working}
+              checked={!meterInUse && !!s.output?.armed}
+              disabled={meterInUse || gpuPreparation || !session.canArm || working}
               onChange={armed => run('armedSet', { armed })}
             />
             {gpuPreparation && <StatusText tone="warning">Experimental GPU image preparation supports analysis only. Choose CPU image preparation for automatic release. CUDA inference can stay on.</StatusText>}
