@@ -39,6 +39,48 @@ internal sealed record NbaMeterSettings
     public double UpHoldMs { get; init; } = 48;
     public double TargetProgress { get; init; } = 1;
     public bool SmoothStroke { get; init; }
+    public string StrokeCurve { get; init; } = "";
+    public bool HumanizationEnabled { get; init; }
+    public string JitterDistribution { get; init; } = "gaussian";
+    public double TimingJitterMs { get; init; } = 3.0;
+    public double TempoJitterMs { get; init; } = 3.0;
+    public double FatTailProbability { get; init; } = 0.05;
+    public double AxisDriftMinPercent { get; init; } = 2.0;
+    public double AxisDriftMaxPercent { get; init; } = 6.0;
+    public double MicroTremorPercent { get; init; } = 0.8;
+    public double ContextualDrift { get; init; } = 0.5;
+    internal static readonly string[] StrokeCurves = ["", "linear", "smoothstep", "cubicEaseInOut", "cubicBezier", "smootherstep"];
+    internal static readonly string[] JitterDistributions = ["gaussian", "uniform"];
+    internal VisionStrokeCurve EffectiveStrokeCurve => StrokeCurve switch
+    {
+        "linear" => VisionStrokeCurve.Linear,
+        "smoothstep" => VisionStrokeCurve.Smoothstep,
+        "cubicEaseInOut" => VisionStrokeCurve.CubicEaseInOut,
+        "cubicBezier" => VisionStrokeCurve.CubicBezier,
+        "smootherstep" => VisionStrokeCurve.Smootherstep,
+        _ => SmoothStroke ? VisionStrokeCurve.Smoothstep : VisionStrokeCurve.Linear,
+    };
+    internal string EffectiveStrokeCurveName => EffectiveStrokeCurve switch
+    {
+        VisionStrokeCurve.Linear => "linear",
+        VisionStrokeCurve.Smoothstep => "smoothstep",
+        VisionStrokeCurve.CubicEaseInOut => "cubicEaseInOut",
+        VisionStrokeCurve.CubicBezier => "cubicBezier",
+        VisionStrokeCurve.Smootherstep => "smootherstep",
+        _ => "linear",
+    };
+    internal VisionStrokeVariation? EffectiveVariation => !HumanizationEnabled ? null : new()
+    {
+        Enabled = true,
+        Distribution = JitterDistribution == "uniform" ? VisionJitterDistribution.Uniform : VisionJitterDistribution.Gaussian,
+        TimingJitterMs = TimingJitterMs,
+        TempoJitterMs = TempoJitterMs,
+        FatTailProbability = FatTailProbability,
+        AxisDriftMin = AxisDriftMinPercent / 100.0,
+        AxisDriftMax = AxisDriftMaxPercent / 100.0,
+        MicroTremor = MicroTremorPercent / 100.0,
+        ContextualDrift = ContextualDrift,
+    };
     public bool AutoOcrTiming { get; init; } = true;
     public int ConsecutiveMissesRequired { get; init; } = 2;
     public bool PoseDetection { get; init; } = true;
@@ -131,6 +173,14 @@ internal sealed record NbaMeterSettings
             || !Between(ColorToleranceDegrees, 5, 60) || !Between(HoldMs, 0, 250) || !Between(AcquisitionWindowMs,100,3000)
             || !Between(StrokeDurationMs, 8, 500) || !Between(AnchorFraction, 0, 1)
             || !Between(UpHoldMs, 0, 500) || !Between(TargetProgress, .7, 1.1)
+            || !StrokeCurves.Contains(StrokeCurve)
+            || !JitterDistributions.Contains(JitterDistribution)
+            || !Between(TimingJitterMs, 0, 15) || !Between(TempoJitterMs, 0, 15)
+            || !Between(FatTailProbability, 0, 0.25)
+            || !Between(AxisDriftMinPercent, 0, 20) || !Between(AxisDriftMaxPercent, 0, 20)
+            || AxisDriftMinPercent > AxisDriftMaxPercent
+            || !Between(MicroTremorPercent, 0, 5)
+            || !Between(ContextualDrift, 0, 1)
             || GameBuild is null || GameBuild.Length > 80 || GameBuild.Any(char.IsControl)
             || CalibratedWidth is < 0 or > 16384 || CalibratedHeight is < 0 or > 16384
             || Results is null || Results.Length > 64 || Results.Any(r => r is null || r.ReceiptId <= 0 || r.Key is null || r.Key.Length != 64 || r.RunId is null || r.RunId.Length != 32 || r.Width is <= 0 or > 16384 || r.Height is <= 0 or > 16384
@@ -179,7 +229,7 @@ internal sealed record NbaMeterSettings
         HoldQualificationMs = Activation == "tap" ? 0 : HoldMs,
         AdaptStreamDelay = true,
         StrokeDurationMs = StrokeDurationMs, AnchorFraction = AnchorFraction, EndHoldMs = UpHoldMs,
-        Curve = SmoothStroke ? VisionStrokeCurve.Smoothstep : VisionStrokeCurve.Linear, ConfigurationKey = Key(profile, settings)
+        Curve = EffectiveStrokeCurve, Variation = EffectiveVariation, ConfigurationKey = Key(profile, settings)
     };
     private static bool Between(double value, double low, double high) => double.IsFinite(value) && value >= low && value <= high;
 }

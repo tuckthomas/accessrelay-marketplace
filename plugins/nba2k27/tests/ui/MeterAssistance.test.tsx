@@ -1030,4 +1030,100 @@ describe('live meter assistance', () => {
     fireEvent.click(screen.getByText('Advanced settings'));
     expect((screen.getByRole('spinbutton', { name: 'Tempo correction · ms' }) as HTMLInputElement).value).toBe('4');
   });
+
+  it('configures curve easing and humanization settings and rejects inverted X-axis drift bounds', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({
+      settings: { shootButton: 'x', pluginAssistance: { enabled: true }, trainingCapture: {} },
+      status: { ...fixture().status, output: { armed: false } },
+    });
+    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    const card = within(screen.getByRole('heading', { name: 'Input humanization & curve easing' }).closest('section')!);
+    await selectValue(card.getByRole('combobox', { name: 'Stroke curve easing' }), 'cubicBezier');
+    fireEvent.click(card.getByRole('checkbox', { name: 'Enable input humanization' }));
+    fireEvent.change(card.getByRole('spinbutton', { name: 'Timing jitter · ±ms' }), { target: { value: '3.5' } });
+    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift min · %' }), { target: { value: '8' } });
+    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '4' } });
+    expect((card.getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(card.getByText('Max must be between Min and 20%.')).toBeTruthy();
+
+    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '9' } });
+    expect((card.getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      configuration: expect.objectContaining({
+        strokeCurve: 'cubicBezier',
+        smoothStroke: true,
+        humanizationEnabled: true,
+        jitterDistribution: 'gaussian',
+        timingJitterMs: 3.5,
+        axisDriftMinPercent: 8,
+        axisDriftMaxPercent: 9,
+      }),
+    })));
+  });
+
+  it('renders variation envelope and X-axis wobble readout on StickTrajectoryGraph', () => {
+    const state = fixture();
+    Object.assign(state.assistance, {
+      stickTrajectory: {
+        durationMs: 56,
+        fullUpHoldMs: 48,
+        anchorFraction: 0.85,
+        anchorTimeFraction: 0.78,
+        smooth: true,
+        automaticDown: true,
+        curve: 'cubicBezier',
+        variation: {
+          distribution: 'gaussian',
+          timingJitterMs: 3,
+          tempoJitterMs: 2.5,
+          fatTailProbability: 0.05,
+          axisDriftMinPercent: 2,
+          axisDriftMaxPercent: 6,
+          microTremorPercent: 0.8,
+          contextualDrift: 0.5,
+        },
+      },
+    });
+    render(<Workspace mode="live" state={state} status={{}} command={vi.fn()} />);
+    const graph = screen.getByRole('img', { name: /cubic bezier upstroke takes 56 ms/i });
+    expect(graph.getAttribute('aria-label')).toContain('Humanization is on (Gaussian, ±3 ms timing');
+    expect(graph.querySelector('.nba-stick-envelope')).toBeTruthy();
+    expect(screen.getByText(/Gaussian · ±3 ms/)).toBeTruthy();
+    expect(screen.getByText(/2–6%/)).toBeTruthy();
+  });
+
+  it('loads logs via feedbackHistoryRead and renders shot distribution histogram diagnostics', async () => {
+    const uniformEntries = Array.from({ length: 24 }, (_, i) => ({
+      runId: 'stored',
+      receiptId: i + 1,
+      profileId: 'shot-profile',
+      timing: 'excellent',
+      appliedTimingJitterMs: -4 + (i / 23) * 8,
+      anchorLatenessMs: 0,
+      strokeDurationMs: 56,
+      appliedAxisDrift: 0.04,
+      outcome: 'Completed',
+    }));
+    const command = vi.fn().mockImplementation((action: string) =>
+      action === 'feedbackHistoryRead'
+        ? Promise.resolve({ entries: uniformEntries, total: 24, path: 'C:/data/ShotFeedbackHistory.jsonl' })
+        : Promise.resolve(null),
+    );
+    const state = fixture({
+      supportsFeedbackHistory: true,
+      status: {
+        ...fixture().status,
+        ocrHistory: [uniformEntries[0]],
+        ocrHistoryPath: 'C:/data/ShotFeedbackHistory.jsonl',
+      },
+    });
+    render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    await waitFor(() => expect(command).toHaveBeenCalledWith('feedbackHistoryRead', { limit: 1500 }));
+    const histCard = within(screen.getByRole('heading', { name: 'Shot distribution histogram' }).closest('section')!);
+    expect(await histCard.findByText('Flat / Uniform-like')).toBeTruthy();
+    expect(histCard.getByRole('img', { name: /Histogram of 24 shots/ })).toBeTruthy();
+    expect(histCard.getByText(/Distribution looks flat \/ uniform-like/i)).toBeTruthy();
+  });
 });

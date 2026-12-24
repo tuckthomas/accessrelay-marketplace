@@ -184,6 +184,7 @@ internal static class MeterChecks
         Reject(() => (config with { ShotMeterSize = "Small" }).Validate(), "Unsupported size was accepted.");
         Reject(() => (config with { ShotMeterPlacement = "Below Feet" }).Validate(), "Unsupported placement was accepted.");
         Arrow2VerticalSmokeCheck();
+        HumanizationAndEasingChecks(p, settings);
         string run = Guid.NewGuid().ToString("N");
         config = config with { Results = Enumerable.Range(1, 5).Select(id => new NbaMeterCalibrationResult(id,
             config.Key(p, settings), "excellent", "none", id, run, 2560, 1440, ShotType: "rhythm")).ToArray() };
@@ -353,6 +354,92 @@ internal static class MeterChecks
         if (new NbaArrow2MeterDetector(arrowSettings).Detect(new MeterPixels(emptyGpu, w, h), w, h, stride) is not null
             || emptyGpu.BandEdgeCalls < 2 || emptyGpu.Reads != 0)
             throw new Exception($"Arrow 2 distractors should be rejected on GPU without pixel reads (calls={emptyGpu.BandEdgeCalls}, reads={emptyGpu.Reads}).");
+    }
+    private static void HumanizationAndEasingChecks(Nba2K27ShotProfile p, VisionSettings settings)
+    {
+        var baseMeter = new NbaMeterSettings { Enabled = true, InputMode = "rhythm", Trigger = "largeRight" };
+        string baseKey = baseMeter.Key(p, settings);
+        string baseGroupKey = baseMeter.ShotGroupKey(p, settings);
+        var humanized = baseMeter with
+        {
+            StrokeCurve = "cubicBezier",
+            HumanizationEnabled = true,
+            JitterDistribution = "gaussian",
+            TimingJitterMs = 3.0,
+            TempoJitterMs = 3.5,
+            FatTailProbability = 0.08,
+            AxisDriftMinPercent = 2.0,
+            AxisDriftMaxPercent = 7.0,
+            MicroTremorPercent = 1.2,
+            ContextualDrift = 0.6,
+        };
+        humanized.Validate();
+        if (humanized.Key(p, settings) != baseKey || humanized.ShotGroupKey(p, settings) != baseGroupKey)
+            throw new Exception("Humanization or curve easing settings must not invalidate saved timing keys.");
+
+        var action = humanized.Action(p, settings);
+        if (action.Curve != VisionStrokeCurve.CubicBezier || action.Variation is not { Enabled: true } v
+            || v.Distribution != VisionJitterDistribution.Gaussian
+            || v.TimingJitterMs != 3.0 || v.TempoJitterMs != 3.5
+            || Math.Abs(v.AxisDriftMin - 0.02) > 1e-9 || Math.Abs(v.AxisDriftMax - 0.07) > 1e-9
+            || Math.Abs(v.MicroTremor - 0.012) > 1e-9 || v.ContextualDrift != 0.6)
+            throw new Exception("Action did not carry configured curve and humanization settings.");
+
+        var described = JsonSerializer.SerializeToElement(
+            ((IVisionCaptureProfile)p).DescribeLiveAssistance(settings with { PluginAssistance = humanized.Export() }),
+            NbaMeterSettings.Json).GetProperty("stickTrajectory");
+        if (described.GetProperty("curve").GetString() != "cubicBezier" || !described.GetProperty("smooth").GetBoolean()
+            || described.GetProperty("variation").GetProperty("timingJitterMs").GetDouble() != 3.0)
+            throw new Exception("DescribeLiveAssistance did not expose curve and variation metadata.");
+
+        // Legacy smoothStroke boolean maps to smoothstep when strokeCurve is empty.
+        var legacy = baseMeter with { SmoothStroke = true, StrokeCurve = "" };
+        if (legacy.EffectiveStrokeCurve != VisionStrokeCurve.Smoothstep || legacy.EffectiveStrokeCurveName != "smoothstep")
+            throw new Exception("Legacy smoothStroke did not map to smoothstep.");
+
+        // Validation guards.
+        Reject(() => (baseMeter with { StrokeCurve = "bounce" }).Validate(), "Invalid strokeCurve accepted.");
+        Reject(() => (baseMeter with { JitterDistribution = "cauchy" }).Validate(), "Invalid jitterDistribution accepted.");
+        Reject(() => (baseMeter with { TimingJitterMs = 20 }).Validate(), "Out-of-range timingJitterMs accepted.");
+        Reject(() => (baseMeter with { TempoJitterMs = -1 }).Validate(), "Negative tempoJitterMs accepted.");
+        Reject(() => (baseMeter with { FatTailProbability = 0.5 }).Validate(), "Out-of-range fatTailProbability accepted.");
+        Reject(() => (baseMeter with { AxisDriftMinPercent = 8, AxisDriftMaxPercent = 4 }).Validate(), "Inverted axis drift bounds accepted.");
+        Reject(() => (baseMeter with { MicroTremorPercent = 10 }).Validate(), "Out-of-range microTremorPercent accepted.");
+        Reject(() => (baseMeter with { ContextualDrift = 1.5 }).Validate(), "Out-of-range contextualDrift accepted.");
+
+        // ConfigureLiveAssistance preserves humanization fields when omitted by older callers.
+        var merged = ((IVisionCaptureProfile)p).ConfigureLiveAssistance(
+            settings with { PluginAssistance = humanized.Export() },
+            JsonSerializer.SerializeToElement(new { enabled = true, strokeDurationMs = 60 }, NbaMeterSettings.Json))
+            .Deserialize<NbaMeterSettings>(NbaMeterSettings.Json)!;
+        if (!merged.HumanizationEnabled || merged.StrokeCurve != "cubicBezier" || merged.TimingJitterMs != 3.0)
+            throw new Exception("ConfigureLiveAssistance dropped humanization settings when omitted.");
+
+        // Auto-tuning must hold on deliberate fat-tail outliers while emitting telemetry fields.
+        var session = new NbaFeedbackSession(settings with { PluginAssistance = humanized.Export() }, null, online: false, profile: p);
+        var outlierReceipt = new VisionActionReceipt(1, 1, 1, 100, 150, 200, 58, 0.85, baseKey, "run1")
+        {
+            Outcome = VisionActionOutcome.Completed,
+            EligibleForFeedback = true,
+            StreamTelemetry = new StreamTelemetryAssessment("stable", "ok", true, 0, null, 2),
+            AppliedTimingJitterMs = 5.4,
+            AppliedTempoJitterMs = 2.1,
+            AppliedAxisDrift = -0.045,
+            AppliedCurve = VisionStrokeCurve.CubicBezier,
+            AppliedContextLoad = 0.65,
+            IsJitterOutlier = true,
+        };
+        var decision = session.Evaluate(new FeedbackContext(outlierReceipt,
+            new ShotFeedbackAnalysis.ParsedBanner("rhythm", "late", "excellent", "RHYTHM LATE", null),
+            220, 4.0, null, settings with { PluginAssistance = humanized.Export() }, 0, true, true, p.Id, p.Name));
+        if (decision.ProposedCorrectionMs.HasValue || !decision.Message.Contains("outlier", StringComparison.OrdinalIgnoreCase))
+            throw new Exception($"Fat-tail outlier was not held from auto-tuning: {decision.Message}");
+        var logged = JsonSerializer.SerializeToElement(decision.Describe(0, decision.Message), NbaMeterSettings.Json);
+        if (!logged.GetProperty("isJitterOutlier").GetBoolean()
+            || Math.Abs(logged.GetProperty("appliedTimingJitterMs").GetDouble() - 5.4) > 1e-6
+            || Math.Abs(logged.GetProperty("appliedAxisDrift").GetDouble() - -0.045) > 1e-6
+            || logged.GetProperty("appliedCurve").GetString() != "cubicBezier")
+            throw new Exception("Logged shot entry missed humanization telemetry fields.");
     }
     private static void Reject(Action action,string message) { try {action();} catch(InvalidDataException){return;} throw new Exception(message); }
 }

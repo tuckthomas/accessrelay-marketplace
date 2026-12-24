@@ -4,6 +4,7 @@ import {
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
+import { ShotDistribution } from './ShotDistribution.js';
 import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
   GAME_MODES, findGameMode, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
@@ -33,6 +34,17 @@ const noticeEvents: readonly [NoticeKey, string, string][] = [
 ];
 const maxMissCount = 2_147_483_647; // The plugin stores this as an Int32.
 const preferenceKeys = ['consecutiveMissesRequired', 'poseDetection', 'poseMeterSearch', 'poseShotGrouping'] as const;
+const humanizationKeys = [
+  'strokeCurve', 'humanizationEnabled', 'jitterDistribution', 'timingJitterMs', 'tempoJitterMs',
+  'fatTailProbability', 'axisDriftMinPercent', 'axisDriftMaxPercent', 'microTremorPercent', 'contextualDrift',
+] as const;
+const curveOptions: readonly [string, string][] = [
+  ['linear', 'Linear'],
+  ['smoothstep', 'Smoothstep'],
+  ['cubicEaseInOut', 'Cubic ease in-out'],
+  ['cubicBezier', 'Cubic Bezier'],
+  ['smootherstep', 'Smootherstep'],
+];
 type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKeys[number], 'consecutiveMissesRequired'>> & {
   consecutiveMissesRequired: number | '';
 };
@@ -113,8 +125,16 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const savingDiagnostics = !!diagnostic && !diagnostic.isRecording && !diagnostic.isFinalized;
   const { consecutiveMissesRequired: missCount, poseDetection, poseMeterSearch, poseShotGrouping } = { ...config, ...draft };
   const validCount = Number.isInteger(missCount) && missCount >= 1 && missCount <= maxMissCount;
-  const savedPreferences = !livePreferences && dirty ? initialConfig(saved) : null;
-  const preferencesChanged = !!savedPreferences && preferenceKeys.some(key => config[key] !== savedPreferences[key]);
+  const savedPreferences = dirty ? initialConfig(saved, state.assistance) : null;
+  const preferencesChanged = !livePreferences && !!savedPreferences && preferenceKeys.some(key => config[key] !== savedPreferences[key]);
+  const humanizationChanged = !!savedPreferences && humanizationKeys.some(key => config[key] !== savedPreferences[key]);
+  const driftInvalid = !Number.isFinite(config.axisDriftMinPercent) || !Number.isFinite(config.axisDriftMaxPercent)
+    || config.axisDriftMinPercent < 0 || config.axisDriftMaxPercent > 20 || config.axisDriftMinPercent > config.axisDriftMaxPercent;
+  const jitterInvalid = !Number.isFinite(config.timingJitterMs) || config.timingJitterMs < 0 || config.timingJitterMs > 15
+    || !Number.isFinite(config.tempoJitterMs) || config.tempoJitterMs < 0 || config.tempoJitterMs > 15
+    || !Number.isFinite(config.fatTailProbability) || config.fatTailProbability < 0 || config.fatTailProbability > 0.25
+    || !Number.isFinite(config.microTremorPercent) || config.microTremorPercent < 0 || config.microTremorPercent > 5
+    || !Number.isFinite(config.contextualDrift) || config.contextualDrift < 0 || config.contextualDrift > 1;
   const preferencesBlocked = !profile ? 'Choose a shot profile to change these settings.'
     : livePreferences ? ''
     : recordingDiagnostics || savingDiagnostics || s.training?.isRecording ? 'Finish recording to change these settings.'
@@ -122,7 +142,8 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   const savingLocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording;
   const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
   const noticesDisabled = working || !!s.stopping || !profile || !livePreferences;
-  const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount) || (preferencesChanged && !!preferencesBlocked);
+  const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount)
+    || driftInvalid || jitterInvalid || (preferencesChanged && !!preferencesBlocked);
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const nativeStats = s.streamTelemetry?.direct;
   const streamStats = nativeStats ?? s.streamTelemetry?.latest;
@@ -400,7 +421,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       {config.shotMeterGraphic === 'Arrow 2' && (
         <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
       )}
-      {!preferencesChanged && settingsActions}
+      {!preferencesChanged && !humanizationChanged && settingsActions}
     </Card>
 
     <Card title="Shot notifications" description={!profile ? 'Choose a shot profile to change these settings.'
@@ -530,6 +551,14 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       </div>
     </div>
 
+    <ShotDistribution
+      history={s.ocrHistory}
+      historyPath={s.ocrHistoryPath}
+      profileId={profile?.id}
+      command={command}
+      supportsHistoryRead={!!state.supportsFeedbackHistory}
+    />
+
     <Disclosure title="Detection details" defaultOpen>
       <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
       <MetricGrid columns={4} className="meter-results">
@@ -578,6 +607,96 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
       {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}
     </Disclosure>
 
+    {profile?.usesShotMeter && config.inputMode === 'rhythm' && (
+      <Card
+        title="Input humanization & curve easing"
+        description="Shape stick acceleration and add biological timing, tempo, micro-tremor, and horizontal drift around your target."
+      >
+        <div className="stack">
+          <div className="nba-humanization-grid">
+            <Field label="Stroke curve easing" info="Controls how virtual right-stick velocity ramps up and tapers off during the flick.">
+              <Select
+                value={config.strokeCurve ?? (config.smoothStroke ? 'smoothstep' : 'linear')}
+                disabled={working || savingLocked}
+                onValueChange={v => { setConfig((old: any) => ({ ...old, strokeCurve: v, smoothStroke: v !== 'linear' })); setDirty(true); }}
+              >
+                {curveOptions.map(([value, label]) => (
+                  <SelectOption key={value} value={value}>{label}</SelectOption>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Jitter distribution" info="Gaussian produces a natural bell curve with occasional late outliers. Uniform produces a flat box shape.">
+              <Select
+                value={config.jitterDistribution ?? 'gaussian'}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onValueChange={v => edit('jitterDistribution', v)}
+              >
+                <SelectOption value="gaussian">Gaussian bell curve (biological)</SelectOption>
+                <SelectOption value="uniform">Uniform flat (legacy)</SelectOption>
+              </Select>
+            </Field>
+          </div>
+
+          <Toggle
+            label="Enable input humanization"
+            description="Applies fresh OS-entropy timing jitter, tempo jitter, X-axis wobble, micro-tremor, and contextual drift per shot."
+            checked={!!config.humanizationEnabled}
+            disabled={working || savingLocked}
+            onChange={checked => edit('humanizationEnabled', checked)}
+          />
+
+          <div className="nba-humanization-grid">
+            <Field label="Timing jitter · ±ms" info="Offset around the release anchor (typical 2–4 ms). Stays inside your green window while breaking up identical timestamps.">
+              <Input type="number" min={0} max={15} step={0.5}
+                value={config.timingJitterMs}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('timingJitterMs', e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+            <Field label="Tempo jitter · ±ms" info="Offset applied to the upward flick duration, correlated with timing when contextual drift is active.">
+              <Input type="number" min={0} max={15} step={0.5}
+                value={config.tempoJitterMs}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('tempoJitterMs', e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+            <Field label="Fat-tail outlier chance · %" info="Probability of an occasional wider late-biased spike mimicking nerves, fatigue, or a late closeout. Ignored by auto-tuning.">
+              <Input type="number" min={0} max={25} step={1}
+                value={Math.round((config.fatTailProbability ?? 0) * 100)}
+                disabled={working || savingLocked || !config.humanizationEnabled || config.jitterDistribution === 'uniform'}
+                onChange={e => edit('fatTailProbability', e.target.value === '' ? NaN : +e.target.value / 100)} />
+            </Field>
+            <Field label="X-axis drift min · %" info="Minimum horizontal stick wobble left or right mid-flick (typical 2–8%).">
+              <Input type="number" min={0} max={20} step={0.5}
+                aria-invalid={driftInvalid}
+                value={config.axisDriftMinPercent}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('axisDriftMinPercent', e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+            <Field label="X-axis drift max · %" info="Maximum horizontal stick wobble left or right mid-flick."
+              hint={driftInvalid ? 'Max must be between Min and 20%.' : undefined}>
+              <Input type="number" min={0} max={20} step={0.5}
+                aria-invalid={driftInvalid}
+                value={config.axisDriftMaxPercent}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('axisDriftMaxPercent', e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+            <Field label="Micro-tremor · %" info="Per-sample stick friction and thumb micro-tremor overlaid along the flick to break smooth velocity derivatives.">
+              <Input type="number" min={0} max={5} step={0.1}
+                value={config.microTremorPercent}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('microTremorPercent', e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+            <Field label="Contextual drift · %" info="Couples variance and drift to live context load (moving, contested, minimal-green, or stream uncertainty).">
+              <Input type="number" min={0} max={100} step={5}
+                value={Math.round((config.contextualDrift ?? 0) * 100)}
+                disabled={working || savingLocked || !config.humanizationEnabled}
+                onChange={e => edit('contextualDrift', e.target.value === '' ? NaN : +e.target.value / 100)} />
+            </Field>
+          </div>
+          {!preferencesChanged && humanizationChanged && settingsActions}
+        </div>
+      </Card>
+    )}
+
     {profile?.usesShotMeter && config.inputMode === 'rhythm' && calibration.stickTrajectory && (
       <StickTrajectoryGraph stroke={calibration.stickTrajectory} correctionMs={strokeCorrection} />
     )}
@@ -620,10 +739,12 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
         {number('Full-up hold · ms', 'upHoldMs', 0, 500, 1, 'How long the virtual stick stays held at full-up after flipping so NBA 2K27 reliably registers the finish.')}
         {config.activation === 'hold' && number('Hold qualification · ms', 'holdMs', 0, 250, 1, 'How long you must hold the assigned shot control before meter tracking starts.')}
         {number('Target fill', 'targetProgress', 0.7, 1.1, 0.01, 'How full the shot meter reaches (for example, 0.75 = 75%) before triggering the reversal so it finishes inside the green window after stream delay.')}
-        <Field label="Stroke curve" info="How the stick moves during the flip. Linear moves at constant speed; Smooth eases in and out like a thumbstick motion.">
-          <Select value={config.smoothStroke ? 'smooth' : 'linear'} disabled={working || savingLocked} onValueChange={v => edit('smoothStroke', v === 'smooth')}>
-            <SelectOption value="linear">Linear</SelectOption>
-            <SelectOption value="smooth">Smooth</SelectOption>
+        <Field label="Stroke curve" info="How the stick moves during the flip. Linear moves at constant speed; eased curves accelerate and taper like a thumbstick motion.">
+          <Select value={config.strokeCurve ?? (config.smoothStroke ? 'smoothstep' : 'linear')} disabled={working || savingLocked}
+            onValueChange={v => { setConfig((old: any) => ({ ...old, strokeCurve: v, smoothStroke: v !== 'linear' })); setDirty(true); }}>
+            {curveOptions.map(([value, label]) => (
+              <SelectOption key={value} value={value}>{label}</SelectOption>
+            ))}
           </Select>
         </Field>
         {([

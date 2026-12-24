@@ -67,7 +67,7 @@ for item in catalog['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 22)
+        assert runtime['contractVersion'] in range(1, 24)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -90,7 +90,9 @@ for item in catalog['entries']:
             if (plugin / 'package.json').is_file():
                 source_version = json.loads((plugin / 'package.json').read_text(encoding='utf-8'))['version']
             else:
-                source_version = re.search(r'<Version>([^<]+)</Version>', next(plugin.glob('*.csproj')).read_text(encoding='utf-8'))[1]
+                match = re.search(r'<Version>([^<]+)</Version>', next(plugin.glob('*.csproj')).read_text(encoding='utf-8'))
+                assert match is not None
+                source_version = match[1]
             assert source_version == manifest['version']
         for name, digest in provenance['sources'].items():
             source = (root / name).resolve()

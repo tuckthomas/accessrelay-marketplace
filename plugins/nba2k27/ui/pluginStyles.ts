@@ -132,6 +132,27 @@ export const nbaPluginStyles = `
 .vision-shot-row > .ui-list-row { flex: 1; }
 .vision-shot-meta { font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
 
+.nba-humanization-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-4); align-items: start; }
+.nba-stick-envelope { fill: var(--warning-bg); stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.45; pointer-events: none; }
+.nba-stick-dial-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.nba-stick-dial-arc { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; opacity: 0.65; }
+
+.nba-hist-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-4); align-items: end; }
+.nba-hist-stage { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+.nba-hist-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.nba-hist-legend { color: var(--accent); font-weight: var(--weight-medium); }
+.nba-hist-svg { display: block; width: 100%; height: auto; }
+.nba-hist-gridline { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 4; }
+.nba-hist-axisline { stroke: var(--line-strong); stroke-width: 1.5; }
+.nba-hist-sigma { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.nba-hist-mean { stroke: var(--roi-feedback); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.nba-hist-bar { fill: var(--accent); opacity: 0.78; }
+.nba-hist-bar-tail { fill: var(--warning); opacity: 0.85; }
+.nba-hist-bar-active { opacity: 1; stroke: var(--ink); stroke-width: 1.5; }
+.nba-hist-hit { fill: transparent; cursor: crosshair; }
+.nba-hist-gaussian { fill: none; stroke: var(--roi-feedback); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+.nba-hist-label { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 1080px) {
   .meter-workflow .meter-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .meter-layout, .vision-capture-grid, .vision-review-grid, .vision-assistance-grid { grid-template-columns: minmax(0, 1fr); }

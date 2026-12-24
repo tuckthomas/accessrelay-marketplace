@@ -230,6 +230,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
             : _feedbackLearning.Check(latestReceipt, read, active.MaximumLatenessMs));
         if (review) return Review();
+        if (learningBlocked is null && latestReceipt.IsJitterOutlier)
+            learningBlocked = "Deliberate fat-tail jitter outlier. Timing held.";
         if (learningBlocked is null && (latestReceipt.CorrectionMs != currentTiming || latestReceipt.TempoCorrectionMs != active.TempoCorrectionMs))
             learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
         if (learningBlocked is null && opening?.StartingCorrectionMs is { } seed &&
@@ -629,6 +631,12 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         triggerToStrokeStartMs = receipt.TriggerSample is { } press && receipt.ActualStartedTimestamp >= press.Timestamp
             ? Stopwatch.GetElapsedTime(press.Timestamp, receipt.ActualStartedTimestamp).TotalMilliseconds : (double?)null,
         read.ProcessingMs, strokeDurationMs = receipt.StrokeDurationMs,
+        appliedTimingJitterMs = receipt.AppliedTimingJitterMs,
+        appliedTempoJitterMs = receipt.AppliedTempoJitterMs,
+        appliedAxisDrift = receipt.AppliedAxisDrift,
+        appliedCurve = JsonNamingPolicy.CamelCase.ConvertName(receipt.AppliedCurve.ToString()),
+        appliedContextLoad = receipt.AppliedContextLoad,
+        isJitterOutlier = receipt.IsJitterOutlier,
         expectedPreAnchorMs, actualPreAnchorMs, strokeClamped,
         adjusted = timingChanged || nextTempo != prevTempo,
         adjustedTiming = timingChanged,

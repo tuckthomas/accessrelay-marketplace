@@ -278,6 +278,9 @@ export const meterDefaults = {
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
   strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: false,
+  strokeCurve: 'linear', humanizationEnabled: false, jitterDistribution: 'gaussian',
+  timingJitterMs: 3, tempoJitterMs: 3, fatTailProbability: 0.05,
+  axisDriftMinPercent: 2, axisDriftMaxPercent: 6, microTremorPercent: 0.8, contextualDrift: 0.5,
   autoOcrTiming: true, consecutiveMissesRequired: 2, gameBuild: '',
   poseDetection: true, poseMeterSearch: true, poseShotGrouping: true,
 };
@@ -306,9 +309,12 @@ export function initialConfig(s: any, assistance?: any) {
   const { style: legacyStyle, AutoOcrTiming: importedTuning, ConsecutiveMissesRequired: importedCount,
     PoseDetection, PoseMeterSearch, PoseShotGrouping, ...rest } = p;
   const shotMeterGraphic = shared.shotMeterGraphic ?? p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
+  const strokeCurve = p.strokeCurve || (p.smoothStroke ? 'smoothstep' : meterDefaults.strokeCurve);
   const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
   return {
     ...meterDefaults, ...rest, ...legacyStick,
+    strokeCurve,
+    smoothStroke: strokeCurve !== 'linear',
     autoOcrTiming: p.autoOcrTiming ?? importedTuning ?? meterDefaults.autoOcrTiming,
     consecutiveMissesRequired: p.consecutiveMissesRequired ?? importedCount ?? meterDefaults.consecutiveMissesRequired,
     poseDetection: p.poseDetection ?? PoseDetection ?? meterDefaults.poseDetection,

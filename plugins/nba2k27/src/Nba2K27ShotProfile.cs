@@ -173,7 +173,17 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             ConsecutiveMissesRequired = Has("consecutiveMissesRequired") ? edited.ConsecutiveMissesRequired : previous.ConsecutiveMissesRequired,
             PoseDetection = Has("poseDetection") ? edited.PoseDetection : previous.PoseDetection,
             PoseMeterSearch = Has("poseMeterSearch") ? edited.PoseMeterSearch : previous.PoseMeterSearch,
-            PoseShotGrouping = Has("poseShotGrouping") ? edited.PoseShotGrouping : previous.PoseShotGrouping
+            PoseShotGrouping = Has("poseShotGrouping") ? edited.PoseShotGrouping : previous.PoseShotGrouping,
+            StrokeCurve = Has("strokeCurve") ? edited.StrokeCurve : previous.StrokeCurve,
+            HumanizationEnabled = Has("humanizationEnabled") ? edited.HumanizationEnabled : previous.HumanizationEnabled,
+            JitterDistribution = Has("jitterDistribution") ? edited.JitterDistribution : previous.JitterDistribution,
+            TimingJitterMs = Has("timingJitterMs") ? edited.TimingJitterMs : previous.TimingJitterMs,
+            TempoJitterMs = Has("tempoJitterMs") ? edited.TempoJitterMs : previous.TempoJitterMs,
+            FatTailProbability = Has("fatTailProbability") ? edited.FatTailProbability : previous.FatTailProbability,
+            AxisDriftMinPercent = Has("axisDriftMinPercent") ? edited.AxisDriftMinPercent : previous.AxisDriftMinPercent,
+            AxisDriftMaxPercent = Has("axisDriftMaxPercent") ? edited.AxisDriftMaxPercent : previous.AxisDriftMaxPercent,
+            MicroTremorPercent = Has("microTremorPercent") ? edited.MicroTremorPercent : previous.MicroTremorPercent,
+            ContextualDrift = Has("contextualDrift") ? edited.ContextualDrift : previous.ContextualDrift,
         };
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
         edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,
@@ -270,7 +280,19 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {
                 durationMs = meter.EffectiveStrokeMs(settings), fullUpHoldMs = Math.Max(2, action.EndHoldMs),
-                action.AnchorFraction, action.AnchorTimeFraction, smooth = action.Curve == VisionStrokeCurve.Smoothstep,
+                action.AnchorFraction, action.AnchorTimeFraction, smooth = action.Curve != VisionStrokeCurve.Linear,
+                curve = meter.EffectiveStrokeCurveName,
+                variation = meter.HumanizationEnabled ? new
+                {
+                    distribution = meter.JitterDistribution,
+                    timingJitterMs = meter.TimingJitterMs,
+                    tempoJitterMs = meter.TempoJitterMs,
+                    fatTailProbability = meter.FatTailProbability,
+                    axisDriftMinPercent = meter.AxisDriftMinPercent,
+                    axisDriftMaxPercent = meter.AxisDriftMaxPercent,
+                    microTremorPercent = meter.MicroTremorPercent,
+                    contextualDrift = meter.ContextualDrift,
+                } : null,
                 automaticDown = action.HasAssignedTrigger
             } : null };
     }

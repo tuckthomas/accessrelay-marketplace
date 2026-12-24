@@ -593,10 +593,19 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     message = "Meter rising. Backup timing aligned to the current fill. " + message;
                 }
             }
+            double contextLoad = 0;
+            if (_opening is { } open)
+            {
+                if (open.Moving) contextLoad += 0.28;
+                if (open.PostFade) contextLoad += 0.22;
+                if (open.MinimalGreen) contextLoad += 0.25;
+                if (open.Gather is { Reliable: true, Contest: true }) contextLoad += 0.35;
+                if (open.Movement?.SprintReleaseMs is <= 250) contextLoad += 0.20;
+            }
             return new(sequence, captureTicks, found.HasValue, found?.Bounds, found?.Progress ?? 0, configuration.TargetProgress,
                 velocity, tau, confidence ?? found?.Score ?? 0, double.IsFinite(uncertainty) ? uncertainty : 1000, message, _count,
                 Stopwatch.GetElapsedTime(began).TotalMilliseconds, width, height, invalidate)
-                { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup };
+                { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup, ContextLoad = Math.Clamp(contextLoad, 0, 1) };
         }
     }
     // The held stick is what keeps the player gathering, and letting it go early
