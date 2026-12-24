@@ -3,7 +3,7 @@ import {
   Select, SelectOption, Slider, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
-import { HumanizationPreview } from './HumanizationPreview.js';
+import { HumanizationPreview } from './StickTrajectory.js';
 import {
   DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, LAST_NAME_MODES, MAX_LAST_NAME_LENGTH, MAX_NICKNAME_LENGTH, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, POSITIONS,
   findGoatBuild, formatFeetInches, inferProfileName, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
