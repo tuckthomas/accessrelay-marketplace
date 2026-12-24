@@ -60,7 +60,7 @@ internal static class ShotTuningChecks
         if (live is not NbaMeterPredictor { PoseDetectionEnabled: false })
             throw new Exception("The running predictor missed the pose setting.");
         posePolicy.FeedbackTuningChanged(settings);
-        const double normal = 12.625, moving = 1005.125, minimal = -1003.375, pullUp = 104.875;
+        const double normal = 12.625, minimal = 10.625, postFade = 16.625;
         IVisionFeedbackSession policy = new NbaFeedbackSession(settings, profile.MeterEvidence);
         int id = 0;
         long generation = 3;
@@ -85,9 +85,11 @@ internal static class ShotTuningChecks
         }
         FeedbackDecision Grade(VisionActionReceipt shot) => policy.Evaluate(Feedback(shot));
 
-        timing.Applied(Shot(true), normal, moving);
+        // Moving and match pull-ups share the normal timing directly; only minimalGreen and postFade keep bounded ±6 ms trims.
         timing.Applied(Shot(tiny: true), normal, null, minimal);
-        timing.Applied(Shot(true, match: true), normal, pullUp);
+        var fadeShot = Shot();
+        timing.LockPostFade(timing.Find(generation, fadeShot.ShotToken)!, key);
+        timing.Applied(fadeShot, normal, postFade);
         // The fixture starts with an active correction that has not yet reached
         // the profile. A write can be retried without advancing the timing.
         var retry = Grade(Shot());
@@ -104,30 +106,28 @@ internal static class ShotTuningChecks
         policy.FeedbackTuningChanged(settings);
         var frozen = NbaMeterSettings.Read(settings);
         if (frozen.AutoOcrTiming || !policy.Enabled || frozen.Key(profile, settings) != live.Action.ConfigurationKey ||
-            frozen.TimingPresets?[key] is not { Moving: moving, MinimalGreen: minimal } saved ||
-            saved.Variants?["match.pullUp"] != pullUp)
-            throw new Exception("Turning off tuning lost feedback, the action key or learned corrections.");
+            frozen.TimingPresets?[key] is not { Moving: null, MinimalGreen: minimal } saved ||
+            saved.Variants?["postFade"] != postFade)
+            throw new Exception("Turning off tuning lost feedback, the action key or bounded trim corrections.");
 
-        // An old group already paid for the same delay. Absorb it on each
-        // shared update, including after a settings round-trip between them.
-        var legacy = new NbaShotTiming();
-        var legacySettings = settings.WithFeedbackCorrection(key, 5.25);
-        var prior = new NbaTimingPreset(null, null, new() { ["match.pullUp"] = 49.875, ["practice"] = 12 });
-        foreach (var (before, after) in new[] { (5.25, 7.25), (7.25, 47.25), (47.25, 52.25) })
-        {
-            legacySettings = legacySettings.WithFeedbackCorrection(key, before);
-            var loaded = NbaMeterSettings.Parse(frozen.WithTimingPreset(key, prior).Export());
-            legacy.StartPredictor(key, legacySettings, loaded);
-            prior = legacy.Project(new(1, 1, 1, 1, 2, 3, 54, .85, key, "legacy") { CorrectionMs = before },
-                after, null, null, true);
-            if (prior.Variants?["match.pullUp"] != Math.Max(after, 49.875) || prior.Variants?["practice"] != 12)
-                throw new Exception("A previous independent adjustment was counted twice.");
-        }
+        // Any extreme trim delta is clamped to ±MaxGroupTrimMs so no shot type can drift far from mode timing.
+        var clampedTiming = new NbaShotTiming();
+        var clampedPreset = new NbaTimingPreset(999, 50, new() { ["postFade"] = -999, ["match.pullUp"] = 80, [NbaShotTiming.MatchMinimal] = 50 });
+        clampedTiming.StartPredictor(key, settings.WithFeedbackCorrection(key, 10),
+            frozen.WithTimingPreset(key, clampedPreset), profile);
+        var clampedProj = clampedTiming.Project(new(1, 1, 1, 1, 2, 3, 54, .85, key, "clamp") { CorrectionMs = 10 },
+            20, null, null, true);
+        if (clampedProj.Moving is not null ||
+            clampedProj.MinimalGreen != 20 + NbaShotTiming.MaxGroupTrimMs ||
+            clampedProj.Variants?["postFade"] != 20 - NbaShotTiming.MaxGroupTrimMs ||
+            clampedProj.Variants.ContainsKey("match.pullUp") ||
+            clampedProj.Variants[NbaShotTiming.MatchMinimal] != 20 + NbaShotTiming.MaxGroupTrimMs)
+            throw new Exception($"Trim clamping failed: {clampedProj}");
 
         void CheckFrozen()
         {
             foreach (var (motion, tiny, match, expected) in new[] { (false, false, false, normal),
-                (true, false, false, moving), (false, true, false, minimal), (true, false, true, pullUp) })
+                (true, false, false, normal), (false, true, false, minimal), (true, false, true, normal) })
             for (int i = 0; i < 4; i++)
             {
                 var shot = Shot(motion, tiny, match);
@@ -167,35 +167,37 @@ internal static class ShotTuningChecks
             Grade(Shot()).ProposedCorrectionMs is not > normal)
             throw new Exception("Resuming tuning reused a delayed grade or failed to learn from two fresh ones.");
 
-        // While tuning stays on, a moving-only change must survive a reload
-        // without overwriting the normal correction or the other groups.
+        // While tuning stays on, a moving shot updates the shared timing directly
+        // and carries the bounded minimalGreen / postFade trims along with it.
         if (!Grade(Shot(motion: true)).SessionOnly)
-            throw new Exception("An unchanged moving correction requested a redundant write.");
+            throw new Exception("A single moving miss updated timing before confirmation.");
         var movingResult = Feedback(Shot(motion: true));
         var change = policy.Evaluate(movingResult);
-        if (change.SessionOnly || change.ProposedCorrectionMs.HasValue ||
-            policy.CaptureTimingSettings(movingResult) is not { } snapshot)
-            throw new Exception("A moving correction did not request a separate profile save.");
+        if (change.SessionOnly || change.ProposedCorrectionMs is not > normal ||
+            change.AcceptTimingSettings?.Invoke() is not { } snapshot)
+            throw new Exception("A confirmed moving correction did not update shared timing.");
+        double movedShared = change.ProposedCorrectionMs.Value;
+        double delta = movedShared - normal;
         settings = JsonSerializer.Deserialize<VisionSettings>(
-            JsonSerializer.Serialize(settings with { PluginAssistance = snapshot }))!;
+            JsonSerializer.Serialize(settings.WithFeedbackCorrection(key, movedShared) with { PluginAssistance = snapshot }))!;
         profile = JsonSerializer.Deserialize<Nba2K27ShotProfile>(JsonSerializer.Serialize(profile))!;
         capture = profile;
         timing = profile.MeterEvidence.Timing;
         using var restored = capture.CreateLivePredictor(settings)!;
         generation++;
         var next = Shot(motion: true);
-        if (!NbaMeterSettings.Read(settings).AutoOcrTiming || settings.FeedbackCorrection(key, true) != normal ||
-            normal + timing.Find(generation, next.ShotToken)?.Offset != moving + 4 ||
-            timing.Snapshot(key, generation, normal) is not { MinimalGreen: minimal, Variants: { } variants } ||
-            variants["match.pullUp"] != pullUp)
-            throw new Exception("Reloading with auto-tuning enabled lost or mixed the saved timings.");
+        if (!NbaMeterSettings.Read(settings).AutoOcrTiming || settings.FeedbackCorrection(key, true) != movedShared ||
+            timing.Find(generation, next.ShotToken)?.Offset != 0 ||
+            timing.Snapshot(key, generation, movedShared) is not { MinimalGreen: var savedMin, Variants: { } variants } ||
+            savedMin != minimal + delta || variants["postFade"] != postFade + delta)
+            throw new Exception("Reloading with auto-tuning enabled lost the unified shared timing or bounded trims.");
         var other = settings with { CaptureSourceKey = "different-source" };
         using var changed = capture.CreateLivePredictor(other)!;
         var different = timing.Begin(new(null, 1, ++generation, ++id, 1, true), changed.Action.ConfigurationKey, true);
         if (changed.Action.ConfigurationKey == key || different.Offset != 0 || other.FeedbackCorrection(changed.Action.ConfigurationKey, true) != 0)
             throw new Exception("A timing preset crossed into a different configuration.");
         GameModeIsolationAndBaselineChecks();
-        Console.WriteLine("SUCCESS Independent tuning, live grade capture, exact profile timing reload and fresh confirmations.");
+        Console.WriteLine("SUCCESS Unified mode timing, bounded ±6 ms trims, live grade capture, exact profile reload and fresh confirmations.");
     }
 
     private static void GameModeIsolationAndBaselineChecks()
@@ -251,10 +253,11 @@ internal static class ShotTuningChecks
             if (crewKey == theaterKey)
                 throw new Exception("CrewHQ and Theater shared the same configuration key.");
 
-            // Shifting stationary in Theater carries moving & minimalGreen deltas along AND records Theater's mode baseline.
+            // Shifting stationary in Theater carries bounded minimalGreen & postFade trims along AND records Theater's mode baseline.
             var timing = magic.MeterEvidence.Timing;
             var crewShotGroupKey = magic.ResolveMeter(crewSettings).ShotGroupKey(magic, crewSettings);
-            var seededCrew = NbaMeterSettings.Read(crewSettings).WithShotGroupDeltas(crewShotGroupKey, new() { ["moving"] = 1.5, ["minimalGreen"] = -3.0 });
+            var seededCrew = NbaMeterSettings.Read(crewSettings).WithShotGroupDeltas(crewShotGroupKey,
+                new() { ["moving"] = 12.0, ["minimalGreen"] = -3.0, ["postFade"] = 4.0 });
             crewSettings = crewSettings with { PluginAssistance = seededCrew.Export() };
             timing.StartPredictor(crewKey, crewSettings, magic.ResolveMeter(crewSettings), magic);
             var theaterMeter = magic.ResolveMeter(theaterSettings) with { ShotGroupDeltas = seededCrew.ShotGroupDeltas };
@@ -262,30 +265,30 @@ internal static class ShotTuningChecks
             timing.StartPredictor(theaterKey, theaterSettings, theaterMeter, magic);
             var receipt = new VisionActionReceipt(1, 5, 1, 100, 200, 300, 54, .85, theaterKey, "run") { CorrectionMs = 0 };
             var projected = timing.Project(receipt, 64.5, null, null, shareMatch: true);
-            if (projected.Moving != 66.0 || projected.MinimalGreen != 61.5)
-                throw new Exception($"Mode shift did not move relative shot deltas cleanly: Moving={projected.Moving}, MinimalGreen={projected.MinimalGreen}.");
+            if (projected.Moving is not null || projected.MinimalGreen != 61.5 || projected.Variants?["postFade"] != 68.5)
+                throw new Exception($"Mode shift did not move bounded trims cleanly: Moving={projected.Moving}, MinimalGreen={projected.MinimalGreen}, Variants={projected.Variants?.Count}.");
 
-            // Practice and match timing for the same shot type survive a save as separate values.
+            // Only minimalGreen and postFade/match.minimalGreen trims survive a save, clamped to ±6 ms.
             var learned = new NbaTimingPreset(null, 11, new()
             {
-                ["pullUp.contest"] = 13, ["match.pullUp.contest"] = 30, [NbaShotTiming.MatchMinimal] = 18
+                ["pullUp.contest"] = 40, ["match.pullUp.contest"] = 40, ["postFade"] = 25, [NbaShotTiming.MatchMinimal] = 18
             });
             foreach (var preset in new[] { learned, learned with { Variants = new(learned.Variants!.Reverse()) } })
             {
                 var reopened = Reopen(NbaShotTiming.ExtractGroupDeltas(preset, 10));
-                if (reopened.LaneOffset(0, theaterKey, "pullUp.contest") != 3 ||
-                    reopened.LaneOffset(0, theaterKey, "match.pullUp.contest") != 20 ||
+                if (reopened.LaneOffset(0, theaterKey, "pullUp.contest") != 0 ||
+                    reopened.LaneOffset(0, theaterKey, "match.pullUp.contest") != 0 ||
                     reopened.MinimalGreenOffset(0, theaterKey) != 1 ||
-                    reopened.LaneOffset(0, theaterKey, NbaShotTiming.MatchMinimal) != 8)
-                    throw new Exception("Practice and match timing offsets overwrote each other when saved.");
-                // A saved match offset is relative, so a shift of the shared timing carries all of it.
+                    reopened.LaneOffset(0, theaterKey, "postFade") != NbaShotTiming.MaxGroupTrimMs ||
+                    reopened.LaneOffset(0, theaterKey, NbaShotTiming.MatchMinimal) != NbaShotTiming.MaxGroupTrimMs)
+                    throw new Exception("Saved bounded trims did not clamp or exclude normal shot groups.");
+                // A shared timing change carries every bounded trim along.
                 var shifted = reopened.Project(receipt, 25, null, null, shareMatch: true);
-                if (shifted.Variants!["match.pullUp.contest"] != 45 || shifted.Variants["pullUp.contest"] != 28)
-                    throw new Exception("A shared timing change absorbed a saved match offset.");
+                if (shifted.Variants!["postFade"] != 25 + NbaShotTiming.MaxGroupTrimMs ||
+                    shifted.Variants[NbaShotTiming.MatchMinimal] != 25 + NbaShotTiming.MaxGroupTrimMs ||
+                    shifted.MinimalGreen != 26)
+                    throw new Exception("A shared timing change absorbed a saved bounded trim.");
             }
-            // Files written before the two were separated still seed a match shot.
-            if (Reopen(new() { ["pullUp.contest"] = 3 }).LaneOffset(0, theaterKey, "match.pullUp.contest") != 3)
-                throw new Exception("An older saved shot offset no longer applies to match shots.");
             NbaShotTiming Reopen(Dictionary<string, double> deltas)
             {
                 var saved = NbaMeterSettings.Parse((theaterMeter with { ShotGroupDeltas = null })

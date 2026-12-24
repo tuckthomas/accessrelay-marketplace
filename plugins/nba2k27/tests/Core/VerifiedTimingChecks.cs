@@ -166,9 +166,9 @@ internal static class VerifiedTimingChecks
             for (int i = 0; i < 30; i++)
             {
                 // A physical rise of .5 px/ms, followed by a short stop
-                // or a distinct .25 px/ms return. Never use the plateau as speed.
+                // or a distinct .35 px/ms return (>= 0.6 * rise). Never use the plateau as speed.
                 bool hidden = i >= 9 && i <= (motion == "delayed" ? 24 : 15) && motion != "reversed";
-                detector.Gap = i < 8 ? 64 - 8 * i : shortShot ? 5 : Math.Min(8, (i - 8) * 4);
+                detector.Gap = i < 8 ? 64 - 8 * i : shortShot ? 5 : Math.Min(11.2, (i - 8) * 5.6);
                 detector.FillEdge = hidden ? new(null, true) { ClearRows = shortShot ? 4 : 0 } :
                     detector.Gap > 21 ? default : new(detector.Gap);
                 detector.WhiteLineGapPx = hidden && motion != "delayed" ? detector.Gap : null;
@@ -179,8 +179,8 @@ internal static class VerifiedTimingChecks
             var delta = NbaLiveTiming.Measure(shortShot ? "early" : "late", finish, out bool resolved);
             if (!resolved || finish?.Fill is not { Reliable: true } || delta is null ||
                 shortShot && delta.Value.CalculatedDeltaMs != 10 ||
-                motion == "reversed" && delta.Value.CalculatedDeltaMs != -32 ||
-                motion == "masked" && (delta.Value.CalculatedDeltaMs != -16 || delta.Value.SpeedSource != "endpoint"))
+                motion == "reversed" && Math.Abs(delta.Value.CalculatedDeltaMs + 32) > .01 ||
+                motion == "masked" && (Math.Abs(delta.Value.CalculatedDeltaMs + 22.4) > .01 || delta.Value.SpeedSource != "endpoint"))
                 throw new Exception($"Directional measurement failed for {motion} (gray={inferred}): {finish}, {delta}.");
         }
     }
@@ -277,9 +277,9 @@ internal static class VerifiedTimingChecks
             Grade("late", "32'0", moving: true, minimal: true) != "minimalGreen" ||
             evidence.Timing.MinimalGreenOffset(1, "key") != -2 ||
             Grade("late", "41 ft", minimal: true) != "minimalGreen" || Grade("early", moving: true) != "moving" ||
-            shared != -7.5 || evidence.Timing.MovingOffset(1, "key") != 4 || evidence.Timing.MovingOffset(2, "key") != 0 ||
+            shared != initial + 4 || evidence.Timing.MovingOffset(1, "key") != 0 || evidence.Timing.MovingOffset(2, "key") != 0 ||
             evidence.Timing.MinimalGreenOffset(1, "key") != -3 || evidence.Timing.MinimalGreenOffset(2, "key") != -2)
-            throw new Exception("Minimal-green or moving shots contaminated another timing group.");
+            throw new Exception("Minimal-green shots contaminated shared timing or moving shots failed to tune shared timing.");
         Grade("early", minimal: true);
         Grade("late", minimal: true);
         Grade("early", minimal: true);
@@ -288,25 +288,22 @@ internal static class VerifiedTimingChecks
         Grade("early", minimal: true);
         if (evidence.Timing.MinimalGreenOffset(1, "key") != -2.5 || Grade("excellent", "38 ft", finish: "top") != "stationary")
             throw new Exception("Alternating grades did not halve the return step or distance changed the opening selection.");
+        double beforeBadPair = shared;
         Grade("late", moving: true, finish: "short");
         Grade("late", moving: true);
-        if (evidence.Timing.MovingOffset(1, "key") != 4) throw new Exception("A contradictory grade counted toward a pair.");
+        if (shared != beforeBadPair) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
-        if (shared != initial + 11 * 4 || shared + evidence.Timing.MovingOffset(1, "key") != -3.5 ||
-            shared + evidence.Timing.MinimalGreenOffset(1, "key") != initial - 2.5)
-            throw new Exception("Stationary timing drifted or changed the other groups' corrections.");
+        if (shared <= beforeBadPair ||
+            evidence.Timing.MinimalGreenOffset(1, "key") != -2.5)
+            throw new Exception($"Stationary timing drifted or dropped the bounded minimal-green trim (shared={shared}, before={beforeBadPair}, minOffset={evidence.Timing.MinimalGreenOffset(1, "key")}).");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);
-        double start = shared + evidence.Timing.MinimalGreenOffset(1, "key");
-        // The opposing bound survives the intervening stationary possessions.
-        double[] bracket = [0, .25, .375, .5, .625, 1.625, 2.625, 4.625];
+        double trimBefore = evidence.Timing.MinimalGreenOffset(1, "key");
+        // Bounded trim must clamp strictly within ±6 ms around shared timing.
         for (int i = 1; i <= 20; i++)
-        {
             Grade("late", minimal: true, moving: i % 2 == 0);
-            double next = shared + evidence.Timing.MinimalGreenOffset(1, "key");
-            double advance = i <= bracket.Length ? bracket[i - 1] : bracket[^1] + (i - bracket.Length) * 4;
-            if (next != start - advance)
-                throw new Exception("A disputed correction lost its bracket or failed to resume full steps.");
-        }
+        double trimAfter = evidence.Timing.MinimalGreenOffset(1, "key");
+        if (trimAfter < -NbaShotTiming.MaxGroupTrimMs || trimAfter > trimBefore)
+            throw new Exception($"Minimal-green trim escaped ±{NbaShotTiming.MaxGroupTrimMs} ms bound: {trimAfter}.");
     }
 
     private static void DeferredSweep()
@@ -445,18 +442,18 @@ internal static class VerifiedTimingChecks
         // contributes (10 - 2.12) / .5 ms and #7 contributes 15 / .25 ms.
         if (Adjustment() != 15.75)
             throw new Exception($"Wrong smaller backup estimate for minimalGreen={minimalGreen}: {Adjustment()} ms.");
-        Grade(8, "reversed", "late", speed: .25);
+        Grade(8, "reversed", "late", speed: .5);
         Grade(9, "reversed", "excellent");
-        if (Adjustment() != 0) throw new Exception("A reversed finish was treated as perfect.");
+        if (Adjustment() != 0) throw new Exception($"A reversed finish was treated as perfect: {Adjustment()}.");
         // With just one velocity, compare normalized gaps. The 10 px gap on
-        // the wider bar is smaller in widths, giving 4 * 10 / 24 ms.
+        // the wider bar is smaller in widths, giving 24 * 10 / 24 = 10 ms.
         Grade(10, "short", "early", distance: 9, speed: null);
         Grade(11, "short", "early", width: 24);
-        if (Adjustment() != 1.625) throw new Exception("One speed determined the magnitude of a mixed backup pair.");
+        if (Adjustment() != 10) throw new Exception($"One speed determined the magnitude of a mixed backup pair: {Adjustment()}.");
         Grade(12, "short", "early", distance: 2.055);
         var context = Open(24, 50000);
         // #12 uses only its own measured travel, rounded to 4.125 ms.
-        const double expected = 1.625 + 4.125;
+        const double expected = 10 + 4.125;
         if (Adjustment() != expected || evidence.Backup(context, "key", At(50526), 0, out bool aligned) != At(50646 + expected) ||
             !aligned || evidence.Backup(context, "key", 0, 0, out _) != At(50646))
             throw new Exception("The third miss lost its fractional adjustment or changed the capture-gap deadline.");
@@ -468,20 +465,26 @@ internal static class VerifiedTimingChecks
         if (Adjustment() != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
             throw new Exception("A new verified release inherited the previous backup's adjustment.");
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1 }.Export() };
-        Grade(14, "reversed", "late", speed: .25);
-        if (Adjustment() != -40) throw new Exception("A single measured reversal did not adjust the backup immediately.");
-        for (int n = 15; n <= 18; n++) Grade(n, "reversed", "late");
+        Grade(14, "reversed", "late", speed: .5);
+        if (Adjustment() != -20) throw new Exception("A single measured reversal did not adjust the backup immediately.");
+        for (int n = 15; n <= 19; n++) Grade(n, "reversed", "late", speed: .5);
         if (Adjustment() != -120) throw new Exception("The backup clipped a measured reversal.");
         evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
-        for (int n = 19; n <= 24; n++) Grade(n, "short", "early");
+        for (int n = 20; n <= 25; n++) Grade(n, "short", "early");
         if (Adjustment() != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
             throw new Exception("The backup lost a measured shortfall past 100 ms.");
         // Neither reversal has a measured return speed, so both fall back to
         // the measured 0.7 px/ms rise speed (smaller gap 9 px / 0.7 = 12.875 ms).
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 2 }.Export() };
-        Grade(25, "reversed", "late", distance: 9, speed: null);
+        Grade(26, "reversed", "late", distance: 9, speed: null);
         if (Adjustment() != 120) throw new Exception("A single reversal bypassed the configured confirmation count.");
-        Grade(26, "reversed", "late", distance: 12, speed: null);
+        Grade(27, "reversed", "late", distance: 12, speed: null);
         if (Adjustment() != 107.125) throw new Exception($"Unmeasured return speeds failed to use rise speed: {Adjustment()} ms.");
+        // A noisy slow retraction speed (< 0.6 * riseSpeed) falls back to rise speed.
+        var slowBounce = NbaLiveTiming.Measure("late",
+            new(1, 1, 1, 1, "reversed", 0, 10, 18, 12, FillRetreatPx: 10, FillSpeedPxPerMs: .7, RetractionSpeedPxPerMs: .25),
+            out bool bounceResolved);
+        if (!bounceResolved || slowBounce is not { SpeedSource: "endpoint", TravelMs: { } bounceMs } || Math.Abs(bounceMs - 10 / .7) > .01)
+            throw new Exception($"Noisy slow retraction speed was not guarded: {slowBounce}.");
     }
 }

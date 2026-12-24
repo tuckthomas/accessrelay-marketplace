@@ -2,22 +2,21 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-// Studio stores one normal timing per action. Group values remain absolute
-// in the profile, including profiles written before competitive sharing.
+// Studio stores one normal timing per mode/action. Only minimalGreen and postFade
+// keep a bounded relative trim (±MaxGroupTrimMs) attached to that shared timing.
 internal sealed record NbaTimingPreset(double? Moving, double? MinimalGreen, Dictionary<string, double>? Variants)
 {
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public string[]? SharedMatchGroups { get; init; }
     private static bool ValidTime(double? value) => value is null ||
         double.IsFinite(value.Value) && Math.Abs(value.Value) * System.Diagnostics.Stopwatch.Frequency / 1000 < long.MaxValue;
     internal bool Valid => ValidTime(Moving) && ValidTime(MinimalGreen) &&
-        SharedMatchGroups?.Any(name => name is null || !name.StartsWith("match.", StringComparison.Ordinal) ||
-            Variants?.ContainsKey(name) != true) != true &&
         Variants?.Any(v => v.Key.Length is 0 or > 128 || !ValidTime(v.Value)) != true;
 }
 
 internal sealed class NbaShotTiming
 {
+    internal const double MaxGroupTrimMs = 6.0;
+    internal static double ClampTrim(double delta) => Math.Clamp(delta, -MaxGroupTrimMs, MaxGroupTrimMs);
+    internal static bool IsTrimVariant(string name) => name is "postFade" or MatchMinimal;
     // The composed axes describe what the game saw on the trigger poll.
     // Compare radial travel in 64 bits, including the full negative diagonal.
     internal static bool Moving(VisionTriggerSample? sample) =>
@@ -68,11 +67,8 @@ internal sealed class NbaShotTiming
             Pose.ShotGrouping && Gather?.Motion is "pullUp" or "fadeaway");
         internal string? Variant => PostFade ? "postFade" :
             Pose.ShotGrouping ? Gather?.Variant(Moving, MinimalGreen) : null;
-        internal string? Lane => !Competitive ? Variant :
-            Variant is { } pose ? "match." + pose :
-            Movement?.QuickStop == true ? "match.quickStop" :
-            Moving ? Movement?.SprintReleaseMs <= 150 ? "match.sprintRelease" : "match.pullUp" :
-            MinimalGreen ? MatchMinimal : null;
+        internal string? Lane => PostFade ? "postFade" :
+            MinimalGreen && Competitive ? MatchMinimal : null;
     }
 
     // A late banner must describe its own opening even after the next press.
@@ -127,38 +123,47 @@ internal sealed class NbaShotTiming
 
     private static NbaTimingPreset? SeedPresetFromDeltas(NbaTimingPreset? existing, double shared, Dictionary<string, double> deltas)
     {
-        double? moving = existing?.Moving ?? (deltas.TryGetValue("moving", out double m) ? shared + m : null);
-        double? minimalGreen = existing?.MinimalGreen ?? (deltas.TryGetValue("minimalGreen", out double mg) ? shared + mg : null);
-        Dictionary<string, double>? variants = existing?.Variants is null ? null : new(existing.Variants, StringComparer.Ordinal);
-        var sharedGroups = existing?.SharedMatchGroups;
+        double? minimalGreen = existing?.MinimalGreen is { } exMin
+            ? shared + ClampTrim(exMin - shared)
+            : deltas.TryGetValue("minimalGreen", out double mg) ? shared + ClampTrim(mg) : null;
+        Dictionary<string, double>? variants = null;
+        if (existing?.Variants is not null)
+        {
+            foreach (var (name, absolute) in existing.Variants)
+            {
+                if (!IsTrimVariant(name)) continue;
+                variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
+                variants[name] = shared + ClampTrim(absolute - shared);
+            }
+        }
         foreach (var (name, delta) in deltas)
         {
-            if (name is "moving" or "minimalGreen") continue;
+            if (!IsTrimVariant(name)) continue;
             variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-            if (!variants.TryAdd(name, shared + delta)) continue;
-            // A saved delta is already relative to the shared timing. Mark it so
-            // the next shared change carries it instead of absorbing it.
-            if (name.StartsWith("match.", StringComparison.Ordinal) && sharedGroups?.Contains(name) != true)
-                sharedGroups = [.. sharedGroups ?? [], name];
+            variants.TryAdd(name, shared + ClampTrim(delta));
         }
-        if (moving is null && minimalGreen is null && (variants is null || variants.Count == 0))
-            return existing;
-        return new NbaTimingPreset(moving, minimalGreen, variants) { SharedMatchGroups = sharedGroups };
+        if (minimalGreen is null && (variants is null || variants.Count == 0))
+            return null;
+        return new NbaTimingPreset(null, minimalGreen, variants);
     }
 
-    // Match groups keep their prefix, so a match shot cannot replace the practice
-    // value for the same shot type. LaneOffset still falls back to the unprefixed
-    // value, which also covers files saved before the two were separate.
+    // Only minimalGreen and postFade retain a bounded trim relative to the shared mode timing.
     internal static Dictionary<string, double> ExtractGroupDeltas(NbaTimingPreset preset, double shared,
         Dictionary<string, double>? prior = null)
     {
-        var deltas = prior is null ? new Dictionary<string, double>(StringComparer.Ordinal)
-            : new Dictionary<string, double>(prior, StringComparer.Ordinal);
-        if (preset.Moving is { } moving) deltas["moving"] = moving - shared;
-        if (preset.MinimalGreen is { } minimal) deltas["minimalGreen"] = minimal - shared;
+        var deltas = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (prior is not null)
+        {
+            foreach (var (name, delta) in prior)
+                if (name == "minimalGreen" || IsTrimVariant(name))
+                    deltas[name] = ClampTrim(delta);
+        }
+        if (preset.MinimalGreen is { } minimal) deltas["minimalGreen"] = ClampTrim(minimal - shared);
         if (preset.Variants is not null)
         {
-            foreach (var (name, absolute) in preset.Variants) deltas[name] = absolute - shared;
+            foreach (var (name, absolute) in preset.Variants)
+                if (IsTrimVariant(name))
+                    deltas[name] = ClampTrim(absolute - shared);
         }
         return deltas;
     }
@@ -180,21 +185,16 @@ internal sealed class NbaShotTiming
         return shot;
     }
 
-    internal double MovingOffset(long generation, string key)
-    {
-        if (_calibration is { Preset.Moving: { } moving } c && c.Generation == generation && c.Key == key)
-            return moving - c.Shared;
-        return _modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue("moving", out double delta) ? delta : 0;
-    }
+    internal double MovingOffset(long generation, string key) => 0;
 
-    // Studio applies the normal correction once. Seed relative to that value,
-    // then preserve the learned absolute correction when normal timing moves.
+    // Studio applies the normal mode timing once. Keep minimal-green trim
+    // strictly bounded within ±MaxGroupTrimMs around that shared value.
     internal double MinimalGreenOffset(long generation, string key)
     {
         if (_calibration is { Preset.MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key)
-            return minimal - c.Shared;
+            return ClampTrim(minimal - c.Shared);
         return _modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue("minimalGreen", out double delta)
-            ? delta : MinimalGreenSeedMs;
+            ? ClampTrim(delta) : MinimalGreenSeedMs;
     }
 
     internal void ObserveLayout(VisionActionReceipt receipt, bool coverage)
@@ -225,24 +225,20 @@ internal sealed class NbaShotTiming
 
     internal double LaneOffset(long generation, string key, string lane, double seed = 0)
     {
+        if (!IsTrimVariant(lane)) return 0;
         if (_calibration is { Preset.Variants: { } learned } c && c.Generation == generation && c.Key == key &&
             learned.TryGetValue(lane, out double correction))
-            return correction - c.Shared;
-        if (_modeActive && _seedDeltas is not null)
-        {
-            if (_seedDeltas.TryGetValue(lane, out double exact)) return exact;
-            string stripped = lane.StartsWith("match.", StringComparison.Ordinal) ? lane["match.".Length..] : lane;
-            if (_seedDeltas.TryGetValue(stripped, out double sharedDelta)) return sharedDelta;
-        }
-        return seed;
+            return ClampTrim(correction - c.Shared);
+        if (_modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue(lane, out double exact))
+            return ClampTrim(exact);
+        return ClampTrim(seed);
     }
 
     internal double Offset(Attempt shot, string key)
     {
         if (shot.Lane is { } lane)
-            return LaneOffset(shot.Generation, key, lane, !shot.Competitive && shot.MinimalGreen ? MinimalGreenSeedMs : 0);
-        return shot.MinimalGreen ? MinimalGreenOffset(shot.Generation, key)
-            : shot.Moving ? MovingOffset(shot.Generation, key) : 0;
+            return LaneOffset(shot.Generation, key, lane, 0);
+        return shot.MinimalGreen ? MinimalGreenOffset(shot.Generation, key) : 0;
     }
 
     // LT alone can accompany an ordinary jumper. The predictor confirms
@@ -290,66 +286,37 @@ internal sealed class NbaShotTiming
     }
 
     // Prepare a single profile snapshot without publishing an unaccepted host
-    // change to the capture worker. Only measured match changes shift siblings.
+    // change to the capture worker. Carry bounded trims along with shared timing.
     internal NbaTimingPreset Project(VisionActionReceipt receipt, double shared, double? moving,
         double? minimalGreen, bool shareMatch)
     {
         var old = Snapshot(receipt.ConfigurationKey, receipt.SessionGeneration, receipt.CorrectionMs)
             ?? new NbaTimingPreset(null, null, null);
-        var variants = old.Variants;
-        var sharedGroups = old.SharedMatchGroups;
-        double? baseMoving = old.Moving;
-        double? baseMinimal = old.MinimalGreen;
-        if (shareMatch && _modeActive)
+        double shift = shared - receipt.CorrectionMs;
+        double? nextMinimal = old.MinimalGreen is { } oldMinimal
+            ? shared + ClampTrim(oldMinimal + shift - shared)
+            : null;
+        Dictionary<string, double>? variants = null;
+        if (old.Variants is not null)
         {
-            double shift = shared - receipt.CorrectionMs;
-            if (shift != 0)
+            foreach (var (name, absolute) in old.Variants)
             {
-                if (old.Moving is { } oldMoving) baseMoving = oldMoving + shift;
-                if (old.MinimalGreen is { } oldMinimal) baseMinimal = oldMinimal + shift;
+                if (!IsTrimVariant(name)) continue;
+                variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
+                variants[name] = shared + ClampTrim(absolute + shift - shared);
             }
         }
-        double? nextMoving = moving ?? baseMoving;
-        double? nextMinimal = minimalGreen ?? baseMinimal;
-        void Track(string name)
+        if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane &&
+            IsTrimVariant(lane) && (minimalGreen ?? moving) is { } value)
         {
-            if (sharedGroups is null) sharedGroups = [name];
-            else if (!sharedGroups.Contains(name)) sharedGroups = [.. sharedGroups, name];
+            variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
+            variants[lane] = shared + ClampTrim(value - shared);
         }
-        if (shareMatch && variants is not null)
+        else if (minimalGreen is { } mg)
         {
-            double shift = shared - receipt.CorrectionMs;
-            var prior = variants;
-            variants = new(prior);
-            foreach (var (name, absolute) in prior)
-            {
-                bool isMatch = name.StartsWith("match.", StringComparison.Ordinal);
-                if (!isMatch && !_modeActive) continue;
-                double residual = absolute - receipt.CorrectionMs;
-                // Legacy groups may have already learned part or all of this
-                // same delay independently. Absorb the overlap on conversion.
-                if (isMatch && sharedGroups?.Contains(name) != true && Math.Sign(shift) == Math.Sign(residual))
-                    residual -= Math.CopySign(Math.Min(Math.Abs(residual), Math.Abs(shift)), shift);
-                variants[name] = shared + residual;
-                if (isMatch && residual == 0) Track(name);
-            }
+            nextMinimal = shared + ClampTrim(mg - shared);
         }
-        if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane && (minimalGreen ?? moving) is { } value)
-        {
-            if (variants is null) variants = [];
-            else if (variants == old.Variants) variants = new(variants);
-            // The triggering group gets its full target exactly once.
-            if (lane.StartsWith("match.", StringComparison.Ordinal) &&
-                (shareMatch || !variants.TryGetValue(lane, out var previous) || previous != value || value == shared))
-                Track(lane);
-            variants[lane] = value;
-            nextMoving = baseMoving;
-            nextMinimal = baseMinimal;
-        }
-        return new(nextMoving, nextMinimal, variants)
-        {
-            SharedMatchGroups = sharedGroups
-        };
+        return new(null, nextMinimal, variants);
     }
 
     internal void PublishTiming(VisionActionReceipt receipt, double shared, NbaTimingPreset preset)

@@ -48,6 +48,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private string? _pending;
     private Evidence _pendingEvidence;
     internal double? ExpectedCorrection { get; private set; }
+    internal void SetExpectedCorrection(double correction) => ExpectedCorrection = correction;
     // Full misses control the fallback only when a gap cannot be measured.
     private int FullMissRun { get; set; }
     private bool _mixed;
@@ -156,12 +157,14 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         return new(f.ClosestPx / f.CapWidthPx, f.Position == "short");
     }
 
+    internal const double FallbackMsPerWidth = 24;
+
     private static FillAdjustment Calculate(double widths, double bar, double? speed, bool late, string? source)
     {
         double gap = widths * bar;
         double? travel = speed is > 0 && double.IsFinite(speed.Value) && double.IsFinite(gap / speed.Value)
             ? gap / speed.Value : null;
-        double scaled = ShotFeedbackAnalysis.RepeatedMissMs * widths;
+        double scaled = FallbackMsPerWidth * widths;
         double magnitude = travel ?? scaled;
         return new(gap, travel, late ? -magnitude : magnitude, scaled, travel.HasValue ? source : null, bar);
     }
@@ -177,11 +180,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         resolved = reading.Resolved;
         bool late = timing is "late" or "slightlyLate";
         // Retraction speed is rarely captured in 60 Hz live video because the
-        // bounce settles in a frame or two. Fall back to the measured rise
-        // speed before dropping to the tiny 4 ms/width grade placeholder.
+        // bounce settles in a frame or two, and rare 2-frame readings can be
+        // abnormally slow (< 60% of rise speed). Guard and fall back to rise speed.
         double? riseSpeed = finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs;
-        double? speed = late ? finish.RetractionSpeedPxPerMs ?? riseSpeed : riseSpeed;
-        string source = late && finish.RetractionSpeedPxPerMs.HasValue ? "retraction"
+        double? retSpeed = finish.RetractionSpeedPxPerMs;
+        bool useRetraction = late && retSpeed is > 0 && (riseSpeed is not > 0 || retSpeed.Value >= 0.6 * riseSpeed.Value);
+        double? speed = useRetraction ? retSpeed : riseSpeed;
+        string source = useRetraction ? "retraction"
             : finish.FillSpeedPxPerMs.HasValue ? "endpoint" : "approach";
         return Calculate(reading.Widths, finish.CapWidthPx, finish.DiscontinuousRise ? null : speed, late, source);
     }
@@ -230,9 +235,10 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             return null;
         }
         double gap = isShort ? f.ClosestPx : retreat;
-        double? speed = f.DiscontinuousRise ? null : isShort
-            ? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs
-            : f.RetractionSpeedPxPerMs ?? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs;
+        double? riseSpeed = f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs;
+        double? retSpeed = f.RetractionSpeedPxPerMs;
+        bool useRetraction = !isShort && retSpeed is > 0 && (riseSpeed is not > 0 || retSpeed.Value >= 0.6 * riseSpeed.Value);
+        double? speed = f.DiscontinuousRise ? null : useRetraction ? retSpeed : riseSpeed;
         var reading = Calculate(gap / f.CapWidthPx, f.CapWidthPx, speed, !isShort, null);
         double delta = RoundedMagnitude(Math.Min(MaximumReviewMs, Math.Abs(reading.CalculatedDeltaMs)));
         reason = "";

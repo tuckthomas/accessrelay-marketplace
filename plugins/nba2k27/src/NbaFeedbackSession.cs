@@ -196,13 +196,13 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             }
             _coverageLayout = coverage;
         }
+        bool postFade = opening?.PostFade == true;
         string? variant = opening?.Lane;
-        bool isolated = moving || minimalGreen || variant is not null;
-        var history = minimalGreen ? _minimalGreen : moving ? _moving : _standing;
+        bool isolated = minimalGreen || postFade;
+        var history = minimalGreen ? _minimalGreen : _standing;
         if (variant is not null && !_groupHistories.TryGetValue(variant, out history))
             _groupHistories[variant] = history = new(minimalGreen);
-        double offset = opening?.Offset ?? (moving ? evidence?.Timing.MovingOffset(
-            latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey) ?? 0 : 0);
+        double offset = opening is not null ? opening.Offset : 0;
         double shotTiming = currentTiming + offset;
         double? movingNext = null, minimalGreenNext = null;
         var finish = evidence?.Match(latestReceipt);
@@ -251,10 +251,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (learningBlocked is null && opening is { AwaitingGreen: true } &&
             !(opening.Competitive && opening.Moving))
             learningBlocked = "The opening color measurement was incomplete. Timing held.";
-        if (learningBlocked is null && evidence is not null && isolated)
+        if (learningBlocked is null && evidence is not null && isolated && opening is not null)
         {
-            double expectedOffset = opening is not null ? evidence.Timing.Offset(opening, latestReceipt.ConfigurationKey)
-                : evidence.Timing.MovingOffset(latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey);
+            double expectedOffset = evidence.Timing.Offset(opening, latestReceipt.ConfigurationKey);
             if (offset != expectedOffset)
                 learningBlocked = "This shot used the previous timing. Waiting for the next result.";
         }
@@ -332,7 +331,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 double.IsFinite(measured.CapWidthPx + measured.ClosestPx + measured.StoppedPx))
             {
                 string layout = coverage ? "coverage" : !distance ? "unlabeled" : match ? "matchDistance" : "distance";
-                string group = variant ?? (minimalGreen ? "minimalGreen" : moving ? "moving" : "stationary");
+                string group = isolated ? (variant ?? (minimalGreen ? "minimalGreen" : "postFade")) : "stationary";
                 if (track.Response.Bind(profile, _fingerprint, context, group, layout, measured)) history.Reset(track);
                 response = track.Response.Observe(shotTiming, latestReceipt.AnchorLatenessMs,
                     read.Timing, measured.MeasuredPosition, measured,
@@ -391,33 +390,30 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (isolated)
             {
                 string group = GroupName();
-                if (evidence is null || !context.CanAdjust(step.Timing.NextCorrectionMs))
+                double clampedNext = Math.Clamp(step.Timing.NextCorrectionMs,
+                    currentTiming - NbaShotTiming.MaxGroupTrimMs, currentTiming + NbaShotTiming.MaxGroupTrimMs);
+                track?.SetExpectedCorrection(clampedNext);
+                if (evidence is null || !context.CanAdjust(clampedNext))
                     return Plan(null, group + " shot recorded. Timing held.");
-                if (minimalGreen) minimalGreenNext = step.Timing.NextCorrectionMs;
-                else movingNext = step.Timing.NextCorrectionMs;
-                // Learned shot groups stay independent. One shot type's miss
-                // never moves the timing shared by the others.
+                if (minimalGreen) minimalGreenNext = clampedNext;
+                else movingNext = clampedNext;
+                // Only minimal-green and post-fade shots keep a bounded trim around mode timing.
                 var preset = meterSettings.TimingPresets?.GetValueOrDefault(latestReceipt.ConfigurationKey);
                 double? savedGroup = variant is not null
                     ? preset?.Variants is { } values && values.TryGetValue(variant, out double value) ? value : null
-                    : minimalGreen ? preset?.MinimalGreen : preset?.Moving;
-                saveGroup = !strokeClamped && savedGroup != step.Timing.NextCorrectionMs;
+                    : minimalGreen ? preset?.MinimalGreen : null;
+                saveGroup = !strokeClamped && savedGroup != clampedNext;
                 // Retry a failed combined save with the active shared value,
                 // even if this grade changed only its group.
                 bool retry = !strokeClamped && currentTiming != savedTiming && context.CanAdjust(currentTiming);
                 return Plan(retry ? currentTiming : null, group + " shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
             }
-            // Ask Studio to save each accepted shared adjustment, including a
-            // matching cold start or an earlier correction whose write failed.
-            shareMatch = (activeModeId is not null || opening?.Competitive == true) &&
-                step.Changed && !strokeClamped &&
-                (activeModeId is not null || MeasuredMatchChange());
+            // Ask Studio to save each accepted shared adjustment and carry any
+            // bounded minimal-green or post-fade trim along with it.
+            shareMatch = step.Changed && !strokeClamped;
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
             return Plan(step.Changed ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
                 note + step.Message, step.SuggestedPracticeTempoMs);
-
-            bool MeasuredMatchChange() => step.Changed && read.Timing != "excellent" &&
-                adjustmentMethod is ("travel" or "learnedTravel") && !strokeClamped;
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
             ? CancellationMessage(latestReceipt.CancellationReason)
@@ -429,8 +425,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             : $"OCR read: {read.ShotType.ToUpperInvariant()} · {read.Timing}{(read.Tempo is not ("none" or "") ? $" · {read.Tempo}" : "")}");
         return Plan(null, passiveMessage);
 
-        string GroupName() => opening?.PostFade == true ? "Post fade" : minimalGreen ? "Minimal-green" : opening?.Variant is not null ? "Pose-specific" :
-            variant == "match.quickStop" ? "Quick-stop" : variant == "match.sprintRelease" ? "Sprint release" : "Moving";
+        string GroupName() => postFade ? "Post fade" : minimalGreen ? "Minimal-green" : "Normal";
 
         // One full correction from the measured gap, however small. It ignores
         // the grade's thresholds, but not a finish that could not be measured.
@@ -447,6 +442,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             double inUse = currentTiming + (!isolated ? 0 : opening is not null && evidence is not null
                 ? evidence.Timing.Offset(opening, latestReceipt.ConfigurationKey) : offset);
             double target = shot.Timing + gap.DeltaMs;
+            if (isolated)
+                target = Math.Clamp(target, currentTiming - NbaShotTiming.MaxGroupTrimMs, currentTiming + NbaShotTiming.MaxGroupTrimMs);
             if (Math.Abs(target - inUse) < NbaLiveTiming.Quantum)
                 return Plan(null, lead + $"Timing is already corrected for it, at {inUse:+0.###;-0.###;0} ms.");
             if (isolated && evidence is null || !context.CanAdjust(target))
@@ -458,8 +455,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             string moved = lead + $"The fill {gap.Description}. Timing {inUse:+0.###;-0.###;0} → {target:+0.###;-0.###;0} ms.";
             if (!isolated)
             {
-                // Same reach as an automatic change to the shared timing.
-                shareMatch = activeModeId is not null || opening?.Competitive == true;
+                shareMatch = true;
                 return Plan(target, moved);
             }
             if (minimalGreen) minimalGreenNext = target;

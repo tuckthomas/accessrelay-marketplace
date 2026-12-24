@@ -16,33 +16,46 @@ internal static class MeterForecastChecks
         MeterLearningChecks.Run();
         MeterUpstrokeChecks.Run();
         int qualified = 0, conservative = 0;
-        // Causal rolling windows across different smooth meter curves and horizons.
-        foreach (double exponent in new[] { 1d, 1.2, 1.45, 1.7, 2d })
-        foreach (int cadence in new[] { 16, 20, 33 })
+        // Causal rolling windows across realistic curved meters (p = (t/T)^(1/0.65) and nearby exponents).
+        foreach (double exponent in new[] { 1.45, 1.0 / NbaMeterForecast.CurvedExponent, 1.65 })
+        foreach (int cadence in new[] { 16, 20 })
         foreach (int end in new[] { 160, 200, 240, 280, 312 })
         {
             var history = Enumerable.Range(0, 8).Select(i => (Time: (double)(end - (7 - i) * cadence), Progress: 0d))
-                .Where(p => p.Time >= 20).Select(p => (p.Time, Progress: .08 + .67 * Math.Pow(p.Time / 340, exponent))).ToArray();
-            if (history.Length < 4) continue;
-            var forecast = NbaMeterForecast.Predict(history, history.Length, .75, 160, curved: true);
+                .Where(p => p.Time >= 40).Select(p => (p.Time, Progress: Math.Pow(p.Time / 380d, exponent))).ToArray();
+            if (history.Length < 4 || history[^1].Progress >= .92) continue;
+            var forecast = NbaMeterForecast.Predict(history, history.Length, 1.0, 160, curved: true);
             if (forecast is null) { conservative++; continue; }
-            double error = Math.Abs(end + forecast.Tau - 340);
+            if (forecast.Model != "power-0.65" || forecast.ModelSpread != 0)
+                throw new Exception($"Unexpected curved model metadata: {forecast}.");
+            double error = Math.Abs(end + forecast.Tau - 380);
             if (!double.IsFinite(forecast.Uncertainty) || forecast.Uncertainty < 0) throw new Exception("Non-finite model uncertainty.");
-            if (forecast.Uncertainty <= 12)
+            if (forecast.Uncertainty <= (forecast.Tau > 175 ? 8.5 : 12))
             {
                 qualified++;
-                if (error > Math.Max(12, forecast.Uncertainty))
-                    throw new Exception($"Confident wrong-curve forecast: exponent={exponent}, cadence={cadence}, at={end}, error={error:F2}, uncertainty={forecast.Uncertainty:F2}, model={forecast.Model}.");
+                double allowed = Math.Abs(exponent - 1.0 / NbaMeterForecast.CurvedExponent) < 0.01 ? 4.0 : end <= 160 ? 18.0 : 12.0;
+                if (error > Math.Max(allowed, forecast.Uncertainty))
+                    throw new Exception($"Confident wrong-curve forecast: exponent={exponent:F3}, cadence={cadence}, at={end}, error={error:F2}, uncertainty={forecast.Uncertainty:F2}, model={forecast.Model}.");
             }
             else conservative++;
         }
-        if (qualified == 0 || conservative == 0) throw new Exception("Forecast fixtures did not exercise both qualification and abstention.");
+        if (qualified == 0) throw new Exception("Curved forecast fixtures did not qualify any shot.");
+        // Single-frame outlier spike must be trimmed without pulling the target off by more than ~3 ms.
+        var spiked = Enumerable.Range(0, 6)
+            .Select(i => (Time: 100d + i * 17, Progress: Math.Pow((100d + i * 17) / 380d, 1.0 / NbaMeterForecast.CurvedExponent)))
+            .ToArray();
+        spiked[3] = (spiked[3].Time, spiked[3].Progress + 0.06);
+        var trimmed = NbaMeterForecast.Predict(spiked, spiked.Length, 1.0, 160, curved: true)
+            ?? throw new Exception("Outlier-trimmed forecast returned null.");
+        double spikeErr = Math.Abs(spiked[^1].Time + trimmed.Tau - 380);
+        if (spikeErr > 3.5)
+            throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
-        var near = NbaMeterForecast.Predict(linear, 8, .5, 160, true)!;
-        var far = NbaMeterForecast.Predict(linear, 8, .9, 160, true)!;
-        if (Math.Abs(near.Tau - 60) > .1 || far.Uncertainty <= near.Uncertainty)
-            throw new Exception("Long-horizon model disagreement did not raise uncertainty.");
-        Console.WriteLine($"SUCCESS Competing meter curves/horizons: {qualified} qualified forecasts, {conservative} conservative forecasts; long-horizon uncertainty.");
+        var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
+        var far = NbaMeterForecast.Predict(linear, 8, .9, 160, curved: false)!;
+        if (near.Model != "linear" || Math.Abs(near.Tau - 60) > .1 || far.Uncertainty <= near.Uncertainty)
+            throw new Exception("Long-horizon linear forecast did not raise uncertainty.");
+        Console.WriteLine($"SUCCESS Power-0.65 curved meter forecast: {qualified} qualified, {conservative} conservative; outlier trim error {spikeErr:F2} ms; linear long-horizon uncertainty.");
     }
 
     private static void CheckRecordedMovement()

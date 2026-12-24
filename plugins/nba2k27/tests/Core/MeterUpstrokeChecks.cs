@@ -148,12 +148,12 @@ internal static class MeterUpstrokeChecks
         }
         if (store.Load(width, height).Length != 2)
             throw new Exception("Restarting after practice discarded the two observed meter sweeps.");
-        // A shot type released much earlier can put its first target in the past while the fit
+        // A timing shifted far earlier can put its first target in the past while the fit
         // is still settling. Without a scheduled stroke that must wait, as other early fits do.
-        string key = config.Key(profile, settings);
-        var shifted = config.WithTimingPreset(key, new(-500, null, null));
-        profile.MeterEvidence.Timing.StartPredictor(key, settings, shifted);
-        using (var live = new NbaMeterPredictor(profile, shifted, settings, detector))
+        var shiftedSettings = settings with { CorrectionMs = -500 };
+        string key = config.Key(profile, shiftedSettings);
+        profile.MeterEvidence.Timing.StartPredictor(key, shiftedSettings, config);
+        using (var live = new NbaMeterPredictor(profile, config, shiftedSettings, detector))
         {
             long start = Stopwatch.Frequency * 5;
             bool past = false;
@@ -171,8 +171,8 @@ internal static class MeterUpstrokeChecks
                 if (signal.InvalidateAttempt || signal.TimeToTargetMs.HasValue)
                     throw new Exception($"An early shot was cancelled or released before any forecast: {signal.Message}");
             }
-            if (!past || profile.MeterEvidence.Timing.Find(1, 9) is not { Offset: < -400 })
-                throw new Exception("The early shot type never reached its shifted target.");
+            if (!past || profile.MeterEvidence.Timing.Find(1, 9) is not { Offset: 0 })
+                throw new Exception("The early shot did not stay unified with shared mode timing.");
         }
         Console.WriteLine("SUCCESS practice timing persisted across predictor disposal with its profile, source and capture size.");
     }

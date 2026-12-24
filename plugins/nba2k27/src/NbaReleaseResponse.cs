@@ -19,7 +19,7 @@ internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncer
         // how much the controller handoff actually has to move per travel ms.
         // Retain raw travel for the log and a width estimate for mixed pairs.
         double gap = ExcellentGrade ? Math.Max(0, reading.GapPx - UncertaintyPx) : reading.GapPx;
-        double widthMs = gap / reading.BarPx * (MsPerWidth ?? ShotFeedbackAnalysis.RepeatedMissMs);
+        double widthMs = gap / reading.BarPx * (MsPerWidth ?? NbaLiveTiming.FallbackMsPerWidth);
         double change = reading.TravelMs is { } ms && reading.GapPx > 0
             ? ms * (gap / reading.GapPx) * (TravelGain ?? 1) : widthMs;
         return reading with

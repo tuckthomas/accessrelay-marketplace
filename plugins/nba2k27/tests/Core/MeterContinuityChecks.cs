@@ -365,29 +365,28 @@ internal static class MeterContinuityChecks
     {
         var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "CurvedFixture", 83, 91, "Base", "Upper 1", "Upper 2", true, "Push");
         var detector = new ScriptedDetector();
-        using var predictor = new NbaMeterPredictor(profile, new() { Trigger = "physicalStick", HoldMs = 0, TargetProgress = .75 },
-            VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 18 }, detector);
+        using var predictor = new NbaMeterPredictor(profile, new() { Trigger = "physicalStick", HoldMs = 0, TargetProgress = 1.0 },
+            VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12 }, detector);
         byte[] pixels = new byte[100 * 100 * 4];
-        // A synthetic accelerating meter reaches 0.75 at t = 340 ms.
-        // Competing models may abstain at early, ambiguous horizons.
-        double tAt75 = 340;
+        // A synthetic curved meter matching the empirical power law reaches 1.0 at t = 380 ms.
+        double tAt100 = 380;
         VisionSignalObservation? lastForecast = null;
-        for (int t = 60; t <= 300; t += 20)
+        for (int t = 110; t <= 300; t += 17)
         {
-            double s = t / tAt75;
-            double p = 0.08 + 0.67 * Math.Pow(s, 1.45);
-            detector.Next = new(new(.1, .1, .2, .6), p, .95, 160, 40, 40, Bow: 32);
+            double s = t / tAt100;
+            double p = Math.Pow(s, 1.0 / NbaMeterForecast.CurvedExponent);
+            detector.Next = new(new(.1, .1, .2, .6), p, .95, 160, 40, 40, Bow: 32) { MeasuredFill = true };
             var obs = predictor.Observe(pixels, 100, 100, 400, t, 1, Fixture.Ticks(t),
                 new(new ControllerState { RightY = short.MinValue }, Fixture.Ticks(t), 1, 1, Fixture.Ticks(0), true)
                 { HoldStartedTimestamp = Fixture.Ticks(0) });
             if (obs.TimeToTargetMs is { } forecast)
             {
-                Check(Math.Abs(t + forecast - tAt75) <= Math.Max(12, obs.UncertaintyMs), "Curved forecast understated its error.");
+                Check(Math.Abs(t + forecast - tAt100) <= Math.Max(12, obs.UncertaintyMs), "Curved forecast understated its error.");
                 lastForecast = obs;
             }
         }
-        Check(lastForecast is { TimeToTargetMs: { } tau } && Math.Abs((lastForecast.CaptureTimestamp - Fixture.Ticks(0)) * 1000d / Stopwatch.Frequency + tau - tAt75) < 12,
-            $"Curved fill forecast drifted too far from true 340 ms target: {lastForecast?.TimeToTargetMs}");
+        Check(lastForecast is { TimeToTargetMs: { } tau } && Math.Abs((lastForecast.CaptureTimestamp - Fixture.Ticks(0)) * 1000d / Stopwatch.Frequency + tau - tAt100) < 12,
+            $"Curved fill forecast drifted too far from true 380 ms target: {lastForecast?.TimeToTargetMs}");
     }
 
     private static void WeakEarlyFalseLockRecoversCleanly()

@@ -233,9 +233,9 @@ internal static class MeterShellChecks
         }
         var movingBorderline = Match(true, 1920, 1080, 8d / 272, 9d / 272, 3d / 272);
         if (movingBorderline.GreenEvidence != NbaShotTiming.GreenEvidence.Ambiguous ||
-            movingBorderline.Lane != "match.pullUp" || Match(true, W, H, 0, 0, 0).Lane != "match.pullUp" ||
+            movingBorderline.Lane is not null || Match(true, W, H, 0, 0, 0).Lane is not null ||
             Match(false, W, H, 0, .01, .2).Lane != NbaShotTiming.MatchMinimal)
-            throw new Exception("Green classification lost capture scale or competitive movement priority.");
+            throw new Exception("Green classification lost capture scale or unified competitive movement routing.");
     }
 
     private static void Curves()

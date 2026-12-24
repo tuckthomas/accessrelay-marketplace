@@ -83,6 +83,20 @@ export function evaluateCurveVelocity(curve: string, u: number): number {
   }
 }
 
+/** Matches VisionControllerAction.EvaluateReturnDecay in AccessRelayStudio verbatim. */
+export function evaluateReturnDecay(u: number): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (t <= 0) return 1;
+  if (t >= 1) return 0;
+  const k = 6.0;
+  const e = Math.exp(-k * t);
+  const end = (1 + k) * Math.exp(-k);
+  return Math.max(0, Math.min(1, ((1 + k * t) * e - end) / (1 - end)));
+}
+
+const DEFAULT_DOWN_RAMP_MS = 20;
+const DEFAULT_RETURN_DECAY_MS = 24;
+
 const evalCurve = evaluateStrokeCurve;
 
 const ms = (value: number) => Number(value.toFixed(3)).toString().replace('-', '−');
@@ -91,8 +105,13 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
   const { durationMs, fullUpHoldMs, anchorFraction, anchorTimeFraction, smooth, automaticDown, variation } = stroke;
   const activeCurve = stroke.curve || (smooth ? 'smoothstep' : 'linear');
   const curveLabel = curveLabels[activeCurve] ?? (smooth ? 'Smoothstep' : 'Linear');
+  const hasHumanTransitions = activeCurve !== 'linear' || Boolean(variation);
+  const downCurve = activeCurve === 'linear' ? 'smoothstep' : activeCurve;
+  const downRampMs = hasHumanTransitions ? DEFAULT_DOWN_RAMP_MS : 0;
+  const returnDecayMs = hasHumanTransitions ? DEFAULT_RETURN_DECAY_MS : 0;
   const start = correctionMs - anchorTimeFraction * durationMs;
   const up = start + durationMs, neutral = up + fullUpHoldMs;
+  const settled = neutral + returnDecayMs;
   const jitterMs = variation ? Math.max(0, variation.timingJitterMs) : 0;
   const tempoJitterMs = variation ? Math.max(0, variation.tempoJitterMs) : 0;
   const driftMax = variation ? Math.max(0, variation.axisDriftMaxPercent) : 0;
@@ -101,7 +120,7 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
 
   // Use readable time ticks near the shot, even for a large signed correction.
   const visualStart = start - jitterMs - tempoJitterMs * 0.5;
-  const visualEnd = neutral + jitterMs + tempoJitterMs * 0.5;
+  const visualEnd = settled + jitterMs + tempoJitterMs * 0.5;
   const roughTick = (visualEnd - visualStart) / 4;
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, roughTick)));
   const tick = ([1, 2, 5, 10].find(step => step * magnitude >= roughTick) ?? 10) * magnitude;
@@ -119,9 +138,22 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
           const u = (i + 1) / 32;
           return `L ${x(start + u * durationMs).toFixed(2)} ${(100 * (1 - evalCurve(activeCurve, u))).toFixed(2)}`;
         }).join(' ');
+  const returnTail = returnDecayMs > 0
+    ? Array.from({ length: 20 }, (_, i) => {
+        const u = (i + 1) / 20;
+        return `L ${x(neutral + u * returnDecayMs).toFixed(2)} ${(50 * (1 - evaluateReturnDecay(u))).toFixed(2)}`;
+      }).join(' ')
+    : `V 50`;
   const down = automaticDown ? `M 0 100 H ${x(start)}` : `M ${x(start)} 100`;
-  const path = `${down} ${ramp} H ${x(neutral)} V 50 H 100`;
+  const path = `${down} ${ramp} H ${x(neutral)} ${returnTail} H 100`;
   const areaPath = `${path} V 100 H ${automaticDown ? 0 : x(start)} Z`;
+
+  const leadDownPath = downRampMs > 0
+    ? `M 0 50 H 12 ${Array.from({ length: 16 }, (_, i) => {
+        const u = (i + 1) / 16;
+        return `L ${(12 + u * 30).toFixed(2)} ${(50 + 50 * evalCurve(downCurve, u)).toFixed(2)}`;
+      }).join(' ')} H 54`
+    : 'M 0 50 H 24 V 100 H 54';
 
   // Envelope showing ±timing and ±tempo jitter bounds around the upstroke.
   const envelopePath = variation && (jitterMs > 0 || tempoJitterMs > 0)
@@ -147,7 +179,10 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
   const variationSummary = variation
     ? ` Humanization is on (${variation.distribution === 'uniform' ? 'uniform' : 'Gaussian'}, ±${ms(jitterMs)} ms timing, ±${ms(tempoJitterMs)} ms tempo, ${ms(driftMin)}–${ms(driftMax)}% X wobble).`
     : ' Horizontal output stays centered during the assisted stroke.';
-  const description = `${automaticDown ? 'The shot input sends the right stick down. The hold varies with the meter.' : 'The physical stick supplies the initial down hold.'} The ${curveLabel.toLowerCase()} upstroke takes ${ms(durationMs)} ms. The release point is ${anchor} relative to the delay-compensated meter target. The stick holds full up for ${ms(fullUpHoldMs)} ms and returns to center.${variationSummary}`;
+  const transitionSummary = hasHumanTransitions
+    ? ` smoothly with a ${returnDecayMs} ms spring-back decay.`
+    : '.';
+  const description = `${automaticDown ? `The shot input sends the right stick down${downRampMs > 0 ? ` over a ${downRampMs} ms eased ramp` : ''}. The hold varies with the meter.` : 'The physical stick supplies the initial down hold.'} The ${curveLabel.toLowerCase()} upstroke takes ${ms(durationMs)} ms. The release point is ${anchor} relative to the delay-compensated meter target. The stick holds full up for ${ms(fullUpHoldMs)} ms and returns to center${transitionSummary}${variationSummary}`;
 
   const [playing, setPlaying] = useState(false);
   const [animTime, setAnimTime] = useState<number | null>(null);
@@ -161,7 +196,7 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
 
   useEffect(() => {
     if (!playing) { setAnimTime(null); return; }
-    const leadWait = automaticDown ? 28 : 0;
+    const leadWait = automaticDown ? 32 : 0;
     const total = leadWait + span + 20;
     const started = performance.now();
     let frame = 0;
@@ -175,6 +210,11 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
   }, [playing, automaticDown, first, span]);
 
   function evalStickY(t: number) {
+    if (automaticDown && downRampMs > 0 && t < first) {
+      const leadStart = first - 32;
+      const u = Math.max(0, Math.min(1, (t - leadStart) / downRampMs));
+      return -evalCurve(downCurve, u);
+    }
     if (t < start) return -1;
     if (t <= up) {
       const u = Math.max(0, Math.min(1, (t - start) / durationMs));
@@ -182,25 +222,40 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
       return -1 + 2 * s;
     }
     if (t <= neutral) return 1;
+    if (returnDecayMs > 0 && t <= settled) {
+      return evaluateReturnDecay((t - neutral) / returnDecayMs);
+    }
     return 0;
   }
 
   function evalStickX(t: number) {
     if (previewDriftFrac <= 0) return 0;
-    if (t < start) return 0;
+    if (automaticDown && downRampMs > 0 && t < first) {
+      const leadStart = first - 32;
+      const u = Math.max(0, Math.min(1, (t - leadStart) / downRampMs));
+      return previewDriftFrac * 0.35 * evalCurve(downCurve, u);
+    }
+    if (t < start) return previewDriftFrac * 0.35;
     if (t <= up) {
       const u = Math.max(0, Math.min(1, (t - start) / durationMs));
-      return previewDriftFrac * Math.sin(Math.PI * u);
+      return previewDriftFrac * (0.35 * (1 - u) + 0.28 * u + Math.sin(Math.PI * u));
     }
     if (t <= neutral) return previewDriftFrac * 0.28;
+    if (returnDecayMs > 0 && t <= settled) {
+      return previewDriftFrac * 0.28 * evaluateReturnDecay((t - neutral) / returnDecayMs);
+    }
     return 0;
   }
 
   function phaseLabel(t: number) {
-    if (t < first && automaticDown) return 'Waiting for meter';
+    if (t < first && automaticDown) {
+      if (downRampMs > 0 && t < first - 32 + downRampMs) return 'Downstroke ramp';
+      return 'Waiting for meter';
+    }
     if (t < start) return automaticDown ? 'Down hold' : 'Physical stick';
     if (t <= up) return Math.abs(t - correctionMs) <= 2.5 ? 'Release target' : 'Upstroke';
     if (t <= neutral) return 'Full-up hold';
+    if (returnDecayMs > 0 && t <= settled) return 'Spring return';
     return 'Centered';
   }
 
@@ -261,7 +316,7 @@ export function StickTrajectoryGraph({ stroke, correctionMs }: { stroke: StickTr
           <div className="nba-stick-grid" aria-hidden="true">
             {automaticDown && <div className="nba-stick-lead">
               <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                <path className="nba-stick-curve" vectorEffect="non-scaling-stroke" d="M 0 50 H 24 V 100 H 54" />
+                <path className="nba-stick-curve" vectorEffect="non-scaling-stroke" d={leadDownPath} />
                 <path className="nba-stick-wait" vectorEffect="non-scaling-stroke" d="M 56 100 H 98" />
               </svg><span className="nba-stick-onset">Input</span>
             </div>}

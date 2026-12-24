@@ -1090,7 +1090,13 @@ describe('live meter assistance', () => {
     });
     render(<Workspace mode="live" state={state} status={{}} command={vi.fn()} />);
     const graph = screen.getByRole('img', { name: /cubic bezier upstroke takes 56 ms/i });
+    expect(graph.getAttribute('aria-label')).toContain('20 ms eased ramp');
+    expect(graph.getAttribute('aria-label')).toContain('24 ms spring-back decay');
     expect(graph.getAttribute('aria-label')).toContain('Humanization is on (Gaussian, ±3 ms timing');
+    const paths = Array.from(graph.querySelectorAll('.nba-stick-curve')).map(el => el.getAttribute('d') ?? '');
+    expect(paths.length).toBe(2);
+    expect(paths[0]).not.toContain('V 100');
+    expect(paths[1]).not.toContain('V 50');
     expect(graph.querySelector('.nba-stick-envelope')).toBeTruthy();
     expect(screen.getByText(/Gaussian · ±3 ms/)).toBeTruthy();
     expect(screen.getByText(/2–6%/)).toBeTruthy();

@@ -277,7 +277,7 @@ export const meterDefaults = {
   gameMode: 'mycareer',
   viewport: { left: 0, top: 0, width: 1, height: 1 },
   targetRed: 80, targetGreen: 210, targetBlue: 95, colorToleranceDegrees: 30, holdMs: 70, acquisitionWindowMs: 800,
-  strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 0.75, smoothStroke: true,
+  strokeDurationMs: 56, anchorFraction: 0.85, upHoldMs: 48, targetProgress: 1, smoothStroke: true,
   strokeCurve: 'cubicBezier', humanizationEnabled: false, jitterDistribution: 'gaussian',
   timingJitterMs: 3, tempoJitterMs: 3, fatTailProbability: 0.05,
   axisDriftMinPercent: 2, axisDriftMaxPercent: 6, microTremorPercent: 0.8, contextualDrift: 0.5,
