@@ -1290,7 +1290,23 @@ internal static class AdaptiveSessionChecks
             if (resetStep != 8)
                 throw new Exception($"Session miss streak did not reset on Excellent (got step {resetStep}).");
 
-            Console.WriteLine("SUCCESS tempo jitter keeps response binding, accelerates online catch-up across groups, and ignores tiny opposite outliers.");
+            // 4. Late reversed shots without RetractionSpeedPxPerMs fall back to FillSpeedPxPerMs
+            // instead of the 4 ms/width placeholder (7 px at 0.35 px/ms = -20 ms travel, not -1.6 ms).
+            profile = profile with { Id = Guid.NewGuid() };
+            evidence = new NbaMeterEvidence();
+            policy = new NbaFeedbackSession(settings, evidence, online: true, profile: profile);
+            current = 20;
+            _ = Eval("excellent", "none", "top", 0, 0.35);
+            _ = Eval("excellent", "none", "top", 0, 0.35);
+            var lateRev = Eval("late", "fast", "reversed", 7, 0.35, anchorFromHalfMs: 52);
+            double lateCalc = lateRev.GetProperty("calculatedFillDeltaMs").GetDouble();
+            double lateDelta = lateRev.GetProperty("deltaMs").GetDouble();
+            string lateMeth = lateRev.GetProperty("adjustmentMethod").GetString() ?? "";
+            string lateSrc = lateRev.GetProperty("adjustmentSpeedSource").GetString() ?? "";
+            if (lateMeth != "travel" || lateSrc != "endpoint" || Math.Abs(lateCalc + 20) > 0.01 || lateDelta != -8)
+                throw new Exception($"Late reversal without retraction speed failed to use fill speed: meth={lateMeth}, src={lateSrc}, calc={lateCalc}, delta={lateDelta}.");
+
+            Console.WriteLine("SUCCESS tempo jitter keeps response binding, accelerates online catch-up across groups, ignores tiny opposite outliers, and uses fill speed for late reversals.");
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

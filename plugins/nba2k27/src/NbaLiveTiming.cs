@@ -176,10 +176,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             !double.IsFinite(finish.CapWidthPx)) return null;
         resolved = reading.Resolved;
         bool late = timing is "late" or "slightlyLate";
-        // Retraction is a separate phase. A visible rise tells us nothing
-        // about how fast the bar moved back down after reaching its peak.
-        double? speed = late ? finish.RetractionSpeedPxPerMs : finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs;
-        string source = late ? "retraction" : finish.FillSpeedPxPerMs.HasValue ? "endpoint" : "approach";
+        // Retraction speed is rarely captured in 60 Hz live video because the
+        // bounce settles in a frame or two. Fall back to the measured rise
+        // speed before dropping to the tiny 4 ms/width grade placeholder.
+        double? riseSpeed = finish.FillSpeedPxPerMs ?? finish.ApproachSpeedPxPerMs;
+        double? speed = late ? finish.RetractionSpeedPxPerMs ?? riseSpeed : riseSpeed;
+        string source = late && finish.RetractionSpeedPxPerMs.HasValue ? "retraction"
+            : finish.FillSpeedPxPerMs.HasValue ? "endpoint" : "approach";
         return Calculate(reading.Widths, finish.CapWidthPx, finish.DiscontinuousRise ? null : speed, late, source);
     }
 
@@ -227,7 +230,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             return null;
         }
         double gap = isShort ? f.ClosestPx : retreat;
-        double? speed = f.DiscontinuousRise ? null : isShort ? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs : f.RetractionSpeedPxPerMs;
+        double? speed = f.DiscontinuousRise ? null : isShort
+            ? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs
+            : f.RetractionSpeedPxPerMs ?? f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs;
         var reading = Calculate(gap / f.CapWidthPx, f.CapWidthPx, speed, !isShort, null);
         double delta = RoundedMagnitude(Math.Min(MaximumReviewMs, Math.Abs(reading.CalculatedDeltaMs)));
         reason = "";

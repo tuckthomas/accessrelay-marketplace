@@ -180,7 +180,7 @@ internal static class VerifiedTimingChecks
             if (!resolved || finish?.Fill is not { Reliable: true } || delta is null ||
                 shortShot && delta.Value.CalculatedDeltaMs != 10 ||
                 motion == "reversed" && delta.Value.CalculatedDeltaMs != -32 ||
-                motion == "masked" && (delta.Value.TravelMs.HasValue || delta.Value.CalculatedDeltaMs >= 0))
+                motion == "masked" && (delta.Value.CalculatedDeltaMs != -16 || delta.Value.SpeedSource != "endpoint"))
                 throw new Exception($"Directional measurement failed for {motion} (gray={inferred}): {finish}, {delta}.");
         }
     }
@@ -476,12 +476,12 @@ internal static class VerifiedTimingChecks
         for (int n = 19; n <= 24; n++) Grade(n, "short", "early");
         if (Adjustment() != 120 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50766))
             throw new Exception("The backup lost a measured shortfall past 100 ms.");
-        // A rise speed is still present, but neither reversal has a return
-        // speed. A half-width retreat should remove exactly 2 ms.
+        // Neither reversal has a measured return speed, so both fall back to
+        // the measured 0.7 px/ms rise speed (smaller gap 9 px / 0.7 = 12.875 ms).
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 2 }.Export() };
         Grade(25, "reversed", "late", distance: 9, speed: null);
         if (Adjustment() != 120) throw new Exception("A single reversal bypassed the configured confirmation count.");
         Grade(26, "reversed", "late", distance: 12, speed: null);
-        if (Adjustment() != 118) throw new Exception("Unmeasured return speeds lost the linear width estimate.");
+        if (Adjustment() != 107.125) throw new Exception($"Unmeasured return speeds failed to use rise speed: {Adjustment()} ms.");
     }
 }
