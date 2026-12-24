@@ -21,9 +21,6 @@ internal sealed record NbaMeterSettings
     public string ShotMeterPlacement { get; init; } = "To The Side";
     public string Gamertag { get; init; } = "";
     public string GameMode { get; init; } = "";
-    // Accept the legacy 2.1.26 style key on load without emitting it in new saves.
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string? Style { get; init; }
     internal static readonly string[] ShotMeterGraphics = ["Curve", "Arrow 2"];
     internal static readonly string[] ShotMeterSizes = ["Large"];
     internal static readonly string[] ShotMeterPlacements = ["To The Side"];
@@ -103,47 +100,21 @@ internal sealed record NbaMeterSettings
         map[groupKey] = new(deltas);
         return this with { ShotGroupDeltas = map };
     }
-    // Accept the retired 2.1.10 field in strict JSON without carrying it into new saves.
-    [System.Text.Json.Serialization.JsonIgnore]
-    public int? PracticeDistanceFeet { get; init; }
-    // Accept the obsolete flag in saved profiles. Live detection never uses it.
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool CalibrationTrial { get; init; }
     // Preserve previous results and metadata when editing an existing preset.
     public bool Confirmed { get; init; }
     public string GameBuild { get; init; } = "";
     public int CalibratedWidth { get; init; }
     public int CalibratedHeight { get; init; }
     public NbaMeterCalibrationResult[] Results { get; init; } = [];
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal static NbaMeterSettings Read(VisionSettings settings) => settings.PluginAssistance is { } data
         ? Parse(data) : new();
 
     internal static NbaMeterSettings Parse(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Meter settings must be a JSON object.");
-        bool hasGraphic = false;
-        string? legacyStyle = null;
-        bool hasTrigger = false;
-        foreach (var property in data.EnumerateObject())
-        {
-            if (property.Name.Equals("shotMeterGraphic", StringComparison.OrdinalIgnoreCase)) hasGraphic = true;
-            else if (property.Name.Equals("trigger", StringComparison.OrdinalIgnoreCase)) hasTrigger = true;
-            else if (property.Name.Equals("style", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind != JsonValueKind.Null)
-            {
-                if (property.Value.ValueKind != JsonValueKind.String)
-                    throw new InvalidDataException("Unsupported legacy shot meter style.");
-                legacyStyle = property.Value.GetString();
-                if (legacyStyle is not ("curved" or "Curve" or "Arrow 2"))
-                    throw new InvalidDataException($"Unsupported legacy shot meter style '{legacyStyle}'.");
-            }
-        }
         var meter = data.Deserialize<NbaMeterSettings>(Json) ?? throw new InvalidDataException("Meter settings are empty.");
-        meter = meter with { Gamertag = (meter.Gamertag ?? "").Trim().Normalize() };
-        if (!hasGraphic && legacyStyle is not null)
-            meter = meter with { ShotMeterGraphic = legacyStyle == "Arrow 2" ? "Arrow 2" : "Curve" };
-        // Before paddle selection existed, confirmed profiles calibrated a physical stick hold.
-        return meter.Confirmed && !hasTrigger ? meter with { Trigger = "physicalStick" } : meter;
+        return meter with { Gamertag = (meter.Gamertag ?? "").Trim().Normalize() };
     }
     internal JsonElement Export() => JsonSerializer.SerializeToElement(this, Json);
     private static readonly Dictionary<string, ControlId> Controls = ControlMap.All.ToDictionary(

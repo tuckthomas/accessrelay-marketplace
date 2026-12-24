@@ -25,7 +25,7 @@ internal static class MeterLearningChecks
             var profile = Nba2K27ShotProfile.Create() with { Base = "Base", UpperRelease1 = "Upper 1", UpperRelease2 = "Upper 2",
                 UsesShotMeter = true, MeterReleaseType = "Release", MeterTimingDirectory = directory };
             var settings = VisionSettings.Default with { CaptureSourceKey = "direct-test", MinimumConfidence = .65 };
-            var config = new NbaMeterSettings { Enabled = true, CalibrationTrial = true, GameBuild = "fixture", HoldMs = 0, TargetProgress = Target };
+            var config = new NbaMeterSettings { Enabled = true, GameBuild = "fixture", HoldMs = 0, TargetProgress = Target };
             var store = new NbaMeterTimingStore(directory, profile.Id, config.TuningContextKey(profile, settings));
             var pixels = new byte[Width * Height * 4];
             var detector = new NbaMeterDetector(config);

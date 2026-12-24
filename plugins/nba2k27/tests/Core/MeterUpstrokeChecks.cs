@@ -130,7 +130,7 @@ internal static class MeterUpstrokeChecks
         const int width = 160, height = 100;
         var pixels = new byte[width * height * 4];
         var detector = new Detector();
-        using (var trial = new NbaMeterPredictor(profile, config with { CalibrationTrial = true, Confirmed = false }, settings, detector))
+        using (var trial = new NbaMeterPredictor(profile, config with { Confirmed = false }, settings, detector))
         {
             for (int hold = 0; hold < 2; hold++)
             {

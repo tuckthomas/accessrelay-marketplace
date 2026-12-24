@@ -306,20 +306,17 @@ export function isDirectionalTrigger(inputMode: string, trigger: string) {
 export function initialConfig(s: any, assistance?: any) {
   const p = s?.pluginAssistance ?? {};
   const shared = assistance?.gameSettings ?? {};
-  const { style: legacyStyle, AutoOcrTiming: importedTuning, ConsecutiveMissesRequired: importedCount,
-    PoseDetection, PoseMeterSearch, PoseShotGrouping, ...rest } = p;
-  const shotMeterGraphic = shared.shotMeterGraphic ?? p.shotMeterGraphic ?? (legacyStyle === 'Arrow 2' ? 'Arrow 2' : meterDefaults.shotMeterGraphic);
+  const shotMeterGraphic = shared.shotMeterGraphic ?? p.shotMeterGraphic ?? meterDefaults.shotMeterGraphic;
   const strokeCurve = p.strokeCurve || (p.smoothStroke ? 'smoothstep' : meterDefaults.strokeCurve);
-  const legacyStick = p.confirmed && !p.trigger ? { trigger: 'physicalStick' } : {};
   return {
-    ...meterDefaults, ...rest, ...legacyStick,
+    ...meterDefaults, ...p,
     strokeCurve,
     smoothStroke: strokeCurve !== 'linear',
-    autoOcrTiming: p.autoOcrTiming ?? importedTuning ?? meterDefaults.autoOcrTiming,
-    consecutiveMissesRequired: p.consecutiveMissesRequired ?? importedCount ?? meterDefaults.consecutiveMissesRequired,
-    poseDetection: p.poseDetection ?? PoseDetection ?? meterDefaults.poseDetection,
-    poseMeterSearch: p.poseMeterSearch ?? PoseMeterSearch ?? meterDefaults.poseMeterSearch,
-    poseShotGrouping: p.poseShotGrouping ?? PoseShotGrouping ?? meterDefaults.poseShotGrouping,
+    autoOcrTiming: p.autoOcrTiming ?? meterDefaults.autoOcrTiming,
+    consecutiveMissesRequired: p.consecutiveMissesRequired ?? meterDefaults.consecutiveMissesRequired,
+    poseDetection: p.poseDetection ?? meterDefaults.poseDetection,
+    poseMeterSearch: p.poseMeterSearch ?? meterDefaults.poseMeterSearch,
+    poseShotGrouping: p.poseShotGrouping ?? meterDefaults.poseShotGrouping,
     gamertag: shared.gamertag ?? p.gamertag ?? '',
     gameMode: shared.gameMode ?? (p.gameMode || meterDefaults.gameMode),
     shotMeterGraphic,

@@ -20,9 +20,9 @@ internal static class MeterChecks
         var detector = new NbaMeterDetector(new());
         var profile = root.GetProperty("shotProfile").Deserialize<Nba2K27ShotProfile>(NbaMeterSettings.Json)! with { Gamertag = "" };
         var settings = VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12 };
-        using var predictor = new NbaMeterPredictor(profile, new() { Enabled = true, CalibrationTrial = true, GameBuild = "2.0.0.12" }, settings);
-        using var continuedHold = new NbaMeterPredictor(profile, new() { Enabled = true, CalibrationTrial = true, GameBuild = "2.0.0.12" }, settings);
-        using var scheduled = new NbaMeterPredictor(profile, new() { Enabled = true, CalibrationTrial = true, GameBuild = "2.0.0.12" }, settings);
+        using var predictor = new NbaMeterPredictor(profile, new() { Enabled = true, GameBuild = "2.0.0.12" }, settings);
+        using var continuedHold = new NbaMeterPredictor(profile, new() { Enabled = true, GameBuild = "2.0.0.12" }, settings);
+        using var scheduled = new NbaMeterPredictor(profile, new() { Enabled = true, GameBuild = "2.0.0.12" }, settings);
         var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
         arbiter.Configure(settings, scheduled.Action); arbiter.BeginSession();
         long timeline = 0, holdUntil = 0;
@@ -154,19 +154,16 @@ internal static class MeterChecks
     }
     internal static void Calibration()
     {
-        var legacy = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "largeRight", practiceDistanceFeet = 20, style = "curved" }));
-        if (!legacy.Confirmed || legacy.Trigger != "largeRight" || legacy.ShotMeterGraphic != "Curve"
-            || legacy.ShotMeterSize != "Large" || legacy.ShotMeterPlacement != "To The Side"
-            || legacy.Export().TryGetProperty("practiceDistanceFeet", out _)
-            || legacy.Export().TryGetProperty("style", out _))
-            throw new Exception("Loading a saved meter profile lost calibration, failed style migration, or retained retired fields.");
-        Reject(() => NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { style = "triangle" })), "Invalid legacy style was accepted.");
+        var parsed = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "largeRight", unknownRetiredKey = 20 }));
+        if (!parsed.Confirmed || parsed.Trigger != "largeRight" || parsed.ShotMeterGraphic != "Curve"
+            || parsed.ShotMeterSize != "Large" || parsed.ShotMeterPlacement != "To The Side"
+            || parsed.Export().TryGetProperty("unknownRetiredKey", out _))
+            throw new Exception("Loading a saved meter profile lost settings or retained unknown keys.");
         var p = new Nba2K27ShotProfile(Guid.NewGuid(), "Fixture", 83, 91, "Base", "Upper 1", "Upper 2", true, "Push");
         var config = new NbaMeterSettings { Trigger = "physicalStick", Enabled = true };
         var settings = VisionSettings.Default with { CaptureSourceKey = "fixture-source" };
-        var old = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { enabled = true, calibrationTrial = true, confirmed = false, gameBuild = "" }));
-        if (old.Export().TryGetProperty("calibrationTrial", out _)) throw new Exception("An old profile restored trial mode.");
-        var described = JsonSerializer.SerializeToElement(((IVisionCaptureProfile)p).DescribeLiveAssistance(settings with { PluginAssistance = old.Export() }));
+        var current = NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { enabled = true, confirmed = false, gameBuild = "" }));
+        var described = JsonSerializer.SerializeToElement(((IVisionCaptureProfile)p).DescribeLiveAssistance(settings with { PluginAssistance = current.Export() }));
         if (described.TryGetProperty("successfulTrials", out _) || described.TryGetProperty("accepted", out _))
             throw new Exception("A live profile still requires a practice counter.");
         if (config.TuningContextKey(p, settings) != (config with { StrokeDurationMs = 56 }).TuningContextKey(p, settings with { CorrectionMs = -8 }))
@@ -206,7 +203,7 @@ internal static class MeterChecks
             (config with { StrokeDurationMs = 56, Results = [] }).Export()).Deserialize<NbaMeterSettings>(NbaMeterSettings.Json)!;
         if (!changed.Results.SequenceEqual(config.Results) || changed.StrokeDurationMs != 56)
             throw new Exception("Editing live settings lost the five historical results.");
-        using var predictor = ((IVisionCaptureProfile)p).CreateLivePredictor(settings with { PluginAssistance = old.Export() })!;
+        using var predictor = ((IVisionCaptureProfile)p).CreateLivePredictor(settings with { PluginAssistance = current.Export() })!;
         byte[] frame = new byte[1280*720*4];
         if (predictor.CanArm) throw new Exception("Meter assistance was available before receiving a frame.");
         predictor.Observe(frame,1280,720,5120,1,1,200,new(null,0,1,0,0,false));
@@ -235,7 +232,7 @@ internal static class MeterChecks
         empty.ResetSession();
         if (NbaMeterSettings.Read(VisionSettings.Default).Trigger != "largeRight"
             || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = false })).Trigger != "largeRight"
-            || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true })).Trigger != "physicalStick"
+            || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true })).Trigger != "largeRight"
             || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "smallLeft" })).Trigger != "smallLeft")
             throw new Exception("Fresh or saved rhythm trigger selected the wrong input.");
         foreach (var control in ControlMap.All)

@@ -52,8 +52,7 @@ internal static class MeterDiagnosticChecks
         var profile = context.GetProperty("selection").GetProperty("profile").Deserialize<Nba2K27ShotProfile>(NbaMeterSettings.Json)!;
         var settings = context.GetProperty("settings").Deserialize<VisionSettings>(NbaMeterSettings.Json)!;
         var config = NbaMeterSettings.Read(settings);
-        if (referenceFile is null) config = config with { CalibrationTrial = true };
-        else
+        if (referenceFile is not null)
         {
             using var cache = JsonDocument.Parse(File.ReadAllBytes(referenceFile));
             string key = config.TuningContextKey(profile, settings);

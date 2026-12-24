@@ -44,7 +44,7 @@ internal sealed class MeterStrokeReplay : IDisposable
         var meter = NbaMeterSettings.Read(_settings);
         bool training = tape.Source.StartsWith("training-", StringComparison.Ordinal);
         if (training && !tape.SavedCalibration)
-            meter = meter with { Enabled = true, CalibrationTrial = true, Trigger = "largeRight", InputMode = "rhythm" };
+            meter = meter with { Enabled = true, Trigger = "largeRight", InputMode = "rhythm" };
         if (meter.Trigger != "largeRight" || meter.InputMode != "rhythm") throw new InvalidDataException("A P4 rhythm configuration is required.");
         var profile = tape.Profile with { MeterTimingDirectory = snapshot };
         if (tape.SavedCalibration && (!meter.Confirmed || !meter.Results.Any(r =>

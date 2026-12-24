@@ -107,7 +107,7 @@ describe('live meter assistance', () => {
   it('keeps the saved tuning choice after a failed write and switches it with the profile', async () => {
     const command = vi.fn().mockRejectedValue(new Error('Could not save timing'));
     const state = fixture({ supportsFeedbackTuning: true });
-    const off = { ...state, settings: { ...state.settings, pluginAssistance: { enabled: true, AutoOcrTiming: false } } };
+    const off = { ...state, settings: { ...state.settings, pluginAssistance: { enabled: true, autoOcrTiming: false } } };
     const view = render(<Workspace mode="live" state={off} status={{ ...off.status, output: { armed: true } }} command={command} />);
     expect(tuningToggle().checked).toBe(false);
     fireEvent.click(tuningToggle());
@@ -244,9 +244,9 @@ describe('live meter assistance', () => {
     expect(search.disabled && grouping.disabled).toBe(true);
   });
 
-  it('restores profile pose choices on discard and migrates imported flags on a stopped save', async () => {
+  it('restores profile pose choices on discard and saves canonical flags when stopped', async () => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
-    Object.assign(state.settings.pluginAssistance, { PoseDetection: false, PoseMeterSearch: false, PoseShotGrouping: true });
+    Object.assign(state.settings.pluginAssistance, { poseDetection: false, poseMeterSearch: false, poseShotGrouping: true });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
     const pose = card.getByRole('checkbox', { name: 'Pose detection' }) as HTMLInputElement;
@@ -262,7 +262,6 @@ describe('live meter assistance', () => {
     const [action, { configuration }] = command.mock.calls[0];
     expect(action).toBe('signalConfigure');
     expect(configuration).toMatchObject({ poseDetection: true, poseMeterSearch: false, poseShotGrouping: true });
-    for (const key of ['PoseDetection', 'PoseMeterSearch', 'PoseShotGrouping']) expect(configuration).not.toHaveProperty(key);
   });
 
   it('keeps game edits and the live count separate across a failed save and retry', async () => {
@@ -299,7 +298,7 @@ describe('live meter assistance', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Discard changes' }));
     expect(input.value).toBe('5');
     const other = { ...state, selectedProfile: { ...state.selectedProfile, id: 'other' },
-      settings: { ...state.settings, pluginAssistance: { enabled: true, ConsecutiveMissesRequired: 1 } } };
+      settings: { ...state.settings, pluginAssistance: { enabled: true, consecutiveMissesRequired: 1 } } };
     view.rerender(<Workspace mode="live" state={other} status={state.status} command={command} />);
     expect(input.value).toBe('1');
     fireEvent.change(input, { target: { value: '20' } });
@@ -307,12 +306,11 @@ describe('live meter assistance', () => {
     await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
     const configuration = command.mock.calls[0][1].configuration;
     expect(configuration.consecutiveMissesRequired).toBe(20);
-    expect(configuration).not.toHaveProperty('ConsecutiveMissesRequired');
   });
 
-  it('supports Curve with Large and To The Side, hides Arrow 2 and button shooting, and migrates legacy style on load', async () => {
+  it('supports Curve with Large and To The Side and hides Arrow 2 and button shooting', async () => {
     const command = vi.fn().mockResolvedValue(null);
-    const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, style: 'curved', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
+    const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, shotMeterGraphic: 'Curve', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
     render(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
     expect(screen.getByRole('heading', { name: 'Game settings' })).toBeTruthy();
     const headings = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent);

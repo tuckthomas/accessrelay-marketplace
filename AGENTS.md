@@ -1,6 +1,7 @@
 # AccessRelay Marketplace — Agent Guide
 
 - **Plugin UI contract:** Plugins consume Studio's shared UI API (`GameUiHost.apiVersion === 1`) via `ui/host.ts` and bundle no copy of React or Studio's controls.
+- **No legacy backward-compatibility shims:** The user is the sole active user; do not add backward-compatibility shims, deprecated JSON field aliases, or version-migration fallbacks for old plugin releases. Only keep the user's current saved profiles working.
 - **Directory layout:** In `plugins/nba2k27/ui/`, keep all `.ts`/`.tsx` helper files at the **top level** of `ui/` (`build-ui.mjs` uses non-recursive `readdir(ui)`) and import siblings with `.js` extensions.
 - **UI design & accessibility rules:**
   - Use Studio shared primitives (`Button`, `Card`, `Disclosure`, `Field`, `Select`, `SelectableCard`, `ListRow`, `MetricGrid`, `MetricTile`, `DataTable`, `KeyValueList`, `StatusText`, `DirtyFormFooter`, `Toggle`, `Modal`, `Notice`).
