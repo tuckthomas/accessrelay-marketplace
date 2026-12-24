@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "sauron",
+  "version": "1.0.0",
+  "name": "Sauron",
+  "description": "Near-black and charcoal with molten orange buttons and dull gold accents. Changes colors only.",
+  "license": "0BSD",
+  "assets": [
+    {
+      "path": "theme/theme.json",
+      "kind": "theme",
+      "bytes": 2199,
+      "sha256": "a9110326030f5d07dafcb06157c757e5af375046d5203448be4a0b3e8e457d32"
+    }
+  ]
+}

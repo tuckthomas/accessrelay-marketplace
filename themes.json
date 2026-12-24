@@ -1,4 +1,22 @@
 {
   "schemaVersion": 1,
-  "entries": []
+  "entries": [
+    {
+      "id": "sauron",
+      "name": "Sauron",
+      "description": "Near-black and charcoal with molten orange buttons and dull gold accents. Changes colors only.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "theme",
+      "license": "0BSD",
+      "manifestPath": "packages/sauron/1.0.0/pack.json",
+      "manifestSha256": "5ebd5fdf632479845a6e8788e2dd96d7e9440a9cc5ae2474e84e90ddf46fd7cd",
+      "tags": [
+        "theme",
+        "dark"
+      ],
+      "coverPath": "packages/sauron/1.0.0/data/cover.jpg",
+      "coverSha256": "abb118ba99fbd84794077966936e468efa39a89900bab872f39438ac754ec987"
+    }
+  ]
 }
