@@ -27,7 +27,7 @@ Each listing in [the catalog](catalog.json) points to a specific package so deve
 - **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Marketplace page and check for updates.
 - **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
 - **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
-- **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It is built from source and is not listed in the catalog.
+- **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It needs a Studio version newer than 1.9.0-beta.63.
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
 
 ## Install an add-on

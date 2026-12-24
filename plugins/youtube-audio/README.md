@@ -2,7 +2,7 @@
 
 Paste a YouTube link in Studio and use its audio for a voice. The link box appears in **Voice → Your voices**, in **Create reference voice** and **Build from recordings**. Without this add-on, Studio only accepts files there.
 
-This add-on is not listed in the Marketplace. It needs a Studio version with runtime contract 21.
+Install it from **Marketplace** in Studio. It needs a Studio version newer than 1.9.0-beta.63 (runtime contract 21).
 
 The first use asks to download yt-dlp and Deno (68 MB). The package does not include them.
 

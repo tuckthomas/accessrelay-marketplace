@@ -22,6 +22,23 @@
       "nativeCode": true,
       "coverPath": "packages/nba2k27/2.1.57/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
+    },
+    {
+      "id": "youtube-audio",
+      "name": "YouTube links for Voice",
+      "description": "Paste a YouTube link to use its audio for a voice. Use your own videos or ones you have permission to use. YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Needs a Studio version newer than 1.9.0-beta.63. Not affiliated with YouTube.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/youtube-audio/1.0.0/pack.json",
+      "manifestSha256": "994a63d6681dcf9e3ec50e398474559a84a8f8a04a2230a18672d5626181fd6c",
+      "tags": [
+        "voice",
+        "youtube",
+        "audio"
+      ],
+      "nativeCode": true
     }
   ]
 }
