@@ -16,7 +16,7 @@
 
 AccessRelay Marketplace supplies the game add-ons for [AccessRelay Studio](https://github.com/tuckthomas/accessrelay-studio). An add-on can bring live on-screen detection, timed controller input, Lua scripts and model training for one game, and players keep their existing controller profiles.
 
-The [NBA 2K27](#nba-2k27) add-on shows how far that goes. It tracks the shot meter as it fills, times the release, reads the game's grade and can tune the timing for later shots. It also records each shot for review. 2K bans accounts for scripts that manipulate input and names no exception for any mode or for accessibility, so check the rules before you use it.
+The [NBA 2K27](#nba-2k27) add-on shows how far that goes. It tracks the shot meter as it fills, times the release, reads the game's grade and can tune the timing for later shots. It can also record each shot for review. 2K bans accounts for scripts that manipulate input and names no exception for any mode or for accessibility, so check the rules before you use it.
 
 Each listing in [the catalog](catalog.json) points to a specific package so developers can inspect the same files Studio loads.
 
