@@ -281,6 +281,7 @@ export const meterDefaults = {
   strokeCurve: 'cubicBezier', humanizationEnabled: false, jitterDistribution: 'gaussian',
   timingJitterMs: 3, tempoJitterMs: 3, fatTailProbability: 0.05,
   axisDriftMinPercent: 2, axisDriftMaxPercent: 6, microTremorPercent: 0.8, contextualDrift: 0.5,
+  controlPointJitter: 0.15, endHoldMinMs: 30, endHoldMaxMs: 90, useRecordedFlicks: false, recordedFlicks: [] as any[],
   autoOcrTiming: true, consecutiveMissesRequired: 2, gameBuild: '',
   poseDetection: true, poseMeterSearch: true, poseShotGrouping: true,
 };

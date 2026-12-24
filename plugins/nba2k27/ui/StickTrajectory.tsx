@@ -1,5 +1,12 @@
 import { React, useEffect, useState, Badge, Button, Card } from './host.js';
 
+export type RecordedFlickTemplate = {
+  id: string;
+  durationMs: number;
+  endHoldMs: number;
+  samples: Array<{ t: number; x: number; y: number }>;
+};
+
 export type StickVariation = {
   distribution: 'gaussian' | 'uniform';
   timingJitterMs: number;
@@ -9,6 +16,11 @@ export type StickVariation = {
   axisDriftMaxPercent: number;
   microTremorPercent: number;
   contextualDrift: number;
+  controlPointJitter?: number;
+  endHoldMinMs?: number;
+  endHoldMaxMs?: number;
+  useRecordedFlicks?: boolean;
+  recordedFlicks?: RecordedFlickTemplate[];
 };
 
 export type StickTrajectory = {
@@ -25,9 +37,11 @@ const curveLabels: Record<string, string> = {
   smootherstep: 'Smootherstep',
 };
 
-function evalCubicBezier(t: number, p1x = 0.42, p2x = 0.22): number {
+function evalCubicBezier(t: number, p1x = 0.42, p2x = 0.22, p1y = 0, p2y = 1): number {
   const c1x = Math.max(0.01, Math.min(0.99, p1x));
   const c2x = Math.max(0.01, Math.min(0.99, p2x));
+  const c1y = Math.max(0, Math.min(1, p1y));
+  const c2y = Math.max(0, Math.min(1, p2y));
   let lo = 0, hi = 1;
   for (let i = 0; i < 24; i++) {
     const u = (lo + hi) * 0.5;
@@ -36,11 +50,40 @@ function evalCubicBezier(t: number, p1x = 0.42, p2x = 0.22): number {
     if (x < t) lo = u; else hi = u;
   }
   const s = (lo + hi) * 0.5;
-  return 3 * (1 - s) * s * s + s * s * s;
+  const r = 1 - s;
+  return Math.max(0, Math.min(1, 3 * r * r * s * c1y + 3 * r * s * s * c2y + s * s * s));
+}
+
+function canonicalBezier(curve: string): [number, number, number, number] {
+  switch (curve) {
+    case 'cubicBezier': return [0.42, 0.0, 0.22, 1.0];
+    case 'smoothstep': return [0.33, 0.0, 0.67, 1.0];
+    case 'cubicEaseInOut': return [0.65, 0.0, 0.35, 1.0];
+    case 'smootherstep': return [0.45, 0.0, 0.55, 1.0];
+    default: return [0.33, 0.33, 0.67, 0.67];
+  }
+}
+
+function evaluateTemplate(tpl: RecordedFlickTemplate, u: number): number {
+  const samples = tpl.samples;
+  if (!samples || samples.length === 0) return u;
+  const t = Math.max(0, Math.min(1, u));
+  if (t <= samples[0].t) return samples[0].y;
+  if (t >= samples[samples.length - 1].t) return samples[samples.length - 1].y;
+  for (let i = 1; i < samples.length; i++) {
+    const b = samples[i];
+    if (t <= b.t) {
+      const a = samples[i - 1];
+      const span = b.t - a.t;
+      const f = span > 1e-9 ? (t - a.t) / span : 1;
+      return a.y + (b.y - a.y) * f;
+    }
+  }
+  return samples[samples.length - 1].y;
 }
 
 /** Matches VisionControllerAction.EvaluateCurve in AccessRelayStudio verbatim. */
-export function evaluateStrokeCurve(curve: string, u: number, bezierP1X = 0.42, bezierP2X = 0.22): number {
+export function evaluateStrokeCurve(curve: string, u: number, bezierP1X = 0.42, bezierP2X = 0.22, bezierP1Y = 0, bezierP2Y = 1): number {
   const t = Math.max(0, Math.min(1, u));
   if (t <= 0) return 0;
   if (t >= 1) return 1;
@@ -48,7 +91,7 @@ export function evaluateStrokeCurve(curve: string, u: number, bezierP1X = 0.42, 
     case 'smoothstep': return t * t * (3 - 2 * t);
     case 'smootherstep': return t * t * t * (t * (t * 6 - 15) + 10);
     case 'cubicEaseInOut': return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    case 'cubicBezier': return evalCubicBezier(t, bezierP1X, bezierP2X);
+    case 'cubicBezier': return evalCubicBezier(t, bezierP1X, bezierP2X, bezierP1Y, bezierP2Y);
     default: return t;
   }
 }
@@ -500,6 +543,11 @@ export type HumanizationPreviewProps = {
   fatTailProbability: number;
   microTremorPercent: number;
   contextualDrift: number;
+  controlPointJitter?: number;
+  endHoldMinMs?: number;
+  endHoldMaxMs?: number;
+  useRecordedFlicks?: boolean;
+  recordedFlicks?: RecordedFlickTemplate[];
 };
 
 export function HumanizationPreview(props: HumanizationPreviewProps) {
@@ -514,6 +562,11 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
     : 0;
   const tremor = enabled && Number.isFinite(props.microTremorPercent) ? Math.max(0, props.microTremorPercent) : 0;
   const contextDrift = enabled && Number.isFinite(props.contextualDrift) ? Math.max(0, Math.min(1, props.contextualDrift)) : 0;
+  const cpJitter = enabled && Number.isFinite(props.controlPointJitter) ? Math.max(0, Math.min(0.35, props.controlPointJitter!)) : 0;
+  const holdMin = Number.isFinite(props.endHoldMinMs) ? Math.max(0, props.endHoldMinMs!) : 0;
+  const holdMax = Number.isFinite(props.endHoldMaxMs) ? Math.max(0, props.endHoldMaxMs!) : 0;
+  const hasHoldSpread = enabled && holdMax > holdMin && holdMax >= 2;
+  const recorded = enabled && props.useRecordedFlicks && Array.isArray(props.recordedFlicks) ? props.recordedFlicks : [];
 
   // Shared SVG geometry (wide viewBox keeps 14px guardrail labels crisp and proportional)
   const W = 460, H = 240;
@@ -533,6 +586,10 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
   const tremorPts: string[] = [];
   let peakVel = 0;
   const tremorRng = mulberry32(9001);
+  // Deterministic Ornstein-Uhlenbeck damped random walk matching Studio's runtime correlation.
+  const phi = Math.exp(-1.5 / 10.0);
+  const ouSigma = Math.sqrt(Math.max(0, 1 - phi * phi));
+  let ouState = 0;
 
   for (let i = 0; i <= cSteps; i++) {
     const u = i / cSteps;
@@ -544,8 +601,10 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
     curvePts.push(`${i === 0 ? 'M' : 'L'} ${px} ${py}`);
     velPts.push(`${i === 0 ? 'M' : 'L'} ${px} ${cyVel(v).toFixed(1)}`);
     if (tremor > 0) {
+      const z = Math.sqrt(-2 * Math.log(Math.max(1e-9, tremorRng()))) * Math.cos(2 * Math.PI * tremorRng());
+      ouState = Math.max(-1.25, Math.min(1.25, phi * ouState + ouSigma * z * 0.48));
       const env = Math.sin(Math.PI * u);
-      const offset = (i === 0 || i === cSteps) ? 0 : ((tremorRng() * 2 - 1) * (tremor / 100) * 1.8 * env);
+      const offset = (i === 0 || i === cSteps) ? 0 : ouState * (tremor / 100) * 1.8 * env;
       const ty = Math.max(0, Math.min(1, y + offset));
       tremorPts.push(`${i === 0 ? 'M' : 'L'} ${px} ${cyPos(ty).toFixed(1)}`);
     }
@@ -557,6 +616,33 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
   const anchorX = cx(anchorU);
   const anchorY = cyPos(anchor);
   const tremorPath = tremorPts.join(' ');
+
+  const envelopePaths: string[] = [];
+  if (cpJitter > 0 && curve !== 'linear') {
+    const [bp1x, bp1y, bp2x, bp2y] = canonicalBezier(curve);
+    for (const shift of [-cpJitter * 0.65, cpJitter * 0.65]) {
+      const p1x = Math.max(0.08, Math.min(0.85, bp1x + shift));
+      const p2x = Math.max(0.10, Math.min(0.92, bp2x + shift));
+      const p1y = Math.max(0, Math.min(0.35, bp1y + cpJitter * 0.14));
+      const p2y = Math.max(0.65, Math.min(1, bp2y - cpJitter * 0.14));
+      const pts: string[] = [];
+      for (let i = 0; i <= 40; i++) {
+        const u = i / 40;
+        const y = evalCubicBezier(u, p1x, p2x, p1y, p2y);
+        pts.push(`${i === 0 ? 'M' : 'L'} ${cx(u).toFixed(1)} ${cyPos(y).toFixed(1)}`);
+      }
+      envelopePaths.push(pts.join(' '));
+    }
+  }
+
+  const templatePaths = recorded.slice(0, 8).map(tpl => {
+    const pts: string[] = [];
+    for (let i = 0; i <= 32; i++) {
+      const u = i / 32;
+      pts.push(`${i === 0 ? 'M' : 'L'} ${cx(u).toFixed(1)} ${cyPos(evaluateTemplate(tpl, u)).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  });
 
   const baseSpan = jitter > 0 ? Math.max(6, Math.ceil(jitter * 2.2)) : 6;
   const span = Math.min(30, baseSpan);
@@ -616,10 +702,10 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
         <div className="nba-hprev-head">
           <div className="nba-hprev-title">
             <span>Stick curve &amp; velocity</span>
-            <Badge tone="neutral">{curveLabel}</Badge>
+            <Badge tone="neutral">{recorded.length > 0 ? `Recorded replay · ${recorded.length} ${recorded.length === 1 ? 'flick' : 'flicks'}` : curveLabel}</Badge>
           </div>
           <span className="nba-hprev-readout">
-            Peak {peakVel.toFixed(2)}×{tremor > 0 ? ` · ±${tremor.toFixed(1)}% tremor` : ''}
+            Peak {peakVel.toFixed(2)}×{tremor > 0 ? ` · ±${tremor.toFixed(1)}% tremor` : ''}{hasHoldSpread ? ` · Hold ${Math.round(holdMin)}–${Math.round(holdMax)} ms` : ''}
           </span>
         </div>
         <svg
@@ -640,6 +726,12 @@ export function HumanizationPreview(props: HumanizationPreviewProps) {
           )}
           <path className="nba-hprev-vel-area" d={velAreaPath} />
           <path className="nba-hprev-vel-line" d={velLinePath} />
+          {envelopePaths.map((d, i) => (
+            <path key={`env-${i}`} className="nba-hprev-envelope" d={d} />
+          ))}
+          {templatePaths.map((d, i) => (
+            <path key={`tpl-${i}`} className="nba-hprev-template" d={d} />
+          ))}
           <path className="nba-hprev-curve" data-testid="humanization-curve-path" d={curvePath} />
           {tremorPath && <path className="nba-hprev-tremor" d={tremorPath} />}
           <circle className="nba-hprev-anchor" cx={anchorX} cy={anchorY} r={4.5} />

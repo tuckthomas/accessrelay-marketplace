@@ -1,18 +1,44 @@
 // Single scoped stylesheet for NBA 2K27-specific diagrams, overlays, and capture editors.
 // Uses exclusively Studio theme tokens (no hardcoded hex/rgb colors, no sub-14px text, unified radii).
 export const nbaPluginStyles = `
-.dribble-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: var(--space-6); align-items: start; }
-.dribble-card { width: 100%; user-select: none; }
-.dribble-card:not(:disabled) { cursor: grab; }
-.dribble-page.dragging, .dribble-page.dragging .dribble-card { cursor: grabbing; }
-.dribble-button { position: relative; min-width: 0; border-radius: var(--radius-md); }
-.dribble-button > .icon-button { position: absolute; right: var(--space-1); top: 50%; transform: translateY(-50%); }
-.dribble-button:has(> .icon-button) > .dribble-card { padding-right: var(--space-8, 48px); }
-.dribble-page.dragging [data-drop] { outline: 1px dashed var(--line-strong); outline-offset: 1px; }
-.dribble-page.dragging [data-drop].over { outline: 2px solid var(--accent); }
-.dribble-track { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-4); min-height: 96px; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-inset); }
-.dribble-step { display: flex; flex-direction: column; gap: var(--space-2); width: 176px; border-radius: var(--radius-md); }
-.dribble-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--accent); color: var(--on-accent); font-weight: var(--weight-semibold); }
+.dribble-builder-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.dribble-combo-list { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.dribble-combo-item { width: 100%; }
+.dribble-combo-meta { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; text-align: left; }
+.dribble-combo-meta strong { color: var(--ink); font-size: var(--text-base); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dribble-combo-meta small { color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dribble-combo-count { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--muted); }
+.dribble-editor-panel { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.dribble-editor-head { display: flex; align-items: end; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.dribble-editor-head > .field { flex: 1; min-width: 220px; }
+.dribble-editor-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.dribble-timeline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-inset); }
+.dribble-timeline-track { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.dribble-timeline-item { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface-raised); border: 1px solid var(--line); color: var(--ink); font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.dribble-timeline-wait { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.dribble-timeline-meta { color: var(--muted); font-size: var(--text-sm); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dribble-add-panel { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.dribble-add-label { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--ink); }
+.dribble-quick-add { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dribble-step-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.dribble-step-row { display: grid; grid-template-columns: 34px minmax(180px, 1.2fr) minmax(150px, 0.75fr) auto; gap: var(--space-3); align-items: end; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.dribble-step-num { width: 32px; height: 32px; margin-bottom: var(--space-1); border-radius: var(--radius-pill); background: var(--icon-bg); border: 1px solid var(--line); color: var(--accent); font-size: var(--text-sm); font-weight: var(--weight-bold); display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.dribble-step-move { min-width: 0; }
+.dribble-step-wait { min-width: 0; }
+.dribble-step-end { display: inline-flex; align-items: center; min-height: var(--control-height); padding: 0 var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+.dribble-step-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+.dribble-binding-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.dribble-binding-group-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); }
+.dribble-binding-row { display: grid; grid-template-columns: minmax(200px, 260px) minmax(200px, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.dribble-binding-label { display: flex; align-items: center; gap: var(--space-3); min-width: 0; flex-wrap: wrap; }
+.dribble-binding-label strong { color: var(--ink); font-size: var(--text-base); font-weight: var(--weight-semibold); }
+.dribble-binding-control { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.dribble-binding-actions { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; min-width: 0; }
+.dribble-ref-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.dribble-ref-item { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); min-width: 0; }
+.dribble-ref-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.dribble-ref-head strong { color: var(--ink); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.dribble-ref-item p { margin: 0; font-size: var(--text-sm); color: var(--muted); }
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); align-items: start; }
@@ -157,7 +183,14 @@ export const nbaPluginStyles = `
 .nba-hprev-vel-area { fill: var(--roi-feedback); opacity: 0.14; pointer-events: none; }
 .nba-hprev-vel-line { fill: none; stroke: var(--roi-feedback); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.85; pointer-events: none; }
 .nba-hprev-curve { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.nba-hprev-envelope { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: 0.28; stroke-dasharray: 4 3; pointer-events: none; }
+.nba-hprev-template { fill: none; stroke: var(--success); stroke-width: 1.5; opacity: 0.62; pointer-events: none; }
 .nba-hprev-tremor { fill: none; stroke: var(--warning); stroke-width: 1.4; opacity: 0.85; pointer-events: none; }
+.nba-flick-recorder { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.nba-flick-recorder-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.nba-flick-recorder-title { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--ink); }
+.nba-flick-recorder-count { margin: 0; font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.nba-flick-recorder-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .nba-hprev-anchor { fill: var(--accent); stroke: var(--surface-raised); stroke-width: 2; }
 .nba-hprev-bar { fill: var(--accent); opacity: 0.42; }
 .nba-hprev-bar-tail { fill: var(--warning); opacity: 0.72; }
@@ -199,6 +232,15 @@ export const nbaPluginStyles = `
   .meter-workflow .meter-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .meter-layout, .vision-capture-grid, .vision-review-grid, .vision-assistance-grid { grid-template-columns: minmax(0, 1fr); }
   .vision-aside { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .dribble-builder-layout { grid-template-columns: minmax(0, 1fr); }
+  .dribble-step-row { grid-template-columns: 34px minmax(0, 1fr); }
+  .dribble-step-wait, .dribble-step-end, .dribble-step-actions { grid-column: 1 / -1; }
+  .dribble-step-actions { justify-content: flex-start; }
+  .dribble-binding-row { grid-template-columns: minmax(0, 1fr); }
+  .dribble-binding-actions { justify-content: flex-start; }
+  .dribble-ref-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 880px) {
   .vision-context-grid { grid-template-columns: minmax(0, 1fr); }

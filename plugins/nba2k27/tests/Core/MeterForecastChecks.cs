@@ -51,6 +51,7 @@ internal static class MeterForecastChecks
         if (spikeErr > 3.5)
             throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
         CheckDynamicTempoScaling();
+        CheckOrganicMotionSettings();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
         var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
         var far = NbaMeterForecast.Predict(linear, 8, .9, 160, curved: false)!;
@@ -107,6 +108,42 @@ internal static class MeterForecastChecks
         if (Math.Abs(ev.ReferenceRate - before * 1.05) > 1e-6)
             throw new Exception($"Reference rate EMA mismatch: got {ev.ReferenceRate}, expected {before * 1.05}.");
         Console.WriteLine($"SUCCESS Dynamic tempo scaling: 0.75x={slowMs:F1} ms, 1.25x={fastMs:F1} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms, EMA ok.");
+    }
+
+    private static void CheckOrganicMotionSettings()
+    {
+        var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Organic", 78, 84, "Base", "A", "B", true, "Push");
+        var host = VisionSettings.Default;
+        var flick = new VisionStrokeTemplate("tpl1", 58, 44, [new(0, 0.01, 0), new(0.35, 0.04, 0.28), new(0.75, 0.03, 0.80), new(1, 0.02, 1)]);
+        var baseCfg = new NbaMeterSettings { HumanizationEnabled = true, ControlPointJitter = 0, EndHoldMinMs = 0, EndHoldMaxMs = 0 };
+        var organicCfg = baseCfg with
+        {
+            ControlPointJitter = 0.18,
+            EndHoldMinMs = 30,
+            EndHoldMaxMs = 90,
+            UseRecordedFlicks = true,
+            RecordedFlicks = [flick],
+        };
+        organicCfg.Validate();
+        if (baseCfg.Key(profile, host) != organicCfg.Key(profile, host))
+            throw new Exception("Organic motion settings or recorded flicks unexpectedly changed the saved shot Key.");
+        var variation = organicCfg.Action(profile, host).Variation ?? throw new Exception("Organic settings did not emit Variation.");
+        if (variation.ControlPointJitter != 0.18 || variation.EndHoldMinMs != 30 || variation.EndHoldMaxMs != 90
+            || !variation.PreferRecordedTemplates || variation.RecordedTemplates?.Count != 1)
+            throw new Exception($"Organic variation fields did not map cleanly: {variation}.");
+        foreach (var bad in new[]
+        {
+            organicCfg with { ControlPointJitter = 0.5 },
+            organicCfg with { EndHoldMinMs = 95, EndHoldMaxMs = 50 },
+            organicCfg with { EndHoldMaxMs = 350 },
+            organicCfg with { RecordedFlicks = [flick with { Samples = [new(0, 0, 0.5), new(0.5, 0, 0.7), new(0.8, 0, 0.9), new(1, 0, 1)] }] },
+        })
+        {
+            bool threw = false;
+            try { bad.Validate(); } catch (InvalidDataException) { threw = true; }
+            if (!threw) throw new Exception($"Invalid organic NbaMeterSettings was accepted: {bad}.");
+        }
+        Console.WriteLine("SUCCESS Organic motion settings validate, preserve shot Key, and forward control-point jitter, hold spread, and recorded flicks.");
     }
 
     private static void CheckRecordedMovement()

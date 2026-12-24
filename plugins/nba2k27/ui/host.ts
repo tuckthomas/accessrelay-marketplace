@@ -11,6 +11,7 @@ export let GameplayPreview: GameUiHost['GameplayPreview'];
 export let ControllerTrainer: GameUiHost['ControllerTrainer'];
 export let ProfilePicker: GameUiHost['ui']['ProfilePicker'];
 export let Select: GameUiHost['ui']['Select'];
+export let SelectGroup: GameUiHost['ui']['SelectGroup'];
 export let SelectOption: GameUiHost['ui']['SelectOption'];
 export let Input: GameUiHost['ui']['Input'];
 export let Slider: GameUiHost['ui']['Slider'];
@@ -46,7 +47,7 @@ export function bindHost(host: GameUiHost) {
   GameplayPreview = host.GameplayPreview;
   ControllerTrainer = host.ControllerTrainer;
   ({
-    ProfilePicker, Select, SelectOption, Input, Slider, Checkbox, Badge, Button, Card,
+    ProfilePicker, Select, SelectGroup, SelectOption, Input, Slider, Checkbox, Badge, Button, Card,
     DataTable, DirtyFormFooter, DiscardDialog, Disclosure, EmptyState, Field, Icon,
     KeyValueList, ListRow, MetricGrid, MetricTile, Modal, Notice, SelectableCard,
     StatusText, Tabs, Toggle, hasUnsavedChanges, useUnsavedChanges, humanize,

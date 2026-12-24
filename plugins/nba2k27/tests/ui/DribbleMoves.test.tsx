@@ -14,6 +14,13 @@ const binding = (control: string, luaScriptId: string | null = null) =>
 
 const names: Record<string, string> = { largeLeft: 'Lower left paddle', largeRight: 'Lower right paddle', smallLeft: 'Upper left paddle', a: 'A' };
 
+function selectValue(control: HTMLElement, value: string) {
+  fireEvent.keyDown(control, { key: 'ArrowDown' });
+  const option = screen.getAllByRole('option').find(item => item.getAttribute('data-value') === value);
+  if (!option) throw new Error('Missing select option: ' + value);
+  fireEvent.click(option);
+}
+
 // Answers the same commands as Studio's controller service, on one profile.
 function open({ scripts = [own], bindings = [], fail, live = {}, status = {}, settings = {} }: { scripts?: any[]; bindings?: any[]; fail?: string; live?: any; status?: any; settings?: any } = {}) {
   const command = vi.fn(), visionCommand = vi.fn();
@@ -43,33 +50,29 @@ function open({ scripts = [own], bindings = [], fail, live = {}, status = {}, se
   fireEvent.click(screen.getByRole('tab', { name: 'Dribble moves' }));
   return { command, profile: () => profile, changes: () => command.mock.calls.filter(call => call[0] !== 'luaGet') };
 }
+
 const save = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save moves' }));
   await waitFor(() => expect(screen.getByText('All changes saved')).toBeTruthy());
 };
 const loaded = () => waitFor(() => expect(screen.getByLabelText('Flick length (ms)')).toHaveProperty('disabled', false));
-const palette = (label: string) => within(screen.getByRole('group', { name: 'Moves and combos' })).getByRole('button', { name: new RegExp('^' + label + '(?: |$)') });
-const button = (control: string) => screen.getByRole('button', { name: new RegExp('^' + names[control] + ':') });
-const builder = () => within(screen.getByRole('group', { name: 'Combo steps' }));
-const steps = () => builder().queryAllByRole('button', { name: /^Step / }).map(item => item.getAttribute('aria-label'));
-// jsdom has no layout, so say which element is under the pointer.
-function drag(from: HTMLElement, to: HTMLElement | null, end: 'up' | 'escape' = 'up') {
-  document.elementFromPoint = () => to;
-  fireEvent.pointerDown(from, { button: 0, buttons: 1, clientX: 5, clientY: 5 });
-  fireEvent.pointerMove(window, { buttons: 1, clientX: 60, clientY: 60 });
-  if (end === 'escape') fireEvent.keyDown(window, { key: 'Escape' });
-  fireEvent.pointerUp(window, { clientX: 60, clientY: 60 });
-  fireEvent.click(document.body); // A browser ends a drag with a click.
-}
-const place = (label: string, control: string) => { fireEvent.click(palette(label)); fireEvent.click(button(control)); };
+const assignmentSelect = (control: string) => screen.getByRole('combobox', { name: `${names[control]} assignment` });
+const quickAdd = (label: string) => within(screen.getByRole('group', { name: 'Add a move to combo' })).getByRole('button', { name: `Add ${label} to combo` });
+const stepList = () => within(screen.getByRole('list', { name: 'Combo steps' }));
+const stepMoveSelect = (index: number) => stepList().getByRole('combobox', { name: `Step ${index + 1} move` });
+const stepMoves = () => stepList().queryAllByRole('combobox', { name: /^Step \d+ move$/ }).map(item => item.textContent?.trim());
 const bound = (profile: any, id: string) => profile.bindings.filter((item: any) => item.script === 'lua' && item.luaScriptId === id).map((item: any) => item.control);
 const script = (file: string, more = {}) => ({ id: move(file).id, name: move(file).label, source: move(file).source, tuning: {}, ...more });
 
-it('drags a move onto a button and saves it to the controller profile', async () => {
+it('has no drag-and-drop drop zones anywhere on the page', () => {
+  open();
+  expect(document.querySelectorAll('[data-drop]')).toHaveLength(0);
+});
+
+it('assigns a single move from its dropdown and saves it to the controller profile', async () => {
   const page = open({ bindings: [binding('a', 'own')] });
   expect(screen.getByText(/2K bans accounts/)).toBeTruthy();
-  drag(palette('Crossover'), button('largeLeft'));
-  expect(button('largeLeft').getAttribute('aria-label')).toBe('Lower left paddle: Crossover');
+  selectValue(assignmentSelect('largeLeft'), move('crossover').id);
   expect(page.changes()).toHaveLength(0);
   fireEvent.change(screen.getByLabelText('Flick length (ms)'), { target: { value: '80' } });
   await save();
@@ -81,53 +84,26 @@ it('drags a move onto a button and saves it to the controller profile', async ()
   expect(page.changes()).toHaveLength(2);
 });
 
-it('assigns with two clicks, for a keyboard or touch', async () => {
-  const page = open();
-  fireEvent.click(palette('Spin'));
-  expect(screen.getByText('Spin is picked up. Now choose a button for it.')).toBeTruthy();
-  fireEvent.click(button('smallLeft'));
-  await save();
-  expect(bound(page.profile(), move('spin').id)).toEqual(['smallLeft']);
-});
-
-it('leaves everything alone when a drag is cancelled or misses', () => {
-  open();
-  drag(palette('Crossover'), button('largeLeft'), 'escape');
-  drag(palette('Crossover'), null);
-  expect(button('largeLeft').getAttribute('aria-label')).toBe('Lower left paddle: Normal input');
-  expect(screen.getByText('All changes saved')).toBeTruthy();
-});
-
 it('does not take a button from another script', () => {
   open({ bindings: [binding('a', 'own')] });
-  expect(button('a').getAttribute('aria-label')).toBe('A: My script');
-  expect(button('a')).toHaveProperty('disabled', true);
-  drag(palette('Crossover'), button('a'));
-  expect(screen.getByText('A already runs My script. Free it in Controller first.')).toBeTruthy();
+  expect(assignmentSelect('a')).toHaveProperty('disabled', true);
+  expect(screen.getByText('Free this button in Controller first.')).toBeTruthy();
   expect(screen.getByText('All changes saved')).toBeTruthy();
 });
 
-it('swaps two moves by dragging one button onto the other', async () => {
-  const page = open({ scripts: [script('crossover'), script('spin')], bindings: [binding('largeLeft', move('crossover').id), binding('largeRight', move('spin').id)] });
-  await loaded();
-  drag(button('largeLeft'), button('largeRight'));
-  await save();
-  expect(bound(page.profile(), move('crossover').id)).toEqual(['largeRight']);
-  expect(bound(page.profile(), move('spin').id)).toEqual(['largeLeft']);
-});
-
-it('manages moves that are already in the profile, with their saved settings', async () => {
+it('loads saved tuning and moves an assignment to another paddle', async () => {
   const saved = script('crossover', { tuning: { 'flick-ms': 45 }, origin: { packId: 'nba2k27-dribble-moves' } });
   const page = open({ scripts: [saved], bindings: [binding('largeLeft', saved.id)] });
   await waitFor(() => expect(screen.getByLabelText('Flick length (ms)')).toHaveProperty('value', '45'));
-  drag(button('largeLeft'), button('smallLeft'));
+  selectValue(assignmentSelect('largeLeft'), '');
+  selectValue(assignmentSelect('smallLeft'), saved.id);
   fireEvent.change(screen.getByLabelText('Flick length (ms)'), { target: { value: '90' } });
   await save();
   expect(page.profile().luaScripts[0]).toMatchObject({ ...saved, tuning: { 'flick-ms': 90 } });
   expect(bound(page.profile(), saved.id)).toEqual(['smallLeft']);
 });
 
-it('removes a move that is no longer used, but keeps a copy the player edited', async () => {
+it('removes an unedited move when cleared, but keeps a copy the player edited', async () => {
   const edited = script('spin', { source: 'wait(9)' });
   const page = open({ scripts: [script('crossover'), edited], bindings: [binding('largeLeft', move('crossover').id), binding('largeRight', edited.id)] });
   await loaded();
@@ -138,68 +114,94 @@ it('removes a move that is no longer used, but keeps a copy the player edited', 
   expect(page.profile().bindings.every((item: any) => item.script === 'passthrough')).toBe(true);
 });
 
-it('builds a combo by dragging moves, and puts it on a button', async () => {
+it('builds, reorders, duplicates, swaps, and assigns a combo without drag and drop', async () => {
   const page = open();
-  fireEvent.click(screen.getByRole('button', { name: 'New combo' }));
-  const track = () => screen.getByRole('group', { name: 'Combo steps' });
-  drag(palette('Crossover'), track());
-  drag(palette('Spin'), track());
-  drag(palette('Hesitation'), builder().getByRole('button', { name: 'Step 1: Crossover' }));
-  expect(steps()).toEqual(['Step 1: Hesitation', 'Step 2: Crossover', 'Step 3: Spin']);
-  drag(builder().getByRole('button', { name: 'Step 1: Hesitation' }), track());
-  expect(steps()).toEqual(['Step 1: Crossover', 'Step 2: Spin', 'Step 3: Hesitation']);
+  fireEvent.click(screen.getAllByRole('button', { name: 'New combo' })[0]);
+  expect(document.querySelectorAll('[data-drop]')).toHaveLength(0);
+  fireEvent.click(quickAdd('Crossover'));
+  fireEvent.click(quickAdd('Spin'));
+  fireEvent.click(quickAdd('Hesitation'));
+  expect(stepMoves()).toEqual(['Crossover', 'Spin', 'Hesitation']);
+
+  // Swap step 2's move inline using the accessible select.
+  selectValue(stepMoveSelect(1), 'behind-back');
+  expect(stepMoves()).toEqual(['Crossover', 'Behind the back', 'Hesitation']);
+
+  // Reorder with Up and Down buttons.
+  fireEvent.click(stepList().getByRole('button', { name: 'Move step 3 up' }));
+  expect(stepMoves()).toEqual(['Crossover', 'Hesitation', 'Behind the back']);
+  fireEvent.click(stepList().getByRole('button', { name: 'Move step 1 down' }));
+  expect(stepMoves()).toEqual(['Hesitation', 'Crossover', 'Behind the back']);
+
+  // Duplicate and remove steps.
+  fireEvent.click(stepList().getByRole('button', { name: 'Duplicate step 2' }));
+  expect(stepMoves()).toEqual(['Hesitation', 'Crossover', 'Crossover', 'Behind the back']);
+  fireEvent.click(stepList().getByRole('button', { name: 'Remove step 3' }));
+  expect(stepMoves()).toEqual(['Hesitation', 'Crossover', 'Behind the back']);
+
   fireEvent.change(screen.getByLabelText('Wait after step 1 (ms)'), { target: { value: '250' } });
   fireEvent.change(screen.getByLabelText('Combo name'), { target: { value: 'Ankle breaker' } });
-  drag(palette('Ankle breaker'), button('largeLeft'));
+  selectValue(assignmentSelect('largeLeft'), comboIds[0]);
   await save();
+
   const [added] = page.profile().luaScripts.filter((item: any) => item.id !== 'own');
   expect(added.name).toBe('Dribble Moves · Ankle breaker');
-  expect(added.source).toContain('local steps = {\n    { "crossover", 250 },\n    { "spin", 120 },\n    { "hesitation", 120 },\n}\n');
+  expect(added.source).toContain('local steps = {\n    { "hesitation", 250 },\n    { "crossover", 120 },\n    { "behind-back", 120 },\n}\n');
   expect(bound(page.profile(), added.id)).toEqual(['largeLeft']);
 });
 
-it('reopens a saved combo, edits it without a mouse, and deletes it', async () => {
+it('reopens a saved combo, duplicates it, edits it, and deletes both', async () => {
   const combo = { id: comboIds[0], name: 'Dribble Moves · Mine', source: writeCombo([{ move: 'crossover', wait: 90 }, { move: 'spin', wait: 70 }]), tuning: {} };
   const page = open({ scripts: [own, combo], bindings: [binding('largeLeft', combo.id)] });
   await loaded();
-  expect(button('largeLeft').getAttribute('aria-label')).toBe('Lower left paddle: Mine');
-  fireEvent.click(palette('Mine'));
-  expect(steps()).toEqual(['Step 1: Crossover', 'Step 2: Spin']);
-  fireEvent.click(screen.getByRole('button', { name: 'Move step 2 earlier' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove step 2' }));
-  fireEvent.click(palette('Stepback'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add Stepback' }));
+  expect(stepMoves()).toEqual(['Crossover', 'Spin']);
+  fireEvent.click(screen.getByRole('button', { name: 'Move step 2 up' }));
+  expect(stepMoves()).toEqual(['Spin', 'Crossover']);
+  // WaitField should stay synced after reordering.
+  expect(screen.getByLabelText('Wait after step 1 (ms)')).toHaveProperty('value', '70');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+  expect(screen.getByLabelText('Combo name')).toHaveProperty('value', 'Mine copy');
   await save();
-  expect(readCombo(page.profile().luaScripts.find((item: any) => item.id === combo.id).source)).toEqual([{ move: 'spin', wait: 70 }, { move: 'stepback', wait: 120 }]);
+  expect(page.profile().luaScripts.filter((item: any) => item.id !== 'own')).toHaveLength(2);
+
+  const savedCombo = page.profile().luaScripts.find((item: any) => item.id === combo.id);
+  expect(readCombo(savedCombo.source)).toEqual([{ move: 'spin', wait: 70 }, { move: 'crossover', wait: 90 }]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete combo' }));
+  await waitFor(() => expect(screen.getByLabelText('Combo name')).toHaveProperty('value', 'Mine'));
   fireEvent.click(screen.getByRole('button', { name: 'Delete combo' }));
   await save();
   expect(page.profile().luaScripts).toEqual([own]);
   expect(bound(page.profile(), combo.id)).toEqual([]);
 });
 
-it('does not save an empty combo, and keeps held moves out of combos', () => {
+it('blocks saving an empty combo and keeps standalone moves out of combo quick-add', () => {
   open();
-  fireEvent.click(screen.getByRole('button', { name: 'New combo' }));
-  drag(palette('Size up'), screen.getByRole('group', { name: 'Combo steps' }));
-  expect(screen.getByText('Size up can’t be part of a combo.')).toBeTruthy();
-  expect(steps()).toEqual([]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'New combo' })[0]);
+  const addGroup = within(screen.getByRole('group', { name: 'Add a move to combo' }));
+  expect(addGroup.queryByRole('button', { name: 'Add Size up to combo' })).toBeNull();
+  expect(addGroup.queryByRole('button', { name: 'Add Escape to combo' })).toBeNull();
+  expect(addGroup.queryByRole('button', { name: 'Add Breakdown to combo' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Save moves' })).toHaveProperty('disabled', true);
   expect(screen.getByText('Add a move to “Combo 1”, or delete it.')).toBeTruthy();
 });
 
-it('leaves a combo whose Lua was rewritten to the script editor', async () => {
+it('leaves a combo whose Lua was rewritten to the script editor while still allowing assignment', async () => {
   const combo = { id: comboIds[0], name: 'Dribble Moves · Mine', source: 'wait(1)', tuning: {} };
-  open({ scripts: [combo] });
+  const page = open({ scripts: [combo] });
   await loaded();
-  fireEvent.click(palette('Mine'));
   expect(screen.getByText(/Its Lua was changed in Controller/)).toBeTruthy();
-  expect(screen.queryByRole('group', { name: 'Combo steps' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Combo steps' })).toBeNull();
+  selectValue(assignmentSelect('largeLeft'), combo.id);
+  await save();
+  expect(bound(page.profile(), combo.id)).toEqual(['largeLeft']);
 });
 
 it('warns about the shot button and about a running Auto-assistance, and starts scripts from here', () => {
   const page = open({ live: { connected: true }, status: { output: { armed: true } }, settings: { pluginAssistance: { enabled: true, inputMode: 'rhythm', trigger: 'largeRight' } } });
   expect(screen.queryByText(/also your Auto-assistance shot button/)).toBeNull();
-  place('Crossover', 'largeRight');
+  selectValue(assignmentSelect('largeRight'), move('crossover').id);
   expect(screen.getByText(/Lower right paddle is also your Auto-assistance shot button/)).toBeTruthy();
   expect(screen.getByText(/Saving turns Auto-assistance off/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Start controller and run scripts' }));
@@ -208,10 +210,10 @@ it('warns about the shot button and about a running Auto-assistance, and starts 
 
 it('keeps the choices when Studio cannot save, and discards them on request', async () => {
   open({ fail: 'luaSave' });
-  place('Crossover', 'largeLeft');
+  selectValue(assignmentSelect('largeLeft'), move('crossover').id);
   fireEvent.click(screen.getByRole('button', { name: 'Save moves' }));
   await screen.findByText('Studio could not save that.');
   expect(screen.getByText('Unsaved changes')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Discard edits' }));
-  expect(button('largeLeft').getAttribute('aria-label')).toBe('Lower left paddle: Normal input');
+  expect(assignmentSelect('largeLeft').textContent).toContain('Normal input');
 });

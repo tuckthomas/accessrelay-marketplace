@@ -47,6 +47,12 @@ internal sealed record NbaMeterSettings
     public double AxisDriftMaxPercent { get; init; } = 6.0;
     public double MicroTremorPercent { get; init; } = 0.8;
     public double ContextualDrift { get; init; } = 0.5;
+    public double ControlPointJitter { get; init; } = 0.15;
+    public double EndHoldMinMs { get; init; } = 30;
+    public double EndHoldMaxMs { get; init; } = 90;
+    public bool UseRecordedFlicks { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public VisionStrokeTemplate[]? RecordedFlicks { get; init; }
     internal static readonly string[] StrokeCurves = ["", "linear", "smoothstep", "cubicEaseInOut", "cubicBezier", "smootherstep"];
     internal static readonly string[] JitterDistributions = ["gaussian", "uniform"];
     internal VisionStrokeCurve EffectiveStrokeCurve => StrokeCurve switch
@@ -78,6 +84,11 @@ internal sealed record NbaMeterSettings
         AxisDriftMax = AxisDriftMaxPercent / 100.0,
         MicroTremor = MicroTremorPercent / 100.0,
         ContextualDrift = ContextualDrift,
+        ControlPointJitter = ControlPointJitter,
+        EndHoldMinMs = EndHoldMinMs,
+        EndHoldMaxMs = EndHoldMaxMs,
+        PreferRecordedTemplates = UseRecordedFlicks && RecordedFlicks is { Length: > 0 },
+        RecordedTemplates = RecordedFlicks,
     };
     public bool AutoOcrTiming { get; init; } = true;
     public int ConsecutiveMissesRequired { get; init; } = 2;
@@ -153,6 +164,12 @@ internal sealed record NbaMeterSettings
             || AxisDriftMinPercent > AxisDriftMaxPercent
             || !Between(MicroTremorPercent, 0, 5)
             || !Between(ContextualDrift, 0, 1)
+            || !Between(ControlPointJitter, 0, 0.35)
+            || !Between(EndHoldMinMs, 0, 250)
+            || !Between(EndHoldMaxMs, 0, 300)
+            || EndHoldMinMs > EndHoldMaxMs
+            || (EndHoldMaxMs > 0 && EndHoldMaxMs < 2)
+            || RecordedFlicks is { Length: > 32 }
             || GameBuild is null || GameBuild.Length > 80 || GameBuild.Any(char.IsControl)
             || CalibratedWidth is < 0 or > 16384 || CalibratedHeight is < 0 or > 16384
             || Results is null || Results.Length > 64 || Results.Any(r => r is null || r.ReceiptId <= 0 || r.Key is null || r.Key.Length != 64 || r.RunId is null || r.RunId.Length != 32 || r.Width is <= 0 or > 16384 || r.Height is <= 0 or > 16384
@@ -162,6 +179,14 @@ internal sealed record NbaMeterSettings
                 || r.EffectiveStrokeDurationMs is { } duration && !Between(duration, 8, 500)
                 || r.ShotType is not (null or "rhythm" or "timing") || (r.ShotType == "timing" && r.Tempo != "none")))
             throw new InvalidDataException("Choose supported meter, input and calibration settings.");
+        if (RecordedFlicks is { } flicks)
+        {
+            foreach (var flick in flicks)
+            {
+                if (flick is null) throw new InvalidDataException("A recorded flick template is missing.");
+                flick.Validate();
+            }
+        }
     }
     internal string Key(Nba2K27ShotProfile profile, VisionSettings settings)
     {

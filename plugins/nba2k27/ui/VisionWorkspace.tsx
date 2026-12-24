@@ -75,6 +75,8 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
         isSaved={(props.state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === props.state?.selectedProfile?.id ? props.state?.selectedFingerprint : ''}
         settings={props.state?.settings}
+        status={s}
+        command={props.command}
         assistance={props.state?.assistance}
         supportsProfileControls={props.state?.supportsProfileControls}
         saveControlsOnCreate={method === 'meter'}

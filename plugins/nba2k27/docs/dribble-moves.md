@@ -11,8 +11,9 @@ each move still needs ten tries per hand in Practice.
 ## Put moves on buttons
 
 1. Open the NBA 2K27 add-on in Studio and choose **Dribble moves**.
-2. Drag a move onto a controller button. Or click the move, then click the button, which also works with a keyboard and
-   touch. Drag from one button to another to swap them, and choose the X to remove a move.
+2. In **Button assignments**, open the dropdown next to any paddle, button, bumper, or stick control and choose a single
+   move or one of your combos. Choose **Clear** to return a control to normal input. Every control works with a mouse,
+   keyboard, switch scanner, voice commands, or touch—no drag-and-drop required.
 3. Choose **Save moves**. The moves join your current controller profile. Its other scripts and buttons stay as they are.
 4. Choose **Start controller and run scripts**.
 
@@ -22,12 +23,16 @@ when you remove it from its button.
 
 ## Build a combo
 
-1. Choose **New combo**, and name it.
-2. Drag moves into the builder in the order you want. Drag a step, or use its arrows, to change its place.
-3. Set the wait after each step, then drag the combo onto a button and save.
+1. In **Combo builder**, choose **New combo**, and name it.
+2. Click or press Enter on any **Add a move** button to append it to your combo.
+3. For each step, use its dropdown to swap the move, edit the wait time (in ms) after the step, or use **Up**, **Down**,
+   **Duplicate**, and **Remove** to reorder and edit.
+4. Use **Duplicate** at the top of a combo to clone it, then assign the combo from **Button assignments** and choose
+   **Save moves**.
 
-A profile holds up to 8 combos of up to 12 moves. Escape, Breakdown and Size up can't be part of one. Each combo is an
-ordinary Lua script. If you change its Lua in Controller, the page stops editing it so your work is not lost.
+A profile holds up to 8 combos of up to 12 moves. Escape, Breakdown and Size up are standalone moves and can be assigned
+directly in **Button assignments**. Each combo is an ordinary Lua script. If you change its Lua in Controller, the page
+stops editing it so your work is not lost.
 
 | Move | What it sends, with the ball in the right hand | In Practice, right / left |
 | --- | --- | --- |

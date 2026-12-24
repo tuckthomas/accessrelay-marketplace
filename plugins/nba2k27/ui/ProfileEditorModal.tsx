@@ -1,9 +1,9 @@
 import {
-  React, useRef, useState, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
-  Select, SelectOption, Slider, Toggle, useUnsavedChanges,
+  React, useEffect, useRef, useState, Badge, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
+  Select, SelectOption, Slider, StatusText, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
-import { HumanizationPreview } from './StickTrajectory.js';
+import { HumanizationPreview, type RecordedFlickTemplate } from './StickTrajectory.js';
 import {
   DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, LAST_NAME_MODES, MAX_LAST_NAME_LENGTH, MAX_NICKNAME_LENGTH, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, POSITIONS,
   findGoatBuild, formatFeetInches, inferProfileName, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
@@ -22,8 +22,8 @@ function normalizeBuildType(value: unknown): BuildType {
   return value === 'goat' ? 'goat' : 'custom';
 }
 
-export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
-  profile: any; isSaved: boolean; fingerprint: string; settings?: any; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
+export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, status, command, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
+  profile: any; isSaved: boolean; fingerprint: string; settings?: any; status?: any; command?: (action: string, args?: any) => Promise<any>; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
 }) {
   const initialBuildType = normalizeBuildType(profile.buildType);
   const initialGoatPreset = initialBuildType === 'goat'
@@ -73,6 +73,11 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     axisDriftMaxPercent: baseConfig.axisDriftMaxPercent,
     microTremorPercent: baseConfig.microTremorPercent,
     contextualDrift: baseConfig.contextualDrift,
+    controlPointJitter: baseConfig.controlPointJitter ?? 0.15,
+    endHoldMinMs: baseConfig.endHoldMinMs ?? 30,
+    endHoldMaxMs: baseConfig.endHoldMaxMs ?? 90,
+    useRecordedFlicks: !!baseConfig.useRecordedFlicks,
+    recordedFlicks: (Array.isArray(baseConfig.recordedFlicks) ? baseConfig.recordedFlicks : []) as RecordedFlickTemplate[],
   };
 
   const [p, setP] = useState(baselineProfile);
@@ -83,8 +88,35 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const [wingspanInches, setWingspanInches] = useState(initialWingspan.inches);
   const [controls, setControls] = useState(initialControls);
   const [humanization, setHumanization] = useState(initialHumanization);
+  const [captureError, setCaptureError] = useState('');
+  const [captureBusy, setCaptureBusy] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
+  const strokeCapture = status?.strokeCapture;
+  const capturingFlicks = !!strokeCapture?.active;
+  const capturingRef = useRef(capturingFlicks);
+  capturingRef.current = capturingFlicks;
+
+  function mergeFlicks(existing: RecordedFlickTemplate[], incoming?: RecordedFlickTemplate[]): RecordedFlickTemplate[] {
+    if (!Array.isArray(incoming) || incoming.length === 0) return existing;
+    const seen = new Set(existing.map(t => t.id));
+    const added = incoming.filter(t => t && t.id && !seen.has(t.id));
+    if (added.length === 0) return existing;
+    return [...existing, ...added].slice(0, 32);
+  }
+
+  useEffect(() => {
+    const incoming = strokeCapture?.templates as RecordedFlickTemplate[] | undefined;
+    if (!Array.isArray(incoming) || incoming.length === 0) return;
+    setHumanization(old => {
+      const merged = mergeFlicks(old.recordedFlicks, incoming);
+      return merged === old.recordedFlicks ? old : { ...old, recordedFlicks: merged };
+    });
+  }, [strokeCapture?.count]);
+
+  useEffect(() => () => {
+    if (capturingRef.current && command) void command('strokeCaptureStop').catch(() => {});
+  }, [command]);
   const lastGoatId = useRef(initialGoatPreset?.id ?? DEFAULT_GOAT_BUILD_ID);
   const customDraft = useRef<{
     position: PositionCode; feet: string; inches: string; wingspanFeet: string; wingspanInches: string;
@@ -144,14 +176,46 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     || humanization.axisDriftMaxPercent > 20
     || humanization.axisDriftMinPercent > humanization.axisDriftMaxPercent
   );
+  const holdSpreadInvalid = humanizationVisible && (
+    !Number.isFinite(humanization.endHoldMinMs)
+    || !Number.isFinite(humanization.endHoldMaxMs)
+    || humanization.endHoldMinMs < 0
+    || humanization.endHoldMinMs > 250
+    || humanization.endHoldMaxMs < 0
+    || humanization.endHoldMaxMs > 300
+    || humanization.endHoldMinMs > humanization.endHoldMaxMs
+    || (humanization.endHoldMaxMs > 0 && humanization.endHoldMaxMs < 2)
+  );
   const jitterInvalid = humanizationVisible && (
     !Number.isFinite(humanization.timingJitterMs) || humanization.timingJitterMs < 0 || humanization.timingJitterMs > 15
     || !Number.isFinite(humanization.tempoJitterMs) || humanization.tempoJitterMs < 0 || humanization.tempoJitterMs > 15
     || !Number.isFinite(humanization.fatTailProbability) || humanization.fatTailProbability < 0 || humanization.fatTailProbability > 0.25
     || !Number.isFinite(humanization.microTremorPercent) || humanization.microTremorPercent < 0 || humanization.microTremorPercent > 5
     || !Number.isFinite(humanization.contextualDrift) || humanization.contextualDrift < 0 || humanization.contextualDrift > 1
+    || !Number.isFinite(humanization.controlPointJitter) || humanization.controlPointJitter < 0 || humanization.controlPointJitter > 0.35
   );
-  const saveBlocked = locked || (operation === 'edit' && (driftInvalid || jitterInvalid));
+  const saveBlocked = locked || (operation === 'edit' && (driftInvalid || holdSpreadInvalid || jitterInvalid));
+
+  async function toggleFlickCapture() {
+    if (!command) return;
+    setCaptureBusy(true); setCaptureError('');
+    try {
+      const reply = await command(capturingFlicks ? 'strokeCaptureStop' : 'strokeCaptureStart');
+      if (Array.isArray(reply?.templates) && reply.templates.length > 0) {
+        setHumanization(old => ({ ...old, recordedFlicks: mergeFlicks(old.recordedFlicks, reply.templates) }));
+      }
+    } catch (e) {
+      setCaptureError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaptureBusy(false);
+    }
+  }
+
+  async function clearFlicks() {
+    setCaptureError('');
+    setHumanization(old => ({ ...old, recordedFlicks: [], useRecordedFlicks: false }));
+    if (command) await command('strokeCaptureClear').catch(() => {});
+  }
   const availableCurves: readonly [string, string][] =
     initialHumanization.strokeCurve === 'linear' || humanization.strokeCurve === 'linear'
       ? [...curveOptions, ['linear', 'Linear (legacy)']]
@@ -489,6 +553,11 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
                     fatTailProbability={Number.isFinite(humanization.fatTailProbability) ? humanization.fatTailProbability : 0}
                     microTremorPercent={Number.isFinite(humanization.microTremorPercent) ? humanization.microTremorPercent : 0}
                     contextualDrift={Number.isFinite(humanization.contextualDrift) ? humanization.contextualDrift : 0}
+                    controlPointJitter={Number.isFinite(humanization.controlPointJitter) ? humanization.controlPointJitter : 0}
+                    endHoldMinMs={Number.isFinite(humanization.endHoldMinMs) ? humanization.endHoldMinMs : 0}
+                    endHoldMaxMs={Number.isFinite(humanization.endHoldMaxMs) ? humanization.endHoldMaxMs : 0}
+                    useRecordedFlicks={!!humanization.useRecordedFlicks}
+                    recordedFlicks={humanization.recordedFlicks}
                   />
 
                   <Toggle
@@ -545,6 +614,59 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
                         disabled={busy || locked || !humanization.humanizationEnabled}
                         onChange={e => editHumanization('contextualDrift', e.target.value === '' ? NaN : +e.target.value / 100)} />
                     </Field>
+                    <Field label="Curve shape spread · %" info="Randomizes the interior Bezier control points per shot so some flicks ramp earlier (front-loaded) and others later (back-loaded) while keeping the release anchor exact.">
+                      <Input type="number" min={0} max={35} step={1}
+                        value={Math.round((humanization.controlPointJitter ?? 0) * 100)}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('controlPointJitter', e.target.value === '' ? NaN : +e.target.value / 100)} />
+                    </Field>
+                    <Field label="Hold spread min · ms" info="Lower bound for the post-release full-up hold phase. Varies independently from shot timing (typical 30–90 ms with a slight right skew).">
+                      <Input type="number" min={0} max={250} step={1}
+                        aria-invalid={holdSpreadInvalid}
+                        value={humanization.endHoldMinMs}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('endHoldMinMs', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="Hold spread max · ms" info="Upper bound for the post-release full-up hold phase."
+                      hint={holdSpreadInvalid ? 'Max must be between Min and 300 ms (or 0 to disable).' : undefined}>
+                      <Input type="number" min={0} max={300} step={1}
+                        aria-invalid={holdSpreadInvalid}
+                        value={humanization.endHoldMaxMs}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('endHoldMaxMs', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                  </div>
+
+                  <div className="nba-flick-recorder">
+                    <div className="nba-flick-recorder-head">
+                      <p className="nba-flick-recorder-title">Recorded human flicks</p>
+                      <Badge tone={humanization.recordedFlicks.length >= 10 ? 'success' : 'neutral'}>
+                        {`${humanization.recordedFlicks.length} / 20 flicks`}
+                      </Badge>
+                    </div>
+                    <Toggle
+                      label="Replay recorded physical flicks"
+                      description="Randomly picks a real captured flick per shot and time-stretches it to match the live shot speed."
+                      checked={!!humanization.useRecordedFlicks}
+                      disabled={busy || locked || humanization.recordedFlicks.length === 0}
+                      onChange={checked => editHumanization('useRecordedFlicks', checked)}
+                    />
+                    <p className="nba-flick-recorder-count">
+                      {humanization.recordedFlicks.length} / 20 flicks captured · Recommended: 10–20 real flicks
+                    </p>
+                    {strokeCapture?.message && <StatusText live={capturingFlicks}>{strokeCapture.message}</StatusText>}
+                    {captureError && <Notice tone="danger">{captureError}</Notice>}
+                    <div className="nba-flick-recorder-actions">
+                      <Button variant={capturingFlicks ? 'danger' : 'secondary'} disabled={busy || locked || captureBusy || !command}
+                        onClick={() => void toggleFlickCapture()}>
+                        <Icon name={capturingFlicks ? 'stop' : 'radio'} size={16} />
+                        {capturingFlicks ? 'Stop recording' : 'Record physical flicks'}
+                      </Button>
+                      <Button variant="ghost" disabled={busy || locked || captureBusy || humanization.recordedFlicks.length === 0}
+                        onClick={() => void clearFlicks()}>
+                        <Icon name="trash" size={16} />Clear flicks
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </Disclosure>

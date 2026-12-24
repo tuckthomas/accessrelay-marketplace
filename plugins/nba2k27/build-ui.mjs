@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -21,12 +21,16 @@ if (diagnostics.length) {
     getCanonicalFileName: f => f, getCurrentDirectory: () => root, getNewLine: () => '\n' }));
   process.exit(1);
 }
-await mkdir(path.join(root, 'dist/ui'), { recursive: true });
+const outDir = path.join(root, 'dist/ui');
+await mkdir(outDir, { recursive: true });
+for (const existing of await readdir(outDir)) {
+  if (existing.endsWith('.js')) await unlink(path.join(outDir, existing));
+}
 for (const name of files.filter(name => !name.endsWith('.d.ts'))) {
   const result = ts.transpileModule(await readFile(path.join(ui, name), 'utf8'), {
     fileName: name, compilerOptions: { ...options, jsx: ts.JsxEmit.React, noEmit: false, allowImportingTsExtensions: false } });
   if (/from\s+['"]react(?:\/|['"])/.test(result.outputText)) throw new Error('Plugin must use the host React singleton.');
-  await writeFile(path.join(root, 'dist/ui', name.replace(/\.tsx?$/, '.js')), result.outputText);
+  await writeFile(path.join(outDir, name.replace(/\.tsx?$/, '.js')), result.outputText);
 }
 // Lua is kept as real files so it can be tested, and carried to the page as text.
 const dribble = path.join(root, 'dribble-moves');

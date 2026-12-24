@@ -1175,4 +1175,60 @@ describe('live meter assistance', () => {
     expect(uniformPdf).not.toBe(gaussianPdf);
     expect(dialog.getByText('Uniform flat')).toBeTruthy();
   });
+
+  it('configures control-point spread, hold variance bounds, and recorded physical flicks in Edit profile', async () => {
+    const flick = {
+      id: 'f1',
+      durationMs: 56,
+      endHoldMs: 42,
+      samples: [{ t: 0, x: 0, y: 0 }, { t: 0.4, x: 0.03, y: 0.35 }, { t: 0.8, x: 0.02, y: 0.82 }, { t: 1, x: 0.01, y: 1 }],
+    };
+    const command = vi.fn().mockImplementation((action: string) =>
+      action === 'strokeCaptureStart'
+        ? Promise.resolve({ active: true, count: 0, maxCount: 32, message: 'Pull down and flick up.', templates: [] })
+        : action === 'strokeCaptureStop'
+          ? Promise.resolve({ active: false, count: 1, maxCount: 32, message: 'Captured 1 flick.', templates: [flick] })
+          : Promise.resolve(null),
+    );
+    const state = fixture({
+      settings: { shootButton: 'x', pluginAssistance: { enabled: true, humanizationEnabled: true }, trainingCapture: {} },
+      status: { ...fixture().status, output: { armed: false } },
+    });
+    const view = render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit shot profile' }));
+
+    // Inverted hold bounds block saving.
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Hold spread min · ms' }), { target: { value: '100' } });
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Hold spread max · ms' }), { target: { value: '40' } });
+    expect((dialog.getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.getByText('Max must be between Min and 300 ms (or 0 to disable).')).toBeTruthy();
+
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Hold spread min · ms' }), { target: { value: '30' } });
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Hold spread max · ms' }), { target: { value: '95' } });
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Curve shape spread · %' }), { target: { value: '20' } });
+    expect((dialog.getByRole('checkbox', { name: /Replay recorded physical flicks/ }) as HTMLInputElement).disabled).toBe(true);
+
+    // Record and stop merges newly captured flick into the profile editor state.
+    fireEvent.click(dialog.getByRole('button', { name: 'Record physical flicks' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('strokeCaptureStart'));
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: false },
+      strokeCapture: { active: true, count: 0, maxCount: 32, message: 'Pull down and flick up.', templates: [] } }} command={command} />);
+    fireEvent.click(dialog.getByRole('button', { name: 'Stop recording' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('strokeCaptureStop'));
+    await waitFor(() => expect(dialog.getByText('1 / 20 flicks')).toBeTruthy());
+
+    fireEvent.click(dialog.getByRole('checkbox', { name: /Replay recorded physical flicks/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Save shot profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      controlsOnly: true,
+      configuration: expect.objectContaining({
+        controlPointJitter: 0.2,
+        endHoldMinMs: 30,
+        endHoldMaxMs: 95,
+        useRecordedFlicks: true,
+        recordedFlicks: [flick],
+      }),
+    })));
+  });
 });
