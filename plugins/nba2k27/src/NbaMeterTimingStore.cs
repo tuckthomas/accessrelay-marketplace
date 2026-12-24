@@ -60,9 +60,12 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
     internal Dictionary<string, NbaMeterSweep[]> LoadGroups(int width, int height) =>
         Read(width, height) is { Version: 5, Groups: { } groups } ? Usable(groups) : [];
 
-    private static Dictionary<string, NbaMeterSweep[]> Usable(IEnumerable<KeyValuePair<string, NbaMeterSweep[]?>> groups) =>
-        groups.Where(group => group.Key.Length is > 0 and <= 128 && group.Value is { Length: > 0 } && Valid(group.Value))
-            .Take(MaximumGroups).ToDictionary(group => group.Key, group => group.Value!, StringComparer.Ordinal);
+    private static bool IsUsableGroup(string key, NbaMeterSweep[]? sweeps) =>
+        key.Length is > 0 and <= 128 && sweeps is { Length: > 0 } && Valid(sweeps);
+
+    private static Dictionary<string, NbaMeterSweep[]> Usable(Dictionary<string, NbaMeterSweep[]?> groups) =>
+        groups.Where(static group => IsUsableGroup(group.Key, group.Value))
+            .Take(MaximumGroups).ToDictionary(static group => group.Key, static group => group.Value!, StringComparer.Ordinal);
 
     private Document? Read(int width, int height)
     {
@@ -160,8 +163,11 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
         minimalGreen ??= [];
         postFade ??= [];
         matchPostFade ??= [];
-        var named = Usable(groups ?? []);
-        if (named.Count + sweeps.Length + moving.Length + minimalGreen.Length + postFade.Length + matchPostFade.Length == 0 && rails is null ||
+        var named = groups is null ? null : groups
+            .Where(static group => IsUsableGroup(group.Key, group.Value))
+            .Take(MaximumGroups)
+            .ToDictionary(static group => group.Key, static group => (NbaMeterSweep[]?)group.Value, StringComparer.Ordinal);
+        if ((named?.Count ?? 0) + sweeps.Length + moving.Length + minimalGreen.Length + postFade.Length + matchPostFade.Length == 0 && rails is null ||
             !Valid(sweeps) || !Valid(moving) || !Valid(minimalGreen) || !Valid(postFade) || !Valid(matchPostFade)) return;
         try
         {
@@ -169,7 +175,7 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving,
                 MinimalGreen: minimalGreen, Graphic: graphic, Size: size, Placement: placement, Camera: camera,
-                PostFade: postFade, MatchPostFade: matchPostFade, Groups: named.Count > 0 ? named! : null);
+                PostFade: postFade, MatchPostFade: matchPostFade, Groups: named is { Count: > 0 } ? named : null);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }
