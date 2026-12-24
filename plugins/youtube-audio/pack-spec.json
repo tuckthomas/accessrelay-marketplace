@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "youtube-audio",
+  "name": "YouTube links for Voice",
+  "description": "Paste a YouTube link to use its audio for a voice. Use your own videos or ones you have permission to use. YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Needs a Studio version newer than 1.9.0-beta.63. Not affiliated with YouTube.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "tags": [
+    "voice",
+    "youtube",
+    "audio"
+  ],
+  "build": {
+    "csproj": "accessrelay.youtube-audio.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.youtube-audio.dll"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.youtube-audio.dll",
+    "factory": "AccessRelay.YouTubeAudio.YouTubeAudioFactory",
+    "uiEntry": "",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 21
+  },
+  "assets": {
+    "noticesDir": "notices"
+  }
+}

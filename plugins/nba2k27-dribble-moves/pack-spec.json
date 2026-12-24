@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "nba2k27-dribble-moves",
+  "name": "NBA 2K27 Dribble Moves",
+  "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "gameId": "nba2k27-dribble-moves",
+  "tags": [
+    "nba2k27",
+    "dribble",
+    "lua",
+    "controller"
+  ],
+  "visionAdapter": "none",
+  "trainingAdapter": "none",
+  "build": {
+    "csproj": "accessrelay.dribble.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.dribble.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.dribble.dll",
+    "factory": "AccessRelay.Dribble.DribbleFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Moves.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "trainingGlob": "training/*.py"
+  }
+}
