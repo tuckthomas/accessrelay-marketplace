@@ -171,7 +171,7 @@ internal static class ShotFeedbackAnalysis
     internal static AdaptiveFeedbackResult ComputeAdaptiveFeedback(double currentCorrectionMs, double currentTempoCorrectionMs,
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
         bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null,
-        int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null)
+        int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null, int sessionMissStreak = 0)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
@@ -209,7 +209,7 @@ internal static class ShotFeedbackAnalysis
 
         if (liveAssistance && liveTiming is not null)
             timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
-                consecutiveMissesRequired, finish, response);
+                consecutiveMissesRequired, finish, response, sessionMissStreak);
 
         // The game's grade was fine, but the measured fill was well short.
         if (read.Timing == "excellent" && timingStep.DeltaMs != 0) timingAdjusted = true;

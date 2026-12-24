@@ -370,6 +370,7 @@ internal static class AdaptiveSessionChecks
         ShotNotices();
         SameRulesInEveryMode();
         NewTimingCatchesUp();
+        TempoJitterAndCrossGroupOnlineCatchUp();
         SharedTimingCarriesGroups();
         ResponseNeedsEvidence();
         SharedCompetitiveTiming();
@@ -1163,5 +1164,134 @@ internal static class AdaptiveSessionChecks
         f.Shot("late", "unresolved");
         if (f.MinimalMs != -1 || f.Current != -2) throw new Exception("Groups did not retain their independent corrections.");
         Console.WriteLine("SUCCESS minimal-green acceleration, reversals and independent feedback statuses.");
+    }
+
+    private static void TempoJitterAndCrossGroupOnlineCatchUp()
+    {
+        string dir = Directory.CreateTempSubdirectory("nba-tempo-jitter-").FullName;
+        try
+        {
+            const string key = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            var profile = Nba2K27ShotProfile.Create() with { UsesShotMeter = true, MeterTimingDirectory = dir };
+            var settings = VisionSettings.Default with
+            {
+                PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1, GameMode = "theater" }.Export(),
+            };
+            var evidence = new NbaMeterEvidence();
+            var policy = new NbaFeedbackSession(settings, evidence, online: true, profile: profile);
+            double current = 0;
+            long clock = 10 * Stopwatch.Frequency;
+            long tick = Stopwatch.Frequency / 1000;
+            int id = 0;
+
+            JsonElement Eval(string grade, string tempo, string position, double gapPx, double speed,
+                double timingJitterMs = 0, double tempoJitterMs = 0, bool isOutlier = false,
+                string? motion = null, bool coverage = true, double? anchorFromHalfMs = null)
+            {
+                clock += 2 * Stopwatch.Frequency;
+                int shotId = ++id;
+                long press = clock - 500 * tick;
+                var trigger = new VisionTriggerSample(press, 0, 0, 0, motion == "sprint" ? short.MaxValue : (short)0);
+                if (motion == "stop")
+                {
+                    var polls = new List<VisionMovementSample>();
+                    for (int age = 500; age >= 0; age -= 5)
+                        polls.Add(new(press - age * tick, 0, age > 240 ? short.MaxValue : (short)0, 0, 0));
+                    trigger = trigger with { MovementHistory = polls };
+                }
+                double strokeMs = 56 + tempoJitterMs;
+                var receipt = new VisionActionReceipt(shotId, 1, shotId, clock, clock + 46 * tick,
+                    clock + 65 * tick, strokeMs, .85, key, "stream")
+                {
+                    EligibleForFeedback = true,
+                    TriggerSample = trigger,
+                    ActualStartedTimestamp = clock,
+                    ActualAnchorTimestamp = clock + 46 * tick,
+                    AnchorLatenessMs = 0,
+                    CorrectionMs = current,
+                    AppliedTimingJitterMs = timingJitterMs,
+                    AppliedTempoJitterMs = tempoJitterMs,
+                    IsJitterOutlier = isOutlier,
+                    StreamTelemetry = new("stable", "", true, 0, null, 3),
+                };
+                var opening = evidence.Timing.Begin(new(default(ControllerState), clock, 1, shotId, clock, true)
+                    { TriggerSample = trigger }, key, NbaShotTiming.Moving(trigger), scoreboard: coverage, online: true);
+                for (int i = 0; i < 3; i++) opening = evidence.Timing.ObserveGreen(opening, key, .3);
+                evidence.Publish(new(1, shotId, receipt.AnchorTimestamp, clock - 90 * tick, position,
+                    position == "short" ? gapPx : 0, gapPx, 18, 25)
+                { FillSpeedPxPerMs = speed, AnchorFromHalfMs = anchorFromHalfMs, SourceWidth = 2560, SourceHeight = 1440 });
+                var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, tempo, "RHYTHM", null,
+                    coverage ? null : "25'0", coverage ? "Open" : null);
+                var context = new FeedbackContext(receipt, banner, clock + Stopwatch.Frequency, 0, null,
+                    settings, current, true, true, profile.Id, profile.Name);
+                var plan = policy.Evaluate(context);
+                if (plan.ProposedCorrectionMs is { } proposed)
+                {
+                    current = proposed;
+                    settings = settings.WithFeedbackCorrection(key, proposed);
+                    if (plan.AcceptTimingSettings?.Invoke() is { } combined)
+                        settings = settings with { PluginAssistance = combined };
+                }
+                return JsonSerializer.SerializeToElement(plan.Describe(current, plan.Message), NbaMeterSettings.Json);
+            }
+
+            // 1. Tempo-jittered shots must keep one response identity, accelerate 8 -> 16 -> 31,
+            // accumulate responsePairs, and emit the 2-shot tempo grade suggestion.
+            double[] jitterSeq = [-0.42, 1.37, -0.61];
+            double[] gaps = [22, 18.8, 12.4]; // 55 ms, 47 ms, 31 ms at 0.4 px/ms
+            double[] deltas = new double[3];
+            string[] messages = new string[3];
+            int responsePairs = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                var entry = Eval("early", "fast", "short", gaps[i], 0.4, tempoJitterMs: jitterSeq[i], anchorFromHalfMs: 40 + current);
+                deltas[i] = entry.GetProperty("deltaMs").GetDouble();
+                messages[i] = entry.GetProperty("message").GetString() ?? "";
+                responsePairs = entry.GetProperty("releaseResponse").GetProperty("responsePairs").GetInt32();
+            }
+            if (deltas[0] != 8 || deltas[1] != 16 || deltas[2] < 30 || deltas[2] > 48)
+                throw new Exception($"Tempo-jittered shots failed to accelerate: [{string.Join(", ", deltas)}].");
+            if (responsePairs < 2)
+                throw new Exception($"Tempo-jittered shots did not pool responsePairs (got {responsePairs}).");
+            if (!messages[1].Contains("Two fast grades", StringComparison.OrdinalIgnoreCase))
+                throw new Exception($"Tempo-jittered shots lost consecutive tempo grading: {messages[1]}");
+
+            // 2. Tiny opposite-direction outlier must not block auto-tuning on a real early miss.
+            var opposite = Eval("early", "fast", "short", 10, 0.4, timingJitterMs: 1.28, isOutlier: true);
+            if (!opposite.GetProperty("adjustedTiming").GetBoolean() || opposite.GetProperty("deltaMs").GetDouble() <= 0)
+                throw new Exception($"Opposite-direction outlier blocked learning: {opposite.GetProperty("message").GetString()}");
+
+            // Ensure response cache consolidated cleanly instead of creating separate files per jittered stroke.
+            var responseFiles = Directory.GetFiles(Path.Combine(dir, "MeterTiming"), $"{profile.Id:N}.response-v1.*.json");
+            if (responseFiles.Length != 1)
+                throw new Exception($"Expected 1 response file for tempo-jittered shots, found {responseFiles.Length}.");
+
+            // 3. Cross-group online misses (match.quickStop -> stationary -> match.pullUp) keep shot 2
+            // conservative (+8) and accelerate shot 3+ across groups (+48 cap), resetting on excellent.
+            profile = profile with { Id = Guid.NewGuid() };
+            settings = VisionSettings.Default with
+            {
+                PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1, GameMode = "theater" }.Export(),
+            };
+            evidence = new NbaMeterEvidence();
+            policy = new NbaFeedbackSession(settings, evidence, online: true, profile: profile);
+            current = 0;
+            var g1 = Eval("early", "none", "short", 20, 0.4, motion: "stop", coverage: true);
+            var g2 = Eval("early", "none", "short", 20, 0.4, coverage: true);
+            var g3 = Eval("early", "none", "short", 22, 0.4, motion: "sprint", coverage: true);
+            double m1 = g1.GetProperty("nextMovingCorrectionMs").GetDouble();
+            double m2 = g2.GetProperty("deltaMs").GetDouble();
+            double m3 = g3.GetProperty("nextMovingCorrectionMs").GetDouble() - current;
+            if (m1 != 8 || m2 != 8 || m3 != 48)
+                throw new Exception($"Cross-group online misses failed to accelerate: [{m1}, {m2}, {m3}].");
+            _ = Eval("excellent", "none", "top", 0, 0.4, coverage: true);
+            var afterExc = Eval("early", "none", "short", 20, 0.4, motion: "stop", coverage: true);
+            double resetStep = afterExc.GetProperty("nextMovingCorrectionMs").GetDouble() - m1 - current;
+            if (resetStep != 8)
+                throw new Exception($"Session miss streak did not reset on Excellent (got step {resetStep}).");
+
+            Console.WriteLine("SUCCESS tempo jitter keeps response binding, accelerates online catch-up across groups, and ignores tiny opposite outliers.");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 }

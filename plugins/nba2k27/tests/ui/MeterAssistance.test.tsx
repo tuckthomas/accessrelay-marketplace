@@ -1029,28 +1029,32 @@ describe('live meter assistance', () => {
     expect((screen.getByRole('spinbutton', { name: 'Tempo correction · ms' }) as HTMLInputElement).value).toBe('4');
   });
 
-  it('configures curve easing and humanization settings and rejects inverted X-axis drift bounds', async () => {
+  it('configures curve easing and humanization settings inside Edit profile and rejects inverted X-axis drift bounds', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({
       settings: { shootButton: 'x', pluginAssistance: { enabled: true }, trainingCapture: {} },
       status: { ...fixture().status, output: { armed: false } },
     });
     render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    const card = within(screen.getByRole('heading', { name: 'Input humanization & curve easing' }).closest('section')!);
-    await selectValue(card.getByRole('combobox', { name: 'Stroke curve easing' }), 'cubicBezier');
-    fireEvent.click(card.getByRole('checkbox', { name: 'Enable input humanization' }));
-    fireEvent.change(card.getByRole('spinbutton', { name: 'Timing jitter · ±ms' }), { target: { value: '3.5' } });
-    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift min · %' }), { target: { value: '8' } });
-    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '4' } });
-    expect((card.getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(card.getByText('Max must be between Min and 20%.')).toBeTruthy();
+    expect(screen.queryByText('Input humanization & curve easing')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Stroke curve' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit shot profile' }));
+    await selectValue(dialog.getByRole('combobox', { name: 'Stroke curve easing' }), 'smootherstep');
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Enable input humanization' }));
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'Timing jitter · ±ms' }), { target: { value: '3.5' } });
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'X-axis drift min · %' }), { target: { value: '8' } });
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '4' } });
+    expect((dialog.getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.getByText('Max must be between Min and 20%.')).toBeTruthy();
 
-    fireEvent.change(card.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '9' } });
-    expect((card.getByRole('button', { name: 'Apply settings' }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(card.getByRole('button', { name: 'Apply settings' }));
+    fireEvent.change(dialog.getByRole('spinbutton', { name: 'X-axis drift max · %' }), { target: { value: '9' } });
+    expect((dialog.getByRole('button', { name: 'Save shot profile' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(dialog.getByRole('button', { name: 'Save shot profile' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
+      controlsOnly: true,
       configuration: expect.objectContaining({
-        strokeCurve: 'cubicBezier',
+        strokeCurve: 'smootherstep',
         smoothStroke: true,
         humanizationEnabled: true,
         jitterDistribution: 'gaussian',
@@ -1123,5 +1127,46 @@ describe('live meter assistance', () => {
     expect(await histCard.findByText('Flat / Uniform-like')).toBeTruthy();
     expect(histCard.getByRole('img', { name: /Histogram of 24 shots/ })).toBeTruthy();
     expect(histCard.getByText(/Distribution looks flat \/ uniform-like/i)).toBeTruthy();
+  });
+
+  it('updates live curve easing and jitter distribution graphs inside Edit profile immediately as settings change', async () => {
+    const state = fixture();
+    render(<Workspace mode="live" state={state} status={state.status} command={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit shot profile' }));
+    const curveSvg = dialog.getByTestId('humanization-curve-svg');
+    const curvePathEl = () => dialog.getByTestId('humanization-curve-path').getAttribute('d');
+    const jitterSvg = dialog.getByTestId('humanization-jitter-svg');
+
+    // Default state: human-like Cubic Bezier (no linear default) and humanization off (0 ms).
+    expect(curveSvg.getAttribute('data-curve')).toBe('cubicBezier');
+    expect(dialog.getByText(/Peak 2\.68×/)).toBeTruthy();
+    expect(jitterSvg.getAttribute('data-distribution')).toBe('off');
+    const bezierPath = curvePathEl();
+
+    // Switch Stroke curve easing to Cubic ease in-out.
+    await selectValue(dialog.getByRole('combobox', { name: 'Stroke curve easing' }), 'cubicEaseInOut');
+    expect(curveSvg.getAttribute('data-curve')).toBe('cubicEaseInOut');
+    expect(dialog.getByText(/Peak 3\.00×/)).toBeTruthy();
+    const cubicPath = curvePathEl();
+    expect(cubicPath).not.toBe(bezierPath);
+
+    // Switch Stroke curve easing to Smootherstep.
+    await selectValue(dialog.getByRole('combobox', { name: 'Stroke curve easing' }), 'smootherstep');
+    expect(curveSvg.getAttribute('data-curve')).toBe('smootherstep');
+    expect(curvePathEl()).not.toBe(cubicPath);
+
+    // Enable input humanization -> Gaussian bell curve PDF renders.
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Enable input humanization' }));
+    expect(jitterSvg.getAttribute('data-distribution')).toBe('gaussian');
+    const gaussianPdf = dialog.getByTestId('humanization-jitter-pdf').getAttribute('d');
+    expect(gaussianPdf).toBeTruthy();
+
+    // Switch Jitter distribution to Uniform flat -> PDF path updates immediately.
+    await selectValue(dialog.getByRole('combobox', { name: 'Jitter distribution' }), 'uniform');
+    expect(jitterSvg.getAttribute('data-distribution')).toBe('uniform');
+    const uniformPdf = dialog.getByTestId('humanization-jitter-pdf').getAttribute('d');
+    expect(uniformPdf).not.toBe(gaussianPdf);
+    expect(dialog.getByText('Uniform flat')).toBeTruthy();
   });
 });

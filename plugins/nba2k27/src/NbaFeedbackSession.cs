@@ -17,6 +17,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     private NbaMeterSettings _preferences = NbaMeterSettings.Read(settings);
     private long _tuningChangedAt;
     private int _misses;
+    private int _sessionMissDirection;
+    private long _sessionMissGeneration;
+    private string? _sessionMissKey;
     // The timing the last graded shot actually used, with its own finish. A
     // later move must not change what a review of that shot starts from.
     private (long Id, string RunId, double Timing, NbaMeterFinish? Finish)? _lastShot;
@@ -127,6 +130,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             history.Reset(null);
         }
         _groupHistories.Clear();
+        _sessionMissDirection = 0;
         evidence?.ClearPendingGrades();
     }
     public TimeSpan ReadWindow => TimeSpan.FromSeconds(3);
@@ -188,6 +192,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             {
                 _standing.Reset(null); _moving.Reset(null); _minimalGreen.Reset(null);
                 foreach (var saved in _groupHistories.Values) saved.Reset(null);
+                _sessionMissDirection = 0;
             }
             _coverageLayout = coverage;
         }
@@ -225,12 +230,15 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             : null;
         bool strokeClamped = expectedPreAnchorMs > 0 && actualPreAnchorMs + 2.5 < expectedPreAnchorMs;
         bool shareMatch = false;
+        int appliedMissDirection = 0;
         double backupDelta = 0;
         string? learningBlocked = review ? null : read.Disposition ?? (!current ? "A newer attempt or session superseded this grade."
             : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
             : _feedbackLearning.Check(latestReceipt, read, active.MaximumLatenessMs));
         if (review) return Review();
-        if (learningBlocked is null && latestReceipt.IsJitterOutlier)
+        bool jitterMatchesMiss = (read.Timing is "early" or "slightlyEarly" && latestReceipt.AppliedTimingJitterMs < -1.5)
+            || (read.Timing is "late" or "slightlyLate" && latestReceipt.AppliedTimingJitterMs > 1.5);
+        if (learningBlocked is null && latestReceipt.IsJitterOutlier && jitterMatchesMiss)
             learningBlocked = "Deliberate fat-tail jitter outlier. Timing held.";
         if (learningBlocked is null && (latestReceipt.CorrectionMs != currentTiming || latestReceipt.TempoCorrectionMs != active.TempoCorrectionMs))
             learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
@@ -314,6 +322,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if ((finish?.Conflicting == true && !settledNearRim) || ContradictsGrade(position))
             {
                 history.Reset(track);
+                _sessionMissDirection = 0;
                 effectiveTiming = "unresolved";
                 return Plan(null, finish?.Conflicting == true ? "The meter and fill measurements disagree. Timing held."
                     : "The measured finish and timing grade disagree. Timing held.");
@@ -351,10 +360,22 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 // promoting this frame to a verified backup release.
                 else adjustmentMethod = "gameGrade";
             }
+            if (_sessionMissGeneration != latestReceipt.SessionGeneration || _sessionMissKey != latestReceipt.ConfigurationKey)
+            {
+                _sessionMissGeneration = latestReceipt.SessionGeneration;
+                _sessionMissKey = latestReceipt.ConfigurationKey;
+                _sessionMissDirection = 0;
+            }
+            int fullDir = strokeClamped ? 0 : effectiveTiming switch { "early" => 1, "late" => -1, _ => 0 };
+            int sessionMissStreak = fullDir != 0 && Math.Sign(_sessionMissDirection) == fullDir
+                ? Math.Abs(_sessionMissDirection) + 1 : 0;
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
                 read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track, finish: finish,
-                consecutiveMissesRequired: required, response: response);
+                consecutiveMissesRequired: required, response: response, sessionMissStreak: sessionMissStreak);
+            if (effectiveTiming == "excellent" || strokeClamped) _sessionMissDirection = 0;
+            else if (step.Changed && step.Timing.DeltaMs != 0)
+                appliedMissDirection = Math.Sign(step.Timing.DeltaMs);
             calculation = track?.Calculation;
             observations = track?.Observations ?? default;
             adjustmentMethod = track?.Method is "shortExcellent" or "shortExcellentLimit" ? track.Method : adjustmentMethod ?? track?.Method;
@@ -433,6 +454,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             adjustmentMethod = "manualReview";
             confirmedMagnitude = Math.Abs(gap.DeltaMs);
             history.Reset(history.Track);
+            _sessionMissDirection = 0;
             string moved = lead + $"The fill {gap.Description}. Timing {inUse:+0.###;-0.###;0} → {target:+0.###;-0.###;0} ms.";
             if (!isolated)
             {
@@ -508,6 +530,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 double minimal = applied + minimalOffset;
                 bool timingChanged = applied != currentTiming ||
                     (minimalGreenNext ?? movingNext) is { } groupNext && groupNext != shotTiming;
+                if (timingChanged && !review && appliedMissDirection != 0)
+                    _sessionMissDirection = ShotFeedbackAnalysis.NextStreak(_sessionMissDirection, appliedMissDirection);
                 return BuildOcrEntry(context, read, latestReceipt,
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
                     active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, calculation, observations, adjustmentMethod, effectiveTiming,

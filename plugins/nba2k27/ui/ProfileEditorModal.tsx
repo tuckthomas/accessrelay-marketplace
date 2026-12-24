@@ -3,12 +3,20 @@ import {
   Select, SelectOption, Slider, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
+import { HumanizationPreview } from './HumanizationPreview.js';
 import {
   DEFAULT_GOAT_BUILD_ID, GOAT_BUILDS, MAX_HEIGHT_INCHES, LAST_NAME_MODES, MAX_LAST_NAME_LENGTH, MAX_NICKNAME_LENGTH, MAX_WINGSPAN_OFFSET_INCHES, MIN_HEIGHT_INCHES, POSITIONS,
   findGoatBuild, formatFeetInches, inferProfileName, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
   normalizePosition, paddleTriggers, parseFeetInches, splitFeetInches, triggerLabels,
   type BuildType, type PositionCode,
 } from './ShotProfile.js';
+
+const curveOptions: readonly [string, string][] = [
+  ['smoothstep', 'Smoothstep'],
+  ['cubicEaseInOut', 'Cubic ease in-out'],
+  ['cubicBezier', 'Cubic Bezier'],
+  ['smootherstep', 'Smootherstep'],
+];
 
 function normalizeBuildType(value: unknown): BuildType {
   return value === 'goat' ? 'goat' : 'custom';
@@ -54,6 +62,18 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     activation: baseConfig.activation ?? 'hold',
     shootButton: baseTiming.shootButton ?? 'x',
   };
+  const initialHumanization = {
+    strokeCurve: baseConfig.strokeCurve ?? (baseConfig.smoothStroke === true ? 'smoothstep' : 'cubicBezier'),
+    humanizationEnabled: !!baseConfig.humanizationEnabled,
+    jitterDistribution: baseConfig.jitterDistribution === 'uniform' ? 'uniform' : 'gaussian',
+    timingJitterMs: baseConfig.timingJitterMs,
+    tempoJitterMs: baseConfig.tempoJitterMs,
+    fatTailProbability: baseConfig.fatTailProbability,
+    axisDriftMinPercent: baseConfig.axisDriftMinPercent,
+    axisDriftMaxPercent: baseConfig.axisDriftMaxPercent,
+    microTremorPercent: baseConfig.microTremorPercent,
+    contextualDrift: baseConfig.contextualDrift,
+  };
 
   const [p, setP] = useState(baselineProfile);
   const [operation, setOperation] = useState<'edit' | 'copy' | 'delete'>('edit');
@@ -62,6 +82,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const [wingspanFeet, setWingspanFeet] = useState(initialWingspan.feet);
   const [wingspanInches, setWingspanInches] = useState(initialWingspan.inches);
   const [controls, setControls] = useState(initialControls);
+  const [humanization, setHumanization] = useState(initialHumanization);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
   const lastGoatId = useRef(initialGoatPreset?.id ?? DEFAULT_GOAT_BUILD_ID);
@@ -83,15 +104,16 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   });
 
   const controlsChanged = JSON.stringify(controls) !== JSON.stringify(initialControls);
+  const humanizationChanged = JSON.stringify(humanization) !== JSON.stringify(initialHumanization);
   const profileChanged = !isSaved
     || JSON.stringify(p) !== JSON.stringify(baselineProfile)
     || feet !== initialHeight.feet
     || inches !== initialHeight.inches
     || wingspanFeet !== initialWingspan.feet
     || wingspanInches !== initialWingspan.inches;
-  const shouldSaveControls = controlsChanged || (!isSaved && saveControlsOnCreate)
+  const shouldSaveControls = controlsChanged || humanizationChanged || (!isSaved && saveControlsOnCreate)
     || (!p.usesShotMeter && !!source?.pluginAssistance?.enabled) || !!savedDraft;
-  const changed = profileChanged || controlsChanged;
+  const changed = profileChanged || controlsChanged || humanizationChanged;
   useUnsavedChanges(changed);
 
   const leave = (action: () => void) => {
@@ -106,10 +128,34 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
     setWingspanFeet(initialWingspan.feet);
     setWingspanInches(initialWingspan.inches);
     setControls(initialControls);
+    setHumanization(initialHumanization);
   };
   const edit = (key: string, value: any) => setP((old: any) => ({ ...old, [key]: value }));
   const editControl = (key: keyof typeof initialControls, value: string) =>
     setControls(old => ({ ...old, [key]: value }));
+  const editHumanization = (key: keyof typeof initialHumanization, value: any) =>
+    setHumanization(old => ({ ...old, [key]: value }));
+
+  const humanizationVisible = !!p.usesShotMeter && controls.inputMode === 'rhythm';
+  const driftInvalid = humanizationVisible && (
+    !Number.isFinite(humanization.axisDriftMinPercent)
+    || !Number.isFinite(humanization.axisDriftMaxPercent)
+    || humanization.axisDriftMinPercent < 0
+    || humanization.axisDriftMaxPercent > 20
+    || humanization.axisDriftMinPercent > humanization.axisDriftMaxPercent
+  );
+  const jitterInvalid = humanizationVisible && (
+    !Number.isFinite(humanization.timingJitterMs) || humanization.timingJitterMs < 0 || humanization.timingJitterMs > 15
+    || !Number.isFinite(humanization.tempoJitterMs) || humanization.tempoJitterMs < 0 || humanization.tempoJitterMs > 15
+    || !Number.isFinite(humanization.fatTailProbability) || humanization.fatTailProbability < 0 || humanization.fatTailProbability > 0.25
+    || !Number.isFinite(humanization.microTremorPercent) || humanization.microTremorPercent < 0 || humanization.microTremorPercent > 5
+    || !Number.isFinite(humanization.contextualDrift) || humanization.contextualDrift < 0 || humanization.contextualDrift > 1
+  );
+  const saveBlocked = locked || (operation === 'edit' && (driftInvalid || jitterInvalid));
+  const availableCurves: readonly [string, string][] =
+    initialHumanization.strokeCurve === 'linear' || humanization.strokeCurve === 'linear'
+      ? [...curveOptions, ['linear', 'Linear (legacy)']]
+      : curveOptions;
 
   const isGoat = normalizeBuildType(p.buildType) === 'goat';
   const activeGoat = isGoat ? (findGoatBuild(p.goatBuild) ?? GOAT_BUILDS[0]) : undefined;
@@ -212,9 +258,11 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
   const directional = isDirectionalTrigger(controls.inputMode, controls.trigger);
 
   function saveProfile() {
-    if (locked || busy) return;
+    if (saveBlocked || busy) return;
     const nextConfig = {
       ...baseConfig,
+      ...humanization,
+      smoothStroke: humanization.strokeCurve !== 'linear',
       enabled: !!p.usesShotMeter && (saveControlsOnCreate || !!source?.pluginAssistance?.enabled),
       inputMode: controls.inputMode,
       trigger: controls.trigger,
@@ -277,8 +325,8 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
       description={operation === 'delete' ? 'The saved shot profile will be removed. Recorded clips remain on disk.' : 'Match the player build, shooting controls, and jump shot you use in NBA 2K27.'}
       footer={<>
         <Button disabled={busy} onClick={() => leave(close)}>{operation === 'delete' ? 'Keep profile' : 'Cancel'}</Button>
-        <Button variant={operation === 'delete' ? 'danger' : 'primary'} disabled={busy || locked} onClick={() => {
-          if (locked) return;
+        <Button variant={operation === 'delete' ? 'danger' : 'primary'} disabled={busy || saveBlocked} onClick={() => {
+          if (saveBlocked) return;
           if (operation === 'delete') void run('profileDelete', { id: p.id, stopDetection: true }, close);
           else if (operation === 'copy') void run('profileDuplicate', { id: p.id, name: inferredName }, close);
           else saveProfile();
@@ -405,6 +453,102 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, as
                 </Select>
               </Field>
             </div>
+            {humanizationVisible && (
+              <Disclosure title="Input humanization &amp; curve easing" defaultOpen>
+                <div className="stack">
+                  <div className="nba-humanization-grid">
+                    <Field label="Stroke curve easing" info="Controls how virtual right-stick velocity ramps up and tapers off during the flick to mimic a human thumb.">
+                      <Select
+                        value={humanization.strokeCurve}
+                        disabled={busy || locked}
+                        onValueChange={v => editHumanization('strokeCurve', v)}
+                      >
+                        {availableCurves.map(([value, label]) => (
+                          <SelectOption key={value} value={value}>{label}</SelectOption>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="Jitter distribution" info="Gaussian produces a natural bell curve with occasional late outliers. Uniform produces a flat box shape.">
+                      <Select
+                        value={humanization.jitterDistribution}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onValueChange={v => editHumanization('jitterDistribution', v)}
+                      >
+                        <SelectOption value="gaussian">Gaussian bell curve (biological)</SelectOption>
+                        <SelectOption value="uniform">Uniform flat (legacy)</SelectOption>
+                      </Select>
+                    </Field>
+                  </div>
+
+                  <HumanizationPreview
+                    strokeCurve={humanization.strokeCurve}
+                    anchorFraction={assistance?.stickTrajectory?.anchorFraction ?? baseConfig.anchorFraction ?? 0.85}
+                    humanizationEnabled={!!humanization.humanizationEnabled}
+                    jitterDistribution={humanization.jitterDistribution === 'uniform' ? 'uniform' : 'gaussian'}
+                    timingJitterMs={Number.isFinite(humanization.timingJitterMs) ? humanization.timingJitterMs : 0}
+                    fatTailProbability={Number.isFinite(humanization.fatTailProbability) ? humanization.fatTailProbability : 0}
+                    microTremorPercent={Number.isFinite(humanization.microTremorPercent) ? humanization.microTremorPercent : 0}
+                    contextualDrift={Number.isFinite(humanization.contextualDrift) ? humanization.contextualDrift : 0}
+                  />
+
+                  <Toggle
+                    label="Enable input humanization"
+                    description="Applies fresh OS-entropy timing jitter, tempo jitter, X-axis wobble, micro-tremor, and contextual drift per shot."
+                    checked={!!humanization.humanizationEnabled}
+                    disabled={busy || locked}
+                    onChange={checked => editHumanization('humanizationEnabled', checked)}
+                  />
+
+                  <div className="nba-humanization-grid">
+                    <Field label="Timing jitter · ±ms" info="Offset around the release anchor (typical 2–4 ms). Stays inside your green window while breaking up identical timestamps.">
+                      <Input type="number" min={0} max={15} step={0.5}
+                        value={humanization.timingJitterMs}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('timingJitterMs', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="Tempo jitter · ±ms" info="Offset applied to the upward flick duration, correlated with timing when contextual drift is active.">
+                      <Input type="number" min={0} max={15} step={0.5}
+                        value={humanization.tempoJitterMs}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('tempoJitterMs', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="Fat-tail outlier chance · %" info="Probability of an occasional wider late-biased spike mimicking nerves, fatigue, or a late closeout. Ignored by auto-tuning unless it pushes with the miss.">
+                      <Input type="number" min={0} max={25} step={1}
+                        value={Math.round((humanization.fatTailProbability ?? 0) * 100)}
+                        disabled={busy || locked || !humanization.humanizationEnabled || humanization.jitterDistribution === 'uniform'}
+                        onChange={e => editHumanization('fatTailProbability', e.target.value === '' ? NaN : +e.target.value / 100)} />
+                    </Field>
+                    <Field label="X-axis drift min · %" info="Minimum horizontal stick wobble left or right mid-flick (typical 2–8%).">
+                      <Input type="number" min={0} max={20} step={0.5}
+                        aria-invalid={driftInvalid}
+                        value={humanization.axisDriftMinPercent}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('axisDriftMinPercent', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="X-axis drift max · %" info="Maximum horizontal stick wobble left or right mid-flick."
+                      hint={driftInvalid ? 'Max must be between Min and 20%.' : undefined}>
+                      <Input type="number" min={0} max={20} step={0.5}
+                        aria-invalid={driftInvalid}
+                        value={humanization.axisDriftMaxPercent}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('axisDriftMaxPercent', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="Micro-tremor · %" info="Per-sample stick friction and thumb micro-tremor overlaid along the flick to break smooth velocity derivatives.">
+                      <Input type="number" min={0} max={5} step={0.1}
+                        value={humanization.microTremorPercent}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('microTremorPercent', e.target.value === '' ? NaN : +e.target.value)} />
+                    </Field>
+                    <Field label="Contextual drift · %" info="Couples variance and drift to live context load (moving, contested, minimal-green, or stream uncertainty).">
+                      <Input type="number" min={0} max={100} step={5}
+                        value={Math.round((humanization.contextualDrift ?? 0) * 100)}
+                        disabled={busy || locked || !humanization.humanizationEnabled}
+                        onChange={e => editHumanization('contextualDrift', e.target.value === '' ? NaN : +e.target.value / 100)} />
+                    </Field>
+                  </div>
+                </div>
+              </Disclosure>
+            )}
             <Disclosure title="Player &amp; jump shot details (optional)">
               <div className="stack">
                 <div className="form-grid">

@@ -264,7 +264,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
-        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null)
+        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, int sessionMissStreak = 0)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
@@ -369,8 +369,6 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // Nothing has worked here yet, so repeated full misses in one direction
         // mean the base timing is far off. Delay differs by up to 120 ms
         // between game modes, too far for steps of half a frame.
-        bool searching = !minimalGreen && !slight && !_mixed && !opposite.HasValue && _sameDirection > 1 &&
-            _excellent < 2 && response is { SuccessfulLowMs: null };
         double magnitude;
         if (measured is { } estimate)
             magnitude = estimate;
@@ -411,12 +409,19 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // shortfall measured. A reversal shows only a few milliseconds of its
         // error, and a gap without a speed has no time at all. For those,
         // repeated grades set a minimum step instead.
+        bool hasMeasuredTravel = Method is "travel" or "learnedTravel";
+        bool largeCrossGroupTravel = hasMeasuredTravel && !earlier && magnitude >= 4 * ShotFeedbackAnalysis.RepeatedMissMs;
+        int effectiveSameDir = largeCrossGroupTravel && sessionMissStreak >= 3 ? Math.Max(_sameDirection, sessionMissStreak) : _sameDirection;
+        bool unproven = _excellent < 2 && response is { SuccessfulLowMs: null };
+        bool searching = !minimalGreen && !slight && !_mixed && !opposite.HasValue
+            && ((unproven && effectiveSameDir > 1)
+                || (!unproven && _sameDirection >= 4 && hasMeasuredTravel));
         double maxStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
         if (searching)
         {
-            double limit = maxStep * (_sameDirection == 2 ? 2 : 4);
+            double limit = maxStep * (effectiveSameDir == 2 ? 2 : 4);
             if (earlier || Method is "grade" or "proportional") magnitude = Math.Max(magnitude, limit / 2);
-            maxStep = limit;
+            maxStep = !earlier && hasMeasuredTravel && effectiveSameDir >= 3 ? maxStep * 6 : limit;
         }
         if (magnitude > maxStep)
         {

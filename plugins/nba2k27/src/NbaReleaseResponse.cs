@@ -106,8 +106,9 @@ internal sealed class NbaReleaseResponse
     {
         var receipt = context.Receipt;
         double delay = receipt.DecoderRecoveryMs - receipt.StreamDelayAdjustmentMs;
+        double nominalStroke = Math.Round(receipt.StrokeDurationMs - receipt.AppliedTempoJitterMs, 3);
         string key = Identity(context.ProfileId, fingerprint, receipt.ConfigurationKey, group,
-            layout, receipt.StrokeDurationMs, finish.SourceWidth, finish.SourceHeight);
+            layout, nominalStroke, finish.SourceWidth, finish.SourceHeight);
         if (_key == key)
         {
             if (_generation == receipt.SessionGeneration && Math.Abs(_delay - delay) < 1) return false;

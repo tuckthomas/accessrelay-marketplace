@@ -133,6 +133,37 @@ export const nbaPluginStyles = `
 .vision-shot-meta { font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
 
 .nba-humanization-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-4); align-items: start; }
+.nba-humanization-preview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.nba-hprev-panel { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.nba-hprev-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.nba-hprev-title { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--ink); }
+.nba-hprev-readout { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.nba-hprev-svg { display: block; width: 100%; height: auto; }
+.nba-hprev-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
+.nba-hprev-axis { stroke: var(--line-strong); stroke-width: 1.25; }
+.nba-hprev-zero { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 2 3; }
+.nba-hprev-ref { stroke: var(--line-strong); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.8; }
+.nba-hprev-vel-area { fill: var(--roi-feedback); opacity: 0.14; pointer-events: none; }
+.nba-hprev-vel-line { fill: none; stroke: var(--roi-feedback); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.85; pointer-events: none; }
+.nba-hprev-curve { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.nba-hprev-tremor { fill: none; stroke: var(--warning); stroke-width: 1.4; opacity: 0.85; pointer-events: none; }
+.nba-hprev-anchor { fill: var(--accent); stroke: var(--surface-raised); stroke-width: 2; }
+.nba-hprev-bar { fill: var(--accent); opacity: 0.42; }
+.nba-hprev-bar-tail { fill: var(--warning); opacity: 0.72; }
+.nba-hprev-bar-spike { fill: var(--accent); opacity: 0.8; }
+.nba-hprev-pdf { fill: none; stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.nba-hprev-ghost { fill: none; stroke: var(--line-strong); stroke-width: 1.4; stroke-dasharray: 4 3; opacity: 0.8; pointer-events: none; }
+.nba-hprev-context { fill: none; stroke: var(--roi-feedback); stroke-width: 1.4; stroke-dasharray: 5 3; opacity: 0.85; pointer-events: none; }
+.nba-hprev-label { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.nba-hprev-off-note { fill: var(--muted); font-size: 14px; }
+.nba-hprev-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--text-sm); color: var(--muted); }
+.nba-hprev-legend > span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.nba-hprev-legend i { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
+.nba-hprev-swatch-curve { background: var(--accent); }
+.nba-hprev-swatch-vel { background: var(--roi-feedback); }
+.nba-hprev-swatch-ref { border-top: 2px dashed var(--line-strong); height: 0; }
+.nba-hprev-swatch-tremor, .nba-hprev-swatch-tail { background: var(--warning); }
+.nba-hprev-swatch-ctx { border-top: 2px dashed var(--roi-feedback); height: 0; }
 .nba-stick-envelope { fill: var(--warning-bg); stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.45; pointer-events: none; }
 .nba-stick-dial-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .nba-stick-dial-arc { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; opacity: 0.65; }
@@ -161,6 +192,9 @@ export const nbaPluginStyles = `
 @media (max-width: 880px) {
   .vision-context-grid { grid-template-columns: minmax(0, 1fr); }
   .vision-coordinates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .nba-humanization-preview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .meter-workflow .meter-results, .nba-stick-stage { grid-template-columns: minmax(0, 1fr); }
