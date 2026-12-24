@@ -49,7 +49,9 @@ type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKey
   consecutiveMissesRequired: number | '';
 };
 
-export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile }: VisionWorkspaceProps & { editProfile: (profile?: any) => void }) {
+export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile, onStarting }: VisionWorkspaceProps & {
+  editProfile: (profile?: any) => void; onStarting?: (starting: boolean) => void;
+}) {
   const saved = state.settings ?? emptySettings;
   const s = status ?? state.status ?? {};
   const session = s.session ?? {};
@@ -254,6 +256,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
   async function begin() {
     if (starting.current) return;
     const operation = startOperation();
+    onStarting?.(true);
     try {
       if (!session.running || session.modelReady === false) {
         if (session.running) await run('stop');
@@ -270,7 +273,7 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     } catch (e) {
       if (operation.armAttempted && await pauseOutput() && lifecycle.current.mounted)
         setError(e instanceof Error ? e.message : String(e));
-    } finally { if (starting.current === operation) starting.current = null; }
+    } finally { if (starting.current === operation) starting.current = null; onStarting?.(false); }
   }
 
   async function switchProfile(id: string) {
