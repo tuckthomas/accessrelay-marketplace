@@ -269,16 +269,17 @@ internal static class ShotFeedbackVerification
         Check(!first.Changed && first.SuggestedPracticeTempoMs is null, "One Slow/Late grade changed the setup.");
         var second = Tap(300);
         var update = Grade(second, "slow", "late");
-        Check(second.Id == 2 && update.Timing.NextCorrectionMs == -8 && update.Tempo.NextCorrectionMs == 6
-            && update.SuggestedPracticeTempoMs == 0 && arbiter.StageFeedbackTiming(second, update.Timing.NextCorrectionMs),
-            "Two Slow/Late grades failed to stage timing independently of the calibrated tempo.");
+        Check(second.Id == 2 && update.Timing.NextCorrectionMs == -8 && update.Tempo.NextCorrectionMs == 2
+            && update.SuggestedPracticeTempoMs == 2
+            && arbiter.StageFeedbackTiming(second, update.Timing.NextCorrectionMs, tempo: update.Tempo.NextCorrectionMs),
+            $"Two Slow/Late grades failed to auto-tune timing and tempo: timing={update.Timing.NextCorrectionMs}, tempo={update.Tempo.NextCorrectionMs}.");
         var third = Tap(500);
-        Check(arbiter.Status.Armed && third is { Id: 3, EligibleForFeedback: true, CorrectionMs: -8, TempoCorrectionMs: 6, StrokeDurationMs: 54 },
-            "The next tap lost assistance or used an unvalidated stroke duration.");
+        Check(arbiter.Status.Armed && third is { Id: 3, EligibleForFeedback: true, CorrectionMs: -8, TempoCorrectionMs: 2, StrokeDurationMs: 50 },
+            $"The next tap lost assistance or missed auto-tuned tempo: {third}.");
         Grade(third, "fast", "excellent");
         var fourth = Grade(Tap(700), "fast", "excellent");
-        Check(!fourth.Changed && fourth.SuggestedPracticeTempoMs == 12 && fourth.Tempo.NextCorrectionMs == 6,
-            "Tempo-only feedback changed a calibrated stroke or discarded the practice suggestion.");
+        Check(fourth.Changed && fourth.Tempo.DeltaMs == 4 && fourth.Tempo.NextCorrectionMs == 6 && fourth.SuggestedPracticeTempoMs == 6,
+            $"Two Fast grades did not apply damped +4 ms tempo adjustment: {fourth}.");
     }
     private static void RepeatedBanner()
     {

@@ -106,7 +106,9 @@ internal sealed class NbaReleaseResponse
     {
         var receipt = context.Receipt;
         double delay = receipt.DecoderRecoveryMs - receipt.StreamDelayAdjustmentMs;
-        double nominalStroke = Math.Round(receipt.StrokeDurationMs - receipt.AppliedTempoJitterMs, 3);
+        // Base StrokeDurationMs is already hashed in ConfigurationKey; pooling across
+        // dynamic velocity scaling and auto-tuned tempo prevents wiping response pairs.
+        const double nominalStroke = 0;
         string key = Identity(context.ProfileId, fingerprint, receipt.ConfigurationKey, group,
             layout, nominalStroke, finish.SourceWidth, finish.SourceHeight);
         if (_key == key)

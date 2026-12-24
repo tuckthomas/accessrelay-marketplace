@@ -368,10 +368,19 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             int fullDir = strokeClamped ? 0 : effectiveTiming switch { "early" => 1, "late" => -1, _ => 0 };
             int sessionMissStreak = fullDir != 0 && Math.Sign(_sessionMissDirection) == fullDir
                 ? Math.Abs(_sessionMissDirection) + 1 : 0;
+            if (learningBlocked is null && !moving && !postFade && opening?.Gather?.Contest != true &&
+                evidence?.MatchForecastRate(latestReceipt.SessionGeneration, latestReceipt.ShotToken) is { } shotRate)
+                evidence.ObserveReferenceRate(shotRate);
+            bool tempoJitterMatchesGrade = latestReceipt.IsJitterOutlier && (
+                (read.Tempo is "fast" or "slightlyFast" && latestReceipt.AppliedTempoJitterMs < -1.0) ||
+                (read.Tempo is "slow" or "slightlySlow" && latestReceipt.AppliedTempoJitterMs > 1.0));
+            var readForStep = read with { Timing = effectiveTiming, Tempo = tempoJitterMatchesGrade ? "none" : read.Tempo };
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
-                read with { Timing = effectiveTiming }, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
+                readForStep, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track, finish: finish,
                 consecutiveMissesRequired: required, response: response, sessionMissStreak: sessionMissStreak);
+            double? proposedTempo = !strokeClamped && step.Tempo.DeltaMs != 0 && context.CanAdjustTempo(step.Tempo.NextCorrectionMs)
+                ? step.Tempo.NextCorrectionMs : null;
             if (effectiveTiming == "excellent" || strokeClamped) _sessionMissDirection = 0;
             else if (step.Changed && step.Timing.DeltaMs != 0)
                 appliedMissDirection = Math.Sign(step.Timing.DeltaMs);
@@ -394,7 +403,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     currentTiming - NbaShotTiming.MaxGroupTrimMs, currentTiming + NbaShotTiming.MaxGroupTrimMs);
                 track?.SetExpectedCorrection(clampedNext);
                 if (evidence is null || !context.CanAdjust(clampedNext))
-                    return Plan(null, group + " shot recorded. Timing held.");
+                    return Plan(null, group + " shot recorded. Timing held.", step.SuggestedPracticeTempoMs, proposedTempo);
                 if (minimalGreen) minimalGreenNext = clampedNext;
                 else movingNext = clampedNext;
                 // Only minimal-green and post-fade shots keep a bounded trim around mode timing.
@@ -406,14 +415,15 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 // Retry a failed combined save with the active shared value,
                 // even if this grade changed only its group.
                 bool retry = !strokeClamped && currentTiming != savedTiming && context.CanAdjust(currentTiming);
-                return Plan(retry ? currentTiming : null, group + " shot. " + note + step.Message, step.SuggestedPracticeTempoMs);
+                return Plan(retry ? currentTiming : null, group + " shot. " + note + step.Message, step.SuggestedPracticeTempoMs, proposedTempo);
             }
             // Ask Studio to save each accepted shared adjustment and carry any
             // bounded minimal-green or post-fade trim along with it.
-            shareMatch = step.Changed && !strokeClamped;
+            bool timingChangedStep = step.Changed && step.Timing.DeltaMs != 0;
+            shareMatch = timingChangedStep && !strokeClamped;
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
-            return Plan(step.Changed ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
-                note + step.Message, step.SuggestedPracticeTempoMs);
+            return Plan(timingChangedStep ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
+                note + step.Message, step.SuggestedPracticeTempoMs, proposedTempo);
         }
         string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
             ? CancellationMessage(latestReceipt.CancellationReason)
@@ -464,11 +474,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             return Plan(null, moved);
         }
 
-        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null)
+        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null, double? proposedTempo = null)
         {
             if (opening?.PostFade == true && !message.StartsWith("Post fade", StringComparison.Ordinal))
                 message = "Post fade. " + message;
-            bool saveTiming = proposed.HasValue || saveGroup;
+            bool saveTiming = proposed.HasValue || proposedTempo.HasValue || saveGroup;
             NbaTimingPreset? projection = null;
             if (proposed is { } next && evidence is not null)
             {
@@ -528,15 +538,16 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     (minimalGreenNext ?? movingNext) is { } groupNext && groupNext != shotTiming;
                 if (timingChanged && !review && appliedMissDirection != 0)
                     _sessionMissDirection = ShotFeedbackAnalysis.NextStreak(_sessionMissDirection, appliedMissDirection);
+                double appliedTempo = proposedTempo is { } nextT && status == message ? nextT : active.TempoCorrectionMs;
                 return BuildOcrEntry(context, read, latestReceipt,
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
-                    active.TempoCorrectionMs, active.TempoCorrectionMs, status, finish, calculation, observations, adjustmentMethod, effectiveTiming,
+                    active.TempoCorrectionMs, appliedTempo, status, finish, calculation, observations, adjustmentMethod, effectiveTiming,
                     evidence?.Adjustment(moving, minimalGreen, variant) ?? 0, backupDelta, moving, opening, offset, movingNext, minimalGreenNext,
                     learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
                     history.BaselineFinishes, bracketDecision, review);
-            }) { SessionOnly = !saveTiming, AcceptTimingSettings = projection is null ? null : Accepted, Notify = review ? null : Notice };
+            }) { SessionOnly = !saveTiming, ProposedTempoCorrectionMs = proposedTempo, AcceptTimingSettings = projection is null ? null : Accepted, Notify = review ? null : Notice };
 
             // Contract 20. Studio calls this after Describe, with the timing now in use.
             string? Notice(double applied, string status)

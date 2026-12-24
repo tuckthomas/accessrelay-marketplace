@@ -4,7 +4,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal static class NbaMeterForecast
 {
     internal const double CurvedExponent = 0.65;
-    internal sealed record Estimate(double Tau, double Velocity, double Uncertainty, double ModelSpread, string Model);
+    internal sealed record Estimate(double Tau, double Velocity, double Uncertainty, double ModelSpread, string Model, double NormalizedRate = 0);
     private readonly record struct Fit(double A, double B, double Span, double LastTime, double Rms, int Used);
 
     private static double Transform(double p, bool curved) => curved ? Math.Pow(Math.Max(1e-6, p), CurvedExponent) : p;
@@ -52,7 +52,7 @@ internal static class NbaMeterForecast
         double pixelProjection = pixelTime * Math.Sqrt(1.0 + 0.08 * horizon * horizon);
         double fitProjection = fitErrorMs * Math.Sqrt(1.0 + 3.0 * horizon * horizon);
         double uncertainty = Math.Sqrt(pixelProjection * pixelProjection + fitProjection * fitProjection) * 1.15 + fitErrorMs * 1.2;
-        return new Estimate(tau, velocity, uncertainty, 0, curved ? "power-0.65" : "linear");
+        return new Estimate(tau, velocity, uncertainty, 0, curved ? "power-0.65" : "linear", dyDt);
     }
 
     private static Fit? FitLine((double Time, double Progress)[] history, int count, bool curved, int skipIndex)

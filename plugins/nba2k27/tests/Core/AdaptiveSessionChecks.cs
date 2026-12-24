@@ -1204,6 +1204,7 @@ internal static class AdaptiveSessionChecks
                     ActualAnchorTimestamp = clock + 46 * tick,
                     AnchorLatenessMs = 0,
                     CorrectionMs = current,
+                    TempoCorrectionMs = settings.TempoCorrectionMs,
                     AppliedTimingJitterMs = timingJitterMs,
                     AppliedTempoJitterMs = tempoJitterMs,
                     IsJitterOutlier = isOutlier,
@@ -1227,39 +1228,53 @@ internal static class AdaptiveSessionChecks
                     if (plan.AcceptTimingSettings?.Invoke() is { } combined)
                         settings = settings with { PluginAssistance = combined };
                 }
+                if (plan.ProposedTempoCorrectionMs is { } proposedTempo)
+                    settings = settings.WithFeedbackTempoCorrection(key, proposedTempo) with { TempoCorrectionMs = proposedTempo };
                 return JsonSerializer.SerializeToElement(plan.Describe(current, plan.Message), NbaMeterSettings.Json);
             }
 
             // 1. Tempo-jittered shots must keep one response identity, accelerate 8 -> 16 -> 31,
-            // accumulate responsePairs, and emit the 2-shot tempo grade suggestion.
+            // accumulate responsePairs, and auto-tune tempo (+4 ms) after 2 fast grades.
             double[] jitterSeq = [-0.42, 1.37, -0.61];
             double[] gaps = [22, 18.8, 12.4]; // 55 ms, 47 ms, 31 ms at 0.4 px/ms
             double[] deltas = new double[3];
-            string[] messages = new string[3];
+            double[] tempoDeltas = new double[3];
+            bool[] tempoAdjusted = new bool[3];
             int responsePairs = 0;
             for (int i = 0; i < 3; i++)
             {
                 var entry = Eval("early", "fast", "short", gaps[i], 0.4, tempoJitterMs: jitterSeq[i], anchorFromHalfMs: 40 + current);
                 deltas[i] = entry.GetProperty("deltaMs").GetDouble();
-                messages[i] = entry.GetProperty("message").GetString() ?? "";
+                tempoDeltas[i] = entry.GetProperty("tempoDeltaMs").GetDouble();
+                tempoAdjusted[i] = entry.GetProperty("adjustedTempo").GetBoolean();
                 responsePairs = entry.GetProperty("releaseResponse").GetProperty("responsePairs").GetInt32();
             }
             if (deltas[0] != 8 || deltas[1] != 16 || deltas[2] < 30 || deltas[2] > 48)
                 throw new Exception($"Tempo-jittered shots failed to accelerate: [{string.Join(", ", deltas)}].");
             if (responsePairs < 2)
                 throw new Exception($"Tempo-jittered shots did not pool responsePairs (got {responsePairs}).");
-            if (!messages[1].Contains("Two fast grades", StringComparison.OrdinalIgnoreCase))
-                throw new Exception($"Tempo-jittered shots lost consecutive tempo grading: {messages[1]}");
+            if (!tempoAdjusted[1] || tempoDeltas[1] != 4 || settings.TempoCorrectionMs != 4)
+                throw new Exception($"Two fast grades failed to auto-tune tempo +4 ms (adjusted={tempoAdjusted[1]}, delta={tempoDeltas[1]}, cur={settings.TempoCorrectionMs}).");
+            // Slightly slow grades auto-tune by -2 ms after 2 matching grades.
+            _ = Eval("excellent", "slightlySlow", "top", 0, 0.4);
+            var slow2 = Eval("excellent", "slightlySlow", "top", 0, 0.4);
+            if (!slow2.GetProperty("adjustedTempo").GetBoolean() || slow2.GetProperty("tempoDeltaMs").GetDouble() != -2 || settings.TempoCorrectionMs != 2)
+                throw new Exception($"Two slightlySlow grades failed to adjust tempo by -2 ms (cur={settings.TempoCorrectionMs}).");
+            // Repeated slow grades clamp cleanly at -30 ms.
+            for (int i = 0; i < 20; i++) _ = Eval("excellent", "slow", "top", 0, 0.4);
+            if (settings.TempoCorrectionMs != -30)
+                throw new Exception($"Tempo auto-tune escaped -30 ms lower clamp (got {settings.TempoCorrectionMs}).");
+            settings = settings with { TempoCorrectionMs = 0 };
 
             // 2. Tiny opposite-direction outlier must not block auto-tuning on a real early miss.
             var opposite = Eval("early", "fast", "short", 10, 0.4, timingJitterMs: 1.28, isOutlier: true);
             if (!opposite.GetProperty("adjustedTiming").GetBoolean() || opposite.GetProperty("deltaMs").GetDouble() <= 0)
                 throw new Exception($"Opposite-direction outlier blocked learning: {opposite.GetProperty("message").GetString()}");
 
-            // Ensure response cache consolidated cleanly instead of creating separate files per jittered stroke.
+            // Ensure response cache consolidated cleanly instead of creating separate files per jittered/scaled stroke.
             var responseFiles = Directory.GetFiles(Path.Combine(dir, "MeterTiming"), $"{profile.Id:N}.response-v1.*.json");
             if (responseFiles.Length != 1)
-                throw new Exception($"Expected 1 response file for tempo-jittered shots, found {responseFiles.Length}.");
+                throw new Exception($"Expected 1 response file for tempo-jittered/scaled shots, found {responseFiles.Length}.");
 
             // 3. Cross-pose online misses (quick-stop -> standing -> sprint) share one unified
             // mode history and accelerate 8 -> 16 -> 48 seamlessly, resetting on excellent.

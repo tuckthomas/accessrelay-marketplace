@@ -73,6 +73,25 @@ internal sealed class NbaMeterEvidence
         internal NbaReleaseResponse Response { get; } = new();
     }
 
+    internal const double DefaultReferenceRate = 0.00196;
+    private double _referenceRate;
+    private sealed record ForecastRateRecord(long Generation, long Token, double Rate);
+    private volatile ForecastRateRecord? _lastForecastRate;
+    internal double ReferenceRate => Volatile.Read(ref _referenceRate) is > 0 and var r ? r : DefaultReferenceRate;
+    internal void NoteForecastRate(long generation, long token, double rate)
+    {
+        if (double.IsFinite(rate) && rate is >= 0.0005 and <= 0.01)
+            _lastForecastRate = new(generation, token, rate);
+    }
+    internal double? MatchForecastRate(long generation, long token) =>
+        _lastForecastRate is { } f && f.Generation == generation && f.Token == token ? f.Rate : null;
+    internal void ObserveReferenceRate(double rate)
+    {
+        if (!double.IsFinite(rate) || rate is < 0.0005 or > 0.01) return;
+        double prev = Volatile.Read(ref _referenceRate);
+        Volatile.Write(ref _referenceRate, prev > 0 ? 0.25 * rate + 0.75 * prev : rate);
+    }
+
     internal void Publish(NbaMeterFinish finish) => _finish = finish;
     internal NbaMeterFinish? Match(VisionActionReceipt receipt) =>
         _finish is { } result && result.Generation == receipt.SessionGeneration &&

@@ -518,13 +518,22 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // whether to keep waiting. A settling fit must not cancel the hold.
         bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
         if (tau < 0 && !unscheduled) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
+        double? scaledStrokeMs = configuration.DynamicTempoScaling && _curvedMeter &&
+            Action.Kind == VisionActionKind.RightStickStroke && forecast.NormalizedRate > 0
+            ? ComputeScaledStrokeMs(forecast.NormalizedRate)
+            : null;
+        if (forecast.NormalizedRate > 0)
+            profile.MeterEvidence.NoteForecastRate(context.SessionGeneration, context.ShotToken, forecast.NormalizedRate);
         // An accelerating fit can briefly put the target in the past while the fill
         // is still near the bottom. Sending that estimate would cancel the physical
         // hold permanently. Allow the next real frame to establish a usable estimate.
         if (unscheduled)
         {
-            double minimumLead = context.MinimumStrokeLeadMs ?? (settings.EstimatedVideoDelayMs + settings.EstimatedInputDelayMs - settings.CorrectionMs
-                + Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings) - settings.MaximumLatenessMs);
+            double minimumLead = context.MinimumStrokeLeadMs is { } hostLead
+                ? hostLead + (scaledStrokeMs is { } dynMs ? Action.AnchorTimeFraction * (dynMs - configuration.StrokeDurationMs) : 0)
+                : (settings.EstimatedVideoDelayMs + settings.EstimatedInputDelayMs - settings.CorrectionMs
+                    + Action.AnchorTimeFraction * Math.Clamp((scaledStrokeMs ?? configuration.StrokeDurationMs) + settings.TempoCorrectionMs, 8, 500)
+                    - settings.MaximumLatenessMs);
             // The host supplied the frame age at entry. Charge this frame's analysis once.
             minimumLead += Stopwatch.GetElapsedTime(began).TotalMilliseconds;
             if (tau < Math.Max(0, minimumLead))
@@ -539,7 +548,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _forecasted = true;
         _lastForecast = captureTicks;
         return Observation(_opening?.PostFade == true ? "Post fade forecast ready." : "Meter fill forecast ready.",
-            meter, velocity, confidence, uncertainty, tau);
+            meter, velocity, confidence, uncertainty, tau, strokeDurationMs: scaledStrokeMs);
 
         void LockGather()
         {
@@ -572,7 +581,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 current, currentVelocity, _bestConfidence, _bestUncertainty);
 
         VisionSignalObservation Observation(string message, NbaMeterDetector.Measurement? found = null, double velocity = 0,
-            double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false)
+            double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false, double? strokeDurationMs = null)
         {
             MaximumGapMs = IdentityGraceMs;
             long? backup = null;
@@ -609,9 +618,18 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return new(sequence, captureTicks, found.HasValue, found?.Bounds, found?.Progress ?? 0, configuration.TargetProgress,
                 velocity, tau, confidence ?? found?.Score ?? 0, double.IsFinite(uncertainty) ? uncertainty : 1000, message, _count,
                 Stopwatch.GetElapsedTime(began).TotalMilliseconds, width, height, invalidate)
-                { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup, ContextLoad = Math.Clamp(contextLoad, 0, 1) };
+                { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup, ContextLoad = Math.Clamp(contextLoad, 0, 1), StrokeDurationMs = strokeDurationMs };
         }
     }
+    private double ComputeScaledStrokeMs(double normalizedRate)
+    {
+        double baseMs = configuration.StrokeDurationMs;
+        double refRate = profile.MeterEvidence.ReferenceRate;
+        double minMs = Math.Max(20, baseMs * 0.65);
+        double maxMs = Math.Min(180, baseMs * 1.75);
+        return Math.Clamp(baseMs * (refRate / normalizedRate), minMs, maxMs);
+    }
+
     // The held stick is what keeps the player gathering, and letting it go early
     // plays a pump fake. Until a stroke has been offered, a lost match only shows
     // that the tracker followed the wrong thing or lost sight of it, so look again.

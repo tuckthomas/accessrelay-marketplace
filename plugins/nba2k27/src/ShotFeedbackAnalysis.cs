@@ -162,7 +162,7 @@ internal static class ShotFeedbackAnalysis
         };
         bool slight = tempo is "slightlyFast" or "slightlySlow";
         return ComputeAdaptiveStepCore(currentTempoCorrectionMs, dir, ref consecutiveDirection,
-            firstMagnitude: slight ? 2.0 : 4.0, repeatedMagnitude: slight ? 3.0 : 6.0,
+            firstMagnitude: slight ? 2.0 : 4.0, repeatedMagnitude: slight ? 2.0 : 4.0,
             unchangedReason: "Tempo unchanged.",
             stepReason: (prev, next) => $"tempo correction {FormatMs(prev)} → {FormatMs(next)} ms.",
             tempoSuggestion: true);
@@ -222,15 +222,16 @@ internal static class ShotFeedbackAnalysis
         double? suggestedPracticeTempoMs = null;
         if (liveAssistance && tempoStep.DeltaMs != 0)
         {
-            string reason = "Waiting for a second matching tempo grade.";
-            if (Math.Abs(consecutiveTempoDir) >= 2)
+            if (Math.Abs(consecutiveTempoDir) < 2)
             {
-                // Live timing corrections do not change the stick motion during play.
+                tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0,
+                    "Waiting for a second matching tempo grade.");
+            }
+            else
+            {
                 suggestedPracticeTempoMs = tempoStep.NextCorrectionMs;
-                reason = $"Two {read.Tempo} grades. Live tempo stays at {FormatMs(currentTempoCorrectionMs)} ms.";
                 consecutiveTempoDir = 0;
             }
-            tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0, reason);
         }
 
         bool timingMoved = timingAdjusted && timingStep.DeltaMs != 0;
@@ -281,7 +282,7 @@ internal static class ShotFeedbackAnalysis
         // practice tempo suggestion changes the duration of the stick motion.
         double next = current + dir * magnitude;
         if (tempoSuggestion)
-            next = Math.Clamp(Math.Round(next * 2) / 2, Math.Min(current, -100), Math.Max(current, 100));
+            next = Math.Clamp(Math.Round(next * 2) / 2, Math.Min(current, -30), Math.Max(current, 40));
         return new(current, next, next - current, stepReason(current, next));
     }
 

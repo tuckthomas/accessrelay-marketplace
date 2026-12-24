@@ -50,12 +50,63 @@ internal static class MeterForecastChecks
         double spikeErr = Math.Abs(spiked[^1].Time + trimmed.Tau - 380);
         if (spikeErr > 3.5)
             throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
+        CheckDynamicTempoScaling();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
         var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
         var far = NbaMeterForecast.Predict(linear, 8, .9, 160, curved: false)!;
         if (near.Model != "linear" || Math.Abs(near.Tau - 60) > .1 || far.Uncertainty <= near.Uncertainty)
             throw new Exception("Long-horizon linear forecast did not raise uncertainty.");
         Console.WriteLine($"SUCCESS Power-0.65 curved meter forecast: {qualified} qualified, {conservative} conservative; outlier trim error {spikeErr:F2} ms; linear long-horizon uncertainty.");
+    }
+
+    private sealed class DynamicScalingDetector : INbaMeterDetector
+    {
+        internal NbaMeterDetector.Measurement? Next;
+        public bool Ambiguous => false;
+        public void Reset() { }
+        public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int width, int height, int stride) => Next;
+    }
+
+    private static void CheckDynamicTempoScaling()
+    {
+        double? RunRate(double rateScale, out NbaMeterEvidence evidence, double startP = 0.18)
+        {
+            var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "TempoScale", 78, 84, "Base", "A", "B", true, "Push");
+            evidence = profile.MeterEvidence;
+            var detector = new DynamicScalingDetector();
+            var cfg = new NbaMeterSettings { Trigger = "physicalStick", HoldMs = 0, StrokeDurationMs = 56, TargetProgress = 1.0, DynamicTempoScaling = true };
+            var settings = VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12 };
+            using var predictor = new NbaMeterPredictor(profile, cfg, settings, detector);
+            byte[] pixels = new byte[100 * 100 * 4];
+            double rate = NbaMeterEvidence.DefaultReferenceRate * rateScale;
+            for (int i = 0; i < 12; i++)
+            {
+                double t = i * 17;
+                double y = Math.Pow(startP, NbaMeterForecast.CurvedExponent) + rate * t;
+                double p = Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
+                detector.Next = new(new(.1, .1, .2, .6), p, .96, 160, 40, 40, Bow: 32) { MeasuredFill = true };
+                long ts = Stopwatch.Frequency * 2 + (long)Math.Round(t * Stopwatch.Frequency / 1000d);
+                var obs = predictor.Observe(pixels, 100, 100, 400, i + 1, 1, ts,
+                    new(new ControllerState { RightY = short.MinValue }, ts, 1, 1, Stopwatch.Frequency * 2, true)
+                    { HoldStartedTimestamp = Stopwatch.Frequency * 2 });
+                if (obs.TimeToTargetMs.HasValue) return obs.StrokeDurationMs;
+            }
+            return null;
+        }
+        double slowMs = RunRate(0.75, out _) ?? throw new Exception("Slow meter did not produce a scaled stroke.");
+        double fastMs = RunRate(1.25, out var ev) ?? throw new Exception("Fast meter did not produce a scaled stroke.");
+        double extremeSlow = RunRate(0.50, out _, startP: 0.45) ?? throw new Exception("Extreme slow meter did not produce a clamped stroke.");
+        double extremeFast = RunRate(2.50, out _) ?? throw new Exception("Extreme fast meter did not produce a clamped stroke.");
+        if (Math.Abs(slowMs - 56 / 0.75) > 0.5 || Math.Abs(fastMs - 56 / 1.25) > 0.5)
+            throw new Exception($"Dynamic stroke scaling mismatch: slow={slowMs:F2} (exp {56 / 0.75:F2}), fast={fastMs:F2} (exp {56 / 1.25:F2}).");
+        if (Math.Abs(extremeSlow - 56 * 1.75) > 0.01 || Math.Abs(extremeFast - 56 * 0.65) > 0.01)
+            throw new Exception($"Dynamic stroke clamp mismatch: slow={extremeSlow:F2}, fast={extremeFast:F2}.");
+        double before = ev.ReferenceRate;
+        ev.ObserveReferenceRate(before);
+        ev.ObserveReferenceRate(before * 1.2);
+        if (Math.Abs(ev.ReferenceRate - before * 1.05) > 1e-6)
+            throw new Exception($"Reference rate EMA mismatch: got {ev.ReferenceRate}, expected {before * 1.05}.");
+        Console.WriteLine($"SUCCESS Dynamic tempo scaling: 0.75x={slowMs:F1} ms, 1.25x={fastMs:F1} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms, EMA ok.");
     }
 
     private static void CheckRecordedMovement()

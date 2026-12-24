@@ -36,6 +36,7 @@ internal sealed record NbaMeterSettings
     public double UpHoldMs { get; init; } = 48;
     public double TargetProgress { get; init; } = 1;
     public bool SmoothStroke { get; init; }
+    public bool DynamicTempoScaling { get; init; } = true;
     public string StrokeCurve { get; init; } = "";
     public bool HumanizationEnabled { get; init; }
     public string JitterDistribution { get; init; } = "gaussian";
