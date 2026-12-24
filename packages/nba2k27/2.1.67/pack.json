@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27",
+  "version": "2.1.67",
+  "name": "NBA 2K27 Auto-Green",
+  "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
+  "license": "0BSD; capture models Apache-2.0",
+  "gameId": "nba2k27",
+  "trainingAdapter": "nba2k27-training-v1",
+  "visionAdapter": "temporal-release-v1",
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27.dll",
+    "factory": "AccessRelayStudio.Packs.Nba2K27.NbaPluginFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Run-NbaTraining.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23,
+    "auditEntry": "training/Audit-VisionDataset.py",
+    "experimentsEntry": "training/Run-VisionExperiments.py"
+  },
+  "controllerTrainer": {
+    "shots": [
+      {
+        "id": "standing-still",
+        "label": "Standing Still",
+        "instructions": "Stand still in your practice area and record one complete shot with the selected shot input."
+      },
+      {
+        "id": "off-dribble",
+        "label": "Off-Dribble",
+        "instructions": "Dribble manually into the shot and record the selected shot input. Movement and other controls remain live when you tap the assigned input to replay the shot."
+      },
+      {
+        "id": "fade-away",
+        "label": "Fade-Away",
+        "instructions": "Move into your fade-away manually and record the selected shot input. Use the same movement and animation when you practice its one-tap shot playback."
+      }
+    ],
+    "timingFeedback": [
+      {
+        "id": "none",
+        "label": "No timing feedback",
+        "adjustmentMs": 0
+      },
+      {
+        "id": "early",
+        "label": "Early",
+        "adjustmentMs": 16
+      },
+      {
+        "id": "slightly-early",
+        "label": "Slightly Early",
+        "adjustmentMs": 8
+      },
+      {
+        "id": "excellent",
+        "label": "Excellent",
+        "adjustmentMs": 0
+      },
+      {
+        "id": "slightly-late",
+        "label": "Slightly Late",
+        "adjustmentMs": -8
+      },
+      {
+        "id": "late",
+        "label": "Late",
+        "adjustmentMs": -16
+      }
+    ],
+    "tempoFeedback": [
+      {
+        "id": "none",
+        "label": "No tempo feedback",
+        "adjustmentMs": 0
+      },
+      {
+        "id": "fast",
+        "label": "Fast",
+        "adjustmentMs": 8
+      },
+      {
+        "id": "slightly-fast",
+        "label": "Slightly Fast",
+        "adjustmentMs": 4
+      },
+      {
+        "id": "excellent",
+        "label": "Excellent",
+        "adjustmentMs": 0
+      },
+      {
+        "id": "slightly-slow",
+        "label": "Slightly Slow",
+        "adjustmentMs": -4
+      },
+      {
+        "id": "slow",
+        "label": "Slow",
+        "adjustmentMs": -8
+      }
+    ]
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27.dll",
+      "kind": "runtime",
+      "bytes": 1135616,
+      "sha256": "8273d4ee4532fce80dbcb681329639c4842b05becf02aa5e8e4ec6af9ef3279e"
+    },
+    {
+      "path": "ui/CaptureReviewModals.js",
+      "kind": "ui",
+      "bytes": 16760,
+      "sha256": "bca7d916a3ab5b1aacf0fe5c34e792d1cf05fadff1db9bdc1d341eea61480b29"
+    },
+    {
+      "path": "ui/ClipReviewPanel.js",
+      "kind": "ui",
+      "bytes": 16018,
+      "sha256": "5ab5458926ef6999a5bc7a92dd05f835eaa1eabfa22114949fbd5f344160b08a"
+    },
+    {
+      "path": "ui/ControllerTuning.js",
+      "kind": "ui",
+      "bytes": 3015,
+      "sha256": "866d7663dd38237311cb8c2ec51cb844e3bb115fc1fe4f4600dedec5416f1a52"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1634,
+      "sha256": "bab42d2d20192f631c95f764ee99f7c93f7ccfc866245101ed80c4e942ff2d3c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 320,
+      "sha256": "c9402156ec18e2b460da9268b4ce9c8d24e4f591bbc0e8da596f6a1904320c6c"
+    },
+    {
+      "path": "ui/MeterAssistance.js",
+      "kind": "ui",
+      "bytes": 48982,
+      "sha256": "d6a83868c692d4f66d366f93854df2b05c080d1be1e03203967ddcc61271e4cb"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 22878,
+      "sha256": "a45b409ed5bd174303266576324f6befa6e47e9c9b1a4478159347cfad6f2c2e"
+    },
+    {
+      "path": "ui/ProfileEditorModal.js",
+      "kind": "ui",
+      "bytes": 46447,
+      "sha256": "1f78a2c144131e821dca0e8598638ca0f048ee7cd6a16ae16ceb67eb07913976"
+    },
+    {
+      "path": "ui/ShotDistribution.js",
+      "kind": "ui",
+      "bytes": 20999,
+      "sha256": "6a9ec62bf4b53733339fe26827afd418f426ed462ea475f8b5ed2482eb4b20ac"
+    },
+    {
+      "path": "ui/ShotProfile.js",
+      "kind": "ui",
+      "bytes": 20608,
+      "sha256": "cc95be5546ce582eb467e9c80b4fda063229723ccdc02957f3e31f9c46c6ed9e"
+    },
+    {
+      "path": "ui/StickTrajectory.js",
+      "kind": "ui",
+      "bytes": 43148,
+      "sha256": "f66a823def85df2a77c666dd400013e1d808c39d2712c92a70b301ff73900aeb"
+    },
+    {
+      "path": "ui/TimingFeedback.js",
+      "kind": "ui",
+      "bytes": 3768,
+      "sha256": "2bf2e5771dbd16b6ca63c31e4551b74f6cb8663311cca0ecd3208f3e3a256e98"
+    },
+    {
+      "path": "ui/VisionShared.js",
+      "kind": "ui",
+      "bytes": 3320,
+      "sha256": "a0896bfac69637b3751ab0009676e9f2cb033ec2a6b24948e2b89ce8aa1a5517"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 48413,
+      "sha256": "abf411b2b58132e7840769db7f6e826d0f7bf737edc320b5d65709fed0201fd7"
+    },
+    {
+      "path": "training/Audit-VisionDataset.py",
+      "kind": "workflow",
+      "bytes": 3908,
+      "sha256": "46d4a4ef68a7ed0f3b2e8161b0a5fe8a4d5285b42ac4f57e1bf94765f86b9899"
+    },
+    {
+      "path": "training/Convert-VisionEvidence.py",
+      "kind": "workflow",
+      "bytes": 1562,
+      "sha256": "5cccfba15ae8d6a366bdbbd565bc0a03be0e22d802d30cf5596ae4135bc24b72"
+    },
+    {
+      "path": "training/dataset_provenance.py",
+      "kind": "workflow",
+      "bytes": 926,
+      "sha256": "71a2ffaac2ad3f9d7be91e243cd1d9d9d26d97dd458043b837ca37b6e259a815"
+    },
+    {
+      "path": "training/Evaluate-VisionModel.py",
+      "kind": "workflow",
+      "bytes": 16269,
+      "sha256": "dcae51246033263d5d3eeec2cdb2b0d337e28e498d5cd0ca8ce0b5bc3117e7dc"
+    },
+    {
+      "path": "training/evidence_conversion.py",
+      "kind": "workflow",
+      "bytes": 32361,
+      "sha256": "c3443eeab06258a62d5911b1127a0a21b752b4ccdb8db08e2b1dc92f9fbfe69c"
+    },
+    {
+      "path": "training/experiment_metrics.py",
+      "kind": "workflow",
+      "bytes": 1696,
+      "sha256": "2e52f7d696dc001db2937a515157a50dee9b8f7e1cca700179640d637dfb1774"
+    },
+    {
+      "path": "training/footage_integrity.py",
+      "kind": "workflow",
+      "bytes": 5918,
+      "sha256": "3b3d4587d2a3a9227e8cba54e211ab7267caef78d0414cca8c02727b43dc5602"
+    },
+    {
+      "path": "training/Run-NbaTraining.py",
+      "kind": "workflow",
+      "bytes": 9100,
+      "sha256": "51349e16aa4cc7a6bb75708dc0226b86ccc894528fc96898582c23fe090cb4a3"
+    },
+    {
+      "path": "training/Run-VisionExperiments.py",
+      "kind": "workflow",
+      "bytes": 9005,
+      "sha256": "72d592b9451253205da6a8928524e075c4e773bb9e0ab37daac458d8ba3fbb60"
+    },
+    {
+      "path": "training/temporal_experiments.py",
+      "kind": "workflow",
+      "bytes": 3426,
+      "sha256": "b98d650a2636f3ecb7463405765cad8bff0da57b13b3edf126e5427cca72aaee"
+    },
+    {
+      "path": "training/Train-VisionModel.py",
+      "kind": "workflow",
+      "bytes": 25665,
+      "sha256": "40bd4edcb57b01a860a12ebe75afa9de02060b604a7a53a32a195da0ff3e105d"
+    },
+    {
+      "path": "training/vision_preprocessing.py",
+      "kind": "workflow",
+      "bytes": 2150,
+      "sha256": "0f9f7b041685df96b596776211a93b7ece314412ade514a145daa54902e169f6"
+    },
+    {
+      "path": "data/capture-models-APACHE-2.0.txt",
+      "kind": "data",
+      "bytes": 11400,
+      "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9"
+    },
+    {
+      "path": "data/capture-models-NOTICE.txt",
+      "kind": "data",
+      "bytes": 1541,
+      "sha256": "2ecd1cf4487309a304349150b9cb698a8cdb220d4a33bb8354dd95efdcdb0b0a"
+    },
+    {
+      "path": "data/capture-models.md",
+      "kind": "data",
+      "bytes": 2486,
+      "sha256": "5a1f2f5ebd728eb8d68cd4d962ed9d66ec99a186d72a33078d7061c1c1956374"
+    },
+    {
+      "path": "data/xbox-title-ids.json",
+      "kind": "data",
+      "bytes": 13,
+      "sha256": "95279e19bc934a6aa210296e2812e4d850b76ec862bee815e2c80fe43a900d73"
+    },
+    {
+      "path": "data/cover.jpg",
+      "kind": "data",
+      "bytes": 472554,
+      "sha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24"
+    },
+    {
+      "path": "capture-models/hand.onnx",
+      "kind": "captureModel",
+      "bytes": 10631867,
+      "sha256": "9fcea307b52350eec3366cd6ad4eb11f89cff58f2a482a60ec8704d0e012e63a"
+    },
+    {
+      "path": "capture-models/text-det.onnx",
+      "kind": "captureModel",
+      "bytes": 2421707,
+      "sha256": "ea07c15d38ac40cd69da3c493444ec75b44ff23840553ff8ba102c1219ed39c2"
+    },
+    {
+      "path": "capture-models/text-rec.onnx",
+      "kind": "captureModel",
+      "bytes": 7653044,
+      "sha256": "e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 11253,
+      "sha256": "1a74304104c7a1eb6dc70f99c7712c0065113ace9abdec20b1e066ff7d8a964b"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -47,9 +47,10 @@ internal static class CalibrationRegressionChecks
             bool isOutlier = false, double strokeDurationMs = 56, long? forecastOffsetMs = null,
             double anchorShiftMs = 0, double anchorLatenessMs = 0, double? retraction = null,
             double bar = 18, bool coverage = true, bool review = false,
-            double? nominalForecastStrokeMs = null, double axisDrift = 0)
+            double? nominalForecastStrokeMs = null, double axisDrift = 0,
+            double advanceSeconds = 2, string? coverageLabel = "Open")
         {
-            _clock += 2 * Stopwatch.Frequency;
+            _clock += (long)Math.Round(advanceSeconds * Stopwatch.Frequency);
             int id = ++_id;
             string key = Key;
             long started = _clock;
@@ -88,7 +89,7 @@ internal static class CalibrationRegressionChecks
                 SourceHeight = 1440,
             });
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, tempo, "RHYTHM", null,
-                coverage ? null : "25'0", coverage ? "Open" : null);
+                coverage ? null : "25'0", coverage ? coverageLabel : null);
             var ctx = new FeedbackContext(receipt, banner, started + Stopwatch.Frequency, 0, null,
                 Settings, Current, true, true, Profile.Id, Profile.Name);
             if (!review) _lastContext = ctx;
@@ -96,9 +97,12 @@ internal static class CalibrationRegressionChecks
             if (decision.ProposedCorrectionMs is { } next)
             {
                 Current = next;
-                Settings = Settings.WithFeedbackCorrection(key, next);
-                if (decision.AcceptTimingSettings?.Invoke() is { } combined)
-                    Settings = Settings with { PluginAssistance = combined };
+                if (!decision.SessionOnly)
+                {
+                    Settings = Settings.WithFeedbackCorrection(key, next);
+                    if (decision.AcceptTimingSettings?.Invoke() is { } combined)
+                        Settings = Settings with { PluginAssistance = combined };
+                }
             }
             if (decision.ProposedTempoCorrectionMs is { } nextTempo)
                 Settings = Settings.WithFeedbackTempoCorrection(key, nextTempo) with { TempoCorrectionMs = nextTempo };
@@ -119,9 +123,12 @@ internal static class CalibrationRegressionChecks
             if (decision.ProposedCorrectionMs is { } next)
             {
                 Current = next;
-                Settings = Settings.WithFeedbackCorrection(Key, next);
-                if (decision.AcceptTimingSettings?.Invoke() is { } combined)
-                    Settings = Settings with { PluginAssistance = combined };
+                if (!decision.SessionOnly)
+                {
+                    Settings = Settings.WithFeedbackCorrection(Key, next);
+                    if (decision.AcceptTimingSettings?.Invoke() is { } combined)
+                        Settings = Settings with { PluginAssistance = combined };
+                }
             }
             Entry = JsonSerializer.SerializeToElement(decision.Describe(Current, decision.Message), NbaMeterSettings.Json);
             return decision;
@@ -143,7 +150,8 @@ internal static class CalibrationRegressionChecks
         ManualReviewRespectsJitterAndOutliers();
         DynamicTempoScalingFullRange();
         ProvenTimingProtection();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 8 audit scenarios).");
+        LobbyLatencyBiasDecoupledFromBaseline();
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 9 audit & lobby-latency scenarios).");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -375,5 +383,84 @@ internal static class CalibrationRegressionChecks
                 $"Expected '1 of 2' hold message, got: {h.Entry.GetProperty("message").GetString()}");
         }
         finally { h.Dispose(); }
+    }
+
+    // 9. Online lobby latency jumps adjust transient LobbyLatencyBiasMs without poisoning BaseOffsetMs.
+    private static void LobbyLatencyBiasDecoupledFromBaseline()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter) { Current = -26.6875 };
+        try
+        {
+            string key = h.Key;
+            h.Settings = h.Settings.WithFeedbackCorrection(key, -26.6875);
+
+            // Shot 1 in a high-ping lobby: Wide Open, clean, 50.4 ms Late (18.0 px @ 0.357 px/ms).
+            // 70% damped step = -35.25 ms -> -61.9375 ms, SessionOnly = true, base stays -26.6875 ms.
+            var d1 = h.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Wide Open");
+            Check(d1.SessionOnly, "Lobby latency sync must be SessionOnly.");
+            Check(d1.AcceptTimingSettings is null, "Lobby latency sync must not persist AcceptTimingSettings.");
+            Check(h.Entry.GetProperty("adjustmentMethod").GetString() == "lobbyLatencySync",
+                $"Expected lobbyLatencySync, got {h.Entry.GetProperty("adjustmentMethod")}.");
+            Check(h.Entry.GetProperty("lobbySyncApplied").GetBoolean(), "Expected lobbySyncApplied=true.");
+            Check(Math.Abs(h.Current - -61.9375) < 0.01,
+                $"Expected damped step -26.6875 -> -61.9375 ms, got {h.Current}.");
+            Check(Math.Abs(h.Entry.GetProperty("lobbyLatencyBiasMs").GetDouble() - -35.25) < 0.01,
+                $"Expected lobbyLatencyBiasMs=-35.25, got {h.Entry.GetProperty("lobbyLatencyBiasMs")}.");
+            Check(Math.Abs(h.Entry.GetProperty("baseOffsetMs").GetDouble() - -26.6875) < 0.01,
+                $"Expected baseOffsetMs=-26.6875, got {h.Entry.GetProperty("baseOffsetMs")}.");
+            Check(h.Settings.FeedbackCorrection(key, true) == -26.6875,
+                $"Saved BaseOffsetMs was poisoned: {h.Settings.FeedbackCorrection(key, true)}.");
+            var savedModes = new Nba2K27ShotProfileStore(h.Dir).TryLoadGameSettings();
+            Check(savedModes?.ModeTimingOffsets is null && savedModes?.ModeShotTimings is null,
+                "Lobby latency sync polluted shared mode timing averages.");
+
+            // Subsequent Excellent and small fine-tune stay SessionOnly while bias != 0.
+            var dExc = h.Shot("excellent", position: "top", coverageLabel: "Wide Open");
+            Check(dExc.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
+                "Excellent in shifted lobby must stay SessionOnly and preserve BaseOffsetMs.");
+            var dFine = h.Shot("late", position: "reversed", gapPx: 3.57, retraction: 0.357, coverageLabel: "Wide Open");
+            Check(dFine.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
+                "Fine-tune in shifted lobby must stay SessionOnly and preserve BaseOffsetMs.");
+
+            // Simulate >= 90 s inter-match gap returning to a low-ping server: 60 ms Early (24 px @ 0.4)
+            // jumps +42 ms (70%) straight back toward BaseOffsetMs while staying SessionOnly.
+            double beforeReturn = h.Current;
+            var dReturn = h.Shot("early", position: "short", gapPx: 24.0, speed: 0.4,
+                coverageLabel: "Wide Open", advanceSeconds: 120);
+            Check(dReturn.SessionOnly && h.Entry.GetProperty("lobbySyncApplied").GetBoolean(),
+                $"Post-gap Early miss did not trigger lobbyLatencySync: {dReturn.Message}");
+            Check(Math.Abs((h.Current - beforeReturn) - 42.0) < 0.01,
+                $"Expected +42 ms return jump, got {h.Current - beforeReturn}.");
+            Check(h.Settings.FeedbackCorrection(key, true) == -26.6875,
+                "Return lobby sync poisoned BaseOffsetMs.");
+        }
+        finally { h.Dispose(); }
+
+        // Contested shot must NOT trigger 1-shot lobbyLatencySync.
+        var hc = new Harness(meter) { Current = -26.6875 };
+        try
+        {
+            hc.Settings = hc.Settings.WithFeedbackCorrection(hc.Key, -26.6875);
+            hc.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Heavy Contest");
+            Check(hc.Entry.GetProperty("adjustmentMethod").GetString() != "lobbyLatencySync",
+                "Contested shot must not trigger lobbyLatencySync.");
+            Check(hc.Current == -34.6875, $"Expected bounded -8 ms step on contested shot, got {hc.Current}.");
+        }
+        finally { hc.Dispose(); }
+
+        // Mid-match freak miss after 2 Excellents must NOT trigger 1-shot lobbyLatencySync on miss #1.
+        var hm = new Harness(meter) { Current = -26.6875 };
+        try
+        {
+            hm.Settings = hm.Settings.WithFeedbackCorrection(hm.Key, -26.6875);
+            hm.Shot("excellent", position: "top", coverageLabel: "Wide Open");
+            hm.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 4);
+            hm.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Wide Open", advanceSeconds: 4);
+            Check(hm.Entry.GetProperty("adjustmentMethod").GetString() != "lobbyLatencySync",
+                "Single mid-match miss after 2 Excellents must not trigger lobbyLatencySync.");
+            Check(hm.Current == -34.6875, $"Expected bounded -8 ms step on single mid-match miss, got {hm.Current}.");
+        }
+        finally { hm.Dispose(); }
     }
 }
