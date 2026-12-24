@@ -13,16 +13,20 @@ args = parser.parse_args()
 
 root = Path(__file__).resolve().parents[1]
 catalog = json.loads((root / 'catalog.json').read_text(encoding='utf-8'))
-assert catalog['schemaVersion'] == 1
+# Studio 1.9.0-beta.64 and earlier reject a whole catalog that names an unknown kind, so themes have their own list.
+themes = json.loads((root / 'themes.json').read_text(encoding='utf-8'))
+assert catalog['schemaVersion'] == themes['schemaVersion'] == 1
+assert all(item['kind'] != 'theme' for item in catalog['entries']) and all(item['kind'] == 'theme' for item in themes['entries'])
+assert not {item['id'] for item in catalog['entries']} & {item['id'] for item in themes['entries']}
 seen = set()
-for item in catalog['entries']:
+for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version'):
         assert re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,59}', item[key])
     identity = (item['id'], item['version'])
     assert identity not in seen
     seen.add(identity)
     if args.package and item['id'] != args.package: continue
-    assert item['kind'] in ('script', 'plugin', 'controller-profile', 'training-plugin')
+    assert item['kind'] in ('script', 'plugin', 'controller-profile', 'training-plugin', 'theme')
     assert item['manifestPath'] == f"packages/{item['id']}/{item['version']}/pack.json"
     path = root / item['manifestPath']
     assert hashlib.sha256(path.read_bytes()).hexdigest() == item['manifestSha256']
@@ -38,6 +42,14 @@ for item in catalog['entries']:
         assert item[key] == manifest[key], key
     assert item.get('gameId', '') == manifest.get('gameId', '')
     assert (item['kind'] == 'training-plugin') == (manifest.get('trainingAdapter', 'none') != 'none')
+    if item['kind'] == 'theme':
+        assert set(manifest) == {'schemaVersion', 'apiVersion', 'id', 'version', 'name', 'description', 'license', 'assets'}
+        assert [(asset['path'], asset['kind']) for asset in manifest['assets']] == [('theme/theme.json', 'theme')]
+        theme = json.loads((path.parent / 'theme/theme.json').read_text(encoding='utf-8'))
+        assert set(theme) == {'schemaVersion', 'base', 'colors'} and theme['schemaVersion'] == 1 and theme['base'] in ('light', 'dark')
+        assert theme['colors'] and all(re.fullmatch(r'#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?', color) for color in theme['colors'].values())
+        if not args.catalog_only:
+            assert theme == json.loads((root / 'themes' / item['id'] / 'theme.json').read_text(encoding='utf-8')), 'Theme source changed. Publish a new version.'
     if item['kind'] == 'training-plugin':
         assert manifest['gameId'] and not manifest['bindings']
     assert len(manifest['assets']) <= 40
@@ -58,8 +70,8 @@ for item in catalog['entries']:
     for asset in manifest['assets']:
         parts = Path(asset['path']).parts
         assert not Path(asset['path']).is_absolute() and '..' not in parts and ':' not in asset['path']
-        assert asset['kind'] in ('lua', 'model', 'visionManifest', 'runtime', 'ui', 'workflow', 'captureModel', 'data')
-        if manifest['schemaVersion'] == 1: assert asset['kind'] in ('lua', 'model', 'visionManifest')
+        assert asset['kind'] in ('lua', 'model', 'visionManifest', 'runtime', 'ui', 'workflow', 'captureModel', 'data', 'theme')
+        if manifest['schemaVersion'] == 1: assert asset['kind'] in ('lua', 'model', 'visionManifest', 'theme')
         resource = path.parent / asset['path']
         assert resource.resolve().is_relative_to(path.parent.resolve()) and not resource.is_symlink()
         data = resource.read_bytes()
