@@ -125,8 +125,9 @@ internal static class MeterForecastChecks
             RecordedFlicks = [flick],
         };
         organicCfg.Validate();
-        if (baseCfg.Key(profile, host) != organicCfg.Key(profile, host))
-            throw new Exception("Organic motion settings or recorded flicks unexpectedly changed the saved shot Key.");
+        if (baseCfg.Key(profile, host) == organicCfg.Key(profile, host)
+            || organicCfg.Key(profile, host) == (organicCfg with { HumanizationEnabled = false }).Key(profile, host))
+            throw new Exception("Organic motion settings or recorded flicks must isolate the varied shot Key.");
         var variation = organicCfg.Action(profile, host).Variation ?? throw new Exception("Organic settings did not emit Variation.");
         if (variation.ControlPointJitter != 0.18 || variation.EndHoldMinMs != 30 || variation.EndHoldMaxMs != 90
             || !variation.PreferRecordedTemplates || variation.RecordedTemplates?.Count != 1)

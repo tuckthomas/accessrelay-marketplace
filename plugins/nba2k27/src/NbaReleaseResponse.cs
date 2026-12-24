@@ -152,7 +152,7 @@ internal sealed class NbaReleaseResponse
     }
 
     internal NbaReleaseEstimate Observe(double correction, double? lateness, string grade,
-        string position, NbaMeterFinish finish, bool eligibleForStart = false)
+        string position, NbaMeterFinish finish, bool eligibleForStart = false, bool learn = true)
     {
         double width = finish.CapWidthPx;
         double? anchor = finish.AnchorFromHalfMs is { } half && lateness is { } late &&
@@ -203,7 +203,7 @@ internal sealed class NbaReleaseResponse
             travel = 0;
             travelNoise = uncertainty / speed;
         }
-        if (success || error.HasValue || !excellent)
+        if (learn && (success || error.HasValue || !excellent))
             Remember(new(correction, anchor, error, uncertainty / width,
                 near || finish.VerifiedTop && success ? finish.StoppedPx / width : null,
                 success, !excellent, _epoch, eligibleForStart && success && (near || finish.VerifiedTop),
@@ -219,10 +219,9 @@ internal sealed class NbaReleaseResponse
                 Value = g.Key, Wins = g.Count(p => p.Success), Total = g.Count(),
                 CurrentWins = g.Count(p => p.Epoch == _epoch && p.Success),
                 CurrentMisses = g.Count(p => p.Epoch == _epoch && p.Miss),
-                LastMiss = g.Last().Miss
             })
-            .Where(g => !g.LastMiss && (g.CurrentWins >= 2 && g.CurrentWins > g.CurrentMisses ||
-                g.CurrentMisses == 0 && g.Wins >= 2 && g.Wins * 2 > g.Total))
+            .Where(g => g.CurrentWins >= 2 && g.CurrentWins > g.CurrentMisses ||
+                g.CurrentMisses == 0 && g.Wins >= 2 && g.Wins * 2 > g.Total)
             .OrderByDescending(g => g.CurrentWins >= 2).ThenByDescending(g => g.CurrentWins)
             .ThenByDescending(g => (double)g.Wins / g.Total).ThenByDescending(g => g.Wins)
             .ThenBy(g => Math.Abs(g.Value - correction)).ToArray();
@@ -289,7 +288,10 @@ internal sealed class NbaReleaseResponse
         // Without a second comparison, or when the handoff did not follow the
         // commanded change, the readings say nothing about the response.
         if (!replicated && pairs < 2 || moved < .5 * spread) return (null, pairs);
-        if (!travel) return (fell > 0 ? moved / fell : null, pairs);
+        // A later handoff must reduce the signed shortfall. A zero or
+        // reversed response is evidence against using either multiplier.
+        if (fell <= 0 || !double.IsFinite(fell + moved + spread)) return (null, pairs);
+        if (!travel) return (moved / fell, pairs);
         // One millisecond of travel should need one of handoff. Move away from
         // that only as far as the evidence outweighs shot-to-shot variation.
         double variance = noise / shots + TravelScatterMs * TravelScatterMs;

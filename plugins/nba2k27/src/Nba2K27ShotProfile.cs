@@ -115,6 +115,14 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
             return settings.FeedbackCorrection(actionKey, true);
+        // Seed a new variation from the player's saved clean release once.
+        // Its own saved timing wins thereafter. Never feed it back into mode averages.
+        if (meter.VariedStroke)
+        {
+            var clean = meter with { HumanizationEnabled = false };
+            string cleanKey = clean.Key(this, settings);
+            return InitialCorrectionForMode(clean, settings, cleanKey);
+        }
         string modeId = Nba2K27GameModes.Normalize(meter.GameMode) ?? "";
         // An estimate from two saved differences can exceed the range of either.
         return modeId.Length != 0 && SharedGameSettings?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
@@ -184,6 +192,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             AxisDriftMaxPercent = Has("axisDriftMaxPercent") ? edited.AxisDriftMaxPercent : previous.AxisDriftMaxPercent,
             MicroTremorPercent = Has("microTremorPercent") ? edited.MicroTremorPercent : previous.MicroTremorPercent,
             ContextualDrift = Has("contextualDrift") ? edited.ContextualDrift : previous.ContextualDrift,
+            ControlPointJitter = Has("controlPointJitter") ? edited.ControlPointJitter : previous.ControlPointJitter,
+            EndHoldMinMs = Has("endHoldMinMs") ? edited.EndHoldMinMs : previous.EndHoldMinMs,
+            EndHoldMaxMs = Has("endHoldMaxMs") ? edited.EndHoldMaxMs : previous.EndHoldMaxMs,
+            UseRecordedFlicks = Has("useRecordedFlicks") ? edited.UseRecordedFlicks : previous.UseRecordedFlicks,
+            RecordedFlicks = Has("recordedFlicks") ? edited.RecordedFlicks : previous.RecordedFlicks,
         };
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
         edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,

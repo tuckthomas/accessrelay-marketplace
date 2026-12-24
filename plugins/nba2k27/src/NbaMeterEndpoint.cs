@@ -73,6 +73,26 @@ internal sealed class NbaMeterEvidence
         internal NbaReleaseResponse Response { get; } = new();
     }
 
+    // Several forecasts can be sent before the host commits a stroke. Only
+    // the forecast selected by the controller describes its unvaried duration.
+    private sealed record StrokeForecast(long Generation, long Token, long Target, double Duration);
+    private readonly StrokeForecast?[] _forecasts = new StrokeForecast?[32];
+    private int _forecastIndex;
+    internal void NoteStroke(long generation, long token, long target, double duration)
+    {
+        Volatile.Write(ref _forecasts[_forecastIndex], new(generation, token, target, duration));
+        _forecastIndex = (_forecastIndex + 1) % _forecasts.Length;
+    }
+
+    internal double? StrokeFor(VisionActionReceipt receipt)
+    {
+        for (int i = 0; i < _forecasts.Length; ++i)
+            if (Volatile.Read(ref _forecasts[i]) is { } item && item.Generation == receipt.SessionGeneration &&
+                item.Token == receipt.ShotToken && item.Target == receipt.ForecastTargetTimestamp)
+                return item.Duration;
+        return null;
+    }
+
     internal const double DefaultReferenceRate = 0.00196;
     private double _referenceRate;
     private sealed record ForecastRateRecord(long Generation, long Token, double Rate);

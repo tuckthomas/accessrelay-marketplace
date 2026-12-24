@@ -1,0 +1,379 @@
+using System.Diagnostics;
+using System.Text.Json;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+
+internal static class CalibrationRegressionChecks
+{
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private sealed class Harness
+    {
+        private long _clock = 10 * Stopwatch.Frequency;
+        private readonly long _tick = Stopwatch.Frequency / 1000;
+        private int _id;
+        internal readonly string Dir;
+        internal readonly Nba2K27ShotProfile Profile;
+        internal readonly NbaMeterEvidence Evidence = new();
+        internal NbaMeterSettings Meter;
+        internal VisionSettings Settings;
+        internal NbaFeedbackSession Session;
+        internal double Current;
+        internal JsonElement Entry;
+        private FeedbackContext? _lastContext;
+
+        internal Harness(NbaMeterSettings meter, bool online = true)
+        {
+            Dir = Directory.CreateTempSubdirectory("nba-cal-reg-").FullName;
+            Meter = meter;
+            Profile = Nba2K27ShotProfile.Create() with
+            {
+                Name = "Regression",
+                UsesShotMeter = true,
+                MeterTimingDirectory = Dir,
+                IsOnline = online,
+            };
+            Settings = VisionSettings.Default with { PluginAssistance = meter.Export() };
+            Session = new NbaFeedbackSession(Settings, Evidence, online: online, profile: Profile);
+        }
+
+        internal string Key => Meter.Key(Profile, Settings);
+
+        internal FeedbackDecision Shot(string grade, string tempo = "excellent", string position = "top",
+            double gapPx = 0, double speed = 0.4, double timingJitterMs = 0, double tempoJitterMs = 0,
+            bool isOutlier = false, double strokeDurationMs = 56, long? forecastOffsetMs = null,
+            double anchorShiftMs = 0, double anchorLatenessMs = 0, double? retraction = null,
+            double bar = 18, bool coverage = true, bool review = false,
+            double? nominalForecastStrokeMs = null, double axisDrift = 0)
+        {
+            _clock += 2 * Stopwatch.Frequency;
+            int id = ++_id;
+            string key = Key;
+            long started = _clock;
+            long anchor = started + (long)Math.Round(46 * _tick + anchorShiftMs * _tick);
+            long? forecastTarget = forecastOffsetMs.HasValue ? started + forecastOffsetMs.Value * _tick : null;
+            if (nominalForecastStrokeMs.HasValue && forecastTarget.HasValue)
+                Evidence.NoteStroke(1, id, forecastTarget.Value, nominalForecastStrokeMs.Value);
+
+            var receipt = new VisionActionReceipt(id, 1, id, started, anchor,
+                started + 65 * _tick, strokeDurationMs, .85, key, "stream")
+            {
+                Outcome = VisionActionOutcome.Completed,
+                EligibleForFeedback = true,
+                ActualStartedTimestamp = started,
+                ActualAnchorTimestamp = anchor,
+                AnchorLatenessMs = anchorLatenessMs,
+                ForecastTargetTimestamp = forecastTarget,
+                CorrectionMs = Current,
+                TempoCorrectionMs = Settings.TempoCorrectionMs,
+                AppliedTimingJitterMs = timingJitterMs,
+                AppliedTempoJitterMs = tempoJitterMs,
+                AppliedAxisDrift = axisDrift,
+                IsJitterOutlier = isOutlier,
+                StreamTelemetry = new("stable", "", true, 0, null, 3),
+            };
+            var opening = Evidence.Timing.Begin(new(default(ControllerState), started, 1, id, started, true),
+                key, false, scoreboard: coverage, online: true);
+            for (int i = 0; i < 3; i++) opening = Evidence.Timing.ObserveGreen(opening, key, .3);
+            double closest = position == "short" ? gapPx : 0;
+            Evidence.Publish(new(1, id, anchor, started - 90 * _tick, position, closest, gapPx, bar, 25)
+            {
+                FillSpeedPxPerMs = position == "reversed" && retraction.HasValue ? null : speed,
+                RetractionSpeedPxPerMs = retraction,
+                AnchorFromHalfMs = 60 + Current,
+                SourceWidth = 2560,
+                SourceHeight = 1440,
+            });
+            var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", grade, tempo, "RHYTHM", null,
+                coverage ? null : "25'0", coverage ? "Open" : null);
+            var ctx = new FeedbackContext(receipt, banner, started + Stopwatch.Frequency, 0, null,
+                Settings, Current, true, true, Profile.Id, Profile.Name);
+            if (!review) _lastContext = ctx;
+            var decision = review ? Session.ReviewLast(ctx)! : Session.Evaluate(ctx);
+            if (decision.ProposedCorrectionMs is { } next)
+            {
+                Current = next;
+                Settings = Settings.WithFeedbackCorrection(key, next);
+                if (decision.AcceptTimingSettings?.Invoke() is { } combined)
+                    Settings = Settings with { PluginAssistance = combined };
+            }
+            if (decision.ProposedTempoCorrectionMs is { } nextTempo)
+                Settings = Settings.WithFeedbackTempoCorrection(key, nextTempo) with { TempoCorrectionMs = nextTempo };
+            Entry = JsonSerializer.SerializeToElement(decision.Describe(Current, decision.Message), NbaMeterSettings.Json);
+            return decision;
+        }
+
+        internal FeedbackDecision ReviewLast()
+        {
+            var last = _lastContext ?? throw new InvalidOperationException("No previous shot to review.");
+            var ctx = last with
+            {
+                Receipt = last.Receipt with { CorrectionMs = Current },
+                Settings = Settings,
+                CurrentCorrectionMs = Current,
+            };
+            var decision = Session.ReviewLast(ctx)!;
+            if (decision.ProposedCorrectionMs is { } next)
+            {
+                Current = next;
+                Settings = Settings.WithFeedbackCorrection(Key, next);
+                if (decision.AcceptTimingSettings?.Invoke() is { } combined)
+                    Settings = Settings with { PluginAssistance = combined };
+            }
+            Entry = JsonSerializer.SerializeToElement(decision.Describe(Current, decision.Message), NbaMeterSettings.Json);
+            return decision;
+        }
+
+        internal void Dispose()
+        {
+            if (Directory.Exists(Dir)) Directory.Delete(Dir, recursive: true);
+        }
+    }
+
+    internal static void Run()
+    {
+        HumanizationDoesNotCorruptBaseline();
+        OscillationPrevention();
+        TempoJitterIndependentOfOutlierFlag();
+        ActualJitterFromForecastTimestamp();
+        HumanizationIsolationAndModePreservation();
+        ManualReviewRespectsJitterAndOutliers();
+        DynamicTempoScalingFullRange();
+        ProvenTimingProtection();
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 8 audit scenarios).");
+    }
+
+    // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
+    private static void HumanizationDoesNotCorruptBaseline()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter);
+        try
+        {
+            h.Shot("excellent", "top");
+            h.Shot("excellent", "top");
+            // +2 ms applied timing jitter explains a Slight Late categorical grade -> hold at 0 ms.
+            h.Shot("slightlyLate", position: "unresolved", timingJitterMs: 2.0);
+            Check(h.Current == 0, $"Slight Late explained by +2 ms jitter corrupted baseline: {h.Current}.");
+
+            // +5 ms Early (2.0 px @ 0.4 on 18 px bar, uncertainty 2.12 px = 5.3 ms) with -3 ms jitter:
+            // residual (+2 ms) is inside meter uncertainty -> hold, and do not pollute response cache.
+            var h2 = new Harness(meter);
+            try
+            {
+                h2.Shot("early", position: "short", gapPx: 2.0, speed: 0.4, timingJitterMs: -3.0);
+                Check(h2.Current == 0,
+                    $"Residual +2 ms inside 5.3 ms meter uncertainty should hold, got {h2.Current}.");
+                // Response cache must not learn from jittered shots.
+                string cacheDir = Path.Combine(h2.Dir, "MeterTiming");
+                var cacheFiles = Directory.Exists(cacheDir) ? Directory.GetFiles(cacheDir, "*.response-v1.*.json") : [];
+                Check(cacheFiles.Length == 0, $"Jittered shot polluted response cache ({cacheFiles.Length} file(s)).");
+            }
+            finally { h2.Dispose(); }
+
+            // +10 ms Early (4.0 px @ 0.4 -> 5.3 ms uncertainty) with -3 ms jitter -> residual +7 ms > 5.3 ms.
+            var h2b = new Harness(meter);
+            try
+            {
+                h2b.Shot("early", position: "short", gapPx: 4.0, speed: 0.4, timingJitterMs: -3.0);
+                Check(Math.Abs(h2b.Current - 7.0) < 0.01,
+                    $"Expected +7 ms adjusted step for +10 ms gap with -3 ms jitter, got {h2b.Current} (method={h2b.Entry.GetProperty("adjustmentMethod")}, msg={h2b.Entry.GetProperty("message")}, shift={h2b.Entry.GetProperty("releaseShiftMs")}, calc={h2b.Entry.GetProperty("calculatedFillDeltaMs")}, rr={h2b.Entry.GetProperty("releaseResponse")}).");
+            }
+            finally { h2b.Dispose(); }
+
+            // Measured +6 ms Early (2.4 px @ 0.4) with +2 ms opposite-direction jitter -> baseline error is +8 ms.
+            var h3 = new Harness(meter);
+            try
+            {
+                h3.Shot("early", position: "short", gapPx: 2.4, speed: 0.4, timingJitterMs: 2.0);
+                Check(Math.Abs(h3.Current - 8.0) < 0.01,
+                    $"Expected +8 ms adjustment for +6 ms gap with +2 ms opposite jitter, got {h3.Current}.");
+            }
+            finally { h3.Dispose(); }
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 2. Alternating opposing misses must narrow monotonically instead of oscillating -30.5 <-> -22.5.
+    private static void OscillationPrevention()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter) { Current = -30.5 };
+        try
+        {
+            var seen = new List<double> { h.Current };
+            bool hitLimit = false;
+            for (int i = 0; i < 16; i++)
+            {
+                bool early = i % 2 == 0;
+                // Large 15 ms measured shortfall/reversal on every shot (6.0 px at 0.4 px/ms).
+                h.Shot(early ? "early" : "late", position: early ? "short" : "reversed",
+                    gapPx: 6.0, speed: 0.4, retraction: early ? null : 0.4);
+                if (h.Entry.TryGetProperty("bracketDecision", out var bd) && bd.GetString() == "resolutionLimit")
+                {
+                    hitLimit = true;
+                    break;
+                }
+                seen.Add(h.Current);
+            }
+            Check(seen[1] == -22.5, $"Expected first step -30.5 -> -22.5, got {seen[1]}.");
+            Check(seen[2] == -26.5, $"Expected narrowed midpoint -26.5, got {seen[2]}.");
+            Check(seen.Skip(2).All(v => v != -30.5 && v != -22.5),
+                $"Oscillated back to boundary: [{string.Join(", ", seen)}].");
+            Check(hitLimit || Math.Abs(seen[^1] - seen[^2]) <= NbaLiveTiming.Quantum,
+                $"Bracket failed to converge (hitLimit={hitLimit}, tail=[{string.Join(", ", seen.TakeLast(4))}]).");
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 3. Tempo jitter holds matching tempo grades even when IsJitterOutlier is false.
+    private static void TempoJitterIndependentOfOutlierFlag()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter);
+        try
+        {
+            h.Shot("excellent", tempo: "fast", tempoJitterMs: -2.5, isOutlier: false);
+            h.Shot("excellent", tempo: "fast", tempoJitterMs: -2.5, isOutlier: false);
+            Check(h.Settings.TempoCorrectionMs == 0,
+                $"Non-outlier negative tempo jitter altered tempo: {h.Settings.TempoCorrectionMs}.");
+
+            h.Shot("excellent", tempo: "slow", tempoJitterMs: 2.5, isOutlier: false);
+            h.Shot("excellent", tempo: "slow", tempoJitterMs: 2.5, isOutlier: false);
+            Check(h.Settings.TempoCorrectionMs == 0,
+                $"Non-outlier positive tempo jitter altered tempo: {h.Settings.TempoCorrectionMs}.");
+
+            // Saturated duration (8 ms) without matching nominal forecast yields TempoMs == null -> hold.
+            h.Shot("excellent", tempo: "fast", tempoJitterMs: -3.0, strokeDurationMs: 8, isOutlier: false);
+            h.Shot("excellent", tempo: "fast", tempoJitterMs: -3.0, strokeDurationMs: 8, isOutlier: false);
+            Check(h.Settings.TempoCorrectionMs == 0,
+                $"Saturated unmatched tempo stroke altered tempo: {h.Settings.TempoCorrectionMs}.");
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 4. Actual applied timing jitter is computed from ForecastTargetTimestamp / AnchorTimestamp.
+    private static void ActualJitterFromForecastTimestamp()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter);
+        try
+        {
+            // Forecast target at +46 ms with 0 video/input delay & 0 correction.
+            // Anchor shifted +0.6 ms later than forecast despite AppliedTimingJitterMs = -3.0.
+            h.Shot("slightlyLate", position: "unresolved", timingJitterMs: -3.0,
+                forecastOffsetMs: 46, anchorShiftMs: 0.6);
+            double effective = h.Entry.GetProperty("effectiveTimingJitterMs").GetDouble();
+            Check(Math.Abs(effective - 0.6) < 0.05,
+                $"Expected effectiveTimingJitterMs ~ +0.6 ms, got {effective}.");
+            Check(h.Current == 0,
+                $"Slight Late explained by actual +0.6 ms shift corrupted baseline: {h.Current}.");
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 5. Humanized tuning uses its own key and never writes shared mode timing averages.
+    private static void HumanizationIsolationAndModePreservation()
+    {
+        var clean = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var varied = clean with { HumanizationEnabled = true, TimingJitterMs = 2.0 };
+        var h = new Harness(clean);
+        try
+        {
+            string cleanKey = clean.Key(h.Profile, h.Settings);
+            string variedKey = varied.Key(h.Profile, h.Settings);
+            Check(cleanKey != variedKey, "Varied stroke must have a separate configuration key.");
+
+            h.Settings = h.Settings.WithFeedbackCorrection(cleanKey, 12.0);
+            h.Meter = varied;
+            h.Settings = h.Settings with { PluginAssistance = varied.Export() };
+            h.Current = h.Profile.InitialCorrectionForMode(varied, h.Settings, variedKey) ?? 0;
+            Check(h.Current == 12.0, $"Varied profile did not seed from clean baseline 12.0 (got {h.Current}).");
+
+            h.Shot("early", position: "short", gapPx: 4.0, speed: 0.4, timingJitterMs: 0);
+            Check(h.Current == 20.0, $"Expected varied baseline to advance to 20.0, got {h.Current}.");
+            Check(h.Settings.FeedbackCorrection(cleanKey, true) == 12.0,
+                "Varied tuning overwrote clean baseline correction.");
+            var savedModes = new Nba2K27ShotProfileStore(h.Dir).TryLoadGameSettings();
+            Check(savedModes?.ModeTimingOffsets is null && savedModes?.ModeShotTimings is null,
+                "Varied tuning polluted shared mode timing averages.");
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 6. Manual ReviewLast rejects outliers and subtracts applied release shift.
+    private static void ManualReviewRespectsJitterAndOutliers()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter);
+        try
+        {
+            h.Shot("early", position: "short", gapPx: 4.8, speed: 0.4, isOutlier: true, timingJitterMs: -4.0);
+            double before = h.Current;
+            var outlierReview = h.ReviewLast();
+            Check(outlierReview.ProposedCorrectionMs is null && h.Current == before,
+                $"Manual review did not reject deliberate outlier: {outlierReview.Message}");
+
+            // +12 ms Early gap (4.8 px @ 0.4) with -3 ms applied jitter -> +9 ms target (0 + 9).
+            var h2 = new Harness(meter);
+            try
+            {
+                h2.Shot("early", position: "short", gapPx: 4.8, speed: 0.4, timingJitterMs: -3.0);
+                var reviewed = h2.ReviewLast();
+                Check(reviewed.ProposedCorrectionMs is { } proposed && Math.Abs(proposed - 9.0) < 0.01,
+                    $"Expected manual review correction +9 ms (+12 - 3), got {reviewed.ProposedCorrectionMs} ({reviewed.Message}).");
+            }
+            finally { h2.Dispose(); }
+
+            // -3 ms Late reversal (1.2 px @ 0.4) with +3 ms applied jitter -> held.
+            var h3 = new Harness(meter);
+            try
+            {
+                h3.Shot("late", position: "reversed", gapPx: 1.2, retraction: 0.4, timingJitterMs: 3.0);
+                var reviewed = h3.ReviewLast();
+                Check(reviewed.ProposedCorrectionMs is null,
+                    $"Manual review did not hold Late miss explained by +3 ms jitter: {reviewed.Message}");
+            }
+            finally { h3.Dispose(); }
+        }
+        finally { h.Dispose(); }
+    }
+
+    // 7. Dynamic tempo scaling must never throw across the full 8–500 ms UI range.
+    private static void DynamicTempoScalingFullRange()
+    {
+        var profile = Nba2K27ShotProfile.Create() with { Name = "Range", UsesShotMeter = true };
+        foreach (double baseMs in new[] { 8d, 11d, 20d, 56d, 277d, 500d })
+        {
+            var meter = new NbaMeterSettings { Enabled = true, StrokeDurationMs = baseMs, DynamicTempoScaling = true };
+            var settings = VisionSettings.Default with { PluginAssistance = meter.Export() };
+            var predictor = new NbaMeterPredictor(profile, meter, settings);
+            foreach (double rate in new[] { 0.0005, 0.00196, 0.008 })
+            {
+                double scaled = predictor.ComputeScaledStrokeMs(rate);
+                Check(double.IsFinite(scaled) && scaled >= 8 && scaled <= 500,
+                    $"ComputeScaledStrokeMs({rate}) out of range for base {baseMs}: {scaled}.");
+            }
+        }
+    }
+
+    // 8. After 2+ Excellents, a single unmeasured Slight Late is held even with required=1.
+    private static void ProvenTimingProtection()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+        var h = new Harness(meter);
+        try
+        {
+            h.Shot("excellent", "top");
+            h.Shot("excellent", "top");
+            h.Shot("slightlyLate", position: "unresolved", timingJitterMs: 0);
+            Check(h.Current == 0, $"Single unmeasured Slight Late corrupted proven baseline: {h.Current}.");
+            Check(h.Entry.GetProperty("message").GetString()?.Contains("1 of 2", StringComparison.Ordinal) == true,
+                $"Expected '1 of 2' hold message, got: {h.Entry.GetProperty("message").GetString()}");
+        }
+        finally { h.Dispose(); }
+    }
+}

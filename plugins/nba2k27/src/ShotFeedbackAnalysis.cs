@@ -171,10 +171,12 @@ internal static class ShotFeedbackAnalysis
     internal static AdaptiveFeedbackResult ComputeAdaptiveFeedback(double currentCorrectionMs, double currentTempoCorrectionMs,
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
         bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null,
-        int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null, int sessionMissStreak = 0)
+        int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null, int sessionMissStreak = 0,
+        NbaShotVariation? variation = null, string? timingHoldReason = null, bool tempoHeld = false)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
+        bool heldForVariation = false;
         AdaptiveTimingStep timingStep;
         if (strokeClamped && read.Timing != "excellent")
         {
@@ -187,10 +189,29 @@ internal static class ShotFeedbackAnalysis
             excellentStreak++;
             timingStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
         }
+        else if (timingHoldReason is not null)
+        {
+            heldForVariation = true;
+            consecutiveTimingDir = 0;
+            liveTiming?.SkipMiss();
+            liveTiming?.SetExpectedCorrection(currentCorrectionMs);
+            timingStep = new(currentCorrectionMs, currentCorrectionMs, 0, timingHoldReason);
+        }
         else
         {
             var candidateStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
             int required = liveAssistance ? consecutiveMissesRequired : excellentStreak >= 2 ? 2 : 1;
+            if (liveAssistance)
+            {
+                var rawMeasurement = NbaLiveTiming.Measure(read.Timing, finish, out bool rawResolved);
+                bool hasResolvedMeasurement = response is { ReliableFinish: true } && rawResolved && rawMeasurement is not null;
+                bool hasReliableMeasuredTravel = hasResolvedMeasurement && rawMeasurement!.Value.TravelMs is > 0;
+                bool noisy = variation is { Noisy: true };
+                bool proven = excellentStreak >= 2 || response?.SuccessfulLowMs is not null;
+                bool slight = read.Timing is "slightlyEarly" or "slightlyLate";
+                if (noisy && !hasReliableMeasuredTravel) required = Math.Max(required, 2);
+                if (proven && (noisy || slight || !hasResolvedMeasurement)) required = Math.Max(required, 2);
+            }
             int count = Math.Abs(consecutiveTimingDir);
             if (count < required && candidateStep.DeltaMs != 0)
             {
@@ -205,20 +226,32 @@ internal static class ShotFeedbackAnalysis
                 timingStep = candidateStep;
                 timingAdjusted = candidateStep.DeltaMs != 0;
             }
+            if (liveAssistance && liveTiming is not null)
+                timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, count,
+                    required, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0);
         }
 
-        if (liveAssistance && liveTiming is not null)
+        if (liveAssistance && liveTiming is not null && (strokeClamped || read.Timing == "excellent"))
             timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
-                consecutiveMissesRequired, finish, response, sessionMissStreak);
-
-        // The game's grade was fine, but the measured fill was well short.
-        if (read.Timing == "excellent" && timingStep.DeltaMs != 0) timingAdjusted = true;
+                consecutiveMissesRequired, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         if (!hasTempo) consecutiveTempoDir = 0;
-        var tempoStep = !hasTempo
-            ? new AdaptiveTimingStep(currentTempoCorrectionMs, currentTempoCorrectionMs, 0, "Tempo unchanged.")
-            : ComputeAdaptiveTempoStep(currentTempoCorrectionMs, read.Tempo, ref consecutiveTempoDir);
+        AdaptiveTimingStep tempoStep;
+        if (!hasTempo)
+        {
+            tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0, "Tempo unchanged.");
+        }
+        else if (tempoHeld)
+        {
+            consecutiveTempoDir = 0;
+            tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0,
+                "Tempo variation could explain this grade. Tempo held.");
+        }
+        else
+        {
+            tempoStep = ComputeAdaptiveTempoStep(currentTempoCorrectionMs, read.Tempo, ref consecutiveTempoDir);
+        }
         double? suggestedPracticeTempoMs = null;
         if (liveAssistance && tempoStep.DeltaMs != 0)
         {
@@ -248,6 +281,8 @@ internal static class ShotFeedbackAnalysis
                 parts.Add($"timing {FormatMs(timingStep.PreviousCorrectionMs)} → {FormatMs(timingStep.NextCorrectionMs)} ms");
             else if (strokeClamped && read.Timing != "excellent")
                 parts.Add("timing held (stroke started late)");
+            else if (heldForVariation)
+                parts.Add("timing held (release variation)");
             else if (heldAfterExcellent)
                 parts.Add($"timing held after {excellentStreak} Excellents");
             if (tempoMoved)

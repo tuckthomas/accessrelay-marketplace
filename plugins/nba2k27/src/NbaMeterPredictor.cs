@@ -547,6 +547,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         _forecasted = true;
         _lastForecast = captureTicks;
+        if (configuration.VariedStroke && configuration.DynamicTempoScaling)
+            profile.MeterEvidence.NoteStroke(context.SessionGeneration, context.ShotToken,
+                captureTicks + (long)Math.Round(tau * Stopwatch.Frequency / 1000), scaledStrokeMs ?? configuration.StrokeDurationMs);
         return Observation(_opening?.PostFade == true ? "Post fade forecast ready." : "Meter fill forecast ready.",
             meter, velocity, confidence, uncertainty, tau, strokeDurationMs: scaledStrokeMs);
 
@@ -621,12 +624,14 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup, ContextLoad = Math.Clamp(contextLoad, 0, 1), StrokeDurationMs = strokeDurationMs };
         }
     }
-    private double ComputeScaledStrokeMs(double normalizedRate)
+    internal double ComputeScaledStrokeMs(double normalizedRate)
     {
         double baseMs = configuration.StrokeDurationMs;
         double refRate = profile.MeterEvidence.ReferenceRate;
-        double minMs = Math.Max(20, baseMs * 0.65);
-        double maxMs = Math.Min(180, baseMs * 1.75);
+        // The UI accepts 8–500 ms. Keep the selected duration inside the
+        // scaling interval even when it lies outside the usual 20–180 ms.
+        double minMs = Math.Max(Math.Min(20, baseMs), baseMs * 0.65);
+        double maxMs = Math.Min(Math.Max(180, baseMs), baseMs * 1.75);
         return Math.Clamp(baseMs * (refRate / normalizedRate), minMs, maxMs);
     }
 

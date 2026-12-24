@@ -371,8 +371,14 @@ internal static class MeterChecks
             ContextualDrift = 0.6,
         };
         humanized.Validate();
-        if (humanized.Key(p, settings) != baseKey || humanized.ShotGroupKey(p, settings) != baseGroupKey)
-            throw new Exception("Humanization or curve easing settings must not invalidate saved timing keys.");
+        var curveOnly = baseMeter with { StrokeCurve = "cubicBezier" };
+        if (curveOnly.Key(p, settings) != baseKey || curveOnly.ShotGroupKey(p, settings) != baseGroupKey)
+            throw new Exception("Curve-only changes without humanization must keep saved timing keys.");
+        if (humanized.Key(p, settings) == baseKey || humanized.ShotGroupKey(p, settings) == baseGroupKey)
+            throw new Exception("Humanized profiles must use isolated timing keys.");
+        double? seeded = p.InitialCorrectionForMode(humanized, settings.WithFeedbackCorrection(baseKey, 18), humanized.Key(p, settings));
+        if (seeded != 18)
+            throw new Exception($"New humanized profile did not seed from clean baseline (got {seeded}).");
 
         var action = humanized.Action(p, settings);
         if (action.Curve != VisionStrokeCurve.CubicBezier || action.Variation is not { Enabled: true } v
@@ -414,7 +420,7 @@ internal static class MeterChecks
 
         // Auto-tuning must hold on deliberate fat-tail outliers while emitting telemetry fields.
         var session = new NbaFeedbackSession(settings with { PluginAssistance = humanized.Export() }, null, online: false, profile: p);
-        var outlierReceipt = new VisionActionReceipt(1, 1, 1, 100, 150, 200, 58, 0.85, baseKey, "run1")
+        var outlierReceipt = new VisionActionReceipt(1, 1, 1, 100, 150, 200, 58, 0.85, humanized.Key(p, settings), "run1")
         {
             Outcome = VisionActionOutcome.Completed,
             EligibleForFeedback = true,

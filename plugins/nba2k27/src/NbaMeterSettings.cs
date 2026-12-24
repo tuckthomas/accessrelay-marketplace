@@ -188,6 +188,18 @@ internal sealed record NbaMeterSettings
             }
         }
     }
+    // An unvaried profile keeps its existing key. A varied shot can only
+    // update its own timing, tempo, group trims and response observations.
+    internal bool VariedStroke => HumanizationEnabled && InputMode == "rhythm";
+    private void IncludeVariation(System.Text.Json.Nodes.JsonObject identity)
+    {
+        if (!VariedStroke) return;
+        identity["variation"] = JsonSerializer.SerializeToNode(new
+        {
+            curve = EffectiveStrokeCurveName, DynamicTempoScaling, variation = EffectiveVariation
+        }, Json);
+    }
+
     internal string Key(Nba2K27ShotProfile profile, VisionSettings settings)
     {
         var activeMode = Nba2K27GameModes.Find(GameMode);
@@ -201,6 +213,7 @@ internal sealed record NbaMeterSettings
         // (so CrewHQ never shares with Theater or REC). When unset, preserve pre-mode keys.
         if (activeMode is not null) identity["gameMode"] = activeMode.Id;
         else if (profile.UsesOriginalMode) identity.Remove("isOnline");
+        IncludeVariation(identity);
         string value = identity.ToJsonString(Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
@@ -209,6 +222,7 @@ internal sealed record NbaMeterSettings
         var identity = JsonSerializer.SerializeToNode(new { policy = "shot-group-deltas-v1", ProfileId = profile.Id, profile.CameraView, InputMode, Trigger,
             ShotMeterGraphic, ShotMeterSize, ShotMeterPlacement,
             Viewport, StrokeDurationMs, AnchorFraction, UpHoldMs, TargetProgress, SmoothStroke, GameBuild, settings.CaptureSourceKey, settings.ShootButton }, Json)!.AsObject();
+        IncludeVariation(identity);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToJsonString(Json))));
     }
     internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(StrokeDurationMs + settings.TempoCorrectionMs, 8, 500);
