@@ -139,6 +139,18 @@ internal static class NameTrackingChecks
             for (int i = 0; i < 300; i++) later.Report(matched: false, 1080);
             Check(later.NeedsImage, "An image that stopped matching was kept forever.");
 
+            // The first reading can happen under a visible bar that is gone at the next check.
+            // The next area must still be inside the picture, or Studio's grade reader stops for the session.
+            var lost = new NbaNameTracking();
+            monitor = new(() => mode, lost, () => new(Name, IsLastName: true), null, () => now);
+            Observe(monitor.SearchRegion, "TIME 4:20");
+            lost.SawBar((760d / Width, 640d / Height), now);
+            Observe(monitor.SearchRegion, Name);
+            now += Stopwatch.Frequency * 2;
+            for (int i = 0; i < 6; i++) monitor.SearchRegion.Validate();
+            Check(lost.NeedsImage, "The lost bar was not tested between two readings of the name.");
+            monitor = new(() => mode, names, () => label, directory.FullName, () => now);
+
             // A change of mode is still confirmed without a name reading in between.
             now += Stopwatch.Frequency * 61;
             tracker.Find(scene.Pixels, Width, Height, Width * 4, now);

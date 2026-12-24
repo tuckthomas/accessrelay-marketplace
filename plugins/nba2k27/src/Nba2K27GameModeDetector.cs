@@ -44,7 +44,8 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
                 _nameArea = new VisionCrop(Math.Clamp(bar.X - .15, 0, .7), Math.Clamp(bar.Y - .3, 0, .5), .3, .5);
             else
             {
-                if (_reader!.Waiting is false) _part = (_part + 1) % CourtParts;
+                // A reading taken under a bar can still be waiting before any part was chosen.
+                if (_part < 0 || !_reader!.Waiting) _part = (_part + 1) % CourtParts;
                 _nameArea = new VisionCrop(_part * .64 / (CourtParts - 1), .45, .36, .53);
             }
             return _nameArea.Value;
