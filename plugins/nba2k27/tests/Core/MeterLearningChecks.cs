@@ -493,16 +493,19 @@ internal static class MeterLearningChecks
             var crew = config with { GameMode = "crew-hq" };
             var crewStore = new NbaMeterTimingStore(directory, online.Id, crew.TuningContextKey(online, settings));
             Write(online, config with { GameMode = "theater" }, matching);
-            if (crewStore.LoadBaseline(Width, Height, online, crew, settings).Length != 0)
-                throw new Exception("A competitive mode supplied CrewHQ timing.");
+            if (crewStore.LoadBaseline(Width, Height, online, crew, settings).Length != 2)
+                throw new Exception("Same-profile mode switch did not seed provisional fill curves.");
+            if (crewStore.Load(Width, Height).Length != 0)
+                throw new Exception("Cross-mode baseline was promoted without feedback.");
+            File.Delete(CachePath(online, config with { GameMode = "theater" }));
             Write(online, config, matching);
             ExpectForecast(crew, 1, online);
             if (crewStore.Load(Width, Height).Length != 0)
                 throw new Exception("Pre-mode timing was promoted without feedback.");
             var theater = config with { GameMode = "theater" };
             var other = new NbaMeterTimingStore(directory, online.Id, theater.TuningContextKey(online, settings));
-            if (other.LoadBaseline(Width, Height, online, theater, settings).Length != 0)
-                throw new Exception("Pre-mode timing leaked into competitive play.");
+            if (other.LoadBaseline(Width, Height, online, theater, settings).Length != 2 || other.Load(Width, Height).Length != 0)
+                throw new Exception("Pre-mode curve did not seed Theater provisionally without promoting timing.");
             ExpectForecast(config, 1);
             File.Delete(CachePath(online));
             Write(legacy, config, matching, tagged: false);

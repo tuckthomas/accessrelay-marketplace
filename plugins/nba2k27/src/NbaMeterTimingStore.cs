@@ -105,19 +105,35 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
             {
                 var parts = file.Name.Split('.');
                 if (parts.Length != 4 || !Guid.TryParseExact(parts[0], "N", out Guid id) ||
-                    id == Guid.Empty || id == profileId || parts[1].Length != 64) continue;
+                    id == Guid.Empty || parts[1].Length != 64 ||
+                    id == profileId && parts[1] == contextKey) continue;
                 // Sweep levels are relative to the configured target. Recreate the exact
                 // capture-time key, even for legacy files without meter metadata. The
                 // sibling's current profile cannot tell us how a past shot was measured.
                 if (!allowed.TryGetValue(id, out var keys))
                 {
                     var sibling = profile with { Id = id, LegacySetup = null };
-                    allowed[id] = keys =
-                    [
-                        configuration.TuningContextKey(sibling, settings),
-                        configuration.TuningContextKey(sibling with { IsOnline = !sibling.IsOnline }, settings),
-                        configuration.TuningContextKey(sibling with { LegacySetup = new(sibling.IsOnline, sibling.HeightInches) }, settings)
-                    ];
+                    if (id == profileId)
+                    {
+                        // Reuse this same profile's visual fill curves from another mode
+                        // as a provisional seed (never graded timings, offsets, or feedback)
+                        // so switching modes does not stall on "0 of 2 completed sweeps".
+                        allowed[id] = keys = Nba2K27GameModes.All
+                            .Where(other => !string.Equals(other.Id, configuration.GameMode, StringComparison.OrdinalIgnoreCase))
+                            .Select(other => (configuration with { GameMode = other.Id }).TuningContextKey(sibling, settings))
+                            .Concat([(configuration with { GameMode = "" }).TuningContextKey(sibling, settings)])
+                            .Distinct(StringComparer.Ordinal)
+                            .ToArray();
+                    }
+                    else
+                    {
+                        allowed[id] = keys =
+                        [
+                            configuration.TuningContextKey(sibling, settings),
+                            configuration.TuningContextKey(sibling with { IsOnline = !sibling.IsOnline }, settings),
+                            configuration.TuningContextKey(sibling with { LegacySetup = new(sibling.IsOnline, sibling.HeightInches) }, settings)
+                        ];
+                    }
                 }
                 if (!keys.Contains(parts[1])) continue;
                 try
