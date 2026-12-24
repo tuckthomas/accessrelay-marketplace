@@ -743,9 +743,9 @@ internal static class AdaptiveSessionChecks
             Late(.25); Late(null);
             if (Active() != start) throw new Exception("Two measurements bypassed the selected count.");
             Late(.5);
-            if (Active() != start - 8 || f.Confirmed != 16 || f.Entry.GetProperty("measuredShots").GetInt32() != 3 ||
-                f.Entry.GetProperty("timedShots").GetInt32() != 2)
-                throw new Exception("A longer streak lost the smaller of two independent timed estimates.");
+            if (Active() != start - 8 || f.Confirmed != 10 || f.Entry.GetProperty("measuredShots").GetInt32() != 3 ||
+                f.Entry.GetProperty("timedShots").GetInt32() != 3)
+                throw new Exception("A longer streak lost the smallest of its timed estimates.");
         }
         Console.WriteLine("SUCCESS independent rise and retreat timing, corroboration and immediate tuning.");
     }
