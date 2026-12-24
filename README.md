@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/accessrelay.png" alt="AccessRelay Marketplace logo" width="112" height="112" />
   <h1>AccessRelay Marketplace</h1>
-  <p><strong>Controller scripts, game profiles, and training tools for AccessRelay Studio.</strong></p>
+  <p><strong>Game tools for AccessRelay Studio that follow the screen, time your inputs, and adjust from each result.</strong></p>
 </div>
 
 <p align="center">
@@ -14,13 +14,17 @@
   <img src="https://img.shields.io/badge/pnpm-11-F69220?style=for-the-badge&logo=pnpm&logoColor=white" alt="pnpm 11" />
 </p>
 
-AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://github.com/tuckthomas/accessrelay-studio). Players can install a game workspace and keep their existing controller profiles. Each listing in [the catalog](catalog.json) points to a specific package so developers can inspect the same files Studio loads.
+AccessRelay Marketplace supplies the game add-ons for [AccessRelay Studio](https://github.com/tuckthomas/accessrelay-studio). An add-on can bring live on-screen detection, timed controller input, Lua scripts and model training for one game, and players keep their existing controller profiles.
+
+The [NBA 2K27](#nba-2k27) add-on shows how far that goes. It tracks the shot meter as it fills, times the release, reads the game's grade and can tune the timing for later shots. It also records each shot for review. 2K bans accounts for scripts that manipulate input and names no exception for any mode or for accessibility, so check the rules before you use it.
+
+Each listing in [the catalog](catalog.json) points to a specific package so developers can inspect the same files Studio loads.
 
 [Install an add-on](#install-an-add-on) · [NBA 2K27](#nba-2k27) · [Gallery](#gallery) · [Build from source](#development-setup) · [Package a release](#package-a-release)
 
 ## What is implemented
 
-- **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Add-Ons page and check for updates.
+- **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Marketplace page and check for updates.
 - **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
 - **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
 - **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It is built from source and is not listed in the catalog.
@@ -28,11 +32,11 @@ AccessRelay Marketplace powers **Add-Ons** in [AccessRelay Studio](https://githu
 
 ## Install an add-on
 
-1. In Studio, open **Add-Ons**. Filter by game or content type and review the publisher, source, and package details.
+1. In Studio, open **Marketplace**. Filter by game or category and review the publisher, source, and package details.
 2. Choose **Install**. After installation, use **Open** on the game card for live tools or **Open training** for its training workspace.
 3. For an existing installation, choose **Review updates** to update one or more packages. **Later** leaves the installed versions in place.
 
-If Studio reports an unsupported runtime contract, [update Studio](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md) first. Then return to **Add-Ons** and retry the package update.
+If Studio reports an unsupported runtime contract, [update Studio](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md) first. Then return to **Marketplace** and retry the package update.
 
 ## NBA 2K27
 
