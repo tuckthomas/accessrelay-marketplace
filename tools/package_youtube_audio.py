@@ -35,7 +35,7 @@ add((json.dumps(dict(plugin='plugins/youtube-audio', contractVersion=RUNTIME_CON
 manifest = dict(
     schemaVersion=2, apiVersion=2, id='youtube-audio', version=version, name='YouTube links for Voice',
     description='Paste a YouTube link to use its audio for a voice. Use your own videos or ones you have permission to use. '
-        "YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Not affiliated with YouTube.",
+        "YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Needs a Studio version newer than 1.9.0-beta.63. Not affiliated with YouTube.",
     license='0BSD',
     runtime=dict(assembly='runtime/accessrelay.youtube-audio.dll', factory='AccessRelay.YouTubeAudio.YouTubeAudioFactory',
         uiEntry='', trainingEntry='', modelDirectory='', contractVersion=RUNTIME_CONTRACT),

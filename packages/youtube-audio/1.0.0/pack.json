@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "youtube-audio",
+  "version": "1.0.0",
+  "name": "YouTube links for Voice",
+  "description": "Paste a YouTube link to use its audio for a voice. Use your own videos or ones you have permission to use. YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Needs a Studio version newer than 1.9.0-beta.63. Not affiliated with YouTube.",
+  "license": "0BSD",
+  "runtime": {
+    "assembly": "runtime/accessrelay.youtube-audio.dll",
+    "factory": "AccessRelay.YouTubeAudio.YouTubeAudioFactory",
+    "uiEntry": "",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 21
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.youtube-audio.dll",
+      "kind": "runtime",
+      "bytes": 39424,
+      "sha256": "943b829b040825615750d88eb2060e24e05309af4710bbe4c50e46395c5a2df0"
+    },
+    {
+      "path": "data/NOTICES.md",
+      "kind": "data",
+      "bytes": 447,
+      "sha256": "e5d50e8a19add5c190e571480ae13ec84c44467f263ce49322ea59500bc22ce3"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 331,
+      "sha256": "4fc8d040150a29930bcd4976d28ba7e8773dd52a9ef3a91921a717156fb21732"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}
