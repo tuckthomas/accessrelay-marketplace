@@ -710,14 +710,21 @@ internal static class AdaptiveSessionChecks
             Late(.5);
             if (Active() != start - (minimal ? 16 : 24) || f.Confirmed != 16)
                 throw new Exception("The prior correction carried forward an old retraction speed.");
-            foreach (bool jump in new[] { false, true })
-            {
-                var previous = Active();
-                Late(jump ? .25 : null, jump);
-                if (Active() != previous - (minimal ? 1.75 : 16) || f.Entry.GetProperty("fillTravelMs").ValueKind != JsonValueKind.Null ||
-                    f.Entry.GetProperty("adjustmentMethod").GetString() != "proportional")
-                    throw new Exception("An obscured or discontinuous reversal borrowed a rise velocity.");
-            }
+            // Without a retraction speed, fall back to the continuous rise speed.
+            var beforeFallback = Active();
+            Late(null, false);
+            if (Active() != beforeFallback - (minimal ? 8 : 10) ||
+                f.Entry.GetProperty("fillTravelMs").GetDouble() != 10 ||
+                f.Entry.GetProperty("adjustmentSpeedSource").GetString() != "endpoint" ||
+                f.Entry.GetProperty("adjustmentMethod").GetString() != "travel")
+                throw new Exception("A continuous reversal without retraction speed did not use rise velocity.");
+            // A discontinuous rise still blocks any travel-time estimate.
+            var beforeJump = Active();
+            Late(.25, true);
+            if (Active() != beforeJump - (minimal ? 1.75 : 16) ||
+                f.Entry.GetProperty("fillTravelMs").ValueKind != JsonValueKind.Null ||
+                f.Entry.GetProperty("adjustmentMethod").GetString() != "proportional")
+                throw new Exception("A discontinuous reversal borrowed a velocity estimate.");
             foreach (bool missingFirst in new[] { true, false })
             {
                 f = new Fixture(online);
