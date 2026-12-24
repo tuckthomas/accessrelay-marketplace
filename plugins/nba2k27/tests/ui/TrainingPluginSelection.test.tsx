@@ -7,7 +7,7 @@ afterEach(cleanup);
 it('keeps NBA controls absent until the training plugin is installed and selected', () => {
   const command = vi.fn(), openMarketplace = vi.fn();
   const view = render(<VisionPage mode="training" state={{ plugins: [], selectedPluginId: 'nba2k27' }} status={{}} command={command} openMarketplace={openMarketplace} />);
-  expect(screen.getByText('No training plugins installed')).toBeTruthy();
+  expect(screen.getByText('No training add-ons installed')).toBeTruthy();
   expect(screen.queryByRole('combobox', { name: 'Shot profile' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Browse Marketplace' }));
   expect(openMarketplace).toHaveBeenCalledOnce();

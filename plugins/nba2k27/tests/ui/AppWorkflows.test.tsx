@@ -44,7 +44,7 @@ describe('NBA workspace integration', () => {
 
     render(<App />);
     await screen.findByRole('heading', { name: /^Dashboard$/ });
-    fireEvent.click(screen.getByRole('button', { name: /^Plugins$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Add-ons$/ }));
     expect(await screen.findByRole('img', { name: 'NBA 2K27 cover art' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /^Open NBA 2K27$/ }));
@@ -52,7 +52,7 @@ describe('NBA workspace integration', () => {
     expect(harness.command).toHaveBeenCalledWith('vision.pluginSelect', { id: 'nba2k27' });
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'gameAddon', visible: true }));
     expect(await screen.findByRole('heading', { name: 'Profile presets' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Back to Plugins' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back to Add-ons' })).toBeTruthy();
 
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Main navigation' })).getByRole('button', { name: /^Model Training$/ }));
     await screen.findByRole('heading', { name: /^(AI )?Model Training$/ });
@@ -81,14 +81,14 @@ describe('NBA workspace integration', () => {
     expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Profile presets' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Plugins$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Add-ons$/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Open NBA 2K27$/ }));
     await screen.findByRole('heading', { name: /^NBA 2K27$/ });
     expect(await screen.findByRole('button', { name: /^Detach$/ })).toBeTruthy();
 
     fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }), { target: { value: '137' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Plugins' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Add-ons' }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect((screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }) as HTMLInputElement).value).toBe('137');
 

@@ -20,7 +20,7 @@ it('keeps NBA configuration out of Capture and hosts it on the dedicated NBA 2K2
   expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Back to Plugins' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Add-ons' }));
   expect(onBack).toHaveBeenCalledOnce();
   expect(command).not.toHaveBeenCalled();
 });
