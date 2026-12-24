@@ -711,9 +711,10 @@ internal static class AdaptiveSessionChecks
             if (Active() != start - (minimal ? 16 : 24) || f.Confirmed != 16)
                 throw new Exception("The prior correction carried forward an old retraction speed.");
             // Without a retraction speed, fall back to the continuous rise speed.
+            // On !minimal, sameDirection == 3 still enforces the searching floor (limit / 2 = 16).
             var beforeFallback = Active();
             Late(null, false);
-            if (Active() != beforeFallback - (minimal ? 8 : 10) ||
+            if (Active() != beforeFallback - (minimal ? 8 : 16) ||
                 f.Entry.GetProperty("fillTravelMs").GetDouble() != 10 ||
                 f.Entry.GetProperty("adjustmentSpeedSource").GetString() != "endpoint" ||
                 f.Entry.GetProperty("adjustmentMethod").GetString() != "travel")
