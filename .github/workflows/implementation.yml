@@ -48,43 +48,45 @@ jobs:
           python-version: '3.13'
       - run: pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir plugins/nba2k27 build
+      - run: pnpm --dir plugins/nba2k27-auto-green build
       - run: python tools/validate.py --catalog-only
-      - run: dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
-      - run: pnpm --dir plugins/nba2k27 test
+      - run: dotnet run --project plugins/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release
+      - run: pnpm --dir plugins/nba2k27-auto-green test
       - name: Check add-on verification scripts
         run: |
-          foreach ($script in Get-ChildItem plugins/nba2k27/tests/desktop -File -Filter '*.cjs') {
+          foreach ($script in Get-ChildItem plugins/nba2k27-auto-green/tests/desktop -File -Filter '*.cjs') {
             node --check $script.FullName
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - run: dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --installed-plugin packages/nba2k27/2.1.1/pack.json artifacts/loader
+      - run: dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --installed-plugin packages/nba2k27-auto-green/2.1.1/pack.json artifacts/loader
       - name: Build and import this checkout's add-on
         id: package
         run: |
-          $version = (Get-Content plugins/nba2k27/package.json | ConvertFrom-Json).version
-          $pack = "packages/nba2k27/$version"
+          $version = (Get-Content plugins/nba2k27-auto-green/package.json | ConvertFrom-Json).version
+          $pack = "packages/nba2k27-auto-green/$version"
           if (-not (Test-Path "$pack/pack.json")) {
-            python tools/package_nba.py --sdk ../AccessRelayStudio-Source --model-cache packages/nba2k27/2.1.53/capture-models
+            python tools/package_nba.py --sdk ../AccessRelayStudio-Source --model-cache packages/nba2k27-auto-green/2.1.67/capture-models
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           python tools/validate.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $fixture = 'plugins/nba2k27/tests/desktop/game-fixture.json'
+          $fixture = 'plugins/nba2k27-auto-green/tests/desktop/game-fixture.json'
           dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification -c Release -- --installed-plugin "$pack/pack.json" artifacts/current-loader $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release -- --check-upgrade packages/nba2k27/2.1.18/pack.json "$pack/pack.json" $fixture
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version -ne '2.1.68') {
+            dotnet run --project plugins/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release -- --check-upgrade packages/nba2k27-auto-green/2.1.68/pack.json "$pack/pack.json" $fixture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "directory=$pack" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: nba2k27-package
+          name: nba2k27-auto-green-package
           path: AccessRelayMarketplace-Source/${{ steps.package.outputs.directory }}/
           if-no-files-found: error
-      - run: python -S -m unittest discover -s plugins/nba2k27/tests/python -p 'test_*.py' -v
+      - run: python -S -m unittest discover -s plugins/nba2k27-auto-green/tests/python -p 'test_*.py' -v
       - name: Verify capture, preparation and dataset compatibility
         run: |
-          $checks = 'plugins/nba2k27/tests/Windows/PluginWindowsVerification.csproj'
+          $checks = 'plugins/nba2k27-auto-green/tests/Windows/PluginWindowsVerification.csproj'
           dotnet run --project $checks -c Release -- --datasets
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project $checks -c Release --no-build -- --pose-suppression-only
@@ -92,4 +94,4 @@ jobs:
           dotnet run --project $checks -c Release --no-build -- --training-plugin-only artifacts/training
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project $checks -c Release --no-build -- --acquisition-worker artifacts/acquisition
-      - run: dotnet run --project plugins/nba2k27/tests/Assistant/PluginAssistantVerification.csproj -c Release -- --python (Get-Command python).Source
+      - run: dotnet run --project plugins/nba2k27-auto-green/tests/Assistant/PluginAssistantVerification.csproj -c Release -- --python (Get-Command python).Source

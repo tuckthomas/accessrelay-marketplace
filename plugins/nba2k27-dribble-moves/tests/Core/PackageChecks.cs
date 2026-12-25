@@ -25,7 +25,7 @@ internal static class PackageChecks
             var library = new GamePackLibrary(installed);
             var host = new InstalledGamePlugins(installed, path => Path.Combine(temp, path));
             var expected = new List<string>();
-            foreach (string id in new[] { "nba2k27-dribble-moves", "nba2k27" })
+            foreach (string id in new[] { "nba2k27-dribble-moves", "nba2k27-auto-green" })
             {
                 var entry = catalog.Entries.Single(e => e.Id == id);
                 var manifest = await client.DownloadPackAsync(entry, Path.Combine(temp, id), default);

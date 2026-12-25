@@ -171,7 +171,7 @@ def main():
         if args.profiles and (args.profiles / "MeterTiming").is_dir():
             # Each pass reads a private snapshot of the saved sweeps.
             shutil.copytree(args.profiles / "MeterTiming", folder / "MeterTiming")
-        project = Path(__file__).resolve().parents[1] / "plugins/nba2k27/tests/Windows/PluginWindowsVerification.csproj"
+        project = Path(__file__).resolve().parents[1] / "plugins/nba2k27-auto-green/tests/Windows/PluginWindowsVerification.csproj"
         command = ["dotnet", "run", "--project", str(project), "-c", "Release"]
         if args.no_build:
             command.append("--no-build")

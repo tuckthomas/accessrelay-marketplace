@@ -38,9 +38,9 @@ try {
 } finally { $archive.Dispose() }
 if ((Get-FileHash -LiteralPath (Join-Path $cacheRoot 'pose.onnx')).Hash -ne '20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24') { throw 'Pose model hash mismatch.' }
 foreach ($name in @('pose.onnx','hand.onnx','text-det.onnx','text-rec.onnx')) { Copy-Item -LiteralPath (Join-Path $cacheRoot $name) -Destination (Join-Path $modelRoot $name) -Force }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27/notices/capture-models.md') -Destination (Join-Path $modelRoot 'NOTICE.md') -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27/notices/capture-models-APACHE-2.0.txt') -Destination (Join-Path $modelRoot 'LICENSE.txt') -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27/notices/capture-models-NOTICE.txt') -Destination (Join-Path $modelRoot 'THIRD-PARTY-NOTICES.txt') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27-auto-green/notices/capture-models.md') -Destination (Join-Path $modelRoot 'NOTICE.md') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27-auto-green/notices/capture-models-APACHE-2.0.txt') -Destination (Join-Path $modelRoot 'LICENSE.txt') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../plugins/nba2k27-auto-green/notices/capture-models-NOTICE.txt') -Destination (Join-Path $modelRoot 'THIRD-PARTY-NOTICES.txt') -Force
 $manifest = @{
     schemaVersion = 1
     modelSet = 'nba2k27-automatic-v1'

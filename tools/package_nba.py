@@ -16,7 +16,7 @@ def main() -> None:
     parser.add_argument('--runtime', type=Path, help='Use a runtime from an isolated build when --skip-build is selected.')
     args = parser.parse_args()
     publish_plugin_package(
-        'nba2k27',
+        'nba2k27-auto-green',
         marketplace_root=MARKETPLACE_ROOT,
         sdk=args.sdk,
         skip_build=args.skip_build,

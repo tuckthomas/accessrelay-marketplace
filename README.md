@@ -26,7 +26,7 @@ Each listing in [the catalog](catalog.json) points to a specific package so deve
 
 - **A versioned [catalog](catalog.json).** Each listing identifies the author, game, package type, license, version, and exact manifest. Studio uses these listings to populate the Marketplace page and check for updates.
 - **Controller packs.** Script and profile packages can supply Lua actions, tuning controls, and presets for **Controller → Plugins**.
-- **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27) is the working example.
+- **Game workspaces.** An implementation package can supply a .NET runtime, React interface, capture models, and offline training tools. The [NBA 2K27 implementation](plugins/nba2k27-auto-green) is the working example.
 - **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It needs a Studio version newer than 1.9.0-beta.63.
 - **Themes.** A theme changes Studio's colors and holds no code. Sources are in [themes](themes), and published themes are listed in [themes.json](themes.json). Build one with `python tools/package_theme.py <id>`, and add `--publish` to list it. Themes need a Studio version newer than 1.9.0-beta.64.
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
@@ -47,11 +47,11 @@ A shot profile keeps player height, three-point rating, jump shot, release blend
 
 | In Studio | What you can do |
 | --- | --- |
-| [Shot meter](plugins/nba2k27/README.md) | Select Curve or Arrow 2, match the in-game meter settings, and choose the shot trigger. The add-on tracks the fill and reads timing feedback during play. |
-| [Lua shot trainer](plugins/nba2k27/docs/controller-shot-trainer.md) | Record separate standing, off-dribble, and fade-away shots. Convert a baseline into a standalone Lua script and assign it to a control. |
-| [Dribble moves](plugins/nba2k27-dribble-moves/README.md) | Assign moves to your controller buttons, or build your own combos. Not yet tested in the game. |
-| [Model Training](plugins/nba2k27/docs/vision-model-workflow.md) | Record clips, review the evidence, and train a model for a specific profile and camera. |
-| [Record diagnostics](plugins/nba2k27/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each configured shot input. Review the trigger, detector observations, and feedback together. |
+| [Shot meter](plugins/nba2k27-auto-green/README.md) | Select Curve or Arrow 2, match the in-game meter settings, and choose the shot trigger. The add-on tracks the fill and reads timing feedback during play. |
+| [Lua shot trainer](plugins/nba2k27-auto-green/docs/controller-shot-trainer.md) | Record separate standing, off-dribble, and fade-away shots. Convert a baseline into a standalone Lua script and assign it to a control. |
+| [Dribble moves](plugins/nba2k27-auto-green-dribble-moves/README.md) | Assign moves to your controller buttons, or build your own combos. Not yet tested in the game. |
+| [Model Training](plugins/nba2k27-auto-green/docs/vision-model-workflow.md) | Record clips, review the evidence, and train a model for a specific profile and camera. |
+| [Record diagnostics](plugins/nba2k27-auto-green/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each configured shot input. Review the trigger, detector observations, and feedback together. |
 
 Live assistance reads individual frames. **Record diagnostics** enables the short video buffer separately. A clip includes up to 300 ms before the press, even when the detector misses the meter.
 
@@ -97,8 +97,8 @@ From the Marketplace repository root, install the locked dependencies and build 
 ```powershell
 pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
 pnpm install --frozen-lockfile
-dotnet build plugins/nba2k27/accessrelay.nba2k27.csproj -c Release
-pnpm --dir plugins/nba2k27 build
+dotnet build plugins/nba2k27-auto-green/accessrelay.nba2k27.csproj -c Release
+pnpm --dir plugins/nba2k27-auto-green build
 ```
 
 For a different Studio location, set `ACCESSRELAY_SDK_ROOT` for the UI and tests, and pass `-p:HostSdkRoot=<path>` to .NET. Use the same checkout for both.
@@ -106,17 +106,17 @@ For a different Studio location, set `ACCESSRELAY_SDK_ROOT` for the UI and tests
 ## Verification
 
 ```powershell
-dotnet run --project plugins/nba2k27/tests/Core/PluginVerification.csproj -c Release
-pnpm --dir plugins/nba2k27 test
-python -S -m unittest discover -s plugins/nba2k27/tests/python -p "test_*.py"
+dotnet run --project plugins/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release
+pnpm --dir plugins/nba2k27-auto-green test
+python -S -m unittest discover -s plugins/nba2k27-auto-green/tests/python -p "test_*.py"
 python tools/validate.py --catalog-only
 ```
 
-Use `--catalog-only` when editing source ahead of a release. It still checks the published manifests and assets. Full validation also compares the packaged source inventory with the current implementation. The [desktop integration guide](plugins/nba2k27/tests/desktop/README.md) covers loading a package in an isolated Studio fixture.
+Use `--catalog-only` when editing source ahead of a release. It still checks the published manifests and assets. Full validation also compares the packaged source inventory with the current implementation. The [desktop integration guide](plugins/nba2k27-auto-green/tests/desktop/README.md) covers loading a package in an isolated Studio fixture.
 
 ## Package a release
 
-1. Choose a new version in [package.json](plugins/nba2k27/package.json) and the [project file](plugins/nba2k27/accessrelay.nba2k27.csproj). The builder refuses to overwrite a version already committed to Git.
+1. Choose a new version in [package.json](plugins/nba2k27-auto-green/package.json) and the [project file](plugins/nba2k27-auto-green/accessrelay.nba2k27.csproj). The builder refuses to overwrite a version already committed to Git.
 2. If you need a local copy of the capture models, run `./tools/Install-NbaCaptureModels.ps1`. It verifies the downloads and populates `artifacts/AutoCaptureModels`.
 3. Build the package and run full validation. Adjust `--model-cache` if your verified models are elsewhere.
 
@@ -144,7 +144,7 @@ These screenshots show Studio’s Add-Ons catalog and the packaged NBA 2K27 inte
 ```text
 catalog.json                   Listings read by Studio
 packages/<id>/<version>/       Published manifests and checked resources
-plugins/nba2k27/
+plugins/nba2k27-auto-green/
   src/                         Runtime, detection, and feedback rules
   ui/                          Game workspace and controller tuning
   training/                    Training, dataset, and experiment scripts
@@ -164,4 +164,4 @@ docs/                          Benchmark reports and evaluation results
 
 ## License
 
-Original Marketplace source uses the [BSD Zero Clause License](LICENSE) (`0BSD`). The bundled capture models have separate [Apache 2.0 license terms](plugins/nba2k27/notices/capture-models-APACHE-2.0.txt), [notices](plugins/nba2k27/notices/capture-models-NOTICE.txt), and [source information](plugins/nba2k27/notices/capture-models.md).
+Original Marketplace source uses the [BSD Zero Clause License](LICENSE) (`0BSD`). The bundled capture models have separate [Apache 2.0 license terms](plugins/nba2k27-auto-green/notices/capture-models-APACHE-2.0.txt), [notices](plugins/nba2k27-auto-green/notices/capture-models-NOTICE.txt), and [source information](plugins/nba2k27-auto-green/notices/capture-models.md).
