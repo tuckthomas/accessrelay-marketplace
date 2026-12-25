@@ -267,6 +267,10 @@ internal static class MeterChecks
             new(default(ControllerState), holdTs, 1, 1, holdTs, true) { HoldStartedTimestamp = holdTs, HeldPaddles = PaddleButtons.LargeRight, AssignedTriggerMask = (uint)ControlId.LargeRight });
         if (paddleObserve.Message == "Waiting for your assigned shot control.")
             throw new Exception("Paddle predictor ignored a held LargeRight paddle when the right stick stayed centered.");
+        var virtualObserve = paddlePredictor.Observe(frame, 1280, 720, 5120, 3, 1, holdTs + Stopwatch.Frequency / 100,
+            new(default(ControllerState), holdTs + Stopwatch.Frequency / 100, 1, 1, holdTs, true) { HoldStartedTimestamp = holdTs, VirtualTriggerHeld = true });
+        if (virtualObserve.Message == "Waiting for your assigned shot control.")
+            throw new Exception("Predictor ignored a Lua-chained VirtualTriggerHeld trigger.");
         Console.WriteLine("SUCCESS Live meter assistance preserves history, Arrow 2 routing, and normalized settings.");
     }
     private static void Arrow2VerticalSmokeCheck()

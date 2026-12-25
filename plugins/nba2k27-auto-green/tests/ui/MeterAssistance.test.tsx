@@ -865,6 +865,24 @@ describe('live meter assistance', () => {
       session: { running: true, canArm: true } }} controller={assignedController} command={command} />);
     expect(screen.getByText('On. Releases your shot using the current timing.')).toBeTruthy();
     expect(screen.getByText(/Rhythm \(Lower left paddle\)/)).toBeTruthy();
+
+    const chainedController = {
+      state: {
+        activeProfile: {
+          id: 'cp1', name: 'Guard',
+          luaScripts: [{
+            id: 'chain-1', name: 'Auto Quick Stop + Auto-Green',
+            referencedPluginActions: [{ pluginId: 'nba2k27-auto-green', actionId: 'auto-green-shot' }],
+          }],
+          bindings: [{ control: 'largeLeft', enabled: true, script: 'lua', luaScriptId: 'chain-1' }],
+        },
+        controls: [{ id: 'largeLeft', label: 'Lower left paddle' }],
+      },
+      status: {}, command: vi.fn(),
+    };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
+      session: { running: true, canArm: true } }} controller={chainedController} command={command} />);
+    expect(screen.getByText(/Rhythm \(Lower left paddle \(Auto Quick Stop \+ Auto-Green\)\)/)).toBeTruthy();
   });
 
   it('duplicates a calibrated shot profile from Profile presets while preview is running and leaves assistance to Studio', async () => {

@@ -171,11 +171,12 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
         bool held = context.Physical is { } input && (tap ? context.ShotToken > 0 :
             configuration.InputMode == "rhythm"
-                ? (context.AssignedTriggerMask != 0
-                    ? (ControlMap.PressedMask(input, context.HeldPaddles) & context.AssignedTriggerMask) != 0
-                    : hasControllerAction
-                        ? (context.HoldStartedTimestamp > 0 || context.ShotToken > 0)
-                        : Action.IsTriggerHeld(input, context.HeldPaddles))
+                ? (context.VirtualTriggerHeld
+                    || (context.AssignedTriggerMask != 0
+                        ? (ControlMap.PressedMask(input, context.HeldPaddles) & context.AssignedTriggerMask) != 0
+                        : hasControllerAction
+                            ? (context.HoldStartedTimestamp > 0 || context.ShotToken > 0)
+                            : Action.IsTriggerHeld(input, context.HeldPaddles)))
                 : (input.Buttons & (ushort)settings.ShootButton) != 0);
         if (!held)
         {

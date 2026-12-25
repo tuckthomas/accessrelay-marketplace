@@ -275,11 +275,30 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
 
   const controllerProfile = controller?.state?.activeProfile;
   const controllerControls: any[] = controller?.state?.controls || [];
+  const controllerLuaScripts: any[] = controllerProfile?.luaScripts || [];
   const assignedControls: string[] = controllerProfile
     ? (controllerProfile.bindings || [])
-      .filter((item: any) => item.enabled !== false && item.script === 'pluginAction'
-        && item.pluginId === 'nba2k27-auto-green' && item.pluginActionId === 'auto-green-shot')
-      .map((item: any) => controllerControls.find(c => c.id === item.control)?.label || triggerLabels[item.control] || item.control)
+      .filter((item: any) => {
+        if (item.enabled === false) return false;
+        if (item.script === 'pluginAction' && item.pluginId === 'nba2k27-auto-green' && item.pluginActionId === 'auto-green-shot') {
+          return true;
+        }
+        if (item.script === 'lua' && item.luaScriptId) {
+          const script = controllerLuaScripts.find(s => s.id === item.luaScriptId);
+          return Array.isArray(script?.referencedPluginActions) && script.referencedPluginActions.some(
+            (ref: any) => ref.pluginId === 'nba2k27-auto-green' && ref.actionId === 'auto-green-shot',
+          );
+        }
+        return false;
+      })
+      .map((item: any) => {
+        const label = controllerControls.find(c => c.id === item.control)?.label || triggerLabels[item.control] || item.control;
+        if (item.script === 'lua' && item.luaScriptId) {
+          const script = controllerLuaScripts.find(s => s.id === item.luaScriptId);
+          if (script?.name) return `${label} (${script.name})`;
+        }
+        return label;
+      })
     : [];
   const needsControllerAssignment = !!controller && !!controllerProfile && assignedControls.length === 0;
   const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !needsControllerAssignment && !dirty && !s.stopping
