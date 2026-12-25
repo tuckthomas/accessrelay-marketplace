@@ -172,11 +172,13 @@ internal static class ShotFeedbackAnalysis
         OcrFeedbackRead read, bool strokeClamped, ref int consecutiveTimingDir, ref int consecutiveTempoDir, ref int excellentStreak,
         bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null,
         int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null, int sessionMissStreak = 0,
-        NbaShotVariation? variation = null, string? timingHoldReason = null, bool tempoHeld = false)
+        NbaShotVariation? variation = null, string? timingHoldReason = null, bool tempoHeld = false,
+        bool uncontested = true)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
         bool heldForVariation = false;
+        bool shotUncontested = uncontested && read.Coverage is null or "Wide Open" or "Open" or "Semi Open";
         AdaptiveTimingStep timingStep;
         if (strokeClamped && read.Timing != "excellent")
         {
@@ -207,10 +209,11 @@ internal static class ShotFeedbackAnalysis
                 bool hasResolvedMeasurement = response is { ReliableFinish: true } && rawResolved && rawMeasurement is not null;
                 bool hasReliableMeasuredTravel = hasResolvedMeasurement && rawMeasurement!.Value.TravelMs is > 0;
                 bool noisy = variation is { Noisy: true };
-                bool proven = excellentStreak >= 2 || response?.SuccessfulLowMs is not null;
+                bool proven = excellentStreak >= 2 || response?.IsProvenNear(currentCorrectionMs) == true;
                 bool slight = read.Timing is "slightlyEarly" or "slightlyLate";
+                bool contested = !shotUncontested;
                 if (noisy && !hasReliableMeasuredTravel) required = Math.Max(required, 2);
-                if (proven && (noisy || slight || !hasResolvedMeasurement)) required = Math.Max(required, 2);
+                if (proven && (noisy || slight || contested || !hasResolvedMeasurement)) required = Math.Max(required, 2);
             }
             int count = Math.Abs(consecutiveTimingDir);
             if (count < required && candidateStep.DeltaMs != 0)
@@ -228,19 +231,27 @@ internal static class ShotFeedbackAnalysis
             }
             if (liveAssistance && liveTiming is not null)
                 timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, count,
-                    required, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0);
+                    required, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0, uncontested: shotUncontested);
         }
 
         if (liveAssistance && liveTiming is not null && (strokeClamped || read.Timing == "excellent"))
             timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
-                consecutiveMissesRequired, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0);
+                consecutiveMissesRequired, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0, uncontested: shotUncontested);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
-        if (!hasTempo) consecutiveTempoDir = 0;
+        bool coupledLargeTimingMiss = liveAssistance && Math.Abs(timingStep.DeltaMs) >= 8.0 &&
+            ((read.Timing == "early" && read.Tempo is "fast" or "slightlyFast") ||
+             (read.Timing == "late" && read.Tempo is "slow" or "slightlySlow"));
+        if (!hasTempo || coupledLargeTimingMiss) consecutiveTempoDir = 0;
         AdaptiveTimingStep tempoStep;
         if (!hasTempo)
         {
             tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0, "Tempo unchanged.");
+        }
+        else if (coupledLargeTimingMiss)
+        {
+            tempoStep = new(currentTempoCorrectionMs, currentTempoCorrectionMs, 0,
+                "Tempo held while resolving a large timing miss.");
         }
         else if (tempoHeld)
         {
@@ -422,6 +433,7 @@ internal static class ShotFeedbackAnalysis
         if (text.Contains("HEAVY CONTEST", StringComparison.Ordinal)) return "Heavy Contest";
         if (text.Contains("LIGHTLY CONTESTED", StringComparison.Ordinal)) return "Lightly Contested";
         if (text.Contains("SMOTHERED", StringComparison.Ordinal)) return "Smothered";
+        if (text.Contains("BOTHERED", StringComparison.Ordinal)) return "Bothered";
         if (text.Contains("TIGHT", StringComparison.Ordinal)) return "Tight";
         if (text.Contains("CONTESTED", StringComparison.Ordinal)) return "Contested";
         if (text.Contains("OPEN", StringComparison.Ordinal)) return "Open";

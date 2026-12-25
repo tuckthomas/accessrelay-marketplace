@@ -355,6 +355,28 @@ internal static class ShotTuningChecks
             if (store.TryLoadGameSettings()!.ModeShotTimings!["theater"].Count != 64)
                 throw new Exception("Saved jump-shot timings were not limited.");
             Expect("theater", "shot199", 199, "The newest jump shot was dropped");
+
+            // Online lobby ping differences must never poison offline modes or exceed MaxCrossModeShotDeltaMs.
+            var guarded = new Nba2K27ShotProfileStore(Directory.CreateTempSubdirectory("AccessRelay.ModeGuard.").FullName);
+            try
+            {
+                guarded.RecordModeTiming("mycourt", "shotA", -90);
+                guarded.RecordModeTiming("mycourt", "shotC", -100);
+                guarded.RecordModeTiming("theater", "shotA", -15.75);
+                guarded.RecordModeTiming("theater", "shotC", -38.625);
+                guarded.RecordModeTiming("theater", "shotB", -94.6875);
+                double? offlineStart = guarded.TryLoadGameSettings()?.StartingCorrection("mycourt", "shotB");
+                if (offlineStart != -95)
+                    throw new Exception($"Online Theater spread poisoned offline MyCOURT start: {offlineStart} instead of -95.");
+
+                guarded.RecordModeTiming("crew-hq", "shotX", -20);
+                guarded.RecordModeTiming("crew-hq", "shotY", -80);
+                guarded.RecordModeTiming("rec", "shotX", -30);
+                double? largeOnlineDelta = guarded.TryLoadGameSettings()?.StartingCorrection("rec", "shotY");
+                if (largeOnlineDelta != -30)
+                    throw new Exception($"Cross-mode delta > {Nba2K27GameSettings.MaxCrossModeShotDeltaMs} ms was applied: {largeOnlineDelta} instead of -30.");
+            }
+            finally { Directory.Delete(guarded.DirectoryPath, recursive: true); }
         }
         finally { dir.Delete(recursive: true); }
         Console.WriteLine("PASS Mode delay stays separate from each jump shot's own timing.");

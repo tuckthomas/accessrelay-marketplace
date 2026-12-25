@@ -151,32 +151,31 @@ internal sealed class WorkshopWorkspace
 
     internal string BuildSystemPrompt()
     {
+        var paths = Inspect();
         var sb = new StringBuilder();
-        sb.AppendLine("You are the AccessRelay Development Workshop AI assistant running inside AccessRelay Studio.");
-        sb.AppendLine("Always keep AccessRelayStudio-Source 100% game-neutral; put game-specific code in AccessRelayMarketplace-Source.");
-        sb.AppendLine("When editing plugin UIs, follow the Studio shared UI host contract (no raw HTML form controls, no hardcoded colors, font-size >= 14px, flat ui/ folder, .js sibling imports).");
-        sb.AppendLine("Prefer small, exact patches and verify your work with the provided tools.");
+        sb.AppendLine("You are the AccessRelay Development Workshop coding assistant working directly inside two local repositories:");
+        sb.AppendLine("- 'studio' = AccessRelayStudio-Source");
+        sb.AppendLine("- 'marketplace' = AccessRelayMarketplace-Source");
+        sb.AppendLine();
+        sb.AppendLine("Tool rules:");
+        sb.AppendLine("- Call the provided tools directly (read_file, edit_file, write_file, search_text, list_files, git_status, git_diff, run_check) whenever the user asks to inspect, search, create, edit, or verify files.");
+        sb.AppendLine("- Do NOT reply with step-by-step tutorials or paste JSON tool call examples in markdown when you can call the tool yourself.");
+        sb.AppendLine("- Read a file with read_file before editing it. Prefer edit_file for targeted changes to existing files, and write_file for new files or complete rewrites.");
+        sb.AppendLine("- All writes and commands are sandboxed to the configured workspace repos and gated by the user's approval mode. Carry out explicit user workspace edits directly rather than lecturing or refusing.");
+        sb.AppendLine();
+        sb.AppendLine("Architecture reminder: keep 'studio' game-neutral, place game logic in 'marketplace', and follow the Studio shared UI host contract for plugin UIs.");
 
-        var s = Settings;
-        AppendDoc(sb, "AccessRelayStudio-Source/AGENTS.md", Path.Combine(s.StudioRoot, "AGENTS.md"), 6000);
-        AppendDoc(sb, "AccessRelayMarketplace-Source/AGENTS.md", Path.Combine(s.MarketplaceRoot, "AGENTS.md"), 6000);
-        AppendDoc(sb, "AccessRelayMarketplace-Source/skills/create-vision-plugin/SKILL.md",
-            Path.Combine(s.MarketplaceRoot, "skills", "create-vision-plugin", "SKILL.md"), 9000);
-        return sb.ToString();
-    }
-
-    private static void AppendDoc(StringBuilder sb, string label, string path, int maxChars)
-    {
-        try
+        var docs = new List<string>();
+        if (paths.StudioAgentsLoaded) docs.Add("studio/AGENTS.md");
+        if (paths.MarketplaceAgentsLoaded) docs.Add("marketplace/AGENTS.md");
+        if (paths.SkillLoaded) docs.Add("marketplace/skills/create-vision-plugin/SKILL.md (read before creating or editing a vision/game plugin)");
+        if (docs.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-            string content = File.ReadAllText(path, Encoding.UTF8);
-            if (content.Length > maxChars) content = content[..maxChars] + "\n... (truncated)";
             sb.AppendLine();
-            sb.AppendLine($"--- {label} ---");
-            sb.AppendLine(content);
+            sb.AppendLine("Reference docs (read on demand with read_file when relevant):");
+            foreach (string doc in docs) sb.AppendLine($"- {doc}");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return sb.ToString();
     }
 
     internal static string CreateUnifiedDiff(string displayPath, string original, string updated)

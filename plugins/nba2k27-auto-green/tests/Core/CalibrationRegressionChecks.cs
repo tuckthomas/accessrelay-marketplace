@@ -48,7 +48,7 @@ internal static class CalibrationRegressionChecks
             double anchorShiftMs = 0, double anchorLatenessMs = 0, double? retraction = null,
             double bar = 18, bool coverage = true, bool review = false,
             double? nominalForecastStrokeMs = null, double axisDrift = 0,
-            double advanceSeconds = 2, string? coverageLabel = "Open")
+            double advanceSeconds = 2, string? coverageLabel = "Open", long sessionGeneration = 1)
         {
             _clock += (long)Math.Round(advanceSeconds * Stopwatch.Frequency);
             int id = ++_id;
@@ -57,9 +57,9 @@ internal static class CalibrationRegressionChecks
             long anchor = started + (long)Math.Round(46 * _tick + anchorShiftMs * _tick);
             long? forecastTarget = forecastOffsetMs.HasValue ? started + forecastOffsetMs.Value * _tick : null;
             if (nominalForecastStrokeMs.HasValue && forecastTarget.HasValue)
-                Evidence.NoteStroke(1, id, forecastTarget.Value, nominalForecastStrokeMs.Value);
+                Evidence.NoteStroke(sessionGeneration, id, forecastTarget.Value, nominalForecastStrokeMs.Value);
 
-            var receipt = new VisionActionReceipt(id, 1, id, started, anchor,
+            var receipt = new VisionActionReceipt(id, sessionGeneration, id, started, anchor,
                 started + 65 * _tick, strokeDurationMs, .85, key, "stream")
             {
                 Outcome = VisionActionOutcome.Completed,
@@ -76,11 +76,11 @@ internal static class CalibrationRegressionChecks
                 IsJitterOutlier = isOutlier,
                 StreamTelemetry = new("stable", "", true, 0, null, 3),
             };
-            var opening = Evidence.Timing.Begin(new(default(ControllerState), started, 1, id, started, true),
-                key, false, scoreboard: coverage, online: true);
+            var opening = Evidence.Timing.Begin(new(default(ControllerState), started, sessionGeneration, id, started, true),
+                key, false, scoreboard: coverage, online: Profile.IsOnline);
             for (int i = 0; i < 3; i++) opening = Evidence.Timing.ObserveGreen(opening, key, .3);
             double closest = position == "short" ? gapPx : 0;
-            Evidence.Publish(new(1, id, anchor, started - 90 * _tick, position, closest, gapPx, bar, 25)
+            Evidence.Publish(new(sessionGeneration, id, anchor, started - 90 * _tick, position, closest, gapPx, bar, 25)
             {
                 FillSpeedPxPerMs = position == "reversed" && retraction.HasValue ? null : speed,
                 RetractionSpeedPxPerMs = retraction,
@@ -151,7 +151,8 @@ internal static class CalibrationRegressionChecks
         DynamicTempoScalingFullRange();
         ProvenTimingProtection();
         LobbyLatencyBiasDecoupledFromBaseline();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 9 audit & lobby-latency scenarios).");
+        MeasuredTravelAndStaleEpochIsolation();
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 10 audit & lobby-latency scenarios).");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -227,9 +228,9 @@ internal static class CalibrationRegressionChecks
                 }
                 seen.Add(h.Current);
             }
-            Check(seen[1] == -22.5, $"Expected first step -30.5 -> -22.5, got {seen[1]}.");
-            Check(seen[2] == -26.5, $"Expected narrowed midpoint -26.5, got {seen[2]}.");
-            Check(seen.Skip(2).All(v => v != -30.5 && v != -22.5),
+            Check(seen[1] == -19.25, $"Expected first step -30.5 -> -19.25, got {seen[1]}.");
+            Check(seen[2] == -24.875, $"Expected narrowed midpoint -24.875, got {seen[2]}.");
+            Check(seen.Skip(2).All(v => v != -30.5 && v != -19.25),
                 $"Oscillated back to boundary: [{string.Join(", ", seen)}].");
             Check(hitLimit || Math.Abs(seen[^1] - seen[^2]) <= NbaLiveTiming.Quantum,
                 $"Bracket failed to converge (hitLimit={hitLimit}, tail=[{string.Join(", ", seen.TakeLast(4))}]).");
@@ -381,6 +382,33 @@ internal static class CalibrationRegressionChecks
             Check(h.Current == 0, $"Single unmeasured Slight Late corrupted proven baseline: {h.Current}.");
             Check(h.Entry.GetProperty("message").GetString()?.Contains("1 of 2", StringComparison.Ordinal) == true,
                 $"Expected '1 of 2' hold message, got: {h.Entry.GetProperty("message").GetString()}");
+
+            // After 2+ Excellents, a single contested miss with a measured gap must also hold (1 of 2).
+            foreach (string cov in new[] { "Bothered", "Light Contest" })
+            {
+                var hc = new Harness(meter);
+                try
+                {
+                    hc.Shot("excellent", "top", coverageLabel: "Wide Open");
+                    hc.Shot("excellent", "top", coverageLabel: "Wide Open");
+                    hc.Shot("late", position: "reversed", gapPx: 6.0, retraction: 0.4, coverageLabel: cov);
+                    Check(hc.Current == 0, $"Single {cov} miss corrupted proven baseline: {hc.Current}.");
+                    Check(hc.Entry.GetProperty("message").GetString()?.Contains("1 of 2", StringComparison.Ordinal) == true,
+                        $"Expected '1 of 2' hold for {cov}, got: {hc.Entry.GetProperty("message").GetString()}");
+                }
+                finally { hc.Dispose(); }
+            }
+
+            // Coupled FAST EARLY during a large timing catch-up step (>= 8 ms) must hold tempo.
+            var ht = new Harness(meter);
+            try
+            {
+                ht.Shot("early", tempo: "fast", position: "short", gapPx: 12.0, speed: 0.4, coverageLabel: "Wide Open");
+                ht.Shot("early", tempo: "fast", position: "short", gapPx: 12.0, speed: 0.4, coverageLabel: "Wide Open");
+                Check(ht.Settings.TempoCorrectionMs == 0,
+                    $"Coupled FAST EARLY on large timing miss drifted tempo to {ht.Settings.TempoCorrectionMs}.");
+            }
+            finally { ht.Dispose(); }
         }
         finally { h.Dispose(); }
     }
@@ -434,6 +462,16 @@ internal static class CalibrationRegressionChecks
                 $"Expected +42 ms return jump, got {h.Current - beforeReturn}.");
             Check(h.Settings.FeedbackCorrection(key, true) == -26.6875,
                 "Return lobby sync poisoned BaseOffsetMs.");
+
+            // After another inter-match gap (>= 90 s), 2 consecutive Wide Open Excellents at the shifted
+            // timing prove it across matches and promote it to BaseOffsetMs.
+            double shifted = h.Current;
+            var dExc1 = h.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 120);
+            Check(dExc1.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
+                "First Excellent after inter-match gap promoted too early.");
+            var dExc2 = h.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 6);
+            Check(!dExc2.SessionOnly && Math.Abs(h.Settings.FeedbackCorrection(key, true) - shifted) < 0.01,
+                $"Two Excellents across matches did not promote base timing (sessionOnly={dExc2.SessionOnly}, base={h.Settings.FeedbackCorrection(key, true)}, expected={shifted}, dExc1={dExc1.Message}, dExc2={dExc2.Message}).");
         }
         finally { h.Dispose(); }
 
@@ -462,5 +500,73 @@ internal static class CalibrationRegressionChecks
             Check(hm.Current == -34.6875, $"Expected bounded -8 ms step on single mid-match miss, got {hm.Current}.");
         }
         finally { hm.Dispose(); }
+    }
+
+    // 10. Proportional measured-travel scaling on unproven shots and isolation from stale epoch successes (045013).
+    private static void MeasuredTravelAndStaleEpochIsolation()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "street-kings" };
+
+        // (a) Unproven Wide Open Early miss with 27.31 ms measured travel moves +20.5 ms (0.75x damped), not +8 ms.
+        var hDirect = new Harness(meter, online: false) { Current = -63.125 };
+        try
+        {
+            hDirect.Shot("early", position: "short", gapPx: 11.588, speed: 0.42436, bar: 17.5, coverageLabel: "Wide Open");
+            Check(Math.Abs((hDirect.Current - -63.125) - 20.5) < 0.01,
+                $"Expected +20.5 ms damped travel step on unproven miss #1, got {hDirect.Current - -63.125} ms.");
+            Check(hDirect.Current == -42.625, $"Expected -42.625 ms, got {hDirect.Current} ms.");
+        }
+        finally { hDirect.Dispose(); }
+
+        // (b) Stale historical epoch successes at 0 ms must not poison unproven/proven checks or trigger stale recovery.
+        var hStale = new Harness(meter, online: false) { Current = 0 };
+        try
+        {
+            // Seed epoch 0 with 4 VerifiedTop Excellents at 0 ms.
+            for (int i = 0; i < 4; i++)
+                hStale.Shot("excellent", position: "top", bar: 17.5, coverageLabel: "Wide Open", sessionGeneration: 1);
+
+            // New session generation shifts to -71.125 ms (simulating Street Kings cache from 045013).
+            hStale.Current = -71.125;
+            hStale.Shot("early", position: "short", gapPx: 11.12, speed: 0.4244, bar: 17.5,
+                coverageLabel: "Wide Open", sessionGeneration: 2);
+            double firstStep = hStale.Current - -71.125;
+            Check(Math.Abs(firstStep - 19.625) < 0.15,
+                $"Stale epoch 0 ms poisoned miss #1 at -71.125 ms: moved {firstStep} ms instead of ~19.625 ms.");
+
+            // Second consecutive Early miss (16.05 ms travel) moves full unthrottled travel (~16 ms).
+            double beforeSecond = hStale.Current;
+            hStale.Shot("early", position: "short", gapPx: 7.0, speed: 0.4361, bar: 17.5,
+                coverageLabel: "Wide Open", sessionGeneration: 2);
+            double secondStep = hStale.Current - beforeSecond;
+            Check(secondStep >= 15.0 && secondStep <= 17.0,
+                $"Second consecutive Early miss was throttled by stale 0 ms: moved {secondStep} ms.");
+
+            // After a VerifiedTop Excellent at -39.125 ms, an Early miss must NOT recover to stale 0 ms.
+            hStale.Current = -39.125;
+            hStale.Shot("excellent", position: "top", bar: 17.5, coverageLabel: "Open", sessionGeneration: 2);
+            hStale.Shot("early", position: "short", gapPx: 12.0, speed: 0.3965, bar: 17.5,
+                coverageLabel: "Wide Open", sessionGeneration: 2);
+            Check(hStale.Entry.GetProperty("adjustmentMethod").GetString() != "recovery",
+                "Early miss after current-epoch Excellent falsely recovered to stale 0 ms.");
+
+            // A Late miss at -31.125 ms (far from stale 0 ms, required=1) must adjust immediately, not hold "1 of 2".
+            hStale.Current = -31.125;
+            hStale.Shot("late", position: "reversed", gapPx: 5.347, retraction: 0.3914, bar: 17.5,
+                coverageLabel: "Semi Open", sessionGeneration: 2);
+            Check(hStale.Current < -31.125,
+                $"Late miss far from stale 0 ms falsely held instead of adjusting: {hStale.Entry.GetProperty("message").GetString()}");
+        }
+        finally { hStale.Dispose(); }
+
+        // (c) Contested unproven miss must remain strictly capped at 8 ms (stepLimited).
+        var hContested = new Harness(meter, online: false) { Current = -63.125 };
+        try
+        {
+            hContested.Shot("early", position: "short", gapPx: 12.0, speed: 0.4, bar: 17.5, coverageLabel: "Heavy Contest");
+            Check(hContested.Current == -55.125 && hContested.Entry.GetProperty("bracketDecision").GetString() == "stepLimited",
+                $"Contested miss exceeded 8 ms cap: {hContested.Current} ({hContested.Entry.GetProperty("bracketDecision")}).");
+        }
+        finally { hContested.Dispose(); }
     }
 }

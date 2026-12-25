@@ -53,6 +53,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             configuration.ShotMeterGraphic, configuration.ShotMeterSize, configuration.ShotMeterPlacement, profile.CameraView)
         : null;
     private readonly (double Time, double Progress)[] _history = new (double, double)[8];
+    private readonly double[] _clockOffsets = new double[8];
+    private bool _usingSourcePts;
+    private double _lastPtsMs, _lastCaptureSampleMs;
     private int _count, _width, _height;
     private long _holdStart, _hostHoldStart, _lastCapture, _lastDetection, _hostShotToken, _generation = -1;
     private double _bestUncertainty = double.PositiveInfinity, _bestConfidence;
@@ -267,6 +270,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         {
             _sweepTiming.Observe(null, true, sampleMs, _acquired || _forecasted);
             if (!_acquired && !_forecasted) return Observation(UncertainMatch);
+            if (_forecasted && Action.Kind == VisionActionKind.RightStickStroke && anchored)
+                return ContinueStroke("Meter temporarily unclear after stroke start; finishing the committed stroke.");
             if (_last is not { } uncertain || !CanRestartSearch(uncertain)) return Fail(LostMatch);
             // One unclear frame keeps an established rise. A weak or expired one starts over.
             if (uncertain.Score < .78 && _count <= 2 ||
@@ -351,6 +356,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 // same meter, but fit its rise from the first directly measured edge.
                 _sweepTiming.BeginHold(useOpeningCrossing: true);
                 _count = 0;
+                _usingSourcePts = false;
+                _lastPtsMs = _lastCaptureSampleMs = 0;
                 _curvedMeter = false;
                 _bestConfidence = 0;
                 _bestUncertainty = double.PositiveInfinity;
@@ -463,8 +470,40 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // Saturation can finish an actually anchored stroke, but is never a new timing estimate.
         if (_forecasted && anchored && meter.Progress >= .5)
             return ContinueStroke("Meter fill saturated after the timing anchor; finishing the committed stroke.", meter);
-        if (_count == _history.Length) { Array.Copy(_history, 1, _history, 0, _history.Length - 1); _count--; }
-        _history[_count++] = (captureTicks * 1000d / Stopwatch.Frequency, meter.Progress);
+        double captureSampleMs = captureTicks * 1000d / Stopwatch.Frequency;
+        double? ptsMs = context.SourcePtsNs is >= 0 ? context.SourcePtsNs.Value / 1_000_000d : null;
+        if (_count == 0)
+        {
+            _usingSourcePts = ptsMs.HasValue;
+            _lastPtsMs = ptsMs ?? 0;
+            _lastCaptureSampleMs = captureSampleMs;
+        }
+        else if (_usingSourcePts)
+        {
+            bool validPts = ptsMs is { } p && p > _lastPtsMs &&
+                Math.Abs((p - _lastPtsMs) - (captureSampleMs - _lastCaptureSampleMs)) <= 40;
+            if (validPts)
+            {
+                _lastPtsMs = ptsMs!.Value;
+                _lastCaptureSampleMs = captureSampleMs;
+            }
+            else
+            {
+                for (int i = 0; i < _count; i++)
+                    _history[i] = (_history[i].Time + _clockOffsets[i], _history[i].Progress);
+                _usingSourcePts = false;
+            }
+        }
+        double historyTime = _usingSourcePts ? ptsMs!.Value : captureSampleMs;
+        if (_count == _history.Length)
+        {
+            Array.Copy(_history, 1, _history, 0, _history.Length - 1);
+            Array.Copy(_clockOffsets, 1, _clockOffsets, 0, _clockOffsets.Length - 1);
+            _count--;
+        }
+        _history[_count] = (historyTime, meter.Progress);
+        _clockOffsets[_count] = _usingSourcePts ? captureSampleMs - ptsMs!.Value : 0;
+        _count++;
         if (_checkingPostFade) return Observation("Measuring the opening rise for a possible post fade.", meter);
         if (!UseSweepTemplates) sweep = null;
         double span = _history[_count - 1].Time - _history[0].Time;
@@ -480,6 +519,14 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return Observation("Fill velocity is not yet reliable.", meter, velocity);
         }
         double tau = forecast.Tau, uncertainty = forecast.Uncertainty;
+        if (_usingSourcePts && _count >= 3)
+        {
+            Span<double> sortedOffsets = stackalloc double[_count];
+            _clockOffsets.AsSpan(0, _count).CopyTo(sortedOffsets);
+            sortedOffsets.Sort();
+            double medianOffset = 0.5 * (sortedOffsets[(_count - 1) / 2] + sortedOffsets[_count / 2]);
+            tau -= Math.Clamp(_clockOffsets[_count - 1] - medianOffset, -12, 12);
+        }
         double confidence = Math.Clamp(meter.Score, 0, 1);
         // A rising fill can pass the raw target while a previously qualified
         // shot still has time left on its group-specific release.
@@ -493,7 +540,22 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             if (meter.Progress >= configuration.TargetProgress && double.IsFinite(_bestUncertainty)) return UnforecastedCompletion(meter, velocity);
             return Observation("The observed target has passed. Return to neutral.", meter, velocity, confidence, uncertainty, invalidate: _forecasted);
         }
-        double effectiveMaxUncertainty = tau > 175 ? Math.Min(settings.MaximumUncertaintyMs, 8.5) : settings.MaximumUncertaintyMs;
+        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
+        double? scaledStrokeMs = configuration.DynamicTempoScaling && _curvedMeter &&
+            Action.Kind == VisionActionKind.RightStickStroke && forecast.NormalizedRate > 0
+            ? ComputeScaledStrokeMs(forecast.NormalizedRate)
+            : null;
+        double minimumLead = 0;
+        if (unscheduled)
+        {
+            minimumLead = context.MinimumStrokeLeadMs is { } hostLead
+                ? hostLead + (scaledStrokeMs is { } dynMs ? Action.AnchorTimeFraction * (dynMs - configuration.StrokeDurationMs) : 0)
+                : (settings.EstimatedVideoDelayMs + settings.EstimatedInputDelayMs - settings.CorrectionMs
+                    + Action.AnchorTimeFraction * Math.Clamp((scaledStrokeMs ?? configuration.StrokeDurationMs) + settings.TempoCorrectionMs, 8, 500)
+                    - settings.MaximumLatenessMs);
+        }
+        double earlyCapThreshold = unscheduled ? Math.Max(175, minimumLead + 45) : 175;
+        double effectiveMaxUncertainty = tau > earlyCapThreshold ? Math.Min(settings.MaximumUncertaintyMs, 8.5) : settings.MaximumUncertaintyMs;
         if (tau <= MaximumForecastTauMs && double.IsFinite(uncertainty))
         {
             _bestUncertainty = Math.Min(_bestUncertainty, uncertainty);
@@ -516,12 +578,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         tau += groupOffset;
         // Before the first forecast, only the lead check below decides
         // whether to keep waiting. A settling fit must not cancel the hold.
-        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
         if (tau < 0 && !unscheduled) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
-        double? scaledStrokeMs = configuration.DynamicTempoScaling && _curvedMeter &&
-            Action.Kind == VisionActionKind.RightStickStroke && forecast.NormalizedRate > 0
-            ? ComputeScaledStrokeMs(forecast.NormalizedRate)
-            : null;
         if (forecast.NormalizedRate > 0)
             profile.MeterEvidence.NoteForecastRate(context.SessionGeneration, context.ShotToken, forecast.NormalizedRate);
         // An accelerating fit can briefly put the target in the past while the fill
@@ -529,11 +586,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         // hold permanently. Allow the next real frame to establish a usable estimate.
         if (unscheduled)
         {
-            double minimumLead = context.MinimumStrokeLeadMs is { } hostLead
-                ? hostLead + (scaledStrokeMs is { } dynMs ? Action.AnchorTimeFraction * (dynMs - configuration.StrokeDurationMs) : 0)
-                : (settings.EstimatedVideoDelayMs + settings.EstimatedInputDelayMs - settings.CorrectionMs
-                    + Action.AnchorTimeFraction * Math.Clamp((scaledStrokeMs ?? configuration.StrokeDurationMs) + settings.TempoCorrectionMs, 8, 500)
-                    - settings.MaximumLatenessMs);
             // The host supplied the frame age at entry. Charge this frame's analysis once.
             minimumLead += Stopwatch.GetElapsedTime(began).TotalMilliseconds;
             if (tau < Math.Max(0, minimumLead))
@@ -648,7 +700,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _opening = profile.MeterEvidence.Timing.RestartOpening(shot);
         _sweepTiming.BeginHold();
         _timingLimit = _firstShortForecast = null;
-        _count = 0; _acquired = false; _curvedMeter = false; _last = null; _lastDetection = 0;
+        _count = 0; _usingSourcePts = false; _lastPtsMs = _lastCaptureSampleMs = 0;
+        _acquired = false; _curvedMeter = false; _last = null; _lastDetection = 0;
         _bestConfidence = 0; _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();
     }
@@ -664,7 +717,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _backupOffered = _riseReversed = false;
         _landmark = _earlyLandmark = _halfLandmark = 0;
         _sweepTiming.BeginHold();
-        _count = 0; _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = _strokeAnchored = false;
+        _count = 0; _usingSourcePts = false; _lastPtsMs = _lastCaptureSampleMs = 0;
+        _awaitingStrokeConfirmation = _forecasted = _acquired = _curvedMeter = _sawPreShotClear = _strokeAnchored = false;
         _last = null; _lastCapture = _lastDetection = 0;
         _attemptFailure = _timingLimit = _firstShortForecast = null; _bestConfidence = 0; _hostShotToken = 0;
         _bestUncertainty = double.PositiveInfinity;

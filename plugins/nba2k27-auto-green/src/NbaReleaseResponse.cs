@@ -13,6 +13,9 @@ internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncer
     double? SuccessfulLowMs, double? SuccessfulHighMs, double? RecoveryMs, int Successes,
     bool TurnSupported, bool ReliableFinish, double? TravelGain = null, int TravelPairs = 0)
 {
+    internal bool IsProvenNear(double correctionMs, double toleranceMs = 4) =>
+        SuccessfulLowMs is { } low && SuccessfulHighMs is { } high &&
+        correctionMs >= low - toleranceMs && correctionMs <= high + toleranceMs;
     internal NbaLiveTiming.FillAdjustment Scale(NbaLiveTiming.FillAdjustment reading)
     {
         // A measured millisecond of travel is the initial estimate. Learn
@@ -234,7 +237,14 @@ internal sealed class NbaReleaseResponse
             // If this correction is itself proven, let fresh local evidence
             // refine it instead of hopping between known successes.
             if (target is not null && !proven.Any(p => p.Value == correction))
-                recovery = target.Value;
+            {
+                bool currentEpochHasSuccess = _points.Any(p => p.Epoch == _epoch && p.Success);
+                bool currentSucceededHere = _points.Any(p => p.Epoch == _epoch && p.Correction == correction && p.Success);
+                bool staleEpochTarget = target.CurrentWins == 0 && currentEpochHasSuccess &&
+                    (currentSucceededHere || !_points.Any(p => p.Epoch == _epoch && p.Success && Math.Abs(p.Correction - target.Value) <= 15));
+                if (!staleEpochTarget)
+                    recovery = target.Value;
+            }
         }
         return new(uncertainty, quiet, excellent, anchor, slope, pairs,
             proven.Min(p => (double?)p.Value), proven.Max(p => (double?)p.Value),

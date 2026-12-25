@@ -264,7 +264,9 @@ internal static class MeterContinuityChecks
         var missing = f.At(140, null);
         Check(missing.ContinueCommittedAction && !missing.Acquired && missing.TimeToTargetMs is null && missing.Confidence == 0,
             "Expected post-anchor disappearance was disguised as a fresh meter forecast.");
-        Check(f.At(160, null, ambiguous: true).InvalidateAttempt, "Post-anchor ambiguity was hidden as expected disappearance.");
+        var postAnchorAmbiguous = f.At(160, null, ambiguous: true);
+        Check(postAnchorAmbiguous.ContinueCommittedAction && !postAnchorAmbiguous.InvalidateAttempt,
+            "Post-anchor ambiguity aborted an already-anchored stroke.");
         using var identity = new Fixture();
         identity.Ready(); identity.At(80, .6); identity.At(100, .7); identity.At(120, .8);
         identity.Anchor = Fixture.Ticks(125);

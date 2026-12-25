@@ -234,7 +234,8 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
-        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, int sessionMissStreak = 0, double shiftMs = 0)
+        int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, int sessionMissStreak = 0, double shiftMs = 0,
+        bool uncontested = true)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
@@ -354,10 +355,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // mean the base timing is far off. Delay differs by up to 120 ms
         // between game modes, too far for steps of half a frame.
         double magnitude;
-        if (measured is { } estimate)
-            magnitude = estimate;
-        else if (response?.RecoveryMs is { } target && direction * (target - current) > 0 &&
-            (!opposite.HasValue || direction * (opposite.Value - target) > 0))
+        if (response?.RecoveryMs is { } target && direction * (target - current) > 0 &&
+            (!opposite.HasValue || direction * (opposite.Value - target) >= 0) &&
+            (!measured.HasValue || measured.Value >= Math.Abs(target - current) * 0.75))
         {
             // A confirmed miss after leaving a successful setting can return
             // directly to that setting. Never jump across an opposing grade.
@@ -365,6 +365,8 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             magnitude = Math.Abs(target - current);
             ConfirmedMagnitudeMs = magnitude;
         }
+        else if (measured is { } estimate)
+            magnitude = estimate;
         else if (minimalGreen)
         {
             magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
@@ -380,6 +382,16 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (_mixed || slight) StopAcceleration();
         // Round only at the controller's existing calibration resolution.
         if (Method != "recovery" && measured.HasValue) magnitude = RoundedMagnitude(magnitude);
+        // If 3+ consecutive misses in the same direction still show a large shortfall (>= 8 ms)
+        // after the bracket has already narrowed to <= 2 ms, the old opposite grade is stale.
+        if (!minimalGreen && _sameDirection >= 3 && opposite is { } staleBound &&
+            Math.Abs(staleBound - current) <= 2.0 && magnitude >= 8.0)
+        {
+            if (direction > 0) _late = null;
+            else _early = null;
+            opposite = null;
+            _fineStep = 0;
+        }
         if (Method != "recovery" && opposite is { } bound)
         {
             double gap = Math.Abs(bound - current);
@@ -392,20 +404,43 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // shortfall measured. A reversal shows only a few milliseconds of its
         // error, and a gap without a speed has no time at all. For those,
         // repeated grades set a minimum step instead.
+        const double baseMaxStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
         bool hasMeasuredTravel = Method is "travel" or "learnedTravel";
+        bool hasMeasuredScale = hasMeasuredTravel || Method == "learned";
         bool largeCrossGroupTravel = hasMeasuredTravel && !earlier && magnitude >= 4 * ShotFeedbackAnalysis.RepeatedMissMs;
         int effectiveSameDir = largeCrossGroupTravel && sessionMissStreak >= 3 ? Math.Max(_sameDirection, sessionMissStreak) : _sameDirection;
-        bool unproven = _excellent < 2 && response is { SuccessfulLowMs: null };
+        bool unproven = _excellent < 2 && response?.IsProvenNear(current) != true;
+        bool canScaleMeasured = !minimalGreen && !slight && !_mixed && uncontested && !opposite.HasValue;
         bool searching = !minimalGreen && !slight && !_mixed && !opposite.HasValue
             && ((unproven && effectiveSameDir > 1)
                 || (!unproven && _sameDirection >= 4 && hasMeasuredTravel));
-        double maxStep = 2 * ShotFeedbackAnalysis.RepeatedMissMs;
+        double maxStep = baseMaxStep;
         _mixed = false;
-        if (searching)
+        if (canScaleMeasured && unproven && (hasMeasuredScale || Method == "recovery"))
         {
-            double limit = maxStep * (effectiveSameDir == 2 ? 2 : 4);
+            if (effectiveSameDir == 1)
+            {
+                double damping = Method == "recovery" ? 1.0 : earlier ? 0.60 : 0.75;
+                double firstCap = Method == "recovery" ? 32 : earlier ? 32 : hasMeasuredTravel ? 40 : 24;
+                if (magnitude > baseMaxStep && damping < 1.0)
+                    magnitude = Math.Max(baseMaxStep, RoundedMagnitude(magnitude * damping));
+                maxStep = firstCap;
+            }
+            else
+            {
+                if (earlier) magnitude = Math.Max(magnitude, baseMaxStep * (effectiveSameDir == 2 ? 1 : 2));
+                maxStep = earlier ? 32 : hasMeasuredTravel ? baseMaxStep * 6 : 32;
+            }
+        }
+        else if (searching)
+        {
+            double limit = baseMaxStep * (effectiveSameDir == 2 ? 2 : 4);
             if (earlier || Method is "grade" or "proportional") magnitude = Math.Max(magnitude, limit / 2);
-            maxStep = !earlier && hasMeasuredTravel && effectiveSameDir >= 3 ? maxStep * 6 : limit;
+            maxStep = !earlier && hasMeasuredTravel && effectiveSameDir >= 3 ? baseMaxStep * 6 : limit;
+        }
+        else if (opposite.HasValue && !minimalGreen && !slight && uncontested && hasMeasuredTravel)
+        {
+            maxStep = 24;
         }
         if (magnitude > maxStep)
         {

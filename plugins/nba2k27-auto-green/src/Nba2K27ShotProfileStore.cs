@@ -18,6 +18,7 @@ internal sealed record Nba2K27GameSettings(
     Dictionary<string, Dictionary<string, double>>? ModeShotTimings = null)
 {
     internal const int MaximumShotTimings = 64;
+    internal const double MaxCrossModeShotDeltaMs = 25;
 
     /// <summary>Where a jump shot without its own result in this mode should start.
     /// The mode's delay comes from other jump shots tuned there. The difference between
@@ -27,12 +28,16 @@ internal sealed record Nba2K27GameSettings(
         if (ModeShotTimings?.GetValueOrDefault(modeId) is not { Count: > 0 } here)
             return ModeTimingOffsets?.TryGetValue(modeId, out double saved) == true ? saved : null;
         if (here.TryGetValue(shotKey, out double known)) return known;
+        bool targetOnline = Nba2K27GameModes.Find(modeId)?.IsOnline == true;
         var estimates = new List<double>();
         foreach (var (mode, shots) in ModeShotTimings)
         {
             if (mode == modeId || !shots.TryGetValue(shotKey, out double elsewhere)) continue;
+            if (!targetOnline && Nba2K27GameModes.Find(mode)?.IsOnline == true) continue;
             foreach (var (other, correction) in here)
-                if (shots.TryGetValue(other, out double reference)) estimates.Add(correction + elsewhere - reference);
+                if (shots.TryGetValue(other, out double reference) &&
+                    Math.Abs(elsewhere - reference) <= MaxCrossModeShotDeltaMs)
+                    estimates.Add(correction + elsewhere - reference);
         }
         return Median(estimates.Count > 0 ? estimates : here.Values);
     }

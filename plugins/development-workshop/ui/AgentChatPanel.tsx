@@ -188,7 +188,7 @@ export function AgentChatPanel({
     </Card>}
 
     <Card title="Agent chat & tool runner"
-      description={`Approval mode: ${approvalMode === 'auto' ? 'Auto-apply within workspace' : 'Review before applying'}. Grounded in Studio and Marketplace AGENTS.md plus create-vision-plugin SKILL.md.`}
+      description={`Approval mode: ${approvalMode === 'auto' ? 'Auto-apply within workspace' : 'Review before applying'}. Can read, search, edit, and verify Studio and Marketplace files (loads AGENTS.md and SKILL.md on demand).`}
       actions={<div className="dw-row">
         {running && <Button variant="danger" onClick={() => void cancel()}>Stop / Cancel</Button>}
         <Button disabled={running} onClick={() => void clear()}>Clear chat</Button>

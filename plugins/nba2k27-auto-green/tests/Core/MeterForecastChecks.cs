@@ -52,6 +52,7 @@ internal static class MeterForecastChecks
             throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
         CheckDynamicTempoScaling();
         CheckOrganicMotionSettings();
+        CheckSourcePtsAndEarlyLeadThreshold();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
         var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
         var far = NbaMeterForecast.Predict(linear, 8, .9, 160, curved: false)!;
@@ -391,5 +392,108 @@ internal static class MeterForecastChecks
         history.Reset();
         if (history.CompletedSweeps != 0 || RunHold(.002))
             throw new Exception("A new source inherited previous meter timing.");
+    }
+
+    private sealed class SequenceDetector : INbaMeterDetector
+    {
+        public double Progress;
+        public bool Ambiguous { get; set; }
+        public void Reset() { }
+        public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int w, int h, int stride) =>
+            Ambiguous ? null : new(new(.4, .4, .04, .15), Progress, .95, 200, 50, 50, Bow: 18, Thickness: 18) { MeasuredFill = true };
+    }
+
+    private static void CheckSourcePtsAndEarlyLeadThreshold()
+    {
+        var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "PTS Check", 78, 90, "Base", "A", "B", true, "Push");
+        var config = new NbaMeterSettings { Enabled = true, TargetProgress = 1.0, InputMode = "rhythm",
+            Trigger = "largeRight", Activation = "tap", DynamicTempoScaling = false };
+        var settings = VisionSettings.Default with { MaximumUncertaintyMs = 12, MinimumConfidence = .65,
+            EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15, MaximumLatenessMs = 5 };
+        byte[] frame = new byte[64 * 64 * 4];
+        long tickPerMs = Stopwatch.Frequency / 1000;
+
+        VisionSignalObservation? RunTrial(bool useSourcePts, double jitterMs, double minLeadMs, out double? firstTau, out double? firstUnc)
+        {
+            var detector = new SequenceDetector();
+            using var predictor = new NbaMeterPredictor(profile, config, settings, detector);
+            long startTicks = 1_000_000 * tickPerMs;
+            firstTau = firstUnc = null;
+            VisionSignalObservation? firstQualified = null;
+            for (int i = 0; i < 22; i++)
+            {
+                double idealMs = 40 + i * (1000d / 60);
+                double jitter = i % 2 == 0 ? jitterMs : -jitterMs;
+                long captureTicks = startTicks + (long)Math.Round((idealMs + (i == 0 ? 0 : jitter)) * tickPerMs);
+                detector.Progress = Math.Clamp(Math.Pow(idealMs / 460d, 1.0 / NbaMeterForecast.CurvedExponent), 0.04, 0.95);
+                var ctx = new VisionSignalContext(default(ControllerState), captureTicks, 1, 1, startTicks, true)
+                {
+                    HeldPaddles = PaddleButtons.LargeRight,
+                    MinimumStrokeLeadMs = minLeadMs,
+                    SourcePtsNs = useSourcePts ? (long)Math.Round(idealMs * 1_000_000d) : null
+                };
+                var obs = predictor.Observe(frame, 64, 64, 64 * 4, i + 1, 1, captureTicks, ctx);
+                if (obs.TimeToTargetMs is { } tau)
+                {
+                    firstTau = tau;
+                    firstUnc = obs.UncertaintyMs;
+                    firstQualified = obs;
+                    break;
+                }
+            }
+            return firstQualified;
+        }
+
+        // Smooth 60 Hz SourcePtsNs removes ±7 ms decoder receipt jitter so the forecast qualifies early with tight uncertainty.
+        var withPts = RunTrial(useSourcePts: true, jitterMs: 7.0, minLeadMs: 195, out var ptsTau, out var ptsUnc);
+        if (withPts is null || ptsTau < 195 || ptsUnc > 8.5)
+            throw new Exception($"SourcePtsNs forecast failed under receipt jitter: tau={ptsTau}, unc={ptsUnc}, msg={withPts?.Message}.");
+
+        // Without SourcePtsNs, mild jitter pushes uncertainty into (8.5, 12.0] while tau is in [195, 240];
+        // the relaxed early threshold must admit it instead of deadlocking at tau > 175 -> 8.5.
+        var detectorNoPts = new SequenceDetector();
+        using var predictorNoPts = new NbaMeterPredictor(profile, config, settings, detectorNoPts);
+        long baseTicks = 2_000_000 * tickPerMs;
+        VisionSignalObservation? unlocked = null;
+        long lastNoPtsTicks = baseTicks;
+        for (int i = 0; i < 24; i++)
+        {
+            double idealMs = 40 + i * (1000d / 60);
+            double jitter = i == 0 ? 0 : (i % 2 == 0 ? 1.5 : -1.5);
+            long captureTicks = baseTicks + (long)Math.Round((idealMs + jitter) * tickPerMs);
+            lastNoPtsTicks = captureTicks;
+            detectorNoPts.Progress = Math.Clamp(Math.Pow(idealMs / 460d, 1.0 / NbaMeterForecast.CurvedExponent), 0.04, 0.95);
+            var ctx = new VisionSignalContext(default(ControllerState), captureTicks, 1, 2, baseTicks, true)
+            {
+                HeldPaddles = PaddleButtons.LargeRight,
+                MinimumStrokeLeadMs = 195,
+                SourcePtsNs = null
+            };
+            var obs = predictorNoPts.Observe(frame, 64, 64, 64 * 4, i + 1, 1, captureTicks, ctx);
+            if (obs.TimeToTargetMs is { } tau)
+            {
+                unlocked = obs;
+                if (tau < 195 || obs.UncertaintyMs is <= 8.5 or > 12)
+                    throw new Exception($"Relaxed early threshold returned unexpected forecast: tau={tau}, unc={obs.UncertaintyMs}.");
+                break;
+            }
+        }
+        if (unlocked is null)
+            throw new Exception("Forecast deadlocked without SourcePtsNs at MinimumStrokeLeadMs=195.");
+
+        // After StrokeAnchorTimestamp > 0, an ambiguous detector frame must continue the committed stroke
+        // instead of failing and cancelling the shot mid-upstroke.
+        detectorNoPts.Ambiguous = true;
+        long postAnchorTicks = lastNoPtsTicks + 17 * tickPerMs;
+        var postAnchorCtx = new VisionSignalContext(default(ControllerState), postAnchorTicks, 1, 2, baseTicks, true)
+        {
+            HeldPaddles = PaddleButtons.LargeRight,
+            MinimumStrokeLeadMs = 195,
+            StrokeAnchorTimestamp = lastNoPtsTicks + 8 * tickPerMs,
+        };
+        var afterAnchor = predictorNoPts.Observe(frame, 64, 64, 64 * 4, 30, 1, postAnchorTicks, postAnchorCtx);
+        if (!afterAnchor.ContinueCommittedAction || afterAnchor.InvalidateAttempt)
+            throw new Exception($"Post-anchor ambiguous frame cancelled stroke instead of continuing: continue={afterAnchor.ContinueCommittedAction}, invalidate={afterAnchor.InvalidateAttempt}, msg={afterAnchor.Message}.");
+        Console.WriteLine($"SUCCESS SourcePtsNs jitter immunity (tau={ptsTau:F1} ms, unc={ptsUnc:F1} ms), early lead threshold unlock (tau={unlocked.TimeToTargetMs:F1} ms, unc={unlocked.UncertaintyMs:F1} ms), and post-anchor ambiguous continuation.");
     }
 }

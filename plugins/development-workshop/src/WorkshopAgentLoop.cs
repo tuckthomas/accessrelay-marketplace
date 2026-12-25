@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AccessRelayStudio.Core;
 
 namespace AccessRelay.DevelopmentWorkshop;
@@ -11,6 +12,23 @@ public sealed record PendingApproval(string Id, string Kind, string Title, strin
 internal sealed class WorkshopAgentLoop
 {
     private const int MaxToolTurns = 12;
+    private const int MaxReadChars = 16000;
+    private const int MaxListEntries = 150;
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly HashSet<string> ReadOnlyTools = new(StringComparer.Ordinal)
+    {
+        "read_file", "search_text", "list_files", "git_status", "git_diff"
+    };
+    private static readonly HashSet<string> MutatingTools = new(StringComparer.Ordinal)
+    {
+        "write_file", "edit_file", "run_check"
+    };
+    private static readonly Regex ToolTagRegex = new(
+        @"<(?:tool_call|function_call)>\s*(.*?)\s*</(?:tool_call|function_call)>",
+        RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex FencedBlockRegex = new(
+        @"```(?:json|tool_call|tool)?\s*(.*?)\s*```",
+        RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private readonly WorkshopWorkspace _workspace;
     private readonly WorkshopCommandRunner _runner;
     private readonly IStudioLlmService _llm;
@@ -106,6 +124,8 @@ internal sealed class WorkshopAgentLoop
     {
         var ct = cts.Token;
         var tools = BuildTools();
+        var knownTools = tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        double? temperature = await ResolveTemperatureAsync(providerId, ct).ConfigureAwait(false);
         try
         {
             for (int step = 0; step < MaxToolTurns; step++)
@@ -117,7 +137,7 @@ internal sealed class WorkshopAgentLoop
                     messages = [new LlmMessage("system", _workspace.BuildSystemPrompt()), .. _history];
                 }
 
-                var request = new LlmChatRequest(messages, tools, providerId, modelOverride);
+                var request = new LlmChatRequest(messages, tools, providerId, modelOverride, Temperature: temperature);
                 var assistantText = new StringBuilder();
                 var calls = new List<LlmToolCall>();
                 LlmUsage? usage = null;
@@ -148,9 +168,17 @@ internal sealed class WorkshopAgentLoop
                     }
                 }
 
+                string rawText = assistantText.ToString();
+                bool tagMatched = false;
+                if (calls.Count == 0 && !string.IsNullOrWhiteSpace(rawText))
+                {
+                    calls = TryExtractFallbackToolCalls(rawText, knownTools, step, out tagMatched);
+                }
+
+                string historyText = tagMatched ? StripToolCallTags(rawText) : rawText;
                 lock (_gate)
                 {
-                    _history.Add(new LlmMessage("assistant", assistantText.ToString(), ToolCalls: calls.Count > 0 ? calls : null));
+                    _history.Add(new LlmMessage("assistant", historyText, ToolCalls: calls.Count > 0 ? calls : null));
                 }
 
                 if (calls.Count == 0)
@@ -217,6 +245,9 @@ internal sealed class WorkshopAgentLoop
             string Str(string name, string fallback = "") =>
                 args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : fallback;
 
+            int? Int(string name) =>
+                args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int num) ? num : null;
+
             switch (call.Name)
             {
                 case "read_file":
@@ -226,8 +257,52 @@ internal sealed class WorkshopAgentLoop
                     string full = _workspace.ResolveWorkspacePath(repo, path, forWrite: false);
                     if (!File.Exists(full)) return JsonSerializer.Serialize(new { error = "File not found: " + path });
                     string text = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
-                    if (text.Length > 24000) text = text[..24000] + "\n... (truncated)";
-                    return JsonSerializer.Serialize(new { repo, path, content = text });
+                    int? startArg = Int("start_line");
+                    int? endArg = Int("end_line");
+                    if (startArg is not null || endArg is not null)
+                    {
+                        string[] lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+                        int total = lines.Length;
+                        int start = Math.Clamp(startArg ?? 1, 1, Math.Max(1, total));
+                        int end = Math.Clamp(endArg ?? total, start, Math.Max(start, total));
+                        string slice = string.Join('\n', lines[(start - 1)..end]);
+                        bool sliceTruncated = slice.Length > MaxReadChars;
+                        if (sliceTruncated) slice = slice[..MaxReadChars] + "\n... (truncated; pass a smaller start_line/end_line range)";
+                        return JsonSerializer.Serialize(new { repo, path, total_lines = total, start_line = start, end_line = end, truncated = sliceTruncated, content = slice });
+                    }
+                    bool truncated = text.Length > MaxReadChars;
+                    if (truncated) text = text[..MaxReadChars] + "\n... (truncated; pass start_line and end_line to read a specific section)";
+                    return JsonSerializer.Serialize(new { repo, path, truncated, content = text });
+                }
+                case "list_files":
+                {
+                    string repo = Str("repo", "marketplace");
+                    string path = Str("path").Trim();
+                    string dir = string.IsNullOrEmpty(path)
+                        ? _workspace.ResolveWorkspaceRoot(repo)
+                        : _workspace.ResolveWorkspacePath(repo, path, forWrite: false);
+                    if (!Directory.Exists(dir)) return JsonSerializer.Serialize(new { error = "Directory not found: " + path });
+                    string[] skipDirs = [".git", "node_modules", "bin", "obj", "dist", "artifacts", "__pycache__"];
+                    var dirs = new List<string>();
+                    var files = new List<string>();
+                    foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
+                    {
+                        string name = Path.GetFileName(entry);
+                        if (Directory.Exists(entry))
+                        {
+                            if (!skipDirs.Contains(name, StringComparer.OrdinalIgnoreCase)) dirs.Add(name + "/");
+                        }
+                        else
+                        {
+                            files.Add(name);
+                        }
+                    }
+                    dirs.Sort(StringComparer.OrdinalIgnoreCase);
+                    files.Sort(StringComparer.OrdinalIgnoreCase);
+                    var combined = dirs.Concat(files).ToList();
+                    bool truncated = combined.Count > MaxListEntries;
+                    var entries = truncated ? combined.Take(MaxListEntries).ToList() : combined;
+                    return JsonSerializer.Serialize(new { repo, path, entries, truncated });
                 }
                 case "search_text":
                 {
@@ -237,6 +312,35 @@ internal sealed class WorkshopAgentLoop
                     string root = _workspace.ResolveWorkspaceRoot(repo);
                     var hits = SearchWorkspace(root, query, 40);
                     return JsonSerializer.Serialize(new { repo, query, hits });
+                }
+                case "edit_file":
+                {
+                    string repo = Str("repo", "marketplace");
+                    string path = Str("path");
+                    string oldText = Str("old_text");
+                    string newText = Str("new_text");
+                    if (oldText.Length == 0)
+                        return JsonSerializer.Serialize(new { error = "old_text must not be empty." });
+                    string full = _workspace.ResolveWorkspacePath(repo, path, forWrite: true);
+                    if (!File.Exists(full)) return JsonSerializer.Serialize(new { error = "File not found: " + path });
+                    string existing = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
+                    bool useCrlf = existing.Contains("\r\n", StringComparison.Ordinal);
+                    string normExisting = NormalizeNewlines(existing);
+                    string normOld = NormalizeNewlines(oldText);
+                    string normNew = NormalizeNewlines(newText);
+                    int matches = CountOccurrences(normExisting, normOld);
+                    if (matches == 0)
+                        return JsonSerializer.Serialize(new { error = "old_text was not found in the file. Call read_file first to inspect the exact lines." });
+                    if (matches > 1)
+                        return JsonSerializer.Serialize(new { error = $"old_text matched {matches} locations. Include more surrounding lines so it matches uniquely." });
+                    int pos = normExisting.IndexOf(normOld, StringComparison.Ordinal);
+                    string normUpdated = string.Concat(normExisting.AsSpan(0, pos), normNew, normExisting.AsSpan(pos + normOld.Length));
+                    string updated = useCrlf ? normUpdated.Replace("\n", "\r\n", StringComparison.Ordinal) : normUpdated;
+                    string diff = WorkshopWorkspace.CreateUnifiedDiff($"{repo}/{path}", existing, updated);
+                    bool approved = await WaitForApprovalAsync("edit_file", $"Edit {repo}/{path}", diff, repo, path, ct).ConfigureAwait(false);
+                    if (!approved) return JsonSerializer.Serialize(new { rejected = true, message = "User rejected file edit." });
+                    await File.WriteAllTextAsync(full, updated, Utf8NoBom, ct).ConfigureAwait(false);
+                    return JsonSerializer.Serialize(new { applied = true, repo, path, bytes = updated.Length });
                 }
                 case "write_file":
                 {
@@ -250,7 +354,7 @@ internal sealed class WorkshopAgentLoop
                     if (!approved) return JsonSerializer.Serialize(new { rejected = true, message = "User rejected file write." });
                     string? dir = Path.GetDirectoryName(full);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    await File.WriteAllTextAsync(full, content, Encoding.UTF8, ct).ConfigureAwait(false);
+                    await File.WriteAllTextAsync(full, content, Utf8NoBom, ct).ConfigureAwait(false);
                     return JsonSerializer.Serialize(new { applied = true, repo, path, bytes = content.Length });
                 }
                 case "git_status":
@@ -341,6 +445,192 @@ internal sealed class WorkshopAgentLoop
         return results;
     }
 
+    private async Task<double?> ResolveTemperatureAsync(string? providerId, CancellationToken ct)
+    {
+        try
+        {
+            var state = await _llm.GetStateAsync(ct).ConfigureAwait(false);
+            string targetId = !string.IsNullOrWhiteSpace(providerId) ? providerId : state.ActiveProviderId;
+            var provider = state.Providers.FirstOrDefault(p => p.Id == targetId);
+            if (provider?.Kind is AiProviderKind.LocalGguf or AiProviderKind.OpenAiCompatible)
+                return 0.2;
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    internal static string StripToolCallTags(string text) =>
+        ToolTagRegex.Replace(text, "").Trim();
+
+    internal static List<LlmToolCall> TryExtractFallbackToolCalls(
+        string text,
+        IReadOnlySet<string> knownTools,
+        int step,
+        out bool tagMatched)
+    {
+        tagMatched = false;
+        var results = new List<LlmToolCall>();
+
+        // Pass 1: explicit <tool_call> or <function_call> XML tags.
+        var tagMatches = ToolTagRegex.Matches(text);
+        if (tagMatches.Count > 0)
+        {
+            foreach (Match m in tagMatches)
+            {
+                string body = m.Groups[1].Value.Trim();
+                TryParseToolJsonPayload(body, knownTools, step, applyPlaceholderGuard: false, results);
+            }
+            if (results.Count > 0)
+            {
+                tagMatched = true;
+                return results;
+            }
+        }
+
+        // Pass 2: fenced JSON/tool code blocks, or a standalone JSON object response.
+        var fencedMatches = FencedBlockRegex.Matches(text);
+        if (fencedMatches.Count > 0)
+        {
+            foreach (Match m in fencedMatches)
+            {
+                string body = m.Groups[1].Value.Trim();
+                TryParseToolJsonPayload(body, knownTools, step, applyPlaceholderGuard: true, results);
+            }
+        }
+        else
+        {
+            string trimmed = text.Trim();
+            if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+                TryParseToolJsonPayload(trimmed, knownTools, step, applyPlaceholderGuard: true, results);
+        }
+
+        // Read-first guard for Pass 2: when a prose response mixes read-only and mutating calls,
+        // execute only the read-only calls first so the model sees real file contents before editing.
+        bool hasRead = results.Any(c => ReadOnlyTools.Contains(c.Name));
+        bool hasMutating = results.Any(c => MutatingTools.Contains(c.Name));
+        if (hasRead && hasMutating)
+            return results.Where(c => ReadOnlyTools.Contains(c.Name)).ToList();
+
+        return results;
+    }
+
+    private static void TryParseToolJsonPayload(
+        string payload,
+        IReadOnlySet<string> knownTools,
+        int step,
+        bool applyPlaceholderGuard,
+        List<LlmToolCall> results)
+    {
+        if (payload.Length == 0 || (payload[0] != '{' && payload[0] != '[')) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in root.EnumerateArray())
+                    TryExtractSingleToolObject(item, knownTools, step, applyPlaceholderGuard, results);
+            }
+            else if (root.ValueKind == JsonValueKind.Object)
+            {
+                TryExtractSingleToolObject(root, knownTools, step, applyPlaceholderGuard, results);
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private static void TryExtractSingleToolObject(
+        JsonElement obj,
+        IReadOnlySet<string> knownTools,
+        int step,
+        bool applyPlaceholderGuard,
+        List<LlmToolCall> results)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return;
+        if (!obj.TryGetProperty("name", out var nameEl) || nameEl.ValueKind != JsonValueKind.String) return;
+        string name = nameEl.GetString()!;
+        if (!knownTools.Contains(name)) return;
+
+        JsonElement argsEl;
+        if (obj.TryGetProperty("arguments", out var aEl)) argsEl = aEl;
+        else if (obj.TryGetProperty("parameters", out var pEl)) argsEl = pEl;
+        else return;
+
+        JsonDocument? parsedStringArgs = null;
+        try
+        {
+            if (argsEl.ValueKind == JsonValueKind.String)
+            {
+                string raw = argsEl.GetString() ?? "";
+                parsedStringArgs = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
+                argsEl = parsedStringArgs.RootElement;
+            }
+            if (argsEl.ValueKind != JsonValueKind.Object) return;
+            if (!ValidateRequiredArgs(name, argsEl, applyPlaceholderGuard)) return;
+
+            string id = $"fallback_{step}_{results.Count}";
+            results.Add(new LlmToolCall(id, name, argsEl.GetRawText()));
+        }
+        catch (JsonException) { }
+        finally
+        {
+            parsedStringArgs?.Dispose();
+        }
+    }
+
+    private static bool ValidateRequiredArgs(string name, JsonElement args, bool applyPlaceholderGuard)
+    {
+        static bool NonEmpty(JsonElement obj, string key) =>
+            obj.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString());
+        static bool IsPlaceholder(string value)
+        {
+            string t = value.Trim();
+            return t == "..." || (t.StartsWith('<') && t.EndsWith('>') && t.Length < 80 && !t.Contains('\n'));
+        }
+
+        switch (name)
+        {
+            case "read_file":
+                return NonEmpty(args, "path");
+            case "search_text":
+                return NonEmpty(args, "query");
+            case "run_check":
+                return NonEmpty(args, "check");
+            case "write_file":
+                if (!NonEmpty(args, "path")) return false;
+                if (!args.TryGetProperty("content", out var contentEl) || contentEl.ValueKind != JsonValueKind.String) return false;
+                if (applyPlaceholderGuard && IsPlaceholder(contentEl.GetString()!)) return false;
+                return true;
+            case "edit_file":
+                if (!NonEmpty(args, "path") || !NonEmpty(args, "old_text")) return false;
+                if (!args.TryGetProperty("new_text", out var newEl) || newEl.ValueKind != JsonValueKind.String) return false;
+                if (applyPlaceholderGuard && (IsPlaceholder(args.GetProperty("old_text").GetString()!) || IsPlaceholder(newEl.GetString()!)))
+                    return false;
+                return true;
+            case "list_files":
+            case "git_status":
+            case "git_diff":
+                return NonEmpty(args, "repo");
+            default:
+                return true;
+        }
+    }
+
+    private static string NormalizeNewlines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    private static int CountOccurrences(string haystack, string needle)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = haystack.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+        return count;
+    }
+
     private static IReadOnlyList<LlmToolDefinition> BuildTools()
     {
         static LlmToolDefinition Tool(string name, string desc, string schema)
@@ -351,10 +641,14 @@ internal sealed class WorkshopAgentLoop
 
         return
         [
-            Tool("read_file", "Read a file inside AccessRelayStudio-Source ('studio') or AccessRelayMarketplace-Source ('marketplace').",
-                """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"path":{"type":"string"}},"required":["repo","path"]}"""),
+            Tool("read_file", "Read a file inside AccessRelayStudio-Source ('studio') or AccessRelayMarketplace-Source ('marketplace'). Optionally specify 1-based inclusive start_line and end_line.",
+                """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["repo","path"]}"""),
+            Tool("list_files", "List files and directories inside 'studio' or 'marketplace'. Omit path to list the repository root.",
+                """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"path":{"type":"string"}},"required":["repo"]}"""),
             Tool("search_text", "Search source files inside 'studio' or 'marketplace' for a text snippet.",
                 """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"query":{"type":"string"}},"required":["repo","query"]}"""),
+            Tool("edit_file", "Replace a unique exact text snippet inside an existing file in 'studio' or 'marketplace'. Gated by approval mode.",
+                """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["repo","path","old_text","new_text"]}"""),
             Tool("write_file", "Create or overwrite a file inside 'studio' or 'marketplace'. Gated by approval mode.",
                 """{"type":"object","properties":{"repo":{"type":"string","enum":["studio","marketplace"]},"path":{"type":"string"},"content":{"type":"string"}},"required":["repo","path","content"]}"""),
             Tool("git_status", "Show git status for 'studio' or 'marketplace'.",

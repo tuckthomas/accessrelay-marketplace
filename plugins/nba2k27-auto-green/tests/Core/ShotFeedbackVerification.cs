@@ -96,6 +96,7 @@ internal static class ShotFeedbackVerification
             ("RHYTHM", "SEMI-OPEN", "Semi Open", "20'2"),
             ("RHYTHM", "SEMI-OPEN", "Semi Open", "26'10"),
             ("RHYTHM", "LIGHTCONTEST", "Light Contest", "26'10"),
+            ("RHYTHM", "BOTHERED", "Bothered", "17'5"),
             ("RHYTHM", "SOLID CONTEST", "Solid Contest", "27'9")
         })
         {
