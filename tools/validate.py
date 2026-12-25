@@ -41,6 +41,9 @@ for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version', 'name', 'license'):
         assert item[key] == manifest[key], key
     assert item.get('gameId', '') == manifest.get('gameId', '')
+    assert item.get('gameName', '') == manifest.get('gameName', '')
+    if item.get('gameName'):
+        assert isinstance(item['gameName'], str) and 1 <= len(item['gameName']) <= 80
     assert (item['kind'] == 'training-plugin') == (manifest.get('trainingAdapter', 'none') != 'none')
     if item['kind'] == 'theme':
         assert set(manifest) == {'schemaVersion', 'apiVersion', 'id', 'version', 'name', 'description', 'license', 'assets'}

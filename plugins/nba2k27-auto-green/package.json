@@ -1,6 +1,6 @@
 {
   "name": "@accessrelay/nba2k27-auto-green",
-  "version": "2.1.68",
+  "version": "2.1.69",
   "private": true,
   "type": "module",
   "scripts": { "build": "node build-ui.mjs", "test": "vitest run" },

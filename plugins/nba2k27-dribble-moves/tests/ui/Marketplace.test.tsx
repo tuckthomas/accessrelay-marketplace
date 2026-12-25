@@ -10,9 +10,10 @@ it('offers Dribble Moves for installation alongside installed Auto-Green', async
   const dribble = entries.find((item: any) => item.id === 'nba2k27-dribble-moves');
   const command = vi.fn().mockResolvedValue({ loaded: true, entries });
   render(<MarketplacePage state={{ loaded: true, entries }} command={command}
-    installedPlugins={[{ id: 'nba2k27-auto-green', name: 'NBA 2K27 Auto-Green' }]} openGameAddon={vi.fn()} />);
-  expect(screen.getByRole('button', { name: 'Open NBA 2K27 Auto-Green' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'NBA 2K27 Dribble Moves' })).toBeTruthy();
+    installedPlugins={[{ id: 'nba2k27-auto-green', name: 'Auto-Green' }]} openGameAddon={vi.fn()} />);
+  const openBtn = screen.getByRole('button', { name: 'Open Auto-Green' });
+  expect(openBtn.textContent).toBe('Open');
+  expect(screen.getByRole('heading', { name: 'Dribble Moves' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: dribble.id, version: dribble.version, manifestSha256: dribble.manifestSha256 }));
 });

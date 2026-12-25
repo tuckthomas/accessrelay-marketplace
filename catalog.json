@@ -3,16 +3,17 @@
   "entries": [
     {
       "id": "nba2k27-auto-green",
-      "name": "NBA 2K27 Auto-Green",
+      "name": "Auto-Green",
       "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
       "author": "AccessRelay",
-      "version": "2.1.68",
+      "version": "2.1.69",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.1.68/pack.json",
-      "manifestSha256": "88c085dcc27900ec36259be0932da3dbc841b9d2e37d73450fc0f1110902112b",
+      "manifestPath": "packages/nba2k27-auto-green/2.1.69/pack.json",
+      "manifestSha256": "e1f731b769562e5084ee656709ee08a33a0e72dad171ff6e5d0f2b2006fe73f5",
       "tags": [
         "nba2k27",
+        "nba 2k27",
         "vision",
         "training",
         "shot-trainer",
@@ -20,7 +21,8 @@
       ],
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
-      "coverPath": "packages/nba2k27-auto-green/2.1.68/data/cover.jpg",
+      "gameName": "NBA 2K27",
+      "coverPath": "packages/nba2k27-auto-green/2.1.69/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {
@@ -42,22 +44,24 @@
     },
     {
       "id": "nba2k27-dribble-moves",
-      "gameId": "nba2k27-dribble-moves",
-      "version": "2.0.0",
-      "name": "NBA 2K27 Dribble Moves",
-      "license": "0BSD",
+      "name": "Dribble Moves",
       "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
+      "version": "2.0.1",
       "kind": "plugin",
-      "nativeCode": true,
+      "license": "0BSD",
+      "manifestPath": "packages/nba2k27-dribble-moves/2.0.1/pack.json",
+      "manifestSha256": "d6e3e0e6f0e0ddaf11fe103d34eb57b8ae99c91309f09366a00a60b3cdc281ac",
       "tags": [
         "nba2k27",
+        "nba 2k27",
         "dribble",
         "lua",
         "controller"
       ],
-      "manifestPath": "packages/nba2k27-dribble-moves/2.0.0/pack.json",
-      "manifestSha256": "739e158f95adf63f878d2ec029cc944cabd4d663d7cbe4230c507a5b72a63e48"
+      "nativeCode": true,
+      "gameId": "nba2k27-dribble-moves",
+      "gameName": "NBA 2K27"
     },
     {
       "id": "development-workshop",

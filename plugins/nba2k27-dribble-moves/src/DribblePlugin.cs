@@ -13,7 +13,7 @@ public sealed class DribbleFactory : IGamePluginFactory
 internal sealed class DribbleWorkspace : IVisionGamePlugin
 {
     public string Id => "nba2k27-dribble-moves";
-    public string Name => "NBA 2K27 Dribble Moves";
+    public string Name => "Dribble Moves";
     public string OutputContract => "none";
     public string TrainingWorkflowFile => "Check-Moves.py";
     public IReadOnlyList<string> CameraViews => [];

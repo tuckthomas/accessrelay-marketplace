@@ -26,7 +26,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         "M12,2 A10,10 0 1 1 11.99,2 Z M2,12 H22 M12,2 V22 M5.2,4.7 A11,11 0 0 1 5.2,19.3 M18.8,4.7 A11,11 0 0 0 18.8,19.3";
 
     public string Id => "nba2k27-auto-green";
-    public string Name => "NBA 2K27 Auto-Green";
+    public string Name => "Auto-Green";
     public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings)
     {
         var mode = ResolveActiveMode(settings);

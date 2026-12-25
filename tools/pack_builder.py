@@ -243,7 +243,7 @@ def stage_plugin_package(
         'description': str(spec['description']),
         'license': str(spec['license']),
     }
-    for optional_key in ('gameId', 'trainingAdapter', 'visionAdapter'):
+    for optional_key in ('gameId', 'gameName', 'trainingAdapter', 'visionAdapter'):
         if optional_key in spec:
             manifest[optional_key] = spec[optional_key]
     manifest['runtime'] = runtime_cfg
@@ -325,6 +325,8 @@ def publish_plugin_package(
         }
         if 'gameId' in spec:
             catalog_entry['gameId'] = spec['gameId']
+        if 'gameName' in spec:
+            catalog_entry['gameName'] = spec['gameName']
         if cover_entry is not None:
             catalog_entry['coverPath'] = f'packages/{pack_id}/{version}/{cover_entry["path"]}'
             catalog_entry['coverSha256'] = cover_entry['sha256']

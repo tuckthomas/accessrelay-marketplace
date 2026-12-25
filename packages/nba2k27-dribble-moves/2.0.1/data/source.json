@@ -1,0 +1,31 @@
+{
+  "plugin": "plugins/nba2k27-dribble-moves",
+  "contractVersion": 23,
+  "sources": {
+    "plugins/nba2k27-dribble-moves/accessrelay.dribble.csproj": "394ceb18cbb6f0fef99eb1667ee0d230ae05ea8f4c5a9558cfcfdbb7208dcb93",
+    "plugins/nba2k27-dribble-moves/build-ui.mjs": "cd596e48ee246586d1eb1ded35d97e1758c26c16e8bc82c4a046b853d10574eb",
+    "plugins/nba2k27-dribble-moves/dribble-moves/behind-back.lua": "60fcb9437c3ebf4413c6c3349180f9a67c76d75858911da43610b29edb0178c8",
+    "plugins/nba2k27-dribble-moves/dribble-moves/between-legs.lua": "71a704a27696d8a8498373f6a292a38644fef80888c03cc49755f3fb255efa44",
+    "plugins/nba2k27-dribble-moves/dribble-moves/breakdown.lua": "f190eb19637676b4227b841b9793b56ef1607a2735250682fe184ba55be9f33c",
+    "plugins/nba2k27-dribble-moves/dribble-moves/builder/combo.lua": "eb10de56397ae2befb147c13358389e8162601caa71546f67d84c04b1ad07a10",
+    "plugins/nba2k27-dribble-moves/dribble-moves/combo.lua": "ddcc083c9c5be953d9decc1cd3b0c52df4554fc2355aeba059f8693118337d5f",
+    "plugins/nba2k27-dribble-moves/dribble-moves/crossover.lua": "3a54417300d30bcd0835eb08dbf5f1474106042e780df7dd06b1e7c1414a2553",
+    "plugins/nba2k27-dribble-moves/dribble-moves/escape.lua": "2eed08622b8d67be1f1247fc2b8dd1fd31efab7afd1b72c7d591c3cf81256720",
+    "plugins/nba2k27-dribble-moves/dribble-moves/half-spin.lua": "b4b2370eebacd430772bfcb7c3318e08d7eaf46a26edb5bcee4480cf7f15e6a4",
+    "plugins/nba2k27-dribble-moves/dribble-moves/hesitation.lua": "693e567a901f141c93ace1aae39fcfec8aa00f0fccf23f476b271cfd2614e510",
+    "plugins/nba2k27-dribble-moves/dribble-moves/in-and-out.lua": "b5cde920747b22fff29949f0ec32028f0df0dc7f1d245074b27155f45c36a3a1",
+    "plugins/nba2k27-dribble-moves/dribble-moves/moves.json": "3f8af86aeeb1e1819849a4766b5e597ef19e63ad554888ae88319262f2672815",
+    "plugins/nba2k27-dribble-moves/dribble-moves/size-up.lua": "f0f496a766acc064516292412a492cb00e6a02b59550a667ed4f14e3089dc5da",
+    "plugins/nba2k27-dribble-moves/dribble-moves/spin.lua": "317f049dc56b0c415a46ca9e5acdeba8f8ce246f7a00c75c0188dc11752f66a7",
+    "plugins/nba2k27-dribble-moves/dribble-moves/stepback.lua": "703137805683f4be167ae280c27a8657997fb91b4a22149f8aa19ba1320b59ca",
+    "plugins/nba2k27-dribble-moves/package.json": "f1ac2fb49efa67db9cc5108ec3668a71beec56c8b013535a9e1ed10a634609a7",
+    "plugins/nba2k27-dribble-moves/src/DribblePlugin.cs": "eba1b7e7a7b3b5f9bc260acf2f1e9d72cf7c80309f6999db0ded896598264961",
+    "plugins/nba2k27-dribble-moves/training/Check-Moves.py": "cf79817ba48eab6ccb824500f2ba896d29e99d4d966222a2497f0bf30900de00",
+    "plugins/nba2k27-dribble-moves/ui/DribbleMoves.tsx": "e274e14e643e76f3f83d35dc55117994d8e77323dd07fbb41093992d557be779",
+    "plugins/nba2k27-dribble-moves/ui/dribbleScripts.d.ts": "ebebc1114b29c58634defab226206d9feae1f3a5918d183becd10f7e65ae6921",
+    "plugins/nba2k27-dribble-moves/ui/host.ts": "3c39f38ecd12be54c956190e966585df5a53f95402168893f59071f01e4053f3",
+    "plugins/nba2k27-dribble-moves/ui/index.ts": "0d9b0e2ef6f38f7e70b82af47c20fa72835215dd3e9ff3f272c6d5f886991210",
+    "plugins/nba2k27-dribble-moves/ui/pluginStyles.ts": "c499719fd7683bc7a779aafb0a98f553ce9ba32fab95db4a364a80fbd297a8d4",
+    "plugins/nba2k27-dribble-moves/ui/VisionWorkspace.tsx": "a7f40972ebbba746946c063cc6df3d92d76124e2f5130dda9312a246ea665dfa"
+  }
+}

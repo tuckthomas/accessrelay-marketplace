@@ -1,14 +1,16 @@
 {
   "schemaVersion": 1,
   "id": "nba2k27-dribble-moves",
-  "name": "NBA 2K27 Dribble Moves",
+  "name": "Dribble Moves",
   "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
   "author": "AccessRelay",
   "kind": "plugin",
   "license": "0BSD",
   "gameId": "nba2k27-dribble-moves",
+  "gameName": "NBA 2K27",
   "tags": [
     "nba2k27",
+    "nba 2k27",
     "dribble",
     "lua",
     "controller"
