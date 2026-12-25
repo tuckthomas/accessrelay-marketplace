@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
       "author": "AccessRelay",
-      "version": "2.1.69",
+      "version": "2.1.70",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.1.69/pack.json",
-      "manifestSha256": "e1f731b769562e5084ee656709ee08a33a0e72dad171ff6e5d0f2b2006fe73f5",
+      "manifestPath": "packages/nba2k27-auto-green/2.1.70/pack.json",
+      "manifestSha256": "3b938ae423a113c5d4bfde1681f5dc1b140fc77891bf3e85e6d8b4a8ce030620",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -22,7 +22,7 @@
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
       "gameName": "NBA 2K27",
-      "coverPath": "packages/nba2k27-auto-green/2.1.69/data/cover.jpg",
+      "coverPath": "packages/nba2k27-auto-green/2.1.70/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {
@@ -68,11 +68,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.0/pack.json",
-      "manifestSha256": "511d8f9eaebd489aad9d72fc13012d121331ddf3232519d79561cd804a960705",
+      "manifestPath": "packages/development-workshop/1.0.1/pack.json",
+      "manifestSha256": "a11423823475a004e4997ed41879f5a8cde4d710f742072de51fb804159edb0b",
       "tags": [
         "development",
         "ai",
