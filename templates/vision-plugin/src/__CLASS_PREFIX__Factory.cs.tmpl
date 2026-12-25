@@ -1,0 +1,10 @@
+using AccessRelayStudio.Core;
+
+namespace __NAMESPACE__;
+
+/// <summary>Entry point referenced by pack.json runtime.factory.</summary>
+public sealed class __CLASS_PREFIX__Factory : IGamePluginFactory
+{
+    public IVisionGamePlugin Create(GamePluginContext context) =>
+        new __CLASS_PREFIX__Plugin(context.ProfileDirectory, context.Notifications);
+}

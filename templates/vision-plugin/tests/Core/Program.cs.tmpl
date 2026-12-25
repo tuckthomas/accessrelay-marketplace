@@ -1,0 +1,66 @@
+using System.Text.Json;
+using AccessRelayStudio.Core;
+using __NAMESPACE__;
+
+string temp = Path.Combine(Path.GetTempPath(), "__PLUGIN_ID__-verify-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(temp);
+try
+{
+    IGamePluginFactory factory = new __CLASS_PREFIX__Factory();
+    var plugin = factory.Create(new GamePluginContext(temp, temp));
+    Check(plugin.Id == "__PLUGIN_ID__", $"Unexpected plugin id: {plugin.Id}");
+    Check(plugin.Profiles.Count == 0 && plugin.SelectedProfile is null, "New plugin should start with no profiles.");
+
+    var saved = plugin.SaveProfile(JsonSerializer.SerializeToElement(new
+    {
+        id = Guid.Empty,
+        name = "Test profile",
+        cameraView = "Default"
+    }), "");
+    Check(plugin.SelectedProfile?.Id == saved.Id, "Saved profile should be selected.");
+    Check(saved.AnimationProfile.StartsWith("__PLUGIN_ID__:", StringComparison.Ordinal), "AnimationProfile prefix mismatch.");
+
+    var copy = plugin.DuplicateProfile(saved.Id, "Copied profile");
+    Check(copy.Id != saved.Id && plugin.Profiles.Count == 2, "DuplicateProfile failed.");
+
+    var reloaded = factory.Create(new GamePluginContext(temp, temp));
+    Check(reloaded.Profiles.Count == 2 && reloaded.SelectedProfile?.Id == copy.Id, "Reloaded profiles or selection mismatch.");
+
+    var configured = saved.ConfigureLiveAssistance(VisionSettings.Default, JsonSerializer.SerializeToElement(new
+    {
+        enabled = true,
+        targetProgress = 0.9,
+        holdQualificationMs = 100,
+        region = new { left = 0.25, top = 0.25, width = 0.5, height = 0.5 }
+    }));
+    var settings = VisionSettings.Default with { PluginAssistance = configured };
+    saved.ValidateLiveAssistance(settings);
+
+    using var predictor = saved.CreateLivePredictor(settings)
+        ?? throw new InvalidOperationException("CreateLivePredictor returned null.");
+    var frame = new byte[64 * 64 * 4];
+    for (int i = 0; i < frame.Length; i += 4)
+    {
+        frame[i] = 128;
+        frame[i + 1] = 128;
+        frame[i + 2] = 128;
+        frame[i + 3] = 255;
+    }
+    var observation = predictor.Observe(frame, 64, 64, 64 * 4, 1, 1, 1000, default);
+    Check(observation.Samples > 0 && observation.Target == 0.9 && observation.TimeToTargetMs is null,
+        "Template predictor returned unexpected observation.");
+    predictor.Reset();
+
+    plugin.DeleteProfile(copy.Id);
+    Check(plugin.Profiles.Count == 1 && plugin.SelectedProfile is null, "DeleteProfile failed.");
+    Console.WriteLine("SUCCESS __PLUGIN_ID__ core verification passed.");
+}
+finally
+{
+    if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+}
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}

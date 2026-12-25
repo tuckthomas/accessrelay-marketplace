@@ -1,0 +1,47 @@
+import { expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { GameAddonPage } from './TestHost';
+
+it('renders __PLUGIN_NAME__ workspace and saves settings through Studio commands', async () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const profile = { id: 'p1', name: 'Test profile', cameraView: 'Default' };
+  const state = {
+    plugins: [{ id: '__PLUGIN_ID__', name: '__PLUGIN_NAME__' }],
+    selectedPluginId: '__PLUGIN_ID__',
+    profiles: [profile],
+    selectedProfile: profile,
+    settings: {
+      pluginAssistance: {
+        enabled: false,
+        targetProgress: 0.85,
+        holdQualificationMs: 120,
+        region: { left: 0.35, top: 0.35, width: 0.3, height: 0.3 }
+      }
+    },
+    sources: [],
+    status: {}
+  };
+
+  render(
+    <GameAddonPage
+      state={state}
+      status={{}}
+      command={command}
+      addon={{ gameId: '__PLUGIN_ID__', pluginId: '__PLUGIN_ID__', title: '__PLUGIN_NAME__' }}
+      onBack={vi.fn()}
+    />
+  );
+
+  expect(screen.getByRole('heading', { name: '__PLUGIN_NAME__' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Enable live detection' }));
+  fireEvent.click(screen.getByRole('button', { name: /Save/i }));
+  await waitFor(() =>
+    expect(command).toHaveBeenCalledWith(
+      'signalConfigure',
+      expect.objectContaining({
+        profileId: 'p1',
+        configuration: expect.objectContaining({ enabled: true, targetProgress: 0.85 })
+      })
+    )
+  );
+});

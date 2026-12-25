@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "description": "__PLUGIN_DESCRIPTION__",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "gameId": "__PLUGIN_ID__",
+  "tags": [
+    "__GAME_TAG__",
+    "vision"
+  ],
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "build": {
+    "csproj": "__ASSEMBLY_NAME__.csproj",
+    "assembly": "bin/Release/net10.0/__ASSEMBLY_NAME__.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/__ASSEMBLY_NAME__.dll",
+    "factory": "__NAMESPACE__.__CLASS_PREFIX__Factory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "trainingGlob": "training/*.py",
+    "dataFiles": [
+      "xbox-title-ids.json"
+    ]
+  }
+}

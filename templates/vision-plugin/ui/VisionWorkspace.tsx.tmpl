@@ -1,0 +1,163 @@
+import {
+  React, Button, Card, DirtyFormFooter, Field, GameplayPreview, Input, Notice, ProfilePicker, StatusText, Toggle,
+  notifications, useState, useEffect, useUnsavedChanges, type VisionWorkspaceProps
+} from './host.js';
+import { pluginStyles } from './pluginStyles.js';
+
+type PluginConfig = {
+  enabled: boolean;
+  targetProgress: number;
+  holdQualificationMs: number;
+  region: { left: number; top: number; width: number; height: number };
+};
+
+const defaultConfig: PluginConfig = {
+  enabled: false,
+  targetProgress: 0.85,
+  holdQualificationMs: 120,
+  region: { left: 0.35, top: 0.35, width: 0.3, height: 0.3 }
+};
+
+function readConfig(raw: any): PluginConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: Boolean(src.enabled),
+    targetProgress: Number.isFinite(src.targetProgress) ? Number(src.targetProgress) : defaultConfig.targetProgress,
+    holdQualificationMs: Number.isFinite(src.holdQualificationMs) ? Number(src.holdQualificationMs) : defaultConfig.holdQualificationMs,
+    region: src.region && typeof src.region === 'object'
+      ? {
+          left: Number(src.region.left ?? defaultConfig.region.left),
+          top: Number(src.region.top ?? defaultConfig.region.top),
+          width: Number(src.region.width ?? defaultConfig.region.width),
+          height: Number(src.region.height ?? defaultConfig.region.height)
+        }
+      : { ...defaultConfig.region }
+  };
+}
+
+export function __CLASS_PREFIX__Workspace({ state, status, command, captureWindow }: VisionWorkspaceProps) {
+  const profiles: any[] = state?.profiles || [];
+  const selected = state?.selectedProfile || null;
+  const saved = readConfig(state?.settings?.pluginAssistance);
+  const [draft, setDraft] = useState<PluginConfig>(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [newName, setNewName] = useState('');
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  useUnsavedChanges(dirty);
+
+  useEffect(() => {
+    setDraft(readConfig(state?.settings?.pluginAssistance));
+  }, [selected?.id, JSON.stringify(state?.settings?.pluginAssistance)]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createProfile = () => run(async () => {
+    const name = newName.trim() || 'Default profile';
+    await command('profileSave', {
+      profile: { id: '00000000-0000-0000-0000-000000000000', name, cameraView: 'Default' },
+      expectedFingerprint: ''
+    });
+    setNewName('');
+    notifications?.post({ message: `Created profile ${name}.`, tone: 'success' });
+  });
+
+  const saveSettings = () => run(async () => {
+    await command('signalConfigure', {
+      configuration: draft,
+      profileId: selected?.id
+    });
+    notifications?.post({ message: 'Saved __PLUGIN_NAME__ settings.', tone: 'success' });
+  });
+
+  return <div className="plugin-workspace-stack">
+    <style>{pluginStyles}</style>
+    {error && <Notice tone="danger">{error}</Notice>}
+    <Card title="Profile">
+      <div className="plugin-workspace-stack">
+        <ProfilePicker
+          label="Active profile"
+          value={selected?.id || ''}
+          options={profiles.map((p: any) => ({ id: p.id, name: p.name }))}
+          onSelect={(id: string) => run(() => command('profileSelect', { id }))}
+          onCreate={createProfile}
+          disabled={busy}
+        />
+        <div className="plugin-form-grid">
+          <Field label="New profile name">
+            <Input
+              aria-label="New profile name"
+              value={newName}
+              placeholder="Default profile"
+              onChange={(e: any) => setNewName(e.target.value)}
+            />
+          </Field>
+        </div>
+        <div>
+          <Button variant="secondary" disabled={busy} onClick={createProfile}>Create profile</Button>
+        </div>
+      </div>
+    </Card>
+
+    <Card title="Live vision assistance">
+      <div className="plugin-workspace-stack">
+        <StatusText tone="muted">
+          {status?.session?.running ? 'Capture running.' : 'Start capture to test live observations.'}
+        </StatusText>
+        <Toggle
+          checked={draft.enabled}
+          disabled={busy || !selected}
+          onChange={(enabled: boolean) => setDraft(prev => ({ ...prev, enabled }))}
+          label="Enable live detection"
+        />
+        <div className="plugin-form-grid">
+          <Field label="Target progress (0.1–1.0)">
+            <Input
+              type="number"
+              aria-label="Target progress"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={String(draft.targetProgress)}
+              disabled={busy || !selected}
+              onChange={(e: any) => setDraft(prev => ({ ...prev, targetProgress: Number(e.target.value) }))}
+            />
+          </Field>
+          <Field label="Hold qualification (ms)">
+            <Input
+              type="number"
+              aria-label="Hold qualification (ms)"
+              min={0}
+              max={500}
+              step={10}
+              value={String(draft.holdQualificationMs)}
+              disabled={busy || !selected}
+              onChange={(e: any) => setDraft(prev => ({ ...prev, holdQualificationMs: Number(e.target.value) }))}
+            />
+          </Field>
+        </div>
+        {dirty && <DirtyFormFooter
+          dirty={dirty}
+          busy={busy}
+          saveLabel="Save settings"
+          onSave={saveSettings}
+          onDiscard={() => setDraft(saved)}
+        />}
+      </div>
+    </Card>
+
+    {captureWindow && <Card title="Preview">
+      <GameplayPreview status={status} window={captureWindow} onError={setError} />
+    </Card>}
+  </div>;
+}

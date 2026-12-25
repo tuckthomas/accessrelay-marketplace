@@ -1,0 +1,48 @@
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+namespace __NAMESPACE__;
+
+/// <summary>Plugin-owned assistance settings persisted in VisionSettings.PluginAssistance.</summary>
+internal sealed record __CLASS_PREFIX__Settings
+{
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true,
+        MaxDepth = 8
+    };
+
+    public bool Enabled { get; init; }
+    public double TargetProgress { get; init; } = 0.85;
+    public double HoldQualificationMs { get; init; } = 120;
+    public VisionCrop Region { get; init; } = new(0.35, 0.35, 0.30, 0.30);
+
+    public static __CLASS_PREFIX__Settings Default { get; } = new();
+
+    public void Validate()
+    {
+        if (!double.IsFinite(TargetProgress) || TargetProgress is < 0.1 or > 1.0)
+            throw new InvalidDataException("Target progress must be between 0.1 and 1.0.");
+        if (!double.IsFinite(HoldQualificationMs) || HoldQualificationMs is < 0 or > 500)
+            throw new InvalidDataException("Hold qualification must be between 0 and 500 ms.");
+        Region.Validate();
+    }
+
+    public static __CLASS_PREFIX__Settings Read(VisionSettings settings)
+    {
+        if (settings.PluginAssistance is not { ValueKind: JsonValueKind.Object } raw)
+            return Default;
+        var parsed = raw.Deserialize<__CLASS_PREFIX__Settings>(Json) ?? Default;
+        parsed.Validate();
+        return parsed;
+    }
+
+    public static JsonElement Write(JsonElement proposed)
+    {
+        if (proposed.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Assistance settings must be a JSON object.");
+        var parsed = proposed.Deserialize<__CLASS_PREFIX__Settings>(Json) ?? Default;
+        parsed.Validate();
+        return JsonSerializer.SerializeToElement(parsed, Json);
+    }
+}

@@ -1,0 +1,81 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+namespace __NAMESPACE__;
+
+internal sealed record __CLASS_PREFIX__Profile(
+    Guid Id,
+    string Name,
+    string CameraView = "Default") : IVisionCaptureProfile
+{
+    public bool UsesSupervisionOverlay => false;
+
+    public string ConfigurationFingerprint
+    {
+        get
+        {
+            string canonical = $"{__CLASS_PREFIX__Plugin.PluginId}|{CameraView}";
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        }
+    }
+
+    public string AnimationProfile => $"{__CLASS_PREFIX__Plugin.PluginId}:{ConfigurationFingerprint}";
+
+    public void Validate()
+    {
+        if (Id == Guid.Empty)
+            throw new InvalidDataException("Profile ID cannot be empty.");
+        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80)
+            throw new InvalidDataException("Profile name must be 1 to 80 characters.");
+        if (string.IsNullOrWhiteSpace(CameraView) || CameraView.Length > 40)
+            throw new InvalidDataException("Camera view must be 1 to 40 characters.");
+    }
+
+    public object ExportProfile() => new
+    {
+        Id,
+        Name,
+        CameraView
+    };
+
+    public void ValidateLiveAssistance(VisionSettings settings)
+    {
+        _ = __CLASS_PREFIX__Settings.Read(settings);
+    }
+
+    public object DescribeLiveAssistance(VisionSettings settings)
+    {
+        var config = __CLASS_PREFIX__Settings.Read(settings);
+        return new
+        {
+            config.Enabled,
+            config.TargetProgress,
+            config.HoldQualificationMs,
+            config.Region
+        };
+    }
+
+    public JsonElement ConfigureLiveAssistance(VisionSettings current, JsonElement proposed) =>
+        __CLASS_PREFIX__Settings.Write(proposed);
+
+    public IVisionLivePredictor? CreateLivePredictor(VisionSettings settings)
+    {
+        var config = __CLASS_PREFIX__Settings.Read(settings);
+        return new __CLASS_PREFIX__Predictor(config);
+    }
+
+    public void ValidateCapture(VisionTrainingCaptureSettings settings)
+    {
+        if (!settings.Configured)
+            throw new InvalidDataException("Configure capture dimensions before recording.");
+        if (settings.SourceWidth <= 0 || settings.SourceHeight <= 0)
+            throw new InvalidDataException("Capture source dimensions must be positive.");
+    }
+
+    public IReadOnlyList<VisionEvidenceRegion> EvidenceRegions(VisionSettings settings) =>
+    [
+        new("scene", "scene.bgra", 1280, 720, new(0, 0, 1, 1))
+    ];
+}

@@ -1,0 +1,96 @@
+using System.Diagnostics;
+using AccessRelayStudio.Core;
+
+namespace __NAMESPACE__;
+
+/// <summary>
+/// Allocation-free live frame predictor invoked by Studio's capture worker.
+/// Replace the stubbed detection block in <see cref="Observe"/> with your game's
+/// visual signal extractor (fill/progress + velocity per ms).
+///
+/// Optional host interfaces you can also implement on this class:
+/// - IVisionClassifiedPredictor (GPU/CPU color-rule classification before ObserveClassified)
+/// - IVisionPosePredictor (async pose/hand ONNX model inference via Studio)
+/// - IVisionCaptureGapTiming (deadline advice during brief capture gaps)
+/// </summary>
+internal sealed class __CLASS_PREFIX__Predictor(__CLASS_PREFIX__Settings settings) : IVisionLivePredictor
+{
+    public string Name => "__PLUGIN_NAME__";
+
+    // Customize Kind (ButtonRelease vs RightStickStroke), Curve, Variation, and
+    // ContinueAfterTriggerRelease to match your game's input mechanic.
+    public VisionControllerAction Action { get; } = new()
+    {
+        Kind = VisionActionKind.ButtonRelease,
+        HoldQualificationMs = settings.HoldQualificationMs,
+        ConfigurationKey = $"{__CLASS_PREFIX__Plugin.PluginId}:default"
+    };
+
+    public bool CanArm => false; // Flip to true once real detection & calibration are validated.
+
+    public string Status => settings.Enabled
+        ? "Template predictor active — implement detection in __CLASS_PREFIX__Predictor.Observe."
+        : "Assistance is disabled.";
+
+    public VisionSignalObservation Observe(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        long sequence,
+        long generation,
+        long captureTicks,
+        VisionSignalContext context)
+    {
+        long started = Stopwatch.GetTimestamp();
+        if (!settings.Enabled || width <= 0 || height <= 0 || stride < width * 4 || bgra.Length < stride * height)
+        {
+            return new VisionSignalObservation(
+                sequence, captureTicks, Acquired: false, Region: null,
+                Progress: 0, Target: settings.TargetProgress, VelocityPerMs: 0,
+                TimeToTargetMs: null, Confidence: 0, UncertaintyMs: 0,
+                Message: Status, Samples: 0, ProcessingMs: 0,
+                CaptureWidth: width, CaptureHeight: height);
+        }
+
+        // Convert normalized ROI (0..1) into pixel bounds.
+        var roi = settings.Region;
+        int x0 = Math.Clamp((int)Math.Floor(roi.Left * width), 0, width - 1);
+        int y0 = Math.Clamp((int)Math.Floor(roi.Top * height), 0, height - 1);
+        int x1 = Math.Clamp((int)Math.Ceiling((roi.Left + roi.Width) * width), x0 + 1, width);
+        int y1 = Math.Clamp((int)Math.Ceiling((roi.Top + roi.Height) * height), y0 + 1, height);
+
+        // Example zero-allocation BGRA sampling pass (replace with meter/cue detection).
+        long lumaSum = 0;
+        int samples = 0;
+        int stepY = Math.Max(1, (y1 - y0) / 16);
+        int stepX = Math.Max(1, (x1 - x0) / 16);
+        for (int y = y0; y < y1; y += stepY)
+        {
+            int row = y * stride;
+            for (int x = x0; x < x1; x += stepX)
+            {
+                int i = row + x * 4;
+                lumaSum += (bgra[i + 2] * 77 + bgra[i + 1] * 150 + bgra[i] * 29) >> 8;
+                samples++;
+            }
+        }
+
+        double progress = samples > 0 ? Math.Clamp(lumaSum / (samples * 255.0), 0, 1) : 0;
+        double processingMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+
+        // Return TimeToTargetMs: null until your detector computes a reliable live velocity
+        // (pixels or progress per ms) and time remaining until progress reaches TargetProgress.
+        return new VisionSignalObservation(
+            sequence, captureTicks, Acquired: false, Region: roi,
+            Progress: progress, Target: settings.TargetProgress, VelocityPerMs: 0,
+            TimeToTargetMs: null, Confidence: 0, UncertaintyMs: 0,
+            Message: "Monitoring region (template stub; no trigger forecast emitted).",
+            Samples: samples, ProcessingMs: processingMs,
+            CaptureWidth: width, CaptureHeight: height);
+    }
+
+    public void Reset() { }
+
+    public void Dispose() { }
+}

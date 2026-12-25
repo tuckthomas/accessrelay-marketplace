@@ -30,6 +30,7 @@ Each listing in [the catalog](catalog.json) points to a specific package so deve
 - **Audio for voices.** [YouTube links for Voice](plugins/youtube-audio) adds a link box to the Voice page. It needs a Studio version newer than 1.9.0-beta.63.
 - **Themes.** A theme changes Studio's colors and holds no code. Sources are in [themes](themes), and published themes are listed in [themes.json](themes.json). Build one with `python tools/package_theme.py <id>`, and add `--publish` to list it. Themes need a Studio version newer than 1.9.0-beta.64.
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
+- **Plugin template & agent skill.** Scaffold a new vision plugin with `python tools/new_plugin.py <id>` from [templates/vision-plugin](templates/vision-plugin). See the [vision plugin guide](docs/creating-a-vision-plugin.md) and [agent skill](skills/create-vision-plugin/SKILL.md).
 
 ## Install an add-on
 

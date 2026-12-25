@@ -1,0 +1,148 @@
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+namespace __NAMESPACE__;
+
+internal sealed class __CLASS_PREFIX__Plugin : IVisionGamePlugin
+{
+    internal const string PluginId = "__PLUGIN_ID__";
+    private const string SelectedFile = "selected-profile.txt";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true,
+        MaxDepth = 8,
+        WriteIndented = true
+    };
+
+    private readonly string _directory;
+    private readonly IPluginNotifications? _notifications;
+    private List<__CLASS_PREFIX__Profile> _profiles;
+    private __CLASS_PREFIX__Profile? _selected;
+
+    internal __CLASS_PREFIX__Plugin(string? profileDirectory = null, IPluginNotifications? notifications = null)
+    {
+        _directory = profileDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AccessRelayStudio", "__CLASS_PREFIX__", "Profiles");
+        _notifications = notifications;
+        _profiles = LoadAll();
+        _selected = LoadSelection();
+    }
+
+    public string Id => PluginId;
+    public string Name => "__PLUGIN_NAME__";
+    public string OutputContract => "none";
+    public string? TrainingWorkflowFile => "Check-Plugin.py";
+    public IReadOnlyList<string> CameraViews { get; } = ["Default"];
+    public IReadOnlyList<IVisionCaptureProfile> Profiles => _profiles;
+    public IVisionCaptureProfile? SelectedProfile => _selected;
+
+    public void SelectProfile(Guid id)
+    {
+        var match = _profiles.FirstOrDefault(p => p.Id == id)
+            ?? throw new InvalidDataException("The selected profile does not exist.");
+        _selected = match;
+        SaveSelection(match.Id);
+    }
+
+    public IVisionCaptureProfile SaveProfile(JsonElement raw, string expectedFingerprint)
+    {
+        var incoming = raw.Deserialize<__CLASS_PREFIX__Profile>(Json)
+            ?? throw new InvalidDataException("Profile data is invalid.");
+        var profile = incoming.Id == Guid.Empty ? incoming with { Id = Guid.NewGuid() } : incoming;
+        profile.Validate();
+
+        int existingIndex = _profiles.FindIndex(p => p.Id == profile.Id);
+        if (existingIndex >= 0 && !string.IsNullOrEmpty(expectedFingerprint)
+            && !string.Equals(_profiles[existingIndex].ConfigurationFingerprint, expectedFingerprint, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Profile changed since it was opened. Reload and try again.");
+        }
+
+        WriteProfile(profile);
+        if (existingIndex >= 0) _profiles[existingIndex] = profile;
+        else _profiles.Add(profile);
+        _selected = profile;
+        SaveSelection(profile.Id);
+        _notifications?.Post(new($"Saved profile {profile.Name}.") { Tone = NotificationTone.Success, Key = "profile-saved" });
+        return profile;
+    }
+
+    public IVisionCaptureProfile DuplicateProfile(Guid id, string name)
+    {
+        var source = _profiles.FirstOrDefault(p => p.Id == id)
+            ?? throw new InvalidDataException("The profile to duplicate does not exist.");
+        var copy = source with { Id = Guid.NewGuid(), Name = name.Trim() };
+        copy.Validate();
+        WriteProfile(copy);
+        _profiles.Add(copy);
+        _selected = copy;
+        SaveSelection(copy.Id);
+        return copy;
+    }
+
+    public void DeleteProfile(Guid id)
+    {
+        int index = _profiles.FindIndex(p => p.Id == id);
+        if (index < 0) return;
+        _profiles.RemoveAt(index);
+        string path = ProfilePath(id);
+        if (File.Exists(path)) File.Delete(path);
+        if (_selected?.Id == id)
+        {
+            _selected = null;
+            string selectionPath = Path.Combine(_directory, SelectedFile);
+            if (File.Exists(selectionPath)) File.Delete(selectionPath);
+        }
+    }
+
+    private string ProfilePath(Guid id) => Path.Combine(_directory, id.ToString("N") + ".json");
+
+    private List<__CLASS_PREFIX__Profile> LoadAll()
+    {
+        if (!Directory.Exists(_directory)) return [];
+        var items = new List<__CLASS_PREFIX__Profile>();
+        foreach (string file in Directory.EnumerateFiles(_directory, "*.json"))
+        {
+            try
+            {
+                var profile = JsonSerializer.Deserialize<__CLASS_PREFIX__Profile>(File.ReadAllText(file), Json);
+                if (profile is null) continue;
+                profile.Validate();
+                items.Add(profile);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException)
+            {
+                // Ignore corrupt files rather than preventing plugin activation.
+            }
+        }
+        return items.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private __CLASS_PREFIX__Profile? LoadSelection()
+    {
+        string path = Path.Combine(_directory, SelectedFile);
+        if (!File.Exists(path)) return _profiles.FirstOrDefault();
+        return Guid.TryParse(File.ReadAllText(path).Trim(), out var id)
+            ? _profiles.FirstOrDefault(p => p.Id == id) ?? _profiles.FirstOrDefault()
+            : _profiles.FirstOrDefault();
+    }
+
+    private void WriteProfile(__CLASS_PREFIX__Profile profile)
+    {
+        Directory.CreateDirectory(_directory);
+        string target = ProfilePath(profile.Id);
+        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(profile, Json));
+        File.Move(temp, target, overwrite: true);
+    }
+
+    private void SaveSelection(Guid id)
+    {
+        Directory.CreateDirectory(_directory);
+        string target = Path.Combine(_directory, SelectedFile);
+        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temp, id.ToString("D"));
+        File.Move(temp, target, overwrite: true);
+    }
+}

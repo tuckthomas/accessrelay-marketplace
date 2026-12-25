@@ -1,0 +1,8 @@
+import type { GameUiHost, GameUiModule } from '@accessrelay/plugin-ui';
+import { bindHost } from './host.js';
+import { __CLASS_PREFIX__Workspace } from './VisionWorkspace.js';
+
+export function createPlugin(host: GameUiHost): GameUiModule {
+  bindHost(host);
+  return { VisionWorkspace: __CLASS_PREFIX__Workspace };
+}
