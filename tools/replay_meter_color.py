@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
 
 def read(path):
@@ -17,12 +18,13 @@ def p4(value):
     return (value & 8) != 0 if isinstance(value, int) else "largeright" in str(value).lower()
 
 
-def diagnostic(directory):
+def diagnostic(directory: Path) -> tuple[tuple[int, int, int], list[tuple[Path, int | None, int]], dict[str, Any]]:
     data = read(directory / "diagnostic.json")
     if not data.get("finalized"):
         raise ValueError("The diagnostic is still recording. Stop and finalize it before replay.")
     timeline, images, holds, receipts = [], [], [], {}
     end = None
+    geometry: tuple[int, int, int] | None = None
     for frame in data["frames"]:
         ctx = frame.get("physicalContext") or {}
         receipt = frame.get("lastAttempt")
@@ -49,11 +51,11 @@ def diagnostic(directory):
                                  inputTicks=ctx.get("inputTimestamp"), fresh=frame.get("sourceFresh"), generation=frame["sourceGeneration"],
                                  direct=(frame.get("streamTelemetry") or {}).get("direct")))
             shape = (frame["width"], frame["height"], frame["stride"])
-            if len(images) == 1:
+            if geometry is None:
                 geometry = shape
             elif geometry != shape:
                 raise ValueError("Use a continuous take with a single source geometry.")
-    if not images:
+    if not images or geometry is None:
         raise ValueError("The diagnostic has no retained images.")
     if holds and holds[-1]["end"] is None:
         holds[-1]["end"] = end
@@ -68,7 +70,7 @@ def diagnostic(directory):
             frequency=data["stopwatchFrequency"], settings=context["settings"], profile=context["selection"]["profile"]))
 
 
-def training(directory):
+def training(directory: Path) -> tuple[tuple[int, int, int], list[tuple[Path, int | None, int]], dict[str, Any]]:
     data = read(directory / "session.json")
     scene = next(s for s in data["captureEvidence"]["streams"] if s["name"] == "scene")
     geometry = (scene["width"], scene["height"], scene["stride"])
@@ -115,6 +117,9 @@ def encode(images, geometry, clip, scale):
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-bf", "0", "-g", "60", "-colorspace", "bt709",
                "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-an", str(clip)]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
+        stdin = encoder.stdin
+        if stdin is None:
+            raise RuntimeError("Could not open encoder stdin pipe.")
         try:
             for path, offset, length in images:
                 if offset is None:
@@ -128,9 +133,9 @@ def encode(images, geometry, clip, scale):
                     raise ValueError("A stored frame has incomplete rows.")
                 if stride != width * 4:
                     pixels = b"".join(pixels[y*stride:y*stride+width*4] for y in range(height))
-                encoder.stdin.write(pixels)
+                stdin.write(pixels)
         finally:
-            encoder.stdin.close()
+            stdin.close()
         if encoder.wait() != 0:
             raise RuntimeError("Could not encode the paired replay clip.")
 
