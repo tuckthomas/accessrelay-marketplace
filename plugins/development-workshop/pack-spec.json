@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "development-workshop",
+  "name": "Development Workshop",
+  "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "tags": [
+    "development",
+    "ai",
+    "workshop",
+    "plugins",
+    "training"
+  ],
+  "build": {
+    "csproj": "accessrelay.development-workshop.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.development-workshop.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.development-workshop.dll",
+    "factory": "AccessRelay.DevelopmentWorkshop.DevelopmentWorkshopFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 24,
+    "sidebarPage": {
+      "id": "development",
+      "label": "Development",
+      "icon": "code",
+      "order": 80
+    }
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "noticesDir": "notices"
+  }
+}

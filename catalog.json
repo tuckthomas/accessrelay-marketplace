@@ -58,6 +58,25 @@
       ],
       "manifestPath": "packages/nba2k27-dribble-moves/2.0.0/pack.json",
       "manifestSha256": "739e158f95adf63f878d2ec029cc944cabd4d663d7cbe4230c507a5b72a63e48"
+    },
+    {
+      "id": "development-workshop",
+      "name": "Development Workshop",
+      "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/development-workshop/1.0.0/pack.json",
+      "manifestSha256": "511d8f9eaebd489aad9d72fc13012d121331ddf3232519d79561cd804a960705",
+      "tags": [
+        "development",
+        "ai",
+        "workshop",
+        "plugins",
+        "training"
+      ],
+      "nativeCode": true
     }
   ]
 }

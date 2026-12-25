@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "development-workshop",
+  "version": "1.0.0",
+  "name": "Development Workshop",
+  "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
+  "license": "0BSD",
+  "runtime": {
+    "assembly": "runtime/accessrelay.development-workshop.dll",
+    "factory": "AccessRelay.DevelopmentWorkshop.DevelopmentWorkshopFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 24,
+    "sidebarPage": {
+      "id": "development",
+      "label": "Development",
+      "icon": "code",
+      "order": 80
+    }
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.development-workshop.dll",
+      "kind": "runtime",
+      "bytes": 94208,
+      "sha256": "f21c0b0c18ed7ea615460eef5d5ed8b748bbeb2fe9210fa0db9ec949e1d47019"
+    },
+    {
+      "path": "ui/AgentChatPanel.js",
+      "kind": "ui",
+      "bytes": 8958,
+      "sha256": "6fc4aa18a2f30f7ca22b6b73a5135601b5326888180d6138a35cf586362cc6ba"
+    },
+    {
+      "path": "ui/DevelopmentWorkspace.js",
+      "kind": "ui",
+      "bytes": 8977,
+      "sha256": "deb0e944fba3b1dd7228d6177ceb35c56062da6db84b3010f7e1e1864900f3dd"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1121,
+      "sha256": "04d684e1f402ec8b40ccfa2e2e715d4238be0b85f79462a174ad25d2fd7076a7"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 226,
+      "sha256": "a6888c1627598c97e99c2be1b4e05ce0e680eedb2933307aeda8c311be1ea2f2"
+    },
+    {
+      "path": "ui/PluginBuilderPanel.js",
+      "kind": "ui",
+      "bytes": 5733,
+      "sha256": "96e076b77e9b90940ad0b1d00d5e34d519540711ca8ab1eca733c7e4dde8d39b"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 1669,
+      "sha256": "f8333dc7d425dbc061b73ab23db4c5cc9eda855da458a8c9542ed5ce2eab80d7"
+    },
+    {
+      "path": "ui/VisionTrainingPanel.js",
+      "kind": "ui",
+      "bytes": 4539,
+      "sha256": "6ff3766cde3166f752b4479a9520de5e411a9d142bea21b4cff9dab900d84763"
+    },
+    {
+      "path": "ui/WorkbenchPanel.js",
+      "kind": "ui",
+      "bytes": 5628,
+      "sha256": "fbfaf6dd17a12017a172a6b3eb6810e91ef12a5e1b40fc1455b54d1d2a7026ab"
+    },
+    {
+      "path": "data/NOTICES.md",
+      "kind": "data",
+      "bytes": 411,
+      "sha256": "1347455c83bc2ac1a10ddcc6a14da0ce3fba4111fe182ffba7d00f9a2441c33e"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 2134,
+      "sha256": "32684bfb8bfaf5310b2fd8be2138c4265f84fff23ca09243e87abc56e5185392"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

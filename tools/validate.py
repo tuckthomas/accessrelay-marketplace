@@ -79,7 +79,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 24)
+        assert runtime['contractVersion'] in range(1, 25)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -87,6 +87,18 @@ for item in catalog['entries'] + themes['entries']:
                 if key in ('auditEntry', 'experimentsEntry') and not runtime.get(key): continue
                 assert declared[runtime[key]] == kind
             assert runtime['modelDirectory'] == 'capture-models'
+            assert 'sidebarPage' not in runtime
+        elif 'sidebarPage' in runtime and runtime['sidebarPage'] is not None:
+            # Non-game sidebar workspace plugin (contract 24+).
+            page = runtime['sidebarPage']
+            assert runtime['contractVersion'] >= 24 and item['kind'] == 'plugin'
+            assert re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,39}', page['id'])
+            assert isinstance(page['label'], str) and 1 <= len(page['label']) <= 40
+            assert re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,39}', page['icon'])
+            assert isinstance(page.get('order', 100), int) and 0 <= page.get('order', 100) <= 10000
+            assert declared[runtime['uiEntry']] == 'ui'
+            assert all(runtime.get(key, '') == '' for key in ('trainingEntry', 'auditEntry', 'experimentsEntry', 'modelDirectory'))
+            assert set(declared.values()) <= {'runtime', 'ui', 'data'} and not manifest['bindings']
         else:
             # Supplies audio to the Voice page and belongs to no game.
             assert runtime['contractVersion'] >= 21 and item['kind'] == 'plugin'
