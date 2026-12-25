@@ -306,7 +306,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                     microTremorPercent = meter.MicroTremorPercent,
                     contextualDrift = meter.ContextualDrift,
                 } : null,
-                automaticDown = action.HasAssignedTrigger
+                automaticDown = action.UsesAssignedTrigger
             } : null };
     }
     string IVisionCaptureProfile.AnimationProfile => "nba2k27:" + ConfigurationFingerprint;

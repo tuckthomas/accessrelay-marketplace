@@ -38,7 +38,7 @@ type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKey
   consecutiveMissesRequired: number | '';
 };
 
-export function MeterAssistance({ state = {}, status, command, captureWindow, editProfile, onStarting }: VisionWorkspaceProps & {
+export function MeterAssistance({ state = {}, status, command, controller, captureWindow, editProfile, onStarting }: VisionWorkspaceProps & {
   editProfile: (profile?: any) => void; onStarting?: (starting: boolean) => void;
 }) {
   const saved = state.settings ?? emptySettings;
@@ -273,13 +273,23 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     } catch { /* Keep the copy open for retry. */ }
   }
 
-  const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !dirty && !s.stopping
+  const controllerProfile = controller?.state?.activeProfile;
+  const controllerControls: any[] = controller?.state?.controls || [];
+  const assignedControls: string[] = controllerProfile
+    ? (controllerProfile.bindings || [])
+      .filter((item: any) => item.enabled !== false && item.script === 'pluginAction'
+        && item.pluginId === 'nba2k27-auto-green' && item.pluginActionId === 'auto-green-shot')
+      .map((item: any) => controllerControls.find(c => c.id === item.control)?.label || triggerLabels[item.control] || item.control)
+    : [];
+  const needsControllerAssignment = !!controller && !!controllerProfile && assignedControls.length === 0;
+  const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !needsControllerAssignment && !dirty && !s.stopping
     && !(session.running && session.sourceStale) && (!session.running || session.canArm || session.modelReady === false);
   const nextStep = !profile ? 'Choose your shot profile.'
     : !profile.usesShotMeter ? 'Enable the shot meter in this profile and in NBA 2K27.'
     : !source ? (direct ? 'Connect your Xbox above.' : 'Choose a capture source above.')
     : session.sourceStale ? 'Resume the Remote Play stream.'
     : inputMissing ? 'Connect your physical controller.'
+    : needsControllerAssignment ? 'Assign Auto-Green Shot to a button or paddle on the Controller page.'
     : dirty ? 'Apply or discard your changes to start assistance.'
     : !connected ? 'Connect controller output.'
     : !ready ? session.message || 'Waiting for live capture.' : '';
@@ -296,7 +306,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
     ? (directional ? 'Push once' : 'Tap once')
     : 'Hold through shot';
   const inputLabel = config.inputMode === 'rhythm'
-    ? `Rhythm (${triggerLabels[config.trigger ?? 'largeRight'] ?? config.trigger})`
+    ? controller && controllerProfile
+      ? `Rhythm (${assignedControls.length > 0 ? assignedControls.join(', ') : 'Not assigned in Controller'})`
+      : `Rhythm (${triggerLabels[config.trigger ?? 'largeRight'] ?? config.trigger})`
     : `Button (${String(timing.shootButton ?? 'x').toUpperCase()})`;
 
   const activeGameMode = findGameMode(config.gameMode) ?? GAME_MODES[0];
@@ -331,6 +343,9 @@ export function MeterAssistance({ state = {}, status, command, captureWindow, ed
             onChange={enabled => void changeTuning(enabled)} />
         </div>
         {error && <Notice tone="danger">{error}</Notice>}
+        {needsControllerAssignment && (
+          <Notice tone="warning">Assign Auto-Green Shot to a button or paddle on Studio’s Controller → Button mapping page before enabling Auto-assistance.</Notice>
+        )}
         {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
         {output.armed && output.message && <StatusText>{output.message}</StatusText>}
       </div>

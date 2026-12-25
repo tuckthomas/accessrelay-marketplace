@@ -194,7 +194,7 @@ internal static class MeterChecks
             || graph.GetProperty("anchorFraction").GetDouble() != .85 || !graph.GetProperty("automaticDown").GetBoolean()
             || !graph.GetProperty("smooth").GetBoolean() || graph.GetProperty("anchorTimeFraction").GetDouble() != smooth.Action(p, settings).AnchorTimeFraction)
             throw new Exception("The trajectory disagrees with the adjusted rhythm action.");
-        if (Trajectory(config, -200).GetProperty("durationMs").GetDouble() != 8 || Trajectory(config, 0).GetProperty("automaticDown").GetBoolean()
+        if (Trajectory(config, -200).GetProperty("durationMs").GetDouble() != 8 || !Trajectory(config, 0).GetProperty("automaticDown").GetBoolean()
             || Trajectory(config with { InputMode = "button" }, 0).ValueKind != JsonValueKind.Null)
             throw new Exception("The trajectory lost its duration limit or graphed a motion the assistant does not supply.");
         var forged = ((IVisionCaptureProfile)p).ConfigureLiveAssistance(settings with { PluginAssistance = new NbaMeterSettings().Export() }, config.Export());
@@ -235,29 +235,36 @@ internal static class MeterChecks
             || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true })).Trigger != "largeRight"
             || NbaMeterSettings.Parse(JsonSerializer.SerializeToElement(new { confirmed = true, trigger = "smallLeft" })).Trigger != "smallLeft")
             throw new Exception("Fresh or saved rhythm trigger selected the wrong input.");
+        var exposedPlugin = new Nba2K27VisionPlugin(null);
+        if (exposedPlugin.ControllerActions.Count != 1
+            || exposedPlugin.ControllerActions[0].Id != "auto-green-shot"
+            || exposedPlugin.ControllerActions[0].Kind != PluginControllerActionKind.VisionTrigger)
+            throw new Exception("Auto-Green did not expose auto-green-shot VisionTrigger action.");
         foreach (var control in ControlMap.All)
         {
             string id = JsonNamingPolicy.CamelCase.ConvertName(control.ToString());
             var binding = config with { Trigger = id };
             binding.Validate();
-            if (binding.Action(p, settings).TriggerControl != control)
-                throw new Exception($"Shot control {id} did not round trip.");
+            var act = binding.Action(p, settings);
+            if (act.ControllerActionPluginId != "nba2k27-auto-green" || act.ControllerActionId != "auto-green-shot"
+                || act.TriggerControl.HasValue || act.TriggerDirection.HasValue)
+                throw new Exception($"Shot control {id} should bind via Controller page action.");
         }
         var paddleSettings = config with { Trigger = "largeRight" };
         paddleSettings.Validate();
-        if (paddleSettings.Action(p, settings).TriggerControl != ControlId.LargeRight)
-            throw new Exception("Paddle trigger did not map to LargeRight.");
+        if (paddleSettings.Action(p, settings).ControllerActionId != "auto-green-shot")
+            throw new Exception("Paddle trigger did not map to auto-green-shot plugin action.");
         if (paddleSettings.Key(p, settings) == config.Key(p, settings))
             throw new Exception("Changing the shot trigger did not isolate calibration keys.");
         Reject(() => (config with { Trigger = "invalidPaddle" }).Validate(), "Unsupported trigger was accepted.");
         using var paddlePredictor = ((IVisionCaptureProfile)p).CreateLivePredictor(settings with { PluginAssistance = paddleSettings.Export() })!;
         var idleObserve = paddlePredictor.Observe(frame, 1280, 720, 5120, 1, 1, Stopwatch.GetTimestamp(),
-            new(default(ControllerState), Stopwatch.GetTimestamp(), 1, 0, 0, false));
+            new(default(ControllerState), Stopwatch.GetTimestamp(), 1, 0, 0, false) { AssignedTriggerMask = (uint)ControlId.LargeRight });
         if (idleObserve.Message != "Waiting for your assigned shot control.")
             throw new Exception("Paddle predictor did not wait for the configured paddle.");
         long holdTs = Stopwatch.GetTimestamp();
         var paddleObserve = paddlePredictor.Observe(frame, 1280, 720, 5120, 2, 1, holdTs,
-            new(default(ControllerState), holdTs, 1, 1, holdTs, true) { HoldStartedTimestamp = holdTs, HeldPaddles = PaddleButtons.LargeRight });
+            new(default(ControllerState), holdTs, 1, 1, holdTs, true) { HoldStartedTimestamp = holdTs, HeldPaddles = PaddleButtons.LargeRight, AssignedTriggerMask = (uint)ControlId.LargeRight });
         if (paddleObserve.Message == "Waiting for your assigned shot control.")
             throw new Exception("Paddle predictor ignored a held LargeRight paddle when the right stick stayed centered.");
         Console.WriteLine("SUCCESS Live meter assistance preserves history, Arrow 2 routing, and normalized settings.");

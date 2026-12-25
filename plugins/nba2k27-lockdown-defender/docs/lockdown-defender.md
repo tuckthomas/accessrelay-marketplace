@@ -1,8 +1,29 @@
 # Lockdown Defender
 
 Lockdown Defender works out where the user's player should stand to stay between one matchup and the
-basket. This first version runs on recordings only. Nothing in the plugin starts it, it cannot
-reach a controller, and it shares no state with shot timing.
+basket. Live defense is experimental and starts off. Use a practice session to check
+the camera and matchup before relying on it.
+
+## Live defense
+
+1. Start Auto-Green for combined use, or start capture from Lockdown Defender.
+   Connect controller output. Live analysis needs Studio contract 25 and the matching
+   pose.onnx from an installed model provider or CaptureModels/nba2k27-automatic-v1.
+2. Choose an unassigned hold control, distance in feet, aggression, prediction time
+   and movement smoothing. Settings persist locally. Enabling never persists.
+3. Enable Lockdown Defender. Release the control first, then hold it near your
+   matchup. In street clothes the nearest player may be a teammate.
+4. Release to stop, or move the left stick beyond 15% to take over. Release and
+   hold again to reacquire. Disable Lockdown Defender to stop all its movement
+   while leaving the shot feature alone. F9 stops everything.
+
+Studio runs one pose worker. During a hold it schedules a whole-frame sample at
+most every 80 ms when no higher-priority shot request is pending.
+The tracker reads the same poses and a matching full-resolution frame for the rim
+and stamina bar. It stops issuing movement if either player or marker disappears.
+The host rejects movement older than 200 ms and ignores late results after release.
+The add-on does not include its own pose model. Offline reports can still be reviewed
+without a model. Select a report under Defensive replay.
 
 ## How it works
 
@@ -22,8 +43,7 @@ near the three-point line for a player still bringing the ball up, and steps aro
 
 ## Choosing the matchup
 
-`NbaLockdownDefender.Toggle()` is the button. Switching on takes the opponent closest to the user at
-that moment, within 20 ft, and keeps that one until it is switched off. To guard someone else, the
+`NbaLockdownDefender.Toggle()` is the button. Acquisition selects a nearby player within 20 ft and keeps that matchup until release or loss of tracking. To guard someone else, the
 user switches it off, runs to them and switches it on again. The game's own assignment is not used.
 
 - If nobody is in reach within 1.5 seconds, the state is `nobodyClose` until the next press.
@@ -35,7 +55,7 @@ user switches it off, runs to them and switches it on again. The game's own assi
 
 Without a visible hoop, player or matchup there is no wish.
 
-The button is not assignable in the plugin yet, because nothing runs live.
+The replay commands use toggle timestamps. Live use requires a held physical control.
 
 ## Replaying a recording
 
@@ -43,6 +63,7 @@ The button is not assignable in the plugin yet, because nothing runs live.
 Use a full-screen Windows recording with the game filling the picture.
 
 ```powershell
+dotnet build tests/Windows -c Release
 $exe = 'tests/Windows/bin/Release/net10.0-windows10.0.26100.0/AccessRelay.PluginVerification.exe'
 & $exe --defense-scan <studio> <capture-models> <clip.mp4> <scan-folder> <start> <seconds> 12.5 15.2,18.5
 & $exe --defense-replay <scan-folder> <report.json> 15.2,18.5

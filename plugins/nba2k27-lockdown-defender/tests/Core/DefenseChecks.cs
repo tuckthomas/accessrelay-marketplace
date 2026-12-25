@@ -13,6 +13,7 @@ internal static class DefenseChecks
         Floor();
         FindsHoop();
         FindsBar();
+        Live();
         Choices();
         double drive = Guard(Drive, 1.8), cross = Guard(Crossover, 2.4);
         Check(drive > .95, $"A straight drive got past the plan ({drive:P0}).");
@@ -176,6 +177,31 @@ internal static class DefenseChecks
             Check(view.Me is { } own && (own.At - me).Length < 2.5, $"The user's player moved to someone else on scan {i}.");
             Check(view.Matchup is { } other && (other.At - them).Length < 2.5, $"The matchup was swapped on scan {i}.");
         }
+    }
+
+    private static void Live()
+    {
+        var tracker = new LiveDefense(new());
+        var pixels = Blank();
+        Fill(pixels, 1200, 280, 44, 10, (210, 60, 50));
+        Fill(pixels, 1204, 290, 36, 36, (210, 210, 210));
+        var me = Pose(new(0, 15));
+        int x = (int)((me.Bounds.Left + me.Bounds.Width / 2) * W);
+        int y = (int)((me.Bounds.Top + me.Bounds.Height * 1.21) * H);
+        Fill(pixels, x-75, y, 120, 6, (220, 190, 40));
+        Fill(pixels, x+45, y, 30, 6, (60, 170, 180));
+        VisionMovementDecision Step(int i, bool visible)
+        {
+            var sample = new VisionPoseSample(0, 0, (long)((5 + i * .08) * Stopwatch.Frequency),
+                visible ? [me, Pose(new(4, 18)), Pose(new(14, 20))] : [], 0, "test");
+            return tracker.Analyze(new(sample, new(0, 0, 1, 1), W, H)
+                { Pixels = pixels, Width = W, Height = H, Stride = W * 4 }, pixels, W * 4);
+        }
+        VisionMovementDecision move = default;
+        for (int i = 0; i < 6; i++) move = Step(i, true);
+        Check(move.Tracked && move.X > 0 && Math.Abs(move.X) <= .85, $"Live defense did not follow its matchup: {move}");
+        Check(!Step(6, false).Tracked && !Step(7, true).Tracked, "Lost players moved the stick again without a new hold.");
+        Console.WriteLine("SUCCESS live HUD, pose consumption, stick direction and lock loss.");
     }
 
     private static bool Guards(NbaDefenseView view, CourtPoint who) => view is { State: "guarding", Matchup: { } m } && (m.At - who).Length < 1.5;

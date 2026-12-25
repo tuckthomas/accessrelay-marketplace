@@ -834,33 +834,37 @@ describe('live meter assistance', () => {
     expect(screen.getByText(/Manual pause failed\./)).toBeTruthy();
   });
 
-  it.each(['a', 'dPadLeft', 'leftTrigger', 'rightStick', 'leftDown'])('saves %s as the auto-green trigger inside Edit profile', async trigger => {
+  it('removes shot trigger picker from Edit profile and reads assignment from Controller page', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
-    render(<Workspace mode="live" state={state} status={{ ...state.status, session: { running: false, canArm: true } }} command={command} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
-    const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot trigger' }), trigger);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ trigger })
-    })));
-  });
-
-  it('defaults rhythm shots to a paddle trigger, and lets users switch triggers inside Edit profile', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
+    const unassignedController = {
+      state: { activeProfile: { id: 'cp1', name: 'Guard', bindings: [] }, controls: [{ id: 'largeLeft', label: 'Lower left paddle' }] },
+      status: {}, command: vi.fn(),
+    };
     const view = render(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: false },
-      session: { running: false, canArm: true } }} command={command} />);
+      session: { running: false, canArm: true } }} controller={unassignedController} command={command} />);
+    expect(screen.getAllByText(/Assign Auto-Green Shot to a button or paddle/).length).toBeGreaterThan(0);
+    expect(assistanceToggle().disabled).toBe(true);
+    expect(screen.getByText(/Rhythm \(Not assigned in Controller\)/)).toBeTruthy();
+
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit shot profile' });
-    await selectValue(within(dialog).getByRole('combobox', { name: 'Shot trigger' }), 'largeLeft');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save shot profile' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({
-      configuration: expect.objectContaining({ trigger: 'largeLeft' })
-    })));
-    view.rerender(<Workspace mode="live" state={fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, calibrationTrial: true, gameBuild: '2.0.0.12', trigger: 'largeLeft' }, trainingCapture: {} } })}
-      status={{ ...state.status, output: { armed: true } }} command={command} />);
+    expect(within(dialog).queryByRole('combobox', { name: 'Shot trigger' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    const assignedController = {
+      state: {
+        activeProfile: {
+          id: 'cp1', name: 'Guard',
+          bindings: [{ control: 'largeLeft', enabled: true, script: 'pluginAction', pluginId: 'nba2k27-auto-green', pluginActionId: 'auto-green-shot' }],
+        },
+        controls: [{ id: 'largeLeft', label: 'Lower left paddle' }],
+      },
+      status: {}, command: vi.fn(),
+    };
+    view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
+      session: { running: true, canArm: true } }} controller={assignedController} command={command} />);
     expect(screen.getByText('On. Releases your shot using the current timing.')).toBeTruthy();
-    expect(screen.getByText(/Rhythm \(P3 · Large left paddle\)/)).toBeTruthy();
+    expect(screen.getByText(/Rhythm \(Lower left paddle\)/)).toBeTruthy();
   });
 
   it('duplicates a calibrated shot profile from Profile presets while preview is running and leaves assistance to Studio', async () => {

@@ -5,18 +5,6 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 /// <summary>The rim in the picture, as fractions of the frame. Width is the ring's width.</summary>
 internal readonly record struct NbaHoop(double X, double Y, double Width);
 
-/// <summary>A place on the floor in feet from the basket. Across grows to the right of the picture
-/// and Out grows toward the camera, so a defender between a player and the basket has a smaller Out.</summary>
-internal readonly record struct CourtPoint(double Across, double Out)
-{
-    internal double Length => Math.Sqrt(Across * Across + Out * Out);
-    public static CourtPoint operator +(CourtPoint a, CourtPoint b) => new(a.Across + b.Across, a.Out + b.Out);
-    public static CourtPoint operator -(CourtPoint a, CourtPoint b) => new(a.Across - b.Across, a.Out - b.Out);
-    public static CourtPoint operator *(CourtPoint a, double k) => new(a.Across * k, a.Out * k);
-    internal double Dot(CourtPoint b) => Across * b.Across + Out * b.Out;
-    internal CourtPoint Unit() => Length is > 1e-6 and var n ? this * (1 / n) : default;
-}
-
 /// <summary>Turns picture positions into floor positions around the basket. The basket does not move,
 /// so these positions stay put while the camera follows the ball.</summary>
 internal readonly struct NbaCourtView

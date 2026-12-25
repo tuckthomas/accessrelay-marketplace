@@ -152,7 +152,8 @@ internal static class CalibrationRegressionChecks
         ProvenTimingProtection();
         LobbyLatencyBiasDecoupledFromBaseline();
         MeasuredTravelAndStaleEpochIsolation();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 10 audit & lobby-latency scenarios).");
+        RecLargeLateAndJitterHold();
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 11 audit & lobby-latency scenarios).");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -568,5 +569,51 @@ internal static class CalibrationRegressionChecks
                 $"Contested miss exceeded 8 ms cap: {hContested.Current} ({hContested.Entry.GetProperty("bracketDecision")}).");
         }
         finally { hContested.Dispose(); }
+    }
+
+    // 11. REC cold-start large Late cap, repeated large contested miss scaling, unresolved jitter hold bypass, and SkipMiss cleanup.
+    private static void RecLargeLateAndJitterHold()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "rec" };
+
+        // (a) Unproven Open Late 82.4 ms moves -48 ms (0.60x capped at 48 ms); miss #2 Bothered 52.7 ms moves -26.375 ms (0.50x).
+        var hRec = new Harness(meter, online: true) { Current = 0 };
+        try
+        {
+            hRec.Shot("late", position: "reversed", gapPx: 32.284, retraction: 0.3919, bar: 17.5, coverageLabel: "Open");
+            Check(Math.Abs(hRec.Current - -48.0) < 0.01,
+                $"Expected -48 ms capped Late step on unproven Open 82.4 ms miss, got {hRec.Current} ms.");
+
+            hRec.Shot("late", position: "reversed", gapPx: 18.602, retraction: 0.3527, bar: 17.5, coverageLabel: "Bothered");
+            double secondDelta = hRec.Current - -48.0;
+            Check(Math.Abs(secondDelta - -26.375) < 0.15,
+                $"Expected ~-26.375 ms (0.50x) on repeated large contested miss #2, got {secondDelta} ms.");
+        }
+        finally { hRec.Dispose(); }
+
+        // (b) Miss #1 Heavy Contest remains capped at -8 ms.
+        var hHeavy = new Harness(meter, online: true) { Current = -32 };
+        try
+        {
+            hHeavy.Shot("late", position: "reversed", gapPx: 18.602, retraction: 0.3527, bar: 17.5, coverageLabel: "Heavy Contest");
+            Check(hHeavy.Current == -40 && hHeavy.Entry.GetProperty("bracketDecision").GetString() == "stepLimited",
+                $"Miss #1 Heavy Contest exceeded 8 ms cap: {hHeavy.Current} ({hHeavy.Entry.GetProperty("bracketDecision")}).");
+        }
+        finally { hHeavy.Dispose(); }
+
+        // (c) Tiny +0.93 ms jitter must NOT hold an unresolved 25.6 px Late miss on a 17.5 px cap.
+        var variation = new NbaShotVariation(0.93, 0.29, 0, 0, false);
+        var unresolvedFinish = new NbaMeterFinish(1, 2, 100, 0, "unresolved", 0.43, 25.64, 17.5, 25);
+        string? holdReason = variation.HoldTiming("late", null, null, unresolvedFinish);
+        Check(holdReason is null, $"Tiny +0.93 ms jitter held massive unresolved 25.6 px Late miss: {holdReason}");
+
+        // (d) SkipMiss clears stale Calculation, ConfirmedMagnitudeMs, and BracketDecision.
+        var live = new NbaLiveTiming(coverage: true);
+        live.Refine(new(0, -2.5, -2.5, ""), "late", false, 1, 1,
+            new(1, 1, 100, 0, "reversed", 0, 32.284, 17.5, 25) { RetractionSpeedPxPerMs = 0.3919 });
+        Check(live.Calculation is not null && live.ConfirmedMagnitudeMs is not null, "Expected Refine to populate Calculation.");
+        live.SkipMiss();
+        Check(live.Calculation is null && live.ConfirmedMagnitudeMs is null && live.BracketDecision is null,
+            "SkipMiss did not clear stale Calculation / ConfirmedMagnitudeMs / BracketDecision.");
     }
 }

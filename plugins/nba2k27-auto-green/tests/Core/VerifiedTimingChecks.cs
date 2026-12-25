@@ -61,7 +61,7 @@ internal static class VerifiedTimingChecks
         var detector = new Detector();
         using var predictor = new NbaMeterPredictor(profile, config, settings, detector);
         var host = new ControllerOutputArbiter(Stopwatch.Frequency);
-        host.Configure(settings, predictor.Action);
+        host.Configure(settings, predictor.Action with { TriggerControlsMask = (uint)ControlId.LargeRight });
         host.BeginSession();
         host.Sample(default, default, true, true, false, At(-1));
         if (!host.SetArmed(true) || Math.Abs(host.MinimumStrokeLeadMs - 133.7) > .01)
@@ -95,7 +95,7 @@ internal static class VerifiedTimingChecks
             detector.Fill = ms == 585 || scenario == "stationary" ? .27 : ms == 625 ? .30 : .33;
             var signal = predictor.Observe(pixels, 100, 100, 400, ms, 1, At(ms),
                 new(default(ControllerState), At(ms), status.SessionGeneration, status.ShotToken, status.ShotStartedTimestamp, true)
-                { HoldStartedTimestamp = host.HoldStartedTimestamp, HeldPaddles = paddle, MinimumStrokeLeadMs = host.MinimumStrokeLeadMs });
+                { HoldStartedTimestamp = host.HoldStartedTimestamp, HeldPaddles = paddle, MinimumStrokeLeadMs = host.MinimumStrokeLeadMs, AssignedTriggerMask = (uint)ControlId.LargeRight });
             if (!signal.HasDecision) continue;
             if (!host.Submit(new(status.SessionGeneration, status.ShotToken, ms, At(ms), At(ms),
                 signal.TimeToTargetMs ?? 0, signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)

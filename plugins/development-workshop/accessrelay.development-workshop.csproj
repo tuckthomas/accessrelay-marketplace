@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>accessrelay.development-workshop</AssemblyName>
     <RootNamespace>AccessRelay.DevelopmentWorkshop</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

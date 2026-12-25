@@ -9,9 +9,12 @@
   <ItemGroup>
     <ProjectReference Include="../../accessrelay.nba2k27.csproj" />
     <Compile Include="../Core/DiagnosticFrames.cs" Link="DiagnosticFrames.cs" />
-    <Compile Include="../Core/MeterDiagnosticChecks.cs;../Core/MeterShotReplay.cs;../Core/RecordedMeterGeometry.cs;../Core/DefenseGhost.cs" />
+    <Compile Include="../Core/MeterDiagnosticChecks.cs;../Core/MeterShotReplay.cs;../Core/RecordedMeterGeometry.cs" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
     <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/RuntimeTestDevices.cs" Link="RuntimeTestDevices.cs" />
     <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/XboxColorConversionBenchmark.cs" Link="XboxColorConversionBenchmark.cs" />
+    <!-- The offline autopilot test consumes Lockdown scans. No runtime add-on dependency. -->
+    <Compile Include="../../../nba2k27-lockdown-defender/src/Nba*.cs" />
+    <Compile Include="../../../nba2k27-lockdown-defender/tests/Core/DefenseGhost.cs;../../../nba2k27-lockdown-defender/tests/Windows/DefenseReplay.cs" />
   </ItemGroup>
 </Project>

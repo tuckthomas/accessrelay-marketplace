@@ -223,7 +223,13 @@ export function AgentChatPanel({
           <Textarea
             value={prompt}
             onChange={event => setPrompt(event.target.value)}
-            placeholder="Describe what to build, inspect, patch, or verify…"
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
+                || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              if (!event.repeat) void send();
+            }}
+            placeholder="Enter to send, Shift+Enter for a new line."
             rows={3}
           />
         </Field>

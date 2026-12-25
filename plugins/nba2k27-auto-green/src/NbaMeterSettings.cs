@@ -233,9 +233,8 @@ internal sealed record NbaMeterSettings
     internal VisionControllerAction Action(Nba2K27ShotProfile profile, VisionSettings settings) => new()
     {
         Kind = InputMode == "rhythm" ? VisionActionKind.RightStickStroke : VisionActionKind.ButtonRelease,
-        TriggerControl = InputMode == "rhythm" && Controls.TryGetValue(Trigger, out var control) ? control : null,
-        TriggerDirection = InputMode != "rhythm" ? null : Directions.TryGetValue(Trigger, out var direction) ? direction
-            : Trigger == "physicalStick" && Activation == "tap" ? StickDirection.RightDown : null,
+        ControllerActionPluginId = "nba2k27-auto-green",
+        ControllerActionId = "auto-green-shot",
         ContinueAfterTriggerRelease = Activation == "tap",
         HoldQualificationMs = Activation == "tap" ? 0 : HoldMs,
         AdaptStreamDelay = true,

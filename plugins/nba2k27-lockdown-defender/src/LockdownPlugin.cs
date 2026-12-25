@@ -1,0 +1,28 @@
+using AccessRelayStudio.Core;
+using System.Text.Json;
+using AccessRelayStudio.Packs.Nba2K27;
+
+namespace AccessRelay.Nba2k27LockdownDefender;
+
+public sealed class Nba2k27LockdownDefenderFactory : IGamePluginFactory
+{
+    public IVisionGamePlugin Create(GamePluginContext context) => new LockdownWorkspace();
+}
+
+internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlugin
+{
+    public VisionCaptureModelSet MovementModels => NbaCaptureModels.Models;
+    public IVisionMovementTracker CreateMovementTracker(JsonElement settings) => new LiveDefense(DefenseOptions.Read(settings));
+    public string Id => "nba2k27-lockdown-defender";
+    public string Name => "Lockdown Defender";
+    public string OutputContract => "none";
+    public string TrainingWorkflowFile => "Check-Plugin.py";
+    public IReadOnlyList<string> CameraViews => [];
+    public IReadOnlyList<IVisionCaptureProfile> Profiles => [];
+    public IVisionCaptureProfile? SelectedProfile => null;
+    private static NotSupportedException ReplayOnly() => new("Open Lockdown Defender to adjust movement settings.");
+    public void SelectProfile(Guid id) => throw ReplayOnly();
+    public IVisionCaptureProfile SaveProfile(JsonElement profile, string expectedFingerprint) => throw ReplayOnly();
+    public IVisionCaptureProfile DuplicateProfile(Guid id, string name) => throw ReplayOnly();
+    public void DeleteProfile(Guid id) => throw ReplayOnly();
+}

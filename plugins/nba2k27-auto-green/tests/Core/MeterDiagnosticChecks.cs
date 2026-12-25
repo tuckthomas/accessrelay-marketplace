@@ -85,7 +85,9 @@ internal static class MeterDiagnosticChecks
         using var predictor = new NbaMeterPredictor(profile, config, settings, observations);
         var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
         if (replayShots) effectiveCorrection ??= settings.FeedbackCorrection(predictor.Action.ConfigurationKey, true);
-        arbiter.Configure(effectiveCorrection.HasValue ? settings with { CorrectionMs = effectiveCorrection.Value } : settings, predictor.Action);
+        uint triggerMask = Enum.TryParse<ControlId>(config.Trigger, true, out var ctrl) ? (uint)ctrl : (uint)ControlId.LargeRight;
+        arbiter.Configure(effectiveCorrection.HasValue ? settings with { CorrectionMs = effectiveCorrection.Value } : settings,
+            predictor.Action with { TriggerControlsMask = triggerMask });
         arbiter.BeginSession();
         var movement = new RecordedMovement(directory, root);
         var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress, movement) : null;
@@ -179,6 +181,7 @@ internal static class MeterDiagnosticChecks
                 var simulated = original with { Armed = true, SessionGeneration = before.SessionGeneration, ShotToken = before.ShotToken,
                     TriggerSample = movement.Restore(original.TriggerSample ?? arbiter.TriggerSample),
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,
+                    AssignedTriggerMask = triggerMask,
                     MinimumStrokeLeadMs = arbiter.MinimumStrokeLeadMs + Math.Max(0,
                         Stopwatch.GetElapsedTime(ticks, now).TotalMilliseconds - frame.GetProperty("processingMs").GetDouble()) };
                 if (poses is not null) simulated = simulated with { Pose = poses.Take(simulated, ticks) };

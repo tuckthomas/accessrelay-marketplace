@@ -1,0 +1,20 @@
+{
+  "plugin": "plugins/nba2k27-quick-stop",
+  "contractVersion": 23,
+  "sources": {
+    "plugins/nba2k27-quick-stop/accessrelay.quickstop.csproj": "eafaef9baad16ce65ac012e985b55676873dbfd6429d58c2ab93518f3026c02e",
+    "plugins/nba2k27-quick-stop/build-ui.mjs": "046d2239f198747ec04475bbfb8ad5334a73681a943b871cd33aac04c3121eaf",
+    "plugins/nba2k27-quick-stop/package.json": "96e2d94b2a967c32f09573182ff2075a6ab6c0d7f3a56a0eb9e6fcf7ce1d539d",
+    "plugins/nba2k27-quick-stop/quick-stop/auto-quick-stop.lua": "63023d01bf9712f4d97490ed7eb6b75de87fafe156b7226cd03e7e784a3bedae",
+    "plugins/nba2k27-quick-stop/quick-stop/l2-quick-stop.lua": "4e11bdeda5cd32ca65f95440a47fbdefb4eaf2937872f290d984d91f5463ceed",
+    "plugins/nba2k27-quick-stop/quick-stop/moves.json": "912fba4e5671c9ce91968d1a43096bffac0934912c8a03a7d48dcf2f225ba108",
+    "plugins/nba2k27-quick-stop/src/QuickStopPlugin.cs": "27986bba347a49506b5f89d283bad63a20578344744bdf58ddb290b4cd615f36",
+    "plugins/nba2k27-quick-stop/training/Check-QuickStop.py": "3f692fe1802e4b1692d414b1bea25fd8e5febd4e549df6b1a282facbe8f7c6cf",
+    "plugins/nba2k27-quick-stop/ui/host.ts": "3c39f38ecd12be54c956190e966585df5a53f95402168893f59071f01e4053f3",
+    "plugins/nba2k27-quick-stop/ui/index.ts": "0d9b0e2ef6f38f7e70b82af47c20fa72835215dd3e9ff3f272c6d5f886991210",
+    "plugins/nba2k27-quick-stop/ui/pluginStyles.ts": "1d114657d3b01a62b18490ba986638033cf271f02466a28fd47dddc7c75372e5",
+    "plugins/nba2k27-quick-stop/ui/QuickStop.tsx": "87c8bffd4284164892631977caf7e35840f517c87293d927731a2dcbc32ace4a",
+    "plugins/nba2k27-quick-stop/ui/quickStopScripts.d.ts": "1a3cb8f194cf33f849be4b66341fe4702a511d02f44bf21e91e0b859b44064a8",
+    "plugins/nba2k27-quick-stop/ui/VisionWorkspace.tsx": "1a03b1ff19d9ecdba4d6612c3ee6be4d9b64e366e2a341037a3ede55ebf23abc"
+  }
+}

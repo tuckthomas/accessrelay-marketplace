@@ -89,7 +89,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     {
         aligned = false;
         bool sameShot = context.ShotToken == _hostShotToken;
-        if (Action.Kind != VisionActionKind.RightStickStroke || !Action.HasAssignedTrigger ||
+        if (Action.Kind != VisionActionKind.RightStickStroke || !Action.UsesAssignedTrigger ||
             context.ShotToken <= 0 || sameShot && (_riseReversed || _attemptFailure is not null)) return null;
         // Do not start a normal backup while the LT-held rise is unresolved,
         // including a capture gap before the first frame for this press.
@@ -157,7 +157,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (context.StrokeAnchorTimestamp > 0 && context.ShotToken == _hostShotToken)
             _strokeAnchored = true;
         _endpoint.Observe(_detector, bgra, width, height, stride, captureTicks, context);
-        bool assigned = Action.HasAssignedTrigger;
+        bool assigned = Action.UsesAssignedTrigger;
+        bool hasControllerAction = !string.IsNullOrEmpty(Action.ControllerActionPluginId);
         bool tap = context.Armed && Action.ContinueAfterTriggerRelease;
         // Finish measuring the same sweep if its target arrives after the host completed a tap.
         if (tap && context.Physical.HasValue && context.ShotToken == 0 && _hostShotToken > 0 &&
@@ -169,7 +170,12 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             return Observation("Controller action ended. Finishing the meter measurement.");
         }
         bool held = context.Physical is { } input && (tap ? context.ShotToken > 0 :
-            configuration.InputMode == "rhythm" ? Action.IsTriggerHeld(input, context.HeldPaddles)
+            configuration.InputMode == "rhythm"
+                ? (context.AssignedTriggerMask != 0
+                    ? (ControlMap.PressedMask(input, context.HeldPaddles) & context.AssignedTriggerMask) != 0
+                    : hasControllerAction
+                        ? (context.HoldStartedTimestamp > 0 || context.ShotToken > 0)
+                        : Action.IsTriggerHeld(input, context.HeldPaddles))
                 : (input.Buttons & (ushort)settings.ShootButton) != 0);
         if (!held)
         {
@@ -215,7 +221,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             if (_moving) _sweepTiming.SeedFrom(_standingSweeps);
             // Even with tuning off, wait for explicit approval before
             // admitting a completed sweep into the learned forecast.
-            _sweepTiming.StartShot(timing, context, context.Armed && Action.HasAssignedTrigger &&
+            _sweepTiming.StartShot(timing, context, context.Armed && Action.UsesAssignedTrigger &&
                 settings.PluginAssistance.HasValue);
         }
         if (_lastCapture > 0 && (captureTicks <= _lastCapture || (captureTicks - _lastCapture) * 1000d / Stopwatch.Frequency > 70))

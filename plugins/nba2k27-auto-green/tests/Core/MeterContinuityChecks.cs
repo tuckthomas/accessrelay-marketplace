@@ -664,7 +664,8 @@ internal static class MeterContinuityChecks
             long effectiveHoldStart = holdStart ?? HostStart;
             return _predictor.Observe(_pixels, 100, 100, 400, ++_sequence, 1, Ticks(ms),
                 new(new ControllerState { RightY = short.MinValue }, Ticks(inputMs ?? ms), 1, shotToken, effectiveHoldStart, armed)
-                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor, MinimumStrokeLeadMs = lead, TriggerSample = Press });
+                { HoldStartedTimestamp = effectiveHoldStart, StrokeAnchorTimestamp = Anchor, MinimumStrokeLeadMs = lead, TriggerSample = Press,
+                  HeldPaddles = PaddleButtons.LargeRight, AssignedTriggerMask = (uint)ControlId.LargeRight });
         }
         internal void Ready()
         {

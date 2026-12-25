@@ -61,7 +61,7 @@ internal static class MeterUpstrokeChecks
                 throw new Exception("Changing activation lost the confirmed calibration or saved sweeps.");
             using var predictor = new NbaMeterPredictor(profile, selected, settings, detector);
             var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
-            arbiter.Configure(settings, predictor.Action);
+            arbiter.Configure(settings, predictor.Action with { TriggerControlsMask = (uint)ControlId.LargeRight });
             arbiter.BeginSession();
             long origin = Stopwatch.Frequency;
             arbiter.Sample(default, default, true, true, false, origin - 1);
@@ -93,7 +93,7 @@ internal static class MeterUpstrokeChecks
                     sample[5] * width, sample[6] * height, Bow: .1) { MeasuredFill = true };
                 var signal = predictor.Observe(pixels, width, height, width * 4, ++sequence, 1, capture,
                     new(default(ControllerState), decision, before.SessionGeneration, before.ShotToken, before.ShotStartedTimestamp, true)
-                    { HoldStartedTimestamp = arbiter.HoldStartedTimestamp, HeldPaddles = HeldAt(decision), StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp });
+                    { HoldStartedTimestamp = arbiter.HoldStartedTimestamp, HeldPaddles = HeldAt(decision), StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp, AssignedTriggerMask = (uint)ControlId.LargeRight });
                 if (!predictor.CanArm) throw new Exception("Saved practice results did not enable assistance.");
                 if (before.ShotToken == 0 || !(signal.HasDecision)) continue;
                 bool accepted = arbiter.Submit(new(before.SessionGeneration, before.ShotToken, sequence, capture, decision,
@@ -142,7 +142,7 @@ internal static class MeterUpstrokeChecks
                     detector.Meter = new(new(.3, .4, .03, .15), progress, .98, 145, 52, 50, Bow: .1) { MeasuredFill = true };
                     trial.Observe(pixels, width, height, width * 4, ms + hold * 1000, 1, time,
                         new(default(ControllerState), time, 1, hold + 1, start, true)
-                        { HoldStartedTimestamp = start, HeldPaddles = PaddleButtons.LargeRight });
+                        { HoldStartedTimestamp = start, HeldPaddles = PaddleButtons.LargeRight, AssignedTriggerMask = (uint)ControlId.LargeRight });
                 }
             }
         }
@@ -165,6 +165,7 @@ internal static class MeterUpstrokeChecks
                     new(default(ControllerState), time, 1, 9, start, true)
                     {
                         HoldStartedTimestamp = start, HeldPaddles = PaddleButtons.LargeRight,
+                        AssignedTriggerMask = (uint)ControlId.LargeRight,
                         TriggerSample = new(start, 0, 0, short.MinValue, 0)
                     });
                 past |= signal.UncertaintyMs <= settings.MaximumUncertaintyMs;

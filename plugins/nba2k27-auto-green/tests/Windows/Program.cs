@@ -9,17 +9,11 @@ if (args is ["--pose-worker-check", var host, var modelDirectory, var engine])
 if (args is ["--player-scene-replay", var sceneHost, var sceneModels, var sceneClip, var sceneReport, var sceneEngine, var sceneRate])
 { PlayerSceneReplay.Run(sceneHost, sceneModels, sceneClip, sceneReport, sceneEngine, sceneRate); return; }
 
-if (args is ["--defense-scan", var defenseHost, var defenseModels, var defenseClip, var defenseScans, var defenseFrom, var defenseLength, var defenseRate, var scanPresses])
-{ DefenseReplay.ScanClip(defenseHost, defenseModels, defenseClip, defenseScans, defenseFrom, defenseLength, defenseRate, scanPresses); return; }
-
 if (args is ["--autopilot-read", var textHost, var textModels, var textClip, var textOutput, var textFrom, var textLength, var textRate])
 { AutopilotReplay.ReadClip(textHost, textModels, textClip, textOutput, textFrom, textLength, textRate); return; }
 
 if (args is ["--autopilot-replay", var savedText, var savedScans, var autopilotReport])
 { AutopilotReplay.Decide(savedText, savedScans, autopilotReport); return; }
-
-if (args is ["--defense-replay", var defenseRecording, var defenseReport, var defensePresses])
-{ DefenseReplay.Decide(defenseRecording, defenseReport, defensePresses); return; }
 
 if (args is ["--shot-feedback-replay", var library, var recording, var feedbackReport])
 { ShotFeedbackReplayChecks.Run(library, recording, feedbackReport); return; }

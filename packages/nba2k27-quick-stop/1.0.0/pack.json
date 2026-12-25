@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-quick-stop",
+  "version": "1.0.0",
+  "name": "Quick Stop",
+  "description": "Exposes Auto Quick Stop and L2 / LT Quick Stop scripts to Studio's Controller page so you can assign them to any button or paddle. Intended for offline practice. Input scripts carry an account ban risk.",
+  "license": "0BSD",
+  "gameId": "nba2k27-quick-stop",
+  "gameName": "NBA 2K27",
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.quickstop.dll",
+    "factory": "AccessRelay.QuickStop.QuickStopFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-QuickStop.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.quickstop.dll",
+      "kind": "runtime",
+      "bytes": 11264,
+      "sha256": "ab0538111ac2ad8ade4cb0230930ac6980f06722f620aaf5b835ae6b4137223e"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1634,
+      "sha256": "bab42d2d20192f631c95f764ee99f7c93f7ccfc866245101ed80c4e942ff2d3c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 185,
+      "sha256": "580143472d012d1ce21c00b5d84b3342be614e154dde6981ec8c0d68902fcd88"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 1301,
+      "sha256": "1d114657d3b01a62b18490ba986638033cf271f02466a28fd47dddc7c75372e5"
+    },
+    {
+      "path": "ui/QuickStop.js",
+      "kind": "ui",
+      "bytes": 7652,
+      "sha256": "5d729a18710b133504a1b652ea3836f4ff95157bf86987122e82d36a0d7a3771"
+    },
+    {
+      "path": "ui/quickStopScripts.js",
+      "kind": "ui",
+      "bytes": 2803,
+      "sha256": "4d7c9ebbb6e7e769a75073d5cb47d0a5fbe39d75a2c13604982e117aac87561a"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 456,
+      "sha256": "e98f9a5dd2c4517b90811e72ba1836899db6f37c532a7f9d1d9f0c23b59fa638"
+    },
+    {
+      "path": "training/Check-QuickStop.py",
+      "kind": "workflow",
+      "bytes": 910,
+      "sha256": "3f692fe1802e4b1692d414b1bea25fd8e5febd4e549df6b1a282facbe8f7c6cf"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 1812,
+      "sha256": "ba6fd24717e442417a75f7b1a09bd4e17d84a44712056641842421405e5b5016"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

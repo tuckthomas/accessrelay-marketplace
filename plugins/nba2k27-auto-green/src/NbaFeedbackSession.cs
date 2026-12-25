@@ -436,7 +436,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             NbaLiveTiming.FillAdjustment? preMeasure = effectiveTiming is "early" or "slightlyEarly" or "late" or "slightlyLate"
                 ? NbaLiveTiming.Measure(effectiveTiming, finish, out _) : null;
             if (preMeasure is { } rawPre && response is not null) preMeasure = response.Scale(rawPre);
-            string? timingHoldReason = strokeClamped ? null : variation.HoldTiming(effectiveTiming, preMeasure, response);
+            string? timingHoldReason = strokeClamped ? null : variation.HoldTiming(effectiveTiming, preMeasure, response, finish);
             bool tempoHeld = !strokeClamped && variation.HoldTempo(read.Tempo);
             bool freshLobby = _lastLobbyShotTicks == 0 || interMatchGap;
             bool uncontested = opening?.Gather?.Contest != true && read.Coverage is null or "Wide Open" or "Open" or "Semi Open";

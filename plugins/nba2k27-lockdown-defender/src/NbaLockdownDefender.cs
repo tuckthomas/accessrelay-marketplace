@@ -58,7 +58,7 @@ internal sealed class NbaLockdownDefender
         /// <summary>How different this person's clothes are. Shirt and legs must both match.</summary>
         internal double? Unlike(Seen body)
         {
-            double? shirt = Shirts >= 3 && body.Shirt is { } s ? NbaPlayerScene.Difference(s, Shirt) : null, legs = Pants >= 3 && body.Legs is { } l ? NbaPlayerScene.Difference(l, Legs) : null;
+            double? shirt = Shirts >= 3 && body.Shirt is { } s ? PlayerAppearance.Difference(s, Shirt) : null, legs = Pants >= 3 && body.Legs is { } l ? PlayerAppearance.Difference(l, Legs) : null;
             return shirt is { } a && legs is { } b ? Math.Max(a, b) : shirt ?? legs;
         }
 
@@ -128,7 +128,7 @@ internal sealed class NbaLockdownDefender
         var seen = new List<Seen>();
         foreach (var pose in input.Sample.People)
             if (Hips(pose) is { } hips && Ground(pose, hips, _camera) is var foot && court.OnFloor(hips.X, foot) is var at && Inside(at))
-                seen.Add(new(pose, at, NbaPlayerScene.Jersey(pose, input), Legs(pose, input)));
+                seen.Add(new(pose, at, PlayerAppearance.Jersey(pose, input), Legs(pose, input)));
 
         CourtPoint? bar = null;
         if (staminaBar is { } b)
@@ -218,8 +218,8 @@ internal sealed class NbaLockdownDefender
         foreach (var person in seen)
         {
             double distance = (person.At - _me.At).Length;
-            bool teammate = _uniforms >= 3 && person.Shirt is { } shirt && NbaPlayerScene.Difference(shirt, _me.Shirt) < NbaPlayerScene.SameJersey &&
-                NbaPlayerScene.Difference(shirt, _me.Shirt) < NbaPlayerScene.Difference(shirt, _rivals);
+            bool teammate = _uniforms >= 3 && person.Shirt is { } shirt && PlayerAppearance.Difference(shirt, _me.Shirt) < PlayerAppearance.SameJersey &&
+                PlayerAppearance.Difference(shirt, _me.Shirt) < PlayerAppearance.Difference(shirt, _rivals);
             if (person != me && !teammate && distance < closest) (closest, pick) = (distance, person);
         }
         return pick;
@@ -229,7 +229,7 @@ internal sealed class NbaLockdownDefender
     {
         if (me is null || _me.Shirts < 4) return;
         var shirts = seen.Where(s => s != me && s.Shirt is not null).Select(s => s.Shirt!.Value).ToArray();
-        if (NbaPlayerScene.RivalUniform(_me.Shirt, shirts) is { } uniform) (_rivals, _uniforms) = (uniform, Math.Min(8, _uniforms + 1));
+        if (PlayerAppearance.RivalUniform(_me.Shirt, shirts) is { } uniform) (_rivals, _uniforms) = (uniform, Math.Min(8, _uniforms + 1));
         else _uniforms = Math.Max(0, _uniforms - 1);
     }
 
@@ -297,7 +297,7 @@ internal sealed class NbaLockdownDefender
         var (hip, knee) = (k[side], k[side + 2]);
         double half = .02 * pose.Bounds.Height * input.SourceHeight / input.SourceWidth;
         if (!Valid(hip) || !Valid(knee)) return null;
-        return NbaPlayerScene.Patch(hip with { X = hip.X - half }, hip with { X = hip.X + half }, knee with { X = knee.X - half }, knee with { X = knee.X + half }, input);
+        return PlayerAppearance.Patch(hip with { X = hip.X - half }, hip with { X = hip.X + half }, knee with { X = knee.X - half }, knee with { X = knee.X + half }, input);
     }
 
     private static double? Foot(VisionPersonPose pose)

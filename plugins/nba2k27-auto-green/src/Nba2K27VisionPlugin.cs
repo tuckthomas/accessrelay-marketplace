@@ -27,6 +27,11 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public string Id => "nba2k27-auto-green";
     public string Name => "Auto-Green";
+    public IReadOnlyList<PluginControllerAction> ControllerActions { get; } =
+    [
+        new("auto-green-shot", "Auto-Green Shot", PluginControllerActionKind.VisionTrigger,
+            Description: "Triggers Auto-Green shot meter timing while Auto-assistance is on.")
+    ];
     public IVisionFeedbackSession CreateFeedbackSession(VisionSettings settings)
     {
         var mode = ResolveActiveMode(settings);

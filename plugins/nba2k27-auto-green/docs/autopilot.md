@@ -12,7 +12,7 @@ it and nothing in it can reach a controller.
 | `src/NbaGameHud.cs` | Reads who has the ball, the shot clock and the user's points from the game's own text. |
 | `src/NbaMidRangeGoal.cs` | Lists what the player could do and how much each option serves the goal. |
 
-Player positions come from the same tracking as [Lockdown Defender](lockdown-defender.md).
+Player positions come from the same tracking as [Lockdown Defender](../../nba2k27-lockdown-defender/docs/lockdown-defender.md).
 
 The plugin gives Studio's engine a list of options. The engine drops any option that breaks an
 unfinished goal, takes the best one for the first goal that any option helps, and keeps the current
@@ -46,7 +46,8 @@ Use a full-screen Windows recording of a Street Kings game. **Record diagnostics
 
 ```powershell
 $exe = 'tests/Windows/bin/Release/net10.0-windows10.0.26100.0/AccessRelay.PluginVerification.exe'
-& $exe --defense-scan <studio> <capture-models> <clip.mp4> <scan-folder> <start> <seconds> 12.5 ''
+$scanner = Join-Path '../nba2k27-lockdown-defender' $exe
+& $scanner --defense-scan <studio> <capture-models> <clip.mp4> <scan-folder> <start> <seconds> 12.5 ''
 & $exe --autopilot-read <studio> <capture-models> <clip.mp4> <text.json> <start> <seconds> 2
 & $exe --autopilot-replay <text.json> <scan-folder> <report.json>
 python tests/Windows/draw_autopilot.py <clip.mp4> <report.json> <review.mp4>

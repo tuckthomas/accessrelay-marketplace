@@ -1,0 +1,22 @@
+{
+  "plugin": "plugins/development-workshop",
+  "contractVersion": 24,
+  "sources": {
+    "plugins/development-workshop/accessrelay.development-workshop.csproj": "6957204d1c39d7f47ec16eeea67becde473a1acc22e73a4aea215b01cb8ac353",
+    "plugins/development-workshop/build-ui.mjs": "6e8c1a711bd85af63c402c0ae4893b920a90c7d9b7b1fb5c3d70f5768738110f",
+    "plugins/development-workshop/package.json": "08d5ffde27ad5709d48ace4e627666c2148fdc9dea53cc14390e8c681cc0c1ca",
+    "plugins/development-workshop/src/DevelopmentWorkshopFactory.cs": "b60ad38924c94ed69322f670b17ca4582535f9cce861bef4d41865de1184225e",
+    "plugins/development-workshop/src/DevelopmentWorkshopPlugin.cs": "61e11fd01ee25634796c8580b9783e320b8af1c88787f3a91a763c63e1dcd5a6",
+    "plugins/development-workshop/src/WorkshopAgentLoop.cs": "d65f381a6c353ce906f60bb963b68a39df48612a9fae3a096ebb727922a3787e",
+    "plugins/development-workshop/src/WorkshopCommandRunner.cs": "e54466e06fc60851f320b8b00048f33a62ee0322da36be199e0be97ddc0e0513",
+    "plugins/development-workshop/src/WorkshopWorkspace.cs": "229317a3c99bd82ff5c5e22d5c620d6075821296d01bca02eb07e09a9adfd39f",
+    "plugins/development-workshop/ui/AgentChatPanel.tsx": "9a53183e5926c4d42176409aa27417796545d928e012129dbdee3e97912f2a09",
+    "plugins/development-workshop/ui/DevelopmentWorkspace.tsx": "3719fa24791ee22a6404b6a143d2fa2b0963a9e47529902a7f77163209efbf63",
+    "plugins/development-workshop/ui/host.ts": "462784742ec36b5a8654645cb596c6f881c95eeb6516d672932be9c339f460a1",
+    "plugins/development-workshop/ui/index.ts": "42a7cc2be728fe2cf72ea7199c22432088b025df52b53d45b9ab54e22cda4a9a",
+    "plugins/development-workshop/ui/PluginBuilderPanel.tsx": "2bb5c6a892f05cbb8b6dfa4b93e3ad2f618cf8ff007aa95370c1fce0edf122b5",
+    "plugins/development-workshop/ui/pluginStyles.ts": "f8333dc7d425dbc061b73ab23db4c5cc9eda855da458a8c9542ed5ce2eab80d7",
+    "plugins/development-workshop/ui/VisionTrainingPanel.tsx": "1f4a49158ed11469de3c0c8d9e1908c392feda6fc03db637af2950dcf3c6f22a",
+    "plugins/development-workshop/ui/WorkbenchPanel.tsx": "810f2ce85a4009a605dd54d8c62e7f05c03f5f88fcac1c680adc35f448715a3e"
+  }
+}

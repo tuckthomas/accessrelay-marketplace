@@ -310,8 +310,14 @@ internal static class ShotTuningChecks
             ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
                 ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("crew-hq"))!.Value);
             ivp.SelectProfile(magic.Id);
-            if (ivp.InitialFeedbackCorrection(crewSettings, crewKey) is not null)
-                throw new Exception("Unrelated CrewHQ baseline inherited Theater timing.");
+            if (ivp.InitialFeedbackCorrection(crewSettings, crewKey) != 64.5)
+                throw new Exception("Untuned online CrewHQ did not inherit same-class Theater timing.");
+            var mycourtPrefs = ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
+                ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("mycourt"))!.Value);
+            var mycourtSettings = baseSettings with { PluginAssistance = mycourtPrefs };
+            string mycourtKey = magic.ResolveMeter(mycourtSettings).Key(magic, mycourtSettings);
+            if (ivp.InitialFeedbackCorrection(mycourtSettings, mycourtKey) is not null)
+                throw new Exception("Offline MyCOURT inherited online Theater timing.");
             ModeDelayChecks();
             GameModeAutoDetectionChecks();
             Console.WriteLine("PASS Game mode isolation, player menu icons, mode baseline inheritance, relative shot deltas, and auto-check.");
@@ -341,7 +347,7 @@ internal static class ShotTuningChecks
             Expect("theater", "guard", 60, "A jump shot's own timing did not follow it into another mode");
             Expect("theater", "center", 50, "Tuning another jump shot changed a saved starting point");
             Expect("theater", "wing", 50, "One jump shot's timing leaked into the mode's delay");
-            Expect("rec", "guard", null, "A mode without any result received a starting point");
+            Expect("rec", "guard", -16, "Untuned online REC did not inherit same-class exact-shot timing from CrewHQ");
             store.RecordModeTiming("theater", "guard", 61);
             Expect("theater", "guard", 61, "A measured starting point was replaced by an estimate");
             var saved = store.TryLoadGameSettings()!;
@@ -377,6 +383,30 @@ internal static class ShotTuningChecks
                     throw new Exception($"Cross-mode delta > {Nba2K27GameSettings.MaxCrossModeShotDeltaMs} ms was applied: {largeOnlineDelta} instead of -30.");
             }
             finally { Directory.Delete(guarded.DirectoryPath, recursive: true); }
+
+            // Same-class fallback: online<->online inherits exact shot first then mode median; offline/online never mix.
+            var sameClass = new Nba2K27ShotProfileStore(Directory.CreateTempSubdirectory("AccessRelay.SameClass.").FullName);
+            try
+            {
+                sameClass.RecordModeTiming("theater", "mainShot", -21.1875);
+                var gs = sameClass.TryLoadGameSettings()!;
+                if (gs.StartingCorrection("rec", "mainShot") != -21.1875)
+                    throw new Exception($"Untuned online REC did not inherit exact Theater shot: {gs.StartingCorrection("rec", "mainShot")}.");
+                if (gs.StartingCorrection("rec", "otherShot") != -21.1875)
+                    throw new Exception($"Untuned online REC did not inherit Theater mode offset: {gs.StartingCorrection("rec", "otherShot")}.");
+                if (gs.StartingCorrection("mycourt", "mainShot") is not null)
+                    throw new Exception("Offline MyCOURT inherited online Theater timing.");
+
+                var offlineOnly = new Nba2K27ShotProfileStore(Directory.CreateTempSubdirectory("AccessRelay.OfflineOnly.").FullName);
+                try
+                {
+                    offlineOnly.RecordModeTiming("mycourt", "mainShot", -90);
+                    if (offlineOnly.TryLoadGameSettings()!.StartingCorrection("rec", "mainShot") is not null)
+                        throw new Exception("Online REC inherited offline MyCOURT timing.");
+                }
+                finally { Directory.Delete(offlineOnly.DirectoryPath, recursive: true); }
+            }
+            finally { Directory.Delete(sameClass.DirectoryPath, recursive: true); }
         }
         finally { dir.Delete(recursive: true); }
         Console.WriteLine("PASS Mode delay stays separate from each jump shot's own timing.");

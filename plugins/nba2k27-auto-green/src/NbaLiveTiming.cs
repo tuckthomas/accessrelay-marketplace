@@ -228,6 +228,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     {
         _pending = null;
         _pendingEvidence = Observations = default;
+        Calculation = null;
+        ConfirmedMagnitudeMs = null;
+        BracketDecision = null;
         _sameDirection = FullMissRun = 0;
     }
 
@@ -421,7 +424,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             if (effectiveSameDir == 1)
             {
                 double damping = Method == "recovery" ? 1.0 : earlier ? 0.60 : 0.75;
-                double firstCap = Method == "recovery" ? 32 : earlier ? 32 : hasMeasuredTravel ? 40 : 24;
+                double firstCap = Method == "recovery" ? 32 : hasMeasuredTravel ? (earlier ? 48 : 40) : (earlier ? 32 : 24);
                 if (magnitude > baseMaxStep && damping < 1.0)
                     magnitude = Math.Max(baseMaxStep, RoundedMagnitude(magnitude * damping));
                 maxStep = firstCap;
@@ -429,8 +432,14 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             else
             {
                 if (earlier) magnitude = Math.Max(magnitude, baseMaxStep * (effectiveSameDir == 2 ? 1 : 2));
-                maxStep = earlier ? 32 : hasMeasuredTravel ? baseMaxStep * 6 : 32;
+                maxStep = hasMeasuredTravel ? baseMaxStep * 6 : 32;
             }
+        }
+        else if (!minimalGreen && !slight && !_mixed && !opposite.HasValue && unproven &&
+            effectiveSameDir >= 2 && hasMeasuredTravel && magnitude >= 24)
+        {
+            magnitude = Math.Max(baseMaxStep, RoundedMagnitude(magnitude * 0.50));
+            maxStep = 32;
         }
         else if (searching)
         {

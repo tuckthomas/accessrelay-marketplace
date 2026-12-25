@@ -4,10 +4,6 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 /// Certainty falls from 1 toward 0 while they change speed or direction, as in a hesitation.</summary>
 internal readonly record struct NbaBody(CourtPoint At, CourtPoint Velocity, double Certainty = 1);
 
-/// <summary>A movement a behavior would like to make. It is only a wish: nothing here can reach a
-/// controller. Stick values run from -1 to 1, right and up the picture.</summary>
-internal readonly record struct NbaMoveWish(double StickX, double StickY, CourtPoint Target, CourtPoint Expected, string Reason);
-
 /// <summary>Decides how to stay between one player and the basket. It knows floor positions only,
 /// so recordings, tests and later features can all use it without a picture or a controller.</summary>
 internal static class NbaDefensePlan
@@ -19,7 +15,7 @@ internal static class NbaDefensePlan
     // Fastest sprint seen in the recorded game, in feet per second.
     internal const double TopSpeed = 18;
 
-    internal static NbaMoveWish Decide(NbaBody me, NbaBody matchup, IReadOnlyList<CourtPoint> others, double delay = Delay)
+    internal static NbaMoveWish Decide(NbaBody me, NbaBody matchup, IReadOnlyList<CourtPoint> others, double delay = Delay, double cushion = Cushion)
     {
         double certainty = Math.Clamp(matchup.Certainty, 0, 1);
         // Momentum carries a player who runs steadily. Do not chase one who is changing direction.
@@ -28,9 +24,9 @@ internal static class NbaDefensePlan
         // When unsure, give ground toward the basket instead of lunging at a fake.
         // A player running at the basket needs more room, because turning to run with them takes time.
         double rushing = Math.Max(0, -matchup.Velocity.Dot(expected.Unit()));
-        double gap = Math.Min(Cushion + ExtraCushion * (1 - certainty) + Brake * rushing, distance * .5);
+        double gap = Math.Min(cushion + ExtraCushion * (1 - certainty) + Brake * rushing, distance * .5);
         // Wait near the three-point line for someone still bringing the ball up.
-        var target = expected.Unit() * Math.Min(distance - gap, PickUp - Cushion);
+        var target = expected.Unit() * Math.Min(distance - gap, PickUp - cushion);
         var mine = me.At + me.Velocity * delay;
         string reason = certainty < .5 ? "giveGround" : "mirror";
         if (Screen(mine, target, others) is { } way) (target, reason) = (way, "aroundScreen");

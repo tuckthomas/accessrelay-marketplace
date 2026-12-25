@@ -517,13 +517,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
                   <SelectOption value="rhythm">Rhythm · right stick</SelectOption>
                 </Select>
               </Field>
-              <Field label="Shot trigger"
-                info={paddleTriggers.includes(controls.trigger) ? 'Map the selected paddle to its PC Profile Numpad key in Xbox Accessories.' : undefined}>
-                <Select value={controls.trigger} onValueChange={v => editControl('trigger', v)}>
-                  {Object.entries(triggerLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
-                </Select>
-              </Field>
-              <Field label="Shot activation">
+              <Field label="Shot activation" info="Assign Auto-Green Shot to a button or paddle on Studio's Controller page.">
                 <Select value={controls.activation} onValueChange={v => editControl('activation', v)}>
                   <SelectOption value="tap">{directional ? 'Push once' : 'Tap once'}</SelectOption>
                   <SelectOption value="hold">Hold through shot</SelectOption>
@@ -638,7 +632,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
                         disabled={busy || locked || !humanization.humanizationEnabled}
                         onChange={e => editHumanization('controlPointJitter', e.target.value === '' ? NaN : +e.target.value / 100)} />
                     </Field>
-                    <Field label="Hold spread min · ms" info="Lower bound for the post-release full-up hold phase. Varies independently from shot timing (typical 30–90 ms with a slight right skew).">
+                    <Field label="Hold spread min · ms" info="Lower bound for the post-release full-up hold phase. Automatically floors at ceil(2000 / min(fps, 60)) + 2 ms (36 ms at 60 Hz) so the game always sees at least 2 full-up frames.">
                       <Input type="number" min={0} max={250} step={1}
                         aria-invalid={holdSpreadInvalid}
                         value={humanization.endHoldMinMs}

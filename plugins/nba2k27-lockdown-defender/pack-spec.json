@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "nba2k27-lockdown-defender",
+  "name": "Lockdown Defender",
+  "description": "Hold a control to guard a nearby matchup or review a recording. Uses the shared NBA 2K27 pose model.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "gameId": "nba2k27-lockdown-defender",
+  "tags": [
+    "nba2k27",
+    "nba 2k27",
+    "defense",
+    "replay"
+  ],
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "build": {
+    "csproj": "accessrelay.nba2k27-lockdown-defender.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.nba2k27-lockdown-defender.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-lockdown-defender.dll",
+    "factory": "AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 25
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "trainingGlob": "training/*.py"
+  },
+  "gameName": "NBA 2K27"
+}

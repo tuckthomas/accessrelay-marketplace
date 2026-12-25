@@ -38,7 +38,9 @@ type WorkshopState = {
     activeProviderId: string;
     providers: ProviderItem[];
     localModels: { id: string; name: string }[];
+    loadedLocalModelId?: string | null;
     loadedLocalModelName?: string | null;
+    serverState?: string | null;
     vramWarning?: string | null;
   };
   transcript: ChatItem[];
@@ -72,6 +74,7 @@ export function DevelopmentWorkspace({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const [modelBusy, setModelBusy] = useState<'starting' | 'stopping' | null>(null);
 
   async function load() {
     setError('');
@@ -101,6 +104,36 @@ export function DevelopmentWorkspace({
     }
   }
 
+  async function startLocalModel() {
+    setModelBusy('starting');
+    setError('');
+    setMessage('');
+    try {
+      await llmCommand('loadLocal', { id: providerId });
+      await load();
+      setMessage('Local model loaded into memory.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setModelBusy(null);
+    }
+  }
+
+  async function stopLocalModel() {
+    setModelBusy('stopping');
+    setError('');
+    setMessage('');
+    try {
+      await llmCommand('unloadLocal');
+      await load();
+      setMessage('Local model unloaded from memory.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setModelBusy(null);
+    }
+  }
+
   async function saveSettings(nextApproval?: 'review' | 'auto') {
     setSaving(true);
     setError('');
@@ -124,6 +157,8 @@ export function DevelopmentWorkspace({
   }
 
   const activeProvider = state?.llm?.providers?.find(p => p.id === providerId) ?? state?.llm?.providers?.[0];
+  const isLocalProvider = activeProvider?.kind === 'localGguf';
+  const localLoaded = Boolean(state?.llm?.loadedLocalModelName) || state?.llm?.serverState === 'running';
 
   return <div className="dw-root">
     <style>{pluginStyles}</style>
@@ -166,7 +201,21 @@ export function DevelopmentWorkspace({
                 <Badge tone={state.paths.marketplaceValid ? 'success' : 'warning'}>
                   {state.paths.marketplaceValid ? 'Marketplace repo ready' : 'Marketplace repo missing'}
                 </Badge>
-                {state.llm.loadedLocalModelName && <Badge tone="mint">{`Loaded: ${state.llm.loadedLocalModelName}`}</Badge>}
+                {isLocalProvider && (
+                  <Badge tone={localLoaded ? 'mint' : 'neutral'}>
+                    {localLoaded ? `Loaded: ${state.llm.loadedLocalModelName || 'Local model'}` : 'Not loaded'}
+                  </Badge>
+                )}
+                {isLocalProvider && (
+                  <>
+                    <Button variant="primary" busy={modelBusy === 'starting'}
+                      disabled={!activeProvider?.available || localLoaded || modelBusy !== null}
+                      onClick={() => void startLocalModel()}>Start</Button>
+                    <Button variant="danger" busy={modelBusy === 'stopping'}
+                      disabled={!localLoaded || modelBusy !== null}
+                      onClick={() => void stopLocalModel()}>Stop</Button>
+                  </>
+                )}
               </div>
             </div>
           </div>

@@ -52,14 +52,26 @@ internal readonly record struct NbaShotVariation(double TimingMs, double? TempoM
         return new(timing, tempo, lateness, uncertainty, r.IsJitterOutlier);
     }
 
-    internal string? HoldTiming(string timing, NbaLiveTiming.FillAdjustment? measurement, NbaReleaseEstimate? response)
+    internal string? HoldTiming(string timing, NbaLiveTiming.FillAdjustment? measurement, NbaReleaseEstimate? response,
+        NbaMeterFinish? finish = null)
     {
         if (!Noisy || timing == "excellent") return null;
         int direction = timing is "early" or "slightlyEarly" ? 1 : -1;
         bool explainsGrade = direction * ShiftMs < 0;
         if (Outlier && explainsGrade) return "Timing jitter outlier in the direction of the miss. Timing held.";
         if (measurement is not { TravelMs: > 0, GapPx: > 0 } gap || response is not { ReliableFinish: true })
-            return explainsGrade ? "The release variation could explain this grade. Timing held." : null;
+        {
+            if (!explainsGrade) return null;
+            if (timing is "early" or "late" && finish is { CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f &&
+                f.StoppedPx >= f.ClosestPx)
+            {
+                double rawGapPx = direction > 0 ? f.ClosestPx : f.StoppedPx - f.ClosestPx;
+                double estMs = rawGapPx / f.CapWidthPx * NbaLiveTiming.FallbackMsPerWidth;
+                if (rawGapPx > 0.5 * f.CapWidthPx && estMs > Math.Abs(ShiftMs) + MotionUncertaintyMs + 4)
+                    return null;
+            }
+            return "The release variation could explain this grade. Timing held.";
+        }
         double residual = direction * (gap.CalculatedDeltaMs + ShiftMs);
         double errorMs = response.UncertaintyPx * Math.Abs(gap.CalculatedDeltaMs) / gap.GapPx;
         return residual <= Math.Max(NbaLiveTiming.Quantum, errorMs + MotionUncertaintyMs)

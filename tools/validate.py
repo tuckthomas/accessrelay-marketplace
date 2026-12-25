@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from package_sources import implementation_files
+from package_sources import implementation_files, shared_sources
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
@@ -82,7 +82,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 25)
+        assert runtime['contractVersion'] in range(1, 26)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -124,7 +124,7 @@ for item in catalog['entries'] + themes['entries']:
             assert source_version == manifest['version']
         for name, digest in provenance['sources'].items():
             source = (root / name).resolve()
-            assert source.is_relative_to(plugin), name
+            assert source.is_relative_to(plugin) or source in shared_sources(plugin), name
             assert re.fullmatch(r'[a-f0-9]{64}', digest), name
             if not args.catalog_only:
                 assert hashlib.sha256(source.read_bytes().replace(b'\r\n', b'\n')).hexdigest() == digest, name

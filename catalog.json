@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
       "author": "AccessRelay",
-      "version": "2.1.70",
+      "version": "2.1.71",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.1.70/pack.json",
-      "manifestSha256": "3b938ae423a113c5d4bfde1681f5dc1b140fc77891bf3e85e6d8b4a8ce030620",
+      "manifestPath": "packages/nba2k27-auto-green/2.1.71/pack.json",
+      "manifestSha256": "9f8140a4362c274da17436957691a3a1af4810e50b1cb98ea85b3df46ed579f1",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -22,7 +22,7 @@
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
       "gameName": "NBA 2K27",
-      "coverPath": "packages/nba2k27-auto-green/2.1.70/data/cover.jpg",
+      "coverPath": "packages/nba2k27-auto-green/2.1.71/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {
@@ -68,11 +68,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.1/pack.json",
-      "manifestSha256": "a11423823475a004e4997ed41879f5a8cde4d710f742072de51fb804159edb0b",
+      "manifestPath": "packages/development-workshop/1.0.2/pack.json",
+      "manifestSha256": "43ac45be99f74a3337256d9a5c48ce2d43cc3b0033580d750d2f1d2f63b8ec67",
       "tags": [
         "development",
         "ai",
@@ -81,6 +81,49 @@
         "training"
       ],
       "nativeCode": true
+    },
+    {
+      "id": "nba2k27-lockdown-defender",
+      "name": "Lockdown Defender",
+      "description": "Hold a control to guard a nearby matchup or review a recording. Uses the shared NBA 2K27 pose model.",
+      "author": "AccessRelay",
+      "version": "0.2.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/nba2k27-lockdown-defender/0.2.0/pack.json",
+      "manifestSha256": "d7f6d836f8e1dc5eb9c7ec4d761ba398577925407430109f2d09309fec0a5dea",
+      "tags": [
+        "nba2k27",
+        "nba 2k27",
+        "defense",
+        "replay"
+      ],
+      "nativeCode": true,
+      "gameId": "nba2k27-lockdown-defender",
+      "gameName": "NBA 2K27"
+    },
+    {
+      "id": "nba2k27-quick-stop",
+      "name": "Quick Stop",
+      "description": "Exposes Auto Quick Stop and L2 / LT Quick Stop scripts to Studio's Controller page so you can assign them to any button or paddle. Intended for offline practice. Input scripts carry an account ban risk.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/nba2k27-quick-stop/1.0.0/pack.json",
+      "manifestSha256": "73c5071c408acb06e85af0c46d5ff13e284511121034204e801a33dbf830aa4f",
+      "tags": [
+        "nba2k27",
+        "nba 2k27",
+        "quick-stop",
+        "insta-stop",
+        "shooting",
+        "lua",
+        "controller"
+      ],
+      "nativeCode": true,
+      "gameId": "nba2k27-quick-stop",
+      "gameName": "NBA 2K27"
     }
   ]
 }

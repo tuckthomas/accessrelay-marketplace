@@ -1,0 +1,41 @@
+{
+  "moves": [
+    {
+      "file": "auto-quick-stop",
+      "id": "7a4e1c01-27aa-4c0b-8b1d-000000000001",
+      "label": "Auto Quick Stop",
+      "mode": "auto",
+      "hint": "Kills sprint and movement, fires a micro-flick opposite your travel direction, and plants your feet."
+    },
+    {
+      "file": "l2-quick-stop",
+      "id": "7a4e1c02-27aa-4c0b-8b1d-000000000002",
+      "label": "L2 / LT Quick Stop",
+      "mode": "l2",
+      "hint": "Kills sprint and movement, pulses L2 / LT to brake cleanly, and plants your feet."
+    }
+  ],
+  "settings": [
+    { "id": "flick-ms", "label": "Auto flick length (ms)", "default": 40, "minimum": 20, "maximum": 120, "step": 5 },
+    { "id": "l2-tap-ms", "label": "L2 / LT tap length (ms)", "default": 45, "minimum": 20, "maximum": 120, "step": 5 },
+    { "id": "settle-ms", "label": "Feet settle pause (ms)", "default": 45, "minimum": 0, "maximum": 150, "step": 5 },
+    {
+      "id": "ball-hand",
+      "label": "Default ball hand",
+      "default": 1,
+      "choices": [
+        { "label": "Right", "value": 1 },
+        { "label": "Left", "value": -1 }
+      ]
+    },
+    {
+      "id": "use-left-stick",
+      "label": "Left stick picks direction",
+      "default": 1,
+      "choices": [
+        { "label": "On", "value": 1 },
+        { "label": "Off", "value": 0 }
+      ]
+    }
+  ]
+}

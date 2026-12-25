@@ -26,7 +26,10 @@ internal sealed record Nba2K27GameSettings(
     internal double? StartingCorrection(string modeId, string shotKey)
     {
         if (ModeShotTimings?.GetValueOrDefault(modeId) is not { Count: > 0 } here)
-            return ModeTimingOffsets?.TryGetValue(modeId, out double saved) == true ? saved : null;
+        {
+            if (ModeTimingOffsets?.TryGetValue(modeId, out double saved) == true) return saved;
+            return SameClassFallback(modeId, shotKey);
+        }
         if (here.TryGetValue(shotKey, out double known)) return known;
         bool targetOnline = Nba2K27GameModes.Find(modeId)?.IsOnline == true;
         var estimates = new List<double>();
@@ -40,6 +43,34 @@ internal sealed record Nba2K27GameSettings(
                     estimates.Add(correction + elsewhere - reference);
         }
         return Median(estimates.Count > 0 ? estimates : here.Values);
+    }
+
+    private double? SameClassFallback(string modeId, string shotKey)
+    {
+        if (Nba2K27GameModes.Find(modeId) is not { } targetMode) return null;
+        bool targetOnline = targetMode.IsOnline;
+        var sameShot = new List<double>();
+        if (ModeShotTimings is not null)
+        {
+            foreach (var (mode, shots) in ModeShotTimings)
+            {
+                if (mode.Equals(modeId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Nba2K27GameModes.Find(mode)?.IsOnline != targetOnline) continue;
+                if (shots.TryGetValue(shotKey, out double value)) sameShot.Add(value);
+            }
+        }
+        if (sameShot.Count > 0) return Median(sameShot);
+        var sameClass = new List<double>();
+        if (ModeTimingOffsets is not null)
+        {
+            foreach (var (mode, offset) in ModeTimingOffsets)
+            {
+                if (mode.Equals(modeId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Nba2K27GameModes.Find(mode)?.IsOnline != targetOnline) continue;
+                sameClass.Add(offset);
+            }
+        }
+        return sameClass.Count > 0 ? Median(sameClass) : null;
     }
 
     internal static double Median(IEnumerable<double> values)

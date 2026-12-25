@@ -1,0 +1,71 @@
+using System.Diagnostics;
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+namespace AccessRelayStudio.Packs.Nba2K27;
+
+internal sealed record DefenseOptions(double Distance = 5, double Aggression = 85, double Prediction = 200, double Smoothing = 30)
+{
+    internal static DefenseOptions Read(JsonElement value)
+    {
+        var options = value.Deserialize<DefenseOptions>(JsonSerializerOptions.Web) ?? throw new InvalidDataException("Missing defense settings.");
+        if (!(options.Distance is >= 2 and <= 10 && options.Aggression is >= 10 and <= 100 &&
+            options.Prediction is >= 0 and <= 350 && options.Smoothing is >= 0 and <= 85))
+            throw new InvalidDataException("Check the defensive movement settings.");
+        return options;
+    }
+}
+
+internal sealed class LiveDefense : IVisionMovementTracker
+{
+    private readonly DefenseOptions _options;
+    private readonly NbaLockdownDefender _defender = new();
+    private NbaHoop? _hoop;
+    private VisionPoint? _bar;
+    private long _last;
+    private double _x, _y;
+    private bool _tracked, _lost;
+
+    internal LiveDefense(DefenseOptions options)
+    {
+        _options = options;
+        _defender.Toggle();
+    }
+
+    public VisionMovementDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
+    {
+        if (_lost) return new("Lock lost. Release and hold again.");
+        var now = scene.Sample.CaptureTicks;
+        int w = scene.SourceWidth, h = scene.SourceHeight;
+        if (_last != 0 && (now <= _last || Stopwatch.GetElapsedTime(_last, now).TotalMilliseconds > 200))
+            return Lose("Video interrupted.");
+        _last = now;
+        if (w < 640 || h < 360 || stride < w * 4 || frame.Length < (long)stride * h || scene.Region.Width < .99 || scene.Region.Height < .99)
+            return Lose("Waiting for a full court view.");
+        _hoop = NbaCourtView.FindHoop(frame, w, h, stride, _hoop);
+        _bar = NbaStaminaBar.Find(frame, w, h, stride, _bar);
+        var view = _defender.Analyze(scene, _hoop, _bar);
+        if (_hoop is null || _bar is null || view.MyPose is null || view.MatchupPose is null ||
+            view.Me is not { } me || view.Matchup is not { } other || view.State != "guarding")
+            return Lose(view.State switch
+            {
+                "noHoop" => "Looking for the basket.",
+                "nobodyClose" => "Nobody in range. Release and hold again.",
+                "choosing" => "Looking for the closest matchup.",
+                _ => "Waiting for both players and your stamina bar."
+            });
+        var wish = NbaDefensePlan.Decide(me, other, view.Others, _options.Prediction / 1000, _options.Distance);
+        double previous = _tracked && wish.Reason != "set" ? _options.Smoothing / 100 : 0;
+        double gain = (1 - previous) * _options.Aggression / 100;
+        _x = previous * _x + gain * wish.StickX;
+        _y = previous * _y + gain * wish.StickY;
+        _tracked = true;
+        return new("Guarding. Release or move the left stick for manual control.", _x, _y, true);
+    }
+
+    private VisionMovementDecision Lose(string message)
+    {
+        _lost = _tracked;
+        return new(_lost ? "Lock lost. Release and hold again." : message, ReleaseRequired: _lost);
+    }
+}

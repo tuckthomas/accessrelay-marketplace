@@ -14,7 +14,7 @@ internal static class DefenseReplay
     internal static void ScanClip(string runtimeRoot, string assets, string clip, string output, string from, string length, string scansPerSecond, string presses)
     {
         AutomaticCaptureModelChecks.LoadRuntime(runtimeRoot);
-        using var models = new VisionAnalysisModels(Nba2K27AutomaticCapture.Models, VisionExecutionProvider.Cpu, assets, poseOnly: true);
+        using var models = new VisionAnalysisModels(NbaCaptureModels.Models, VisionExecutionProvider.Cpu, assets, poseOnly: true);
         double rate = Number(scansPerSecond), start = Number(from);
         using var decoder = Process.Start(new ProcessStartInfo("ffmpeg")
         {

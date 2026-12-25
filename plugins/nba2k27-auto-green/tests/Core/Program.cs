@@ -62,7 +62,6 @@ if (args is ["--capture-anchors"])
 if (args is ["--player-scene"]) { PlayerSceneChecks.Run(); return; }
 if (args is ["--name-tracking"]) { NameTrackingChecks.Run(); return; }
 
-if (args is ["--defense"]) { DefenseChecks.Run(); return; }
 
 if (args is ["--mid-range"]) { MidRangeChecks.Run(); return; }
 
@@ -88,6 +87,5 @@ MeterContinuityChecks.Run();
 MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
 NameTrackingChecks.Run();
-DefenseChecks.Run();
 MidRangeChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");
