@@ -733,6 +733,10 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 string lead = (isolated ? GroupName() + " shot. " : "") + NbaShotNotices.Result(grade, finish) + ". ";
                 if (problem || backup) return lead + status;
                 if (adjusted) return lead + NbaShotNotices.Change(before, after);
+                // A completed release can be excluded from learning. Show why
+                // instead of counting this result towards the next adjustment.
+                if (autoAdjust && latestReceipt.StreamTelemetry is { CanAdapt: false } && learningBlocked != null)
+                    return lead + learningBlocked;
                 var pending = history.Snapshot(latestReceipt.SessionGeneration, shotTiming, required);
                 return lead + NbaShotNotices.Held(after) +
                     (autoAdjust && pending.PendingCount > 0 ? $" Miss {pending.PendingCount} of {required} before it changes." : "");

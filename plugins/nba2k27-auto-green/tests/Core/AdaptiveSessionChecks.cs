@@ -61,7 +61,7 @@ internal static class AdaptiveSessionChecks
             double? speed = null, double? approachSpeed = null, int colorSamples = 3, bool labeled = true,
             double? retraction = null, bool discontinuous = false, bool corroborated = true,
             double? anchorFromHalfMs = null, VisionActionOutcome outcome = VisionActionOutcome.Completed,
-            string? cancellationReason = null)
+            string? cancellationReason = null, StreamTelemetryAssessment? telemetry = null)
         {
             _clock += seconds * Stopwatch.Frequency;
             long tick = Stopwatch.Frequency / 1000;
@@ -91,7 +91,7 @@ internal static class AdaptiveSessionChecks
                 ActualStartedTimestamp = _clock, ActualAnchorTimestamp = _clock + 46 * tick, AnchorLatenessMs = 0,
                 Outcome = outcome, CancellationReason = cancellationReason,
                 CorrectionMs = Current, StreamDelayChanging = changing, StreamDelayAdjustmentMs = stream,
-                StreamTelemetry = new("stable", "", true, 0, null, 3)
+                StreamTelemetry = telemetry ?? new("stable", "", true, 0, null, 3)
             };
             var opening = _evidence.Timing.Begin(new(default(ControllerState), _clock, generation, id, _clock, true)
                 { TriggerSample = trigger }, "key", NbaShotTiming.Moving(trigger), scoreboard: coverage, online: _online);
@@ -204,6 +204,15 @@ internal static class AdaptiveSessionChecks
             Expect("Early, 20 px short. Timing update was not applied.", f.Notice);
 
             Choose(new { excellentHeld = true, missHeld = true });
+            var recovered = new StreamTelemetryAssessment("degraded", "Timing adjustment skipped. Video recovered before this attempt.", false, 1, null, 3);
+            f = Start();
+            f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4, telemetry: recovered);
+            Expect("Early, 12 px short. Timing adjustment skipped. Video recovered before this attempt.", f.Notice);
+            f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
+            Expect("Early, 12 px short. Timing held at +36 ms. Miss 1 of 2 before it changes.", f.Notice);
+            f.Shot("early", null, outcome: VisionActionOutcome.Cancelled,
+                cancellationReason: "Video paused for at least 100 ms during this attempt.");
+            Expect("Shot cancelled: Video paused for at least 100 ms during this attempt.", f.Notice);
             f = Start();
             f.Shot("excellent", "top", bar: 17.5);
             Expect("Excellent, at the top. Timing held at +36 ms.", f.Notice);
