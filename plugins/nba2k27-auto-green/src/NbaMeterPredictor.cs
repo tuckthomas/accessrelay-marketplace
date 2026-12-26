@@ -534,6 +534,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             double medianOffset = 0.5 * (sortedOffsets[(_count - 1) / 2] + sortedOffsets[_count / 2]);
             tau -= Math.Clamp(_clockOffsets[_count - 1] - medianOffset, -12, 12);
         }
+        if (_curvedMeter && configuration.TargetProgress >= 0.99 && forecast.NormalizedRate > 0)
+            tau += ComputeRimSpeedCompensationMs(forecast.NormalizedRate);
         double confidence = Math.Clamp(meter.Score, 0, 1);
         // A rising fill can pass the raw target while a previously qualified
         // shot still has time left on its group-specific release.
@@ -683,6 +685,20 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 { ForecastLimit = _timingLimit, BackupAnchorTimestamp = backup, ContextLoad = Math.Clamp(contextLoad, 0, 1), StrokeDurationMs = strokeDurationMs };
         }
     }
+    // Shell.Progress reaches 1.0 at 0.93 * Span (0.07 * Span below the outer rim).
+    // Remove the speed-dependent travel-time spread across that remaining rim gap
+    // while keeping saved CorrectionMs calibrated (0 ms shift at ReferenceRate).
+    internal const double CurvedRimProgress = 0.99 / 0.92;
+    internal static readonly double CurvedRimDeltaY = Math.Pow(CurvedRimProgress, NbaMeterForecast.CurvedExponent) - 1.0;
+
+    internal double ComputeRimSpeedCompensationMs(double normalizedRate)
+    {
+        if (!double.IsFinite(normalizedRate) || normalizedRate <= 0) return 0;
+        double refRate = profile.MeterEvidence.ReferenceRate;
+        if (!double.IsFinite(refRate) || refRate <= 0) return 0;
+        return Math.Clamp(CurvedRimDeltaY * (1.0 / normalizedRate - 1.0 / refRate), -10.0, 10.0);
+    }
+
     internal double ComputeScaledStrokeMs(double normalizedRate)
     {
         double baseMs = configuration.StrokeDurationMs;

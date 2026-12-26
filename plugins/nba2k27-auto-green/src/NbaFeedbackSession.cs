@@ -501,12 +501,15 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 }
             }
             var readForStep = read with { Timing = effectiveTiming };
+            bool allowApexTrim = variation.CleanReference && !isolated && !strokeClamped &&
+                opening?.VisibleGreen == true && latestReceipt.StreamDelayAdjustmentMs == 0 &&
+                !latestReceipt.StreamDelayChanging && uncontested;
             var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shotTiming, active.TempoCorrectionMs,
                 readForStep, strokeClamped, ref history.Direction, ref history.TempoDirection, ref history.Excellent,
                 liveAssistance: true, liveTiming: track, finish: finish,
                 consecutiveMissesRequired: required, response: response, sessionMissStreak: sessionMissStreak,
                 variation: variation, timingHoldReason: timingHoldReason, tempoHeld: tempoHeld,
-                uncontested: uncontested);
+                uncontested: uncontested, allowApexTrim: allowApexTrim);
             double? proposedTempo = !strokeClamped && step.Tempo.DeltaMs != 0 && context.CanAdjustTempo(step.Tempo.NextCorrectionMs)
                 ? step.Tempo.NextCorrectionMs : null;
             if (effectiveTiming == "excellent" || strokeClamped) _sessionMissDirection = 0;
@@ -514,7 +517,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 appliedMissDirection = Math.Sign(step.Timing.DeltaMs);
             calculation = track?.Calculation;
             observations = track?.Observations ?? default;
-            adjustmentMethod ??= timingHoldReason is not null ? "variationHeld" : track?.Method;
+            adjustmentMethod = track?.Method == "apexTrim" ? "apexTrim"
+                : adjustmentMethod ?? (timingHoldReason is not null ? "variationHeld" : track?.Method);
             confirmedMagnitude = track?.ConfirmedMagnitudeMs;
             bracketDecision = track?.BracketDecision;
             bool baselineEligible = cleanPersistent && track is not null && !isolated && !strokeClamped && !step.Changed &&

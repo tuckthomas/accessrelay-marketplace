@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
       "author": "AccessRelay",
-      "version": "2.1.71",
+      "version": "2.1.72",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.1.71/pack.json",
-      "manifestSha256": "9f8140a4362c274da17436957691a3a1af4810e50b1cb98ea85b3df46ed579f1",
+      "manifestPath": "packages/nba2k27-auto-green/2.1.72/pack.json",
+      "manifestSha256": "ca702197351035cba5a77bbc1698a3e87af18be38567da6a62cf6122564dd770",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -22,7 +22,7 @@
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
       "gameName": "NBA 2K27",
-      "coverPath": "packages/nba2k27-auto-green/2.1.71/data/cover.jpg",
+      "coverPath": "packages/nba2k27-auto-green/2.1.72/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {

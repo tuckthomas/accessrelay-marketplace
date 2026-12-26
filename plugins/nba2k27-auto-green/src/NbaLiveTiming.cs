@@ -54,8 +54,12 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     private bool _mixed;
     private int _lastAdjustment;
     private double _fineStep;
+    internal const double ShortExcellentMaxStepMs = 4.0;
     // Consecutive corrections in one direction, total Excellents, and consecutive Excellents.
     private int _sameDirection, _excellent, _excellentRun;
+    private int _shortExcellentCount;
+    private double? _shortExcellentMinMs;
+    private void ClearShortExcellents() { _shortExcellentCount = 0; _shortExcellentMinMs = null; }
     internal void StopAcceleration()
     {
         FullMissRun = 0;
@@ -65,6 +69,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     internal void Restart()
     {
         _excellent = _excellentRun = 0;
+        ClearShortExcellents();
         ClearMisses();
     }
 
@@ -232,13 +237,14 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         ConfirmedMagnitudeMs = null;
         BracketDecision = null;
         _sameDirection = FullMissRun = 0;
+        ClearShortExcellents();
     }
 
     private static int FullDirection(string timing) => timing switch { "early" => 1, "late" => -1, _ => 0 };
 
     internal AdaptiveTimingStep Refine(AdaptiveTimingStep step, string timing, bool clamped, int streak,
         int required, NbaMeterFinish? finish = null, NbaReleaseEstimate? response = null, int sessionMissStreak = 0, double shiftMs = 0,
-        bool uncontested = true)
+        bool uncontested = true, bool allowApexTrim = false)
     {
         Calculation = null;
         ConfirmedMagnitudeMs = null;
@@ -247,11 +253,13 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (clamped)
         {
             _excellentRun = 0;
+            ClearShortExcellents();
             ClearMisses();
             return step;
         }
         if (timing == "excellent")
         {
+            double? knownLate = _late;
             _excellentRun++;
             // A single Excellent ends a miss run without discarding an active
             // oscillation bracket. Two consecutive Excellents prove this baseline
@@ -259,9 +267,63 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             ClearMisses(keepBounds: _excellentRun < 2);
             ExpectedCorrection = current;
             _excellent++;
-            return step;
+            bool eligibleShort = allowApexTrim && !minimalGreen && uncontested &&
+                finish is { InferredCap: false, Conflicting: false, DiscontinuousRise: false, CapRetreat: false, Samples: >= 6, CapWidthPx: >= 5, ClosestPx: >= 0 } f &&
+                f.Position == "short" && f.MeasuredPosition == "short" && f.Turn is not { Reliable: true } &&
+                !f.VerifiedTop && !f.SettledNearRim &&
+                response is not { WithinUncertainty: true } &&
+                double.IsFinite(f.ClosestPx + f.StoppedPx + f.CapWidthPx) && f.StoppedPx >= f.ClosestPx &&
+                f.StoppedPx - f.ClosestPx <= Math.Max(2.5, 0.14 * f.CapWidthPx) &&
+                f.ClosestPx >= Math.Max(3.5, 0.20 * f.CapWidthPx);
+            if (!eligibleShort || finish is not { } sf)
+            {
+                ClearShortExcellents();
+                return step;
+            }
+            double targetGapPx = Math.Max(0.75, 0.05 * sf.CapWidthPx);
+            double excessPx = sf.ClosestPx - targetGapPx;
+            double? speed = sf.FillSpeedPxPerMs ?? sf.ApproachSpeedPxPerMs;
+            bool hasSpeed = speed is > 0 && double.IsFinite(speed.Value) && double.IsFinite(excessPx / speed.Value);
+            double rawMs = hasSpeed
+                ? (excessPx / speed!.Value) * (response?.TravelGain ?? 1.0)
+                : (excessPx / sf.CapWidthPx) * (response?.MsPerWidth ?? FallbackMsPerWidth);
+            if (!double.IsFinite(rawMs) || rawMs < Quantum)
+            {
+                ClearShortExcellents();
+                return step;
+            }
+            _shortExcellentCount++;
+            _shortExcellentMinMs = _shortExcellentMinMs is { } prev ? Math.Min(prev, rawMs) : rawMs;
+            if (_shortExcellentCount < 2)
+                return step;
+            double minExcess = _shortExcellentMinMs.Value;
+            double nudge = RoundedMagnitude(Math.Min(ShortExcellentMaxStepMs, minExcess * 0.35));
+            if (knownLate is { } lateBound)
+            {
+                double room = lateBound - current;
+                if (room <= 2.0)
+                {
+                    ClearShortExcellents();
+                    return step;
+                }
+                double halfRoom = Math.Floor((room * 0.5) / Quantum) * Quantum;
+                if (halfRoom < Quantum)
+                {
+                    ClearShortExcellents();
+                    return step;
+                }
+                nudge = Math.Min(nudge, halfRoom);
+            }
+            double nextTrim = current + nudge;
+            ClearShortExcellents();
+            Method = "apexTrim";
+            ConfirmedMagnitudeMs = minExcess;
+            ExpectedCorrection = nextTrim;
+            return new(current, nextTrim, nudge,
+                $"Repeated short Excellent finishes ({sf.ClosestPx:0.#} px short): nudged timing {current:+0.###;-0.###;0} → {nextTrim:+0.###;-0.###;0} ms toward the rim.");
         }
         _excellentRun = 0;
+        ClearShortExcellents();
         int full = FullDirection(timing);
         bool earlier = timing is "late" or "slightlyLate";
         // Conflicting grades invalidate the interval on measured shots.
@@ -423,8 +485,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         {
             if (effectiveSameDir == 1)
             {
-                double damping = Method == "recovery" ? 1.0 : earlier ? 0.60 : 0.75;
-                double firstCap = Method == "recovery" ? 32 : hasMeasuredTravel ? (earlier ? 48 : 40) : (earlier ? 32 : 24);
+                bool priorSuccessNear = _excellent >= 1 || response?.HasNearbyCurrentEpochSuccess == true;
+                double damping = Method == "recovery" ? 1.0 : earlier ? (priorSuccessNear ? 0.50 : 0.60) : 0.75;
+                double firstCap = Method == "recovery" ? 32 : earlier && priorSuccessNear ? 2 * baseMaxStep : hasMeasuredTravel ? (earlier ? 48 : 40) : (earlier ? 32 : 24);
                 if (magnitude > baseMaxStep && damping < 1.0)
                     magnitude = Math.Max(baseMaxStep, RoundedMagnitude(magnitude * damping));
                 maxStep = firstCap;

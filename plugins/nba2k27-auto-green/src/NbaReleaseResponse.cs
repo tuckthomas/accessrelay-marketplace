@@ -11,11 +11,13 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncertainty, bool ExcellentGrade,
     double? ActualAnchorFromHalfMs, double? MsPerWidth, int ResponsePairs,
     double? SuccessfulLowMs, double? SuccessfulHighMs, double? RecoveryMs, int Successes,
-    bool TurnSupported, bool ReliableFinish, double? TravelGain = null, int TravelPairs = 0)
+    bool TurnSupported, bool ReliableFinish, double? TravelGain = null, int TravelPairs = 0,
+    bool HasNearbyCurrentEpochSuccess = false, int NearbyCurrentEpochSuccesses = 0)
 {
     internal bool IsProvenNear(double correctionMs, double toleranceMs = 4) =>
-        SuccessfulLowMs is { } low && SuccessfulHighMs is { } high &&
-        correctionMs >= low - toleranceMs && correctionMs <= high + toleranceMs;
+        (SuccessfulLowMs is { } low && SuccessfulHighMs is { } high &&
+            correctionMs >= low - toleranceMs && correctionMs <= high + toleranceMs) ||
+        NearbyCurrentEpochSuccesses >= 2;
     internal NbaLiveTiming.FillAdjustment Scale(NbaLiveTiming.FillAdjustment reading)
     {
         // A measured millisecond of travel is the initial estimate. Learn
@@ -246,9 +248,12 @@ internal sealed class NbaReleaseResponse
                     recovery = target.Value;
             }
         }
+        bool hasNearbyCurrentSuccess = _points.Any(p => p.Epoch == _epoch && p.Success && Math.Abs(p.Correction - correction) <= 12);
+        int closeCurrentSuccesses = _points.Count(p => p.Epoch == _epoch && p.Success && Math.Abs(p.Correction - correction) <= 8);
         return new(uncertainty, quiet, excellent, anchor, slope, pairs,
             proven.Min(p => (double?)p.Value), proven.Max(p => (double?)p.Value),
-            recovery, best?.Wins ?? 0, turn, reliable, gain, travelPairs);
+            recovery, best?.Wins ?? 0, turn, reliable, gain, travelPairs,
+            hasNearbyCurrentSuccess, closeCurrentSuccesses);
     }
 
     private (double? Slope, int Pairs) Fit(bool travel)

@@ -173,7 +173,7 @@ internal static class ShotFeedbackAnalysis
         bool liveAssistance = false, NbaLiveTiming? liveTiming = null, NbaMeterFinish? finish = null,
         int consecutiveMissesRequired = 2, NbaReleaseEstimate? response = null, int sessionMissStreak = 0,
         NbaShotVariation? variation = null, string? timingHoldReason = null, bool tempoHeld = false,
-        bool uncontested = true)
+        bool uncontested = true, bool allowApexTrim = false)
     {
         bool timingAdjusted = false;
         bool heldAfterExcellent = false;
@@ -236,7 +236,8 @@ internal static class ShotFeedbackAnalysis
 
         if (liveAssistance && liveTiming is not null && (strokeClamped || read.Timing == "excellent"))
             timingStep = liveTiming.Refine(timingStep, read.Timing, strokeClamped, Math.Abs(consecutiveTimingDir),
-                consecutiveMissesRequired, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0, uncontested: shotUncontested);
+                consecutiveMissesRequired, finish, response, sessionMissStreak, variation?.ShiftMs ?? 0, uncontested: shotUncontested,
+                allowApexTrim: allowApexTrim);
 
         bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
         bool coupledLargeTimingMiss = liveAssistance && Math.Abs(timingStep.DeltaMs) >= 8.0 &&
@@ -278,7 +279,7 @@ internal static class ShotFeedbackAnalysis
             }
         }
 
-        bool timingMoved = timingAdjusted && timingStep.DeltaMs != 0;
+        bool timingMoved = (timingAdjusted || (liveAssistance && read.Timing == "excellent")) && timingStep.DeltaMs != 0;
         bool tempoMoved = tempoStep.DeltaMs != 0;
         string summary;
         if (!tempoMoved && (!timingMoved || read.Timing == "excellent"))

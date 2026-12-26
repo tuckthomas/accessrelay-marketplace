@@ -153,7 +153,8 @@ internal static class CalibrationRegressionChecks
         LobbyLatencyBiasDecoupledFromBaseline();
         MeasuredTravelAndStaleEpochIsolation();
         RecLargeLateAndJitterHold();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 11 audit & lobby-latency scenarios).");
+        OptionC_LargeLateJumpGuardedAfterSuccesses();
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 12 audit & lobby-latency scenarios).");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -615,5 +616,38 @@ internal static class CalibrationRegressionChecks
         live.SkipMiss();
         Check(live.Calculation is null && live.ConfirmedMagnitudeMs is null && live.BracketDecision is null,
             "SkipMiss did not clear stale Calculation / ConfirmedMagnitudeMs / BracketDecision.");
+    }
+
+    // 12. Option C: Large single-shot negative (Late) jumps are guarded once any prior success exists.
+    private static void OptionC_LargeLateJumpGuardedAfterSuccesses()
+    {
+        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
+
+        // Scenario 1 (theater-201151 #14/#17/#20): two nearby Excellents at -15.5625 and -11.5625
+        // make -13.5625 proven, so a single Wide Open Late bounce (27.1 px @ 0.38 px/ms ~ 71 ms)
+        // must be capped at -8 ms (-21.5625), NOT -48 ms (-61.5625).
+        var hBracket = new Harness(meter, online: true) { Current = -15.5625 };
+        try
+        {
+            hBracket.Shot("excellent", position: "top", bar: 17.5, coverageLabel: "Wide Open");
+            hBracket.Current = -11.5625;
+            hBracket.Shot("excellent", position: "top", bar: 17.5, coverageLabel: "Wide Open");
+            hBracket.Current = -13.5625;
+            hBracket.Shot("late", position: "reversed", gapPx: 27.1, retraction: 0.38, bar: 17.5, coverageLabel: "Wide Open");
+            Check(Math.Abs(hBracket.Current - -21.5625) < 0.01,
+                $"Expected -8 ms capped Late jump (-21.5625) after nearby Excellents, got {hBracket.Current} ms.");
+        }
+        finally { hBracket.Dispose(); }
+
+        // Scenario 2: a single prior Excellent on the track caps a large Late bounce at -16 ms (-29.5625).
+        var hSingle = new Harness(meter, online: true) { Current = -13.5625 };
+        try
+        {
+            hSingle.Shot("excellent", position: "top", bar: 17.5, coverageLabel: "Wide Open");
+            hSingle.Shot("late", position: "reversed", gapPx: 27.1, retraction: 0.38, bar: 17.5, coverageLabel: "Wide Open");
+            Check(Math.Abs(hSingle.Current - -29.5625) < 0.01,
+                $"Expected -16 ms capped Late jump (-29.5625) after 1 prior Excellent, got {hSingle.Current} ms.");
+        }
+        finally { hSingle.Dispose(); }
     }
 }

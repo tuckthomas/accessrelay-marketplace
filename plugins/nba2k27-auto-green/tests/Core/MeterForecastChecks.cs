@@ -51,6 +51,7 @@ internal static class MeterForecastChecks
         if (spikeErr > 3.5)
             throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
         CheckDynamicTempoScaling();
+        CheckRimSpeedCompensation();
         CheckOrganicMotionSettings();
         CheckSourcePtsAndEarlyLeadThreshold();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
@@ -109,6 +110,59 @@ internal static class MeterForecastChecks
         if (Math.Abs(ev.ReferenceRate - before * 1.05) > 1e-6)
             throw new Exception($"Reference rate EMA mismatch: got {ev.ReferenceRate}, expected {before * 1.05}.");
         Console.WriteLine($"SUCCESS Dynamic tempo scaling: 0.75x={slowMs:F1} ms, 1.25x={fastMs:F1} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms, EMA ok.");
+    }
+
+    private static void CheckRimSpeedCompensation()
+    {
+        var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "RimComp", 78, 84, "Base", "A", "B", true, "Push");
+        var cfg = new NbaMeterSettings { Trigger = "physicalStick", HoldMs = 0, StrokeDurationMs = 56, TargetProgress = 1.0 };
+        var settings = VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12 };
+        using var compPredictor = new NbaMeterPredictor(profile, cfg, settings, new DynamicScalingDetector());
+        double refRate = NbaMeterEvidence.DefaultReferenceRate;
+
+        double atRef = compPredictor.ComputeRimSpeedCompensationMs(refRate);
+        double slow = compPredictor.ComputeRimSpeedCompensationMs(refRate * 0.80);
+        double fast = compPredictor.ComputeRimSpeedCompensationMs(refRate * 1.20);
+        double extremeSlow = compPredictor.ComputeRimSpeedCompensationMs(refRate * 0.25);
+        double extremeFast = compPredictor.ComputeRimSpeedCompensationMs(refRate * 4.00);
+        if (Math.Abs(atRef) > 1e-9) throw new Exception($"Expected 0 ms rim comp at ReferenceRate, got {atRef}.");
+        if (slow <= 4.0) throw new Exception($"Expected > +4 ms rim comp for slow shot (0.8x), got {slow}.");
+        if (fast >= -3.0) throw new Exception($"Expected < -3 ms rim comp for fast shot (1.2x), got {fast}.");
+        if (extremeSlow != 10.0 || extremeFast != -10.0)
+            throw new Exception($"Rim comp clamp mismatch: slow={extremeSlow}, fast={extremeFast}.");
+
+        // End-to-end predictor check: tau shift on curved TargetProgress=1.0 equals ComputeRimSpeedCompensationMs.
+        double? RunTau(double rateScale)
+        {
+            var det = new DynamicScalingDetector();
+            using var p = new NbaMeterPredictor(profile, cfg, settings, det);
+            byte[] pixels = new byte[64 * 64 * 4];
+            double rate = refRate * rateScale;
+            for (int i = 0; i < 12; i++)
+            {
+                double t = i * 17;
+                double y = Math.Pow(0.20, NbaMeterForecast.CurvedExponent) + rate * t;
+                double prog = Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
+                det.Next = new(new(.1, .1, .2, .6), prog, .96, 160, 40, 40, Bow: 32) { MeasuredFill = true };
+                long ts = Stopwatch.Frequency * 2 + (long)Math.Round(t * Stopwatch.Frequency / 1000d);
+                var obs = p.Observe(pixels, 64, 64, 64 * 4, i + 1, 1, ts,
+                    new(new ControllerState { RightY = short.MinValue }, ts, 1, 1, Stopwatch.Frequency * 2, true)
+                    { HoldStartedTimestamp = Stopwatch.Frequency * 2 });
+                if (obs.TimeToTargetMs is { } tau)
+                {
+                    double rawTau = (1.0 - Math.Pow(prog, NbaMeterForecast.CurvedExponent)) / rate;
+                    return tau - rawTau;
+                }
+            }
+            return null;
+        }
+        double refDiff = RunTau(1.0) ?? throw new Exception("Reference shot did not forecast.");
+        double slowDiff = RunTau(0.80) ?? throw new Exception("Slow shot did not forecast.");
+        double fastDiff = RunTau(1.20) ?? throw new Exception("Fast shot did not forecast.");
+        if (Math.Abs(refDiff) > 0.1) throw new Exception($"End-to-end ref rim comp non-zero: {refDiff}.");
+        if (slowDiff <= 4.0) throw new Exception($"End-to-end slow rim comp too small: {slowDiff}.");
+        if (fastDiff >= -3.0) throw new Exception($"End-to-end fast rim comp too small: {fastDiff}.");
+        Console.WriteLine($"SUCCESS Rim speed compensation: ref={refDiff:F2} ms, 0.8x={slowDiff:F2} ms, 1.2x={fastDiff:F2} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms.");
     }
 
     private static void CheckOrganicMotionSettings()

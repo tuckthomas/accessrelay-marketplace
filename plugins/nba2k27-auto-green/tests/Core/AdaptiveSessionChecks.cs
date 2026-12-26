@@ -136,8 +136,9 @@ internal static class AdaptiveSessionChecks
         }
     }
 
-    // Excellent grades confirm timing. They must never alter the baseline even
-    // when a partial frame stops short, regardless of the consecutive miss count.
+    // A single short Excellent holds timing. Two consecutive clean, uncontested
+    // short Excellents gently nudge timing toward the rim (capped at +4 ms) and
+    // reset the counter. Uncertain, contested, reversed, or near-rim finishes hold.
     private static void ClearlyShortExcellents()
     {
         static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
@@ -145,18 +146,47 @@ internal static class AdaptiveSessionChecks
         {
             var f = new Fixture(required: required) { Current = 36 };
             f.Shot("excellent", "short", 20.43, closest: 19.77, bar: 17.5, speed: .38);
-            Check(f.Current == 36, $"An Excellent changed timing with required={required}: {f.Current}.");
+            Check(f.Current == 36, $"A single short Excellent changed timing with required={required}: {f.Current}.");
             f.Shot("excellent", "short", 13.46, closest: 12.77, bar: 17.5, speed: .36);
-            Check(f.Current == 36, $"Repeated short Excellents changed timing with required={required}: {f.Current}.");
-            // Uncertain short Excellents also leave timing untouched.
+            Check(f.Current > 36 && f.Current <= 40, $"Two consecutive short Excellents did not gently nudge toward the rim (required={required}): {f.Current}.");
+            Check(f.Entry.GetProperty("adjustmentMethod").GetString() == "apexTrim",
+                $"Expected apexTrim method (required={required}), got {f.Entry.GetProperty("adjustmentMethod").GetString()}.");
+            double afterTrim = f.Current;
+            // Counter resets after a trim, so a 3rd single short Excellent holds.
+            f.Shot("excellent", "short", 13.46, closest: 12.77, bar: 17.5, speed: .36);
+            Check(f.Current == afterTrim, $"A single short Excellent after apexTrim changed timing: {f.Current} (expected {afterTrim}).");
+            // Uncertain short Excellents leave timing untouched.
             f.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, inferred: true);
             f.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, discontinuous: true);
-            Check(f.Current == 36, "An uncertain short Excellent changed timing.");
+            Check(f.Current == afterTrim, "An uncertain short Excellent changed timing.");
         }
-        // Moving shots also keep timing untouched on Excellent.
+        // Rim-near Excellents (< 3.5 px) and reversed Excellents hold unchanged.
+        var nearRim = new Fixture(required: 1) { Current = 36 };
+        nearRim.Shot("excellent", "short", 3.0, closest: 2.5, bar: 17.5, speed: .38);
+        nearRim.Shot("excellent", "short", 3.0, closest: 2.5, bar: 17.5, speed: .38);
+        Check(nearRim.Current == 36, $"Rim-near Excellents changed timing: {nearRim.Current}.");
+        var reversed = new Fixture(required: 1) { Current = 36 };
+        reversed.Shot("excellent", "reversed", 6, closest: 0, bar: 17.5, retraction: .5);
+        reversed.Shot("excellent", "reversed", 6, closest: 0, bar: 17.5, retraction: .5);
+        Check(reversed.Current == 36, $"Reversed Excellents changed timing: {reversed.Current}.");
+        // Contested short Excellents hold unchanged.
+        var contested = new Fixture(required: 1) { Current = 36 };
+        contested.Shot("excellent", "short", 15, closest: 14, bar: 17.5, speed: .38, gather: PoseGatherChecks.Analyze("contest"));
+        contested.Shot("excellent", "short", 15, closest: 14, bar: 17.5, speed: .38, gather: PoseGatherChecks.Analyze("contest"));
+        Check(contested.Current == 36, $"Contested short Excellents changed timing: {contested.Current}.");
+        // Known _late bracket bound prevents apexTrim from crossing or approaching a tight Late ceiling.
+        var live = new NbaLiveTiming(coverage: true);
+        var lateFinish = new NbaMeterFinish(1, 1, 100, 0, "reversed", 0, 10, 17.5, 25) { RetractionSpeedPxPerMs = .4 };
+        var shortFinish = new NbaMeterFinish(1, 2, 100, 0, "short", 14, 14.5, 17.5, 25) { FillSpeedPxPerMs = .4 };
+        live.Refine(new(38, 35.5, -2.5, ""), "late", false, 1, 1, lateFinish); // sets _late = 38
+        live.Refine(new(36, 36, 0, ""), "excellent", false, 0, 1, shortFinish, allowApexTrim: true);
+        var guarded = live.Refine(new(36, 36, 0, ""), "excellent", false, 0, 1, shortFinish, allowApexTrim: true);
+        Check(guarded.DeltaMs == 0 && guarded.NextCorrectionMs == 36,
+            $"apexTrim violated tight Late ceiling (room=2.0 ms): {guarded}");
+        // Verify moving shots still nudge only after 2 clean short Excellents.
         var moving = new Fixture(required: 1) { Current = 36 };
         moving.Shot("excellent", "short", 20, closest: 19.5, bar: 17.5, speed: .38, motion: "sprint");
-        Check(moving.Current == 36, "A short moving Excellent changed shared timing.");
+        Check(moving.Current == 36, "A single short moving Excellent changed shared timing.");
         // Known opposite bounds survive an intervening Excellent and narrow on reversal.
         var bracket = new Fixture(required: 1) { Current = 36 };
         bracket.Shot("early", "short", 10, closest: 9.5, bar: 17.5, speed: .4);
@@ -488,8 +518,19 @@ internal static class AdaptiveSessionChecks
                 if (graded.Entry.GetProperty("effectiveTiming").GetString() != "excellent")
                     throw new Exception($"An Excellent grade was relabeled in mode '{mode}'.");
                 graded.Shot(miss, position, 10, coverage: online, speed: .5, retraction: .5);
-                Excellent(); Excellent();
-                if (graded.Current != 0) throw new Exception($"Excellent grades moved timing in mode '{mode}'.");
+                Excellent();
+                if (graded.Current != 0) throw new Exception($"A single Excellent moved timing in mode '{mode}': {graded.Current}.");
+                Excellent();
+                if (position == "reversed")
+                {
+                    if (graded.Current != 0) throw new Exception($"Reversed Excellent grades moved timing in mode '{mode}': {graded.Current}.");
+                }
+                else
+                {
+                    if (graded.Current is <= 0 or > NbaLiveTiming.ShortExcellentMaxStepMs ||
+                        graded.Entry.GetProperty("adjustmentMethod").GetString() != "apexTrim")
+                        throw new Exception($"Repeated clean short Excellents did not apex-trim gently in mode '{mode}': {graded.Current} ({graded.Entry.GetProperty("adjustmentMethod").GetString()}).");
+                }
             }
             // One bad reading is damped and capped even on an unproven setup.
             var capped = new Fixture(online, required: 1, mode: mode);
