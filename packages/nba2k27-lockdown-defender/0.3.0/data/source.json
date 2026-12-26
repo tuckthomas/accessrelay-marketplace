@@ -1,0 +1,29 @@
+{
+  "plugin": "plugins/nba2k27-lockdown-defender",
+  "contractVersion": 27,
+  "sources": {
+    "plugins/nba2k27-lockdown-defender/accessrelay.nba2k27-lockdown-defender.csproj": "e6ae57eeba01e03b8e503cf639a3af156624e2690f73cad22e14772e17fda6ae",
+    "plugins/nba2k27-lockdown-defender/build-ui.mjs": "987463895295886920d4f59b35cf3c9fbe55abdbdb72fafe3bf39d79af48f813",
+    "plugins/nba2k27-lockdown-defender/package.json": "8a0b6a0fdce0502e7efb33f86d8100b6905ee117e80ab95b0cac0221b6421f75",
+    "plugins/nba2k27-lockdown-defender/src/ControlledPlayer.cs": "ad95fa85ac83f84ec7a8aee4c5d451e2f3a7ff1ce103f1fdddd3a2faaab46c3d",
+    "plugins/nba2k27-lockdown-defender/src/CoordinatedDefense.cs": "019ed140f20b776167fff328141a03f048dd25709955eaafd496b498d1beffd1",
+    "plugins/nba2k27-lockdown-defender/src/DefensiveTracking.cs": "702d4ffafdfb71da9c57d99f475c8215d02bf1e1d479d0e298166684c5fd58c1",
+    "plugins/nba2k27-lockdown-defender/src/LiveDefense.cs": "5bfb6d15bbc5461dfea3b4f0bfe9b44c55cd9a1bdfcbbc6569f9e0455469f8d5",
+    "plugins/nba2k27-lockdown-defender/src/LockdownPlugin.cs": "2fa29142c4a99b488f3cdcdde3b7f6a555f969e24aa44477b780225b87f4677d",
+    "plugins/nba2k27-lockdown-defender/src/NbaCourtView.cs": "86a5a02855b1fccf70be9de8685fcbfcce265ec6d818c616ba0104c82f40c08f",
+    "plugins/nba2k27-lockdown-defender/src/NbaDefensePlan.cs": "71f4a597f61b88dbc663195eddd119f53c434404fb3448d89e7d54b6c4ae885a",
+    "plugins/nba2k27-lockdown-defender/src/NbaLockdownDefender.cs": "66e5dff97246511e8f69fe6fbda0c94c89d05c16d01b7d4317e71e64a38fafd4",
+    "plugins/nba2k27-lockdown-defender/training/Check-Plugin.py": "615afe55c8f2c0051b6575adfa0ce34d5cd06d017606e5611d058d777bf9fa36",
+    "plugins/nba2k27-lockdown-defender/ui/host.ts": "f485539558949bfc2766c8b88f7fc5b20655f5925f7a4961a1a083ea6f4b211b",
+    "plugins/nba2k27-lockdown-defender/ui/index.ts": "037ff2b117d7c82607ee453f5cdec7cee61492cf49f0c86b5c57d21abd78f4b0",
+    "plugins/nba2k27-lockdown-defender/ui/LiveControls.tsx": "309bf3ac07152e8e0e8ecdc596e6daca7d301edf5fdbded414954ef8b76cb574",
+    "plugins/nba2k27-lockdown-defender/ui/pluginStyles.ts": "0ab4edf36306860e5f948c1e780b9bfafb79e8ffa3366800ffa84eecea98b022",
+    "plugins/nba2k27-lockdown-defender/ui/VisionWorkspace.tsx": "ae8fed12495a282e2a950738525fc865dab787f8d69d306b15d86147420fe647",
+    "shared/nba2k27/CaptureModels.cs": "5836d197bc0eb8d27e61a9c571bd8e5e69ade12ef56917cabc11cf0e92cd79bd",
+    "shared/nba2k27/Floor.cs": "12b767276c45681dd0ccabfedc8238e2ce0f7a8c3e60ce33e6980f1a7ac32461",
+    "shared/nba2k27/PlayerAppearance.cs": "2cd8970c3a70199cf4ddd0015f717c6d60a8bebda7ccc5347e860848fbd6d6ff",
+    "shared/nba2k27/tracking/NbaBallHandDetector.cs": "dafa09961ed94abbec9a16e0c87991778a6dca05f9cbdc54e03abeb8c1a054e3",
+    "shared/nba2k27/tracking/NbaCourtView.cs": "871adfd2832170becd7910abb852b6e4fda32b1cc21d0224bb814bac53b04bd9",
+    "shared/nba2k27/tracking/NbaStaminaBar.cs": "3234d7703584f0d10122c1cd8057a6ee3207799453d337c22941bdbee303f932"
+  }
+}

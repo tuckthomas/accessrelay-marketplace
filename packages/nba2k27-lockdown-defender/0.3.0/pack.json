@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-lockdown-defender",
+  "version": "0.3.0",
+  "name": "Lockdown Defender",
+  "description": "Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking and movement to Autopilot.",
+  "license": "0BSD",
+  "gameId": "nba2k27-lockdown-defender",
+  "gameName": "NBA 2K27",
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-lockdown-defender.dll",
+    "factory": "AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 27
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-lockdown-defender.dll",
+      "kind": "runtime",
+      "bytes": 59392,
+      "sha256": "a3305280e0ea222cdd819076ffa9df4ee85800ec185652d7c19487e8997d173c"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1700,
+      "sha256": "3b74a893eed0e08d8f04013406573e18880386c6dcebd6c327df21766734e626"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 236,
+      "sha256": "d91145e0a113b9aed9827c3378529c4b750bf84886b52e45fea6efde4708239b"
+    },
+    {
+      "path": "ui/LiveControls.js",
+      "kind": "ui",
+      "bytes": 4648,
+      "sha256": "45828fdae2c5784e6eb4d77148d5131b334babf79a7c7a439f5afe33dd08645d"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 232,
+      "sha256": "0ab4edf36306860e5f948c1e780b9bfafb79e8ffa3366800ffa84eecea98b022"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 6253,
+      "sha256": "11d6c441b5e6c11d112f47af9b6d78feb8f892f1acfe8a2093c5fa7b34e0a475"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 185,
+      "sha256": "615afe55c8f2c0051b6575adfa0ce34d5cd06d017606e5611d058d777bf9fa36"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 2984,
+      "sha256": "a03b15c4bd09c512b29f2cd21a89a48e786c4d08abaee150e213ecee54d2aae5"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

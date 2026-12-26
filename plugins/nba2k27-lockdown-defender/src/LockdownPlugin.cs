@@ -12,7 +12,17 @@ public sealed class Nba2k27LockdownDefenderFactory : IGamePluginFactory
 internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlugin
 {
     public VisionCaptureModelSet MovementModels => NbaCaptureModels.Models;
-    public IVisionMovementTracker CreateMovementTracker(JsonElement settings) => new LiveDefense(DefenseOptions.Read(settings));
+    public IVisionMovementTracker CreateMovementTracker(JsonElement settings)
+    {
+        if (settings.TryGetProperty("strategy", out var strategy))
+            return strategy.GetString() switch
+            {
+                "sagZone" => new CoordinatedDefense(false),
+                "ballHandler" => new CoordinatedDefense(true),
+                _ => throw new InvalidDataException("Unknown defense strategy.")
+            };
+        return new LiveDefense(DefenseOptions.Read(settings));
+    }
     public string Id => "nba2k27-lockdown-defender";
     public string Name => "Lockdown Defender";
     public string OutputContract => "none";

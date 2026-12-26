@@ -12,29 +12,33 @@ in dependency order first:
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
 
-Already-installed prerequisites are kept as-is.
+Autopilot 0.3.0 requires Studio runtime contract 27 and Lockdown Defender 0.3.0. Update both add-ons before starting a session. If the movement provider is missing or outdated, starting the session reports the required update.
+
+Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession or a clock reset clears motion history. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 
 ## How it works
 
 | File | Job |
 | --- | --- |
 | Studio `Core/GoalEngine.cs` | Picks the best option for the highest unfinished goal (`AcrossGames = true`). Knows no game. |
-| Studio `Core/VisionAutopilot.cs` | Contract 26 hands-free Autopilot host state machine, physical-input kill-switch, staleness expiry, offline gate, and virtual trigger handoff. |
+| Studio `Core/VisionAutopilot.cs` | Contract 27 hands-free Autopilot host state machine, physical-input kill-switch, staleness expiry, offline gate, and virtual trigger handoff. |
 | Studio `Vision/VisionHudOcrWorker.cs` | Low-priority ~2 Hz HUD OCR worker that yields immediately to live shots and post-shot feedback OCR. |
 | Studio `Core/ControllerActionResolver.cs` | Exposes `IControllerPoseProvider` / `IControllerPoseSignal` for live pose observations. |
 | `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
 | `src/NbaLiveAutopilotSession.cs` | Implements `IVisionAutopilotSession` combining court/stamina-bar tracking, HUD OCR, `BallHandDetector`, `NbaAutopilotPlanner`, and online-mode safety stops. |
-| `src/NbaCourtView.cs`, `src/NbaStaminaBar.cs`, `src/NbaBallHandDetector.cs` | Self-contained court projection, stamina-bar player tracking, and orange-ball wrist detection (no jerseys, no defensive arrow). |
+| `shared/nba2k27/tracking/` | Shared court projection, marker detection and ball detection. |
+| Lockdown Defender `CoordinatedDefense.cs` | Tracks the defender and selects paint or ball-handler coverage. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
-| `src/NbaShootingGoals.cs` | Implements `NbaMidRangeGoal`, `NbaThreePointGoal`, `NbaAttack` camera-flip check, Street Kings defense modes, and `NbaAutopilotPlanner` (with `BallHandSignal` + HUD fusion and `0.4 s` occlusion grace). |
+| `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
 
-## Street Kings design: no jerseys, no defensive arrow
+## Street Kings tracking and possession
 
-Street Kings players wear street clothes, so uniform color splits are unreliable. Autopilot never
-uses jersey color detection or 2K's defensive matchup arrow:
+Street Kings players wear street clothes, so uniform color splits are unreliable. Autopilot uses appearance only for individual identification. Team possession comes from the HUD.
 
-- **Your player:** tracked by the stamina bar (`NbaStaminaBar`).
+- **Controlled player** — The stamina bar and adjacent star identify the player. Lockdown Defender learns appearance from three unambiguous marker and pose matches. During an obstruction it compares shirt and shorts colors, size and motion. Ambiguous matches are rejected. A pose alone cannot train the appearance model or authorize a shot.
+- **Transition** — A confirmed inbound holds the stick centered for the pass. A running offensive clock allows a short return sprint. When the player is deep in the backcourt, RT and a forward stick can accompany a pass call. The planner limits calls to one per second and stops calling when possession is detected. A lost backcourt position can support up to 650 ms of forward movement. The controller freshness and manual override rules still apply.
+- **Offensive zones** — The key and its boundary are post territory. Mid-range begins outside the key and includes the three-point line. Three-point territory begins beyond the arc or corner line. Movement routes around a three-foot lane margin and accounts for approach speed. The live zone badge reports position independently of the current goal.
 - **Possession:** tracked by which side the shot clock sits on (`NbaAutopilotHudRead`).
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
 - **Spacing on offense:** treats all other players as obstacles (4 ft clearance) so spacing stays clean even without team labels.
@@ -48,7 +52,7 @@ uses jersey color detection or 2K's defensive matchup arrow:
 - After a basket, the right clock can remain at 24 while the inbounder stands behind the scoreboard. When the floor marker disappears and a baseline pose is visible, the planner centers the stick and taps A. One retry is allowed. A running offensive clock ends the inbound sequence.
 - The key extends eight feet on each side of the basket through the free-throw line, 13.75 feet from the rim. Midrange aims outside that rectangle with extra clearance and inside the three-point line. The planner checks the position twice before requesting a shot.
 - A post badge vetoes midrange credit. An ambiguous two needs a matching shot position. Distance alone can exclude the entire key only beyond the distance to its farthest corner.
-- Replay rows include the current floor marker in normalized screen coordinates (`markerX`, `markerY`) and the projected position in feet (`across`, `outFt`). Missing values are null. A visible marker can lack a court position during a camera turn. A stationary clock, an inbound and a lost marker are separate conditions.
+- Replay rows include the current floor marker in normalized screen coordinates (`markerX`, `markerY`) and the projected position in feet (`across`, `outFt`), the offensive zone and RT sprint request. Missing values are null. A visible marker can lack a court position during a camera turn. A stationary clock, an inbound and a lost marker are separate conditions.
 
 ## Implementation checklist
 
@@ -56,10 +60,10 @@ uses jersey color detection or 2K's defensive matchup arrow:
 - [x] **Marketplace prerequisites installer** in Studio (`GamePackManifest`, `MarketplaceCatalog.ResolveInstallOrder`, `DesktopMarketplaceService`, `MarketplacePage` confirmation modal) and Marketplace tooling (`pack_builder.py`, `validate.py`).
 - [x] **Sequential multi-goal planner** (`NbaMidRangeGoal` → `NbaThreePointGoal` via `GoalEngine`).
 - [x] **Possession fusion & pass-call pacing** (`Mine || BallHandSignal != 0`, `A` paced every ≥ 1.0 s, `0.4 s` occlusion grace).
-- [x] **Street Kings defense without jerseys or arrow** (`SagZone` default + `BallHandler` option).
+- [x] **Street Kings defense without team uniform or matchup arrow requirements** (`SagZone` default + `BallHandler` option).
 - [x] **Post-game rematch prompt parser** (`PLAY AGAIN` / `REMATCH` / `CONTINUE` / `NEXT`).
 - [x] **Atomic progress persistence** (`NbaAutopilotProgressStore`).
-- [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 26).
+- [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 27).
 - [x] **Live periodic ~2 Hz HUD OCR loop** (`VisionHudOcrWorker` + atomic multi-crop slicing, yielding immediately to live shot-meter decisions and feedback OCR).
 - [x] **End-to-end `nba2k27-autopilot` `0.2.0` live wiring & persisted UI** (`IVisionAutopilotPlugin` / `IVisionAutopilotSession`, online venue safety stop, persisted settings/counts, live Start/Stop and reset controls).
 - [x] **Floor-distance calibration & supervised Street Kings validation** (pitch-invariant `NbaCourtView` + live 1-shot banner distance self-calibration + graffiti-safe `NbaStaminaBar`; validated across Theater, MyCOURT, and Street Kings recordings).

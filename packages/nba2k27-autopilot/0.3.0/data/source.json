@@ -1,0 +1,25 @@
+{
+  "plugin": "plugins/nba2k27-autopilot",
+  "contractVersion": 27,
+  "sources": {
+    "plugins/nba2k27-autopilot/accessrelay.nba2k27-autopilot.csproj": "cd39851811ca7cc8c9eb307ce325382b8c27cea90c4df60288a51db88d1458b9",
+    "plugins/nba2k27-autopilot/build-ui.mjs": "8baf72684ca2dc56467d97c784c3d793b0471f1216accbb1f76abbb1edcff3d4",
+    "plugins/nba2k27-autopilot/package.json": "256d8a00002a3a0c07fc78400fc5d88bc929df7010a5dece9036df1b9b7cae50",
+    "plugins/nba2k27-autopilot/src/AutopilotPlugin.cs": "6d00a6f41cf2ac99ce42d2dd04247d871e6c0d19423ceae8f38ccc28ed3e89f2",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotHud.cs": "ff68f4cf6dfe29266e18833d2c5d735b1a1342e88986138d13305220fcb9d9e6",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotProgressStore.cs": "5a20c4788d2ff4c3c22778bce05b364980b91292c8d58ea5cc8a9dbb0d9a021a",
+    "plugins/nba2k27-autopilot/src/NbaLiveAutopilotSession.cs": "392d7d8c368e87ba212015fff6c1e75f2a4771b0b9bd6593bd06c55b8484228b",
+    "plugins/nba2k27-autopilot/src/NbaShootingGoals.cs": "809efc0d0e030ccbd1c62ae5943f19809dba912787f9efaeefd84c430d6fea66",
+    "plugins/nba2k27-autopilot/training/Check-Plugin.py": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488",
+    "plugins/nba2k27-autopilot/ui/host.ts": "52a830d6add62dfd029476ae81acbd00f3a7774ff60dcfabc85f8515e6f8ae4a",
+    "plugins/nba2k27-autopilot/ui/index.ts": "8cae556fd346b269fdeead2e28d192e0a0800a245994cea80fe1b00cae8c409a",
+    "plugins/nba2k27-autopilot/ui/pluginStyles.ts": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198",
+    "plugins/nba2k27-autopilot/ui/VisionWorkspace.tsx": "c9f3d2f2252faa9d39abf44d73a0679023e8bef1b7088fbae7a67ddff4ef3eb8",
+    "shared/nba2k27/CaptureModels.cs": "5836d197bc0eb8d27e61a9c571bd8e5e69ade12ef56917cabc11cf0e92cd79bd",
+    "shared/nba2k27/Floor.cs": "12b767276c45681dd0ccabfedc8238e2ce0f7a8c3e60ce33e6980f1a7ac32461",
+    "shared/nba2k27/PlayerAppearance.cs": "2cd8970c3a70199cf4ddd0015f717c6d60a8bebda7ccc5347e860848fbd6d6ff",
+    "shared/nba2k27/tracking/NbaBallHandDetector.cs": "dafa09961ed94abbec9a16e0c87991778a6dca05f9cbdc54e03abeb8c1a054e3",
+    "shared/nba2k27/tracking/NbaCourtView.cs": "871adfd2832170becd7910abb852b6e4fda32b1cc21d0224bb814bac53b04bd9",
+    "shared/nba2k27/tracking/NbaStaminaBar.cs": "3234d7703584f0d10122c1cd8057a6ee3207799453d337c22941bdbee303f932"
+  }
+}

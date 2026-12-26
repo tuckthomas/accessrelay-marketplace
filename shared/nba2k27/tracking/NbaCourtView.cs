@@ -1,7 +1,6 @@
 using AccessRelayStudio.Core;
-using AccessRelayStudio.Packs.Nba2K27;
 
-namespace AccessRelay.Nba2k27Autopilot;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>The rim in the picture, as fractions of the frame. Width is the ring's width.</summary>
 internal readonly record struct NbaHoop(double X, double Y, double Width);
@@ -9,7 +8,7 @@ internal readonly record struct NbaHoop(double X, double Y, double Width);
 /// <summary>Pitch-invariant court projection around the basket.
 /// Tracks the vanishing line relative to the rim (eliminating camera-tilt drift and noisy player-height swings)
 /// and supports live per-court distance scaling from 2K's reported shot banner.</summary>
-internal readonly struct NbaCourtView
+internal readonly struct ProjectedCourt
 {
     // The far rim shrinks to half its frontcourt width as the camera pulls back.
     // A constant horizon offset places midcourt players behind that basket.
@@ -19,7 +18,7 @@ internal readonly struct NbaCourtView
     private const double Focal = 1.05, Rim = 10.0, DefaultCameraHeight = 20.0;
     private readonly double _aspect, _camera, _horizon, _sin, _cos, _across, _out, _scale;
 
-    private NbaCourtView(double aspect, NbaHoop hoop, double distanceScale)
+    private ProjectedCourt(double aspect, NbaHoop hoop, double distanceScale)
     {
         _aspect = aspect;
         _camera = DefaultCameraHeight;
@@ -42,10 +41,10 @@ internal readonly struct NbaCourtView
     internal double DistanceScale => _scale;
     internal double Horizon => _horizon;
 
-    internal static NbaCourtView? From(NbaHoop hoop, double aspect, double distanceScale = 1.0) =>
+    internal static ProjectedCourt? From(NbaHoop hoop, double aspect, double distanceScale = 1.0) =>
         aspect is < 1.0 or > 3.0 || hoop.Y is < 0.05 or > 0.55 || !double.IsFinite(hoop.X) || !double.IsFinite(hoop.Y) || !double.IsFinite(hoop.Width) || hoop.Width <= 0
             ? null
-            : new NbaCourtView(aspect, hoop, distanceScale);
+            : new ProjectedCourt(aspect, hoop, distanceScale);
 
     internal CourtPoint OnFloor(double x, double foot)
     {
@@ -102,6 +101,8 @@ internal readonly struct NbaCourtView
             // Top-center shot feedback draws red text over a bright court, which
             // can win the net test while the basket is off screen.
             if (y < .07 && x is > .35 and < .65) continue;
+            // Reject small red patches near midcourt when the far basket is visible.
+            if (w < y * height * .075) continue;
             double rank = net - 2.4 * Math.Abs(x - .5) - y + (square ? .3 : 0) + Math.Min(.3, w / height * 6);
             if (last is { } old) rank += Math.Abs(x - old.X) < .04 && Math.Abs(y - old.Y) < .04 ? .6 : 0;
             if (rank > score) (score, best) = (rank, new(x, y, (square ? w * .75 : w) / width));

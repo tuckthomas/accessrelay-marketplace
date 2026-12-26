@@ -289,10 +289,10 @@ internal sealed class NbaLockdownDefender
     }
 
     // One thigh, the clearer one, so the floor between the legs stays out.
-    private static (double Y, double B, double R)? Legs(VisionPersonPose pose, in VisionSceneInput input)
+    internal static (double Y, double B, double R)? Legs(VisionPersonPose pose, in VisionSceneInput input)
     {
         var k = pose.Keypoints;
-        if (input.Pixels.IsEmpty) return null;
+        if (input.Pixels.IsEmpty || k.Length < 15) return null;
         int side = k[13].Confidence >= k[14].Confidence ? 11 : 12;
         var (hip, knee) = (k[side], k[side + 2]);
         double half = .02 * pose.Bounds.Height * input.SourceHeight / input.SourceWidth;

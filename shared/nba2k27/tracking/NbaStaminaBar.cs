@@ -1,6 +1,6 @@
 using AccessRelayStudio.Core;
 
-namespace AccessRelay.Nba2k27Autopilot;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Finds the stamina bar the game draws on the floor under the user's player (no jerseys, no defensive arrow).
 /// Rejects thick graffiti patches on outdoor Street Kings courts by requiring clear vertical borders above and below.</summary>

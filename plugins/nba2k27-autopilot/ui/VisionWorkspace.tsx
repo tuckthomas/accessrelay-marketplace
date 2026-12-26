@@ -141,6 +141,9 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
               </Badge>
             )}
             {details.points != null && <Badge tone="neutral">{'PTS ' + details.points}</Badge>}
+            {details.zone && <Badge tone="neutral">{({
+              Post: 'Post (key)', MidRange: 'Mid-range', ThreePoint: '3-point', OutsideCourt: 'Outside court', Backcourt: 'Backcourt',
+            } as Record<string, string>)[details.zone]}</Badge>}
             {details.clock != null && <Badge tone="neutral">{'SC ' + details.clock}</Badge>}
           </div>
         )}

@@ -20,9 +20,8 @@ internal sealed class LiveDefense : IVisionMovementTracker
 {
     private readonly DefenseOptions _options;
     private readonly NbaLockdownDefender _defender = new();
-    private NbaHoop? _hoop;
-    private VisionPoint? _bar;
-    private long _last;
+    private readonly DefensiveTracking _tracking = new();
+    private long _last, _lastGuard;
     private double _x, _y;
     private bool _tracked, _lost;
 
@@ -42,11 +41,17 @@ internal sealed class LiveDefense : IVisionMovementTracker
         _last = now;
         if (w < 640 || h < 360 || stride < w * 4 || frame.Length < (long)stride * h || scene.Region.Width < .99 || scene.Region.Height < .99)
             return Lose("Waiting for a full court view.");
-        _hoop = NbaCourtView.FindHoop(frame, w, h, stride, _hoop);
-        _bar = NbaStaminaBar.Find(frame, w, h, stride, _bar);
-        var view = _defender.Analyze(scene, _hoop, _bar);
-        if (_hoop is null || _bar is null || view.MyPose is null || view.MatchupPose is null ||
+        var (hoop, marker, _) = _tracking.Observe(now / (double)Stopwatch.Frequency, frame, w, h, stride);
+        var view = _defender.Analyze(scene, hoop, marker);
+        if (hoop is null || marker is null || view.MyPose is null || view.MatchupPose is null ||
             view.Me is not { } me || view.Matchup is not { } other || view.State != "guarding")
+        {
+            // Keep a held matchup through brief occlusion, but never replay a stale stick.
+            if (_tracked && view.MatchupPose is not null && Stopwatch.GetElapsedTime(_lastGuard, now).TotalSeconds <= .4)
+            {
+                _x = _y = 0;
+                return new("Reacquiring matchup.");
+            }
             return Lose(view.State switch
             {
                 "noHoop" => "Looking for the basket.",
@@ -54,6 +59,8 @@ internal sealed class LiveDefense : IVisionMovementTracker
                 "choosing" => "Looking for the closest matchup.",
                 _ => "Waiting for both players and your stamina bar."
             });
+        }
+        _lastGuard = now;
         var wish = NbaDefensePlan.Decide(me, other, view.Others, _options.Prediction / 1000, _options.Distance);
         double previous = _tracked && wish.Reason != "set" ? _options.Smoothing / 100 : 0;
         double gain = (1 - previous) * _options.Aggression / 100;

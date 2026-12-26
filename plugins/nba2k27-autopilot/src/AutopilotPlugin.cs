@@ -12,9 +12,11 @@ public sealed class Nba2k27AutopilotFactory : IGamePluginFactory
 internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin
 {
     private readonly NbaAutopilotProgressStore _store;
+    private readonly Func<string, IVisionMovementPlugin?> _movement;
 
     internal AutopilotWorkspace(GamePluginContext context)
     {
+        _movement = context.ResolveMovement;
         string dir = string.IsNullOrWhiteSpace(context.DataDirectory)
             ? Path.Combine(context.PackageDirectory, "data")
             : context.DataDirectory;
@@ -105,6 +107,8 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     {
         var state = MergeSettings(_store.Load(), settings);
         _store.Save(state);
-        return new NbaLiveAutopilotSession(state, _store.Save);
+        var provider = _movement("nba2k27-lockdown-defender")
+            ?? throw new InvalidOperationException("Install Lockdown Defender before starting Autopilot.");
+        return new NbaLiveAutopilotSession(state, _store.Save, provider);
     }
 }

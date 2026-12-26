@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../accessrelay.nba2k27-autopilot.csproj" />
+    <ProjectReference Include="../../../nba2k27-lockdown-defender/accessrelay.nba2k27-lockdown-defender.csproj" Aliases="defender" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
   </ItemGroup>
 </Project>

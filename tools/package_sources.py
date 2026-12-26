@@ -18,4 +18,8 @@ def shared_sources(plugin: Path) -> set[Path]:
     if plugin.name not in {"nba2k27-auto-green", "nba2k27-lockdown-defender", "nba2k27-autopilot"}:
         return set()
     folder = plugin.parents[1] / "shared" / "nba2k27"
-    return {p for p in folder.glob("*.cs") if p.resolve().parent == folder}
+    sources = {p for p in folder.glob("*.cs") if p.resolve().parent == folder}
+    if plugin.name in {"nba2k27-lockdown-defender", "nba2k27-autopilot"}:
+        tracking = folder / "tracking"
+        sources.update(p for p in tracking.glob("*.cs") if p.resolve().parent == tracking)
+    return sources

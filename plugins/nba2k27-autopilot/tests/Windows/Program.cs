@@ -1,3 +1,5 @@
+extern alias defender;
+using LockdownFactory = defender::AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -118,7 +120,7 @@ internal static class Program
                 {
                     double sampleSec = winStart + frameIdx / 4.0;
                     frameIdx++;
-                    var hoop = NbaCourtView.FindHoop(pixels, Width, Height, Stride, lastHoop);
+                    var hoop = ProjectedCourt.FindHoop(pixels, Width, Height, Stride, lastHoop);
                     if (hoop is not null) lastHoop = hoop;
                     var bar = NbaStaminaBar.Find(pixels, Width, Height, Stride, lastBar);
                     if (bar is not null) lastBar = bar;
@@ -130,7 +132,7 @@ internal static class Program
 
                     if (hoop is not { } h || people.Length == 0) continue;
 
-                    if (NbaCourtView.From(h, Width / (double)Height) is not { } court) continue;
+                    if (ProjectedCourt.From(h, Width / (double)Height) is not { } court) continue;
 
                     VisionPersonPose? myPose = null;
                     if (bar is { } b)
@@ -226,7 +228,7 @@ internal static class Program
             var list = group.ToList();
             if (list.Count < 2) continue;
             double firstRaw = list[0].PoseDist!.Value;
-            double scale = firstRaw >= 6.0 ? Math.Clamp(0.35 + 0.65 * (list[0].ReportedFt / firstRaw), NbaCourtView.MinScale, NbaCourtView.MaxScale) : 1.0;
+            double scale = firstRaw >= 6.0 ? Math.Clamp(0.35 + 0.65 * (list[0].ReportedFt / firstRaw), ProjectedCourt.MinScale, ProjectedCourt.MaxScale) : 1.0;
             var gErrs = new List<double>();
             for (int i = 1; i < list.Count; i++)
             {
@@ -238,7 +240,7 @@ internal static class Program
                 {
                     double ratio = list[i].ReportedFt / raw;
                     if (ratio is >= 0.70 and <= 1.45)
-                        scale = Math.Clamp(0.70 * scale + 0.30 * ratio, NbaCourtView.MinScale, NbaCourtView.MaxScale);
+                        scale = Math.Clamp(0.70 * scale + 0.30 * ratio, ProjectedCourt.MinScale, ProjectedCourt.MaxScale);
                 }
             }
             PrintErr($"  {group.Key}", gErrs);
@@ -279,7 +281,7 @@ internal static class Program
         var persisted = new List<NbaAutopilotState>();
         var session = new NbaLiveAutopilotSession(
             new NbaAutopilotState(0, 0, 600, 600, NbaAutopilotDefenseMode.SagZone, AutoRematch: true),
-            s => persisted.Add(s));
+            s => persisted.Add(s), (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null)));
 
         double rate = 4.0;
         var pixels = new byte[Width * Height * 4];
@@ -356,7 +358,8 @@ internal static class Program
             ticks.Add(new(sec, phase, action, decision.X, decision.Y, decision.TapButton != 0,
                 decision.TriggerVisionAction, decision.OfflineEligible, decision.Status, midDone, threeDone, pts, clock,
                 statusJson.GetProperty("across").Deserialize<double?>(), statusJson.GetProperty("outFt").Deserialize<double?>(),
-                statusJson.GetProperty("markerX").Deserialize<double?>(), statusJson.GetProperty("markerY").Deserialize<double?>()));
+                statusJson.GetProperty("markerX").Deserialize<double?>(), statusJson.GetProperty("markerY").Deserialize<double?>(),
+                decision.Sprint, statusJson.GetProperty("zone").GetString()));
         }
         decoder.WaitForExit();
 
@@ -493,5 +496,5 @@ internal static class Program
         double Sec, string Phase, string Action, double StickX, double StickY,
         bool TapA, bool TriggerAutoGreen, bool OfflineEligible, string Status,
         int MidRangeDone, int ThreePointDone, int? Points, int? Clock, double? Across, double? OutFt,
-        double? MarkerX, double? MarkerY);
+        double? MarkerX, double? MarkerY, bool Sprint, string? Zone);
 }

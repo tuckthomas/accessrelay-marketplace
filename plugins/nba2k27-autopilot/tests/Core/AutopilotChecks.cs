@@ -1,3 +1,5 @@
+extern alias defender;
+using LockdownFactory = defender::AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory;
 using System.Diagnostics;
 using System.Text.Json;
 using AccessRelay.Nba2k27Autopilot;
@@ -8,10 +10,14 @@ internal static class AutopilotChecks
 {
     private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
 
+    private static readonly IVisionMovementPlugin Lockdown = (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null));
+
     public static void Main()
     {
         GoalTransition();
         ShotZones();
+        OffensiveRoutes();
+        TransitionSprint();
         Inbound();
         MarkerTracking();
         DefensiveNameplate();
@@ -33,7 +39,7 @@ internal static class AutopilotChecks
         planner.Decide(0, NbaAutopilotPhase.TheirBall, false, 0, 20, new(0, 10), []);
         planner.Decide(1, NbaAutopilotPhase.OurBall, true, 0, 20, new(0, 35), []);
 
-        var mid = planner.Decide(2, NbaAutopilotPhase.OurBall, true, 0, 18, new(0, 17), [new(0, 4)]);
+        var mid = planner.Decide(2, NbaAutopilotPhase.OurBall, true, 0, 18, new(0, 19.5), [new(0, 4)]);
         Check(mid is { Action: NbaAutopilotAction.SettleAndShoot, GoalKind: NbaMidRangeGoal.Kind, TriggerAutoGreen: true, StickX: 0, StickY: 0 },
             $"Expected SettleAndShoot for open mid-range, got {mid}.");
 
@@ -74,7 +80,7 @@ internal static class AutopilotChecks
         Check(call3.PressCallForPass, "Pass call did not resume after >= 1.0 s.");
 
         // BallHandSignal != 0 triggers possession immediately even while HUD Mine is still false.
-        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 17), []);
+        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 19.5), []);
         Check(shoot is { Action: NbaAutopilotAction.SettleAndShoot, TriggerAutoGreen: true },
             $"BallHandSignal failed to fuse possession: {shoot}.");
     }
@@ -95,9 +101,6 @@ internal static class AutopilotChecks
             "Shot on clock reset.");
         var defense = planner.Decide(2.1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []);
         Check(defense.StickX == 0 && defense.StickY == 0, "Reused an offensive position on defense.");
-        planner.Decide(2.2, NbaAutopilotPhase.TheirBall, false, 0, 18, new(8, 20), []);
-        Check(planner.Decide(2.4, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []).StickX < 0, "Brief defensive occlusion.");
-        Check(planner.Decide(2.7, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []).StickX == 0, "Expired defensive position.");
     }
 
     private static void ShotZones()
@@ -121,6 +124,45 @@ internal static class AutopilotChecks
             crop == NbaAutopilotHudRead.Stats ? [new("PTS", .98, new(.2, .1, .1, .1))]
             : crop == NbaAutopilotHudRead.Banners ? [new("Post Fade Phenom", .95, new(.4, .1, .3, .1))] : []);
         Check(read.PostShot, "Post fade badge missing.");
+    }
+
+    private static void OffensiveRoutes()
+    {
+        Check(OffensiveCourt.Zone(new(8, 13.75)) == ShotZone.Post, "Lane boundary.");
+        Check(OffensiveCourt.Zone(new(11, 8)) == ShotZone.MidRange, "Wing two.");
+        Check(OffensiveCourt.Zone(new(22.1, 2)) == ShotZone.ThreePoint, "Corner three.");
+        Check(OffensiveCourt.Zone(new(0, 24)) == ShotZone.ThreePoint, "Top three.");
+        foreach (var start in new CourtPoint[] { new(0, 40), new(-15, 3), new(15, 3), new(-19, 11), new(0, 18) })
+        foreach (var end in new CourtPoint[] { new(15, 5), new(-15, 5), new(0, 18), new(19, 18), new(-19, 18) })
+        {
+            var at = start;
+            for (int step = 0; step < 140 && (at-end).Length > .5; step++)
+            {
+                var (x, y) = NbaGoalSpotPicker.SteerToward(at, end);
+                at += new CourtPoint(x, -y);
+                Check(!NbaMidRangeGoal.InKey(at, 2), $"Route {start} to {end} cut through the key at {at}.");
+            }
+            Check((at-end).Length <= .5, $"Stuck on route {start} to {end}.");
+        }
+    }
+
+    private static void TransitionSprint()
+    {
+        var planner = new NbaAutopilotPlanner();
+        NbaAutopilotDecision Run(double s, CourtPoint? me, bool mine = false, int clock = 22) =>
+            planner.Decide(s, NbaAutopilotPhase.OurBall, mine, 0, clock, me, []);
+        CourtPoint back = new(8, 60);
+        Check(!Run(0, back).Sprint, "Sprinted through a camera turn.");
+        Check(Run(.7, back) is { Sprint: true, StickY: > 0, PressCallForPass: true }, "Missing simultaneous sprint and call.");
+        Check(Run(.85, null) is { Sprint: true, StickY: > 0, PressCallForPass: false }, "Lost the short recovery or repeated a pass.");
+        Check(!Run(1.5, null).Sprint, "Blind sprint did not expire.");
+        Check(Run(1.8, back, true) is { Sprint: true, PressCallForPass: false }, "Called for own pass.");
+        Check(!Run(2, null, clock: 24).Sprint && !Run(2.1, null).Sprint, "Sprint crossed clock reset.");
+        Check(!Run(2.4, new(0, 19)).Sprint, "Sprinted into the shot.");
+        Run(3, new(0, 30), true);
+        Check(Run(3.25, new(0, 24), true) is { StickY: < 0, Sprint: false, TriggerAutoGreen: false },
+            "Failed to brake before a running shot into the key.");
+        Check(!Run(4, new(0, 17), true).TriggerAutoGreen, "Insufficient stopping clearance.");
     }
 
     private static void Inbound()
@@ -147,7 +189,7 @@ internal static class AutopilotChecks
     {
         const int width = 640, height = 360;
         var frame = new byte[width * height * 4];
-        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        var session = new NbaLiveAutopilotSession(new(), _ => { }, Lockdown);
         long f = Stopwatch.Frequency;
         // Project right-side clock text from the clocks crop into the Street Kings scoreboard.
         void Clock(long tick, double left, string value) => session.ObserveHud(new(tick,
@@ -192,7 +234,7 @@ internal static class AutopilotChecks
                 }
         }
         Draw(470, 475);
-        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        var session = new NbaLiveAutopilotSession(new(), _ => { }, Lockdown);
         var bar = NbaStaminaBar.Find(frame, w, h, w * 4, null);
         Check(bar is { X: > .49 and < .51 }, "Large marker missed.");
         // Rim and net, but no pose (the user is hidden under another player's box).
@@ -266,7 +308,7 @@ internal static class AutopilotChecks
         Check(Recover() is null, "Plain lettering was mistaken for the star.");
 
         Array.Clear(frame);
-        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        var session = new NbaLiveAutopilotSession(new(), _ => { }, Lockdown);
         long f = Stopwatch.Frequency;
         session.ObserveHud(new(f, new Dictionary<string, VisionTextRegion[]>
         {
@@ -277,7 +319,7 @@ internal static class AutopilotChecks
             session.Analyze(new(new(0, 0, tick, [], 0, "test"), new(0, 0, 1, 1), w, h), frame, stride);
         PartialMarker(270, 82);
         RedWithWhiteBelow(38);
-        Check(NbaCourtView.FindHoop(frame, w, h, stride) is null, "Feedback banner mistaken for a rim.");
+        Check(ProjectedCourt.FindHoop(frame, w, h, stride) is null, "Feedback banner mistaken for a rim.");
         var hold = Observe(f);
         Check(hold is { X: 0, Y: 0, TapButton: 0, Active: false } && hold.Status.Contains("basket")
             && session.ExportStatus().GetProperty("markerX").GetDouble() < .25, "Lost marker during camera turn.");
@@ -295,15 +337,12 @@ internal static class AutopilotChecks
 
     private static void DefenseModesWithoutJerseysOrArrow()
     {
-        var sag = new NbaAutopilotPlanner(defenseMode: NbaAutopilotDefenseMode.SagZone);
-        var sagMove = sag.Decide(1.0, NbaAutopilotPhase.TheirBall, false, 0, 18, new(10, 22), []);
-        Check(sagMove.Action == NbaAutopilotAction.Defend && sagMove.Target == new CourtPoint(0, 10) && sagMove.StickX < 0,
-            $"SagZone did not steer toward paint/high-post anchor: {sagMove}.");
-
-        var onBall = new NbaAutopilotPlanner(defenseMode: NbaAutopilotDefenseMode.BallHandler);
-        var ballMove = onBall.Decide(1.0, NbaAutopilotPhase.TheirBall, false, 0, 18, new(0, 10), [], ballHandler: new(12, 16));
-        Check(ballMove.Action == NbaAutopilotAction.Defend && ballMove.Target!.Value.Across > 5 && ballMove.StickX > 0,
-            $"BallHandler defense did not shade toward ball-handler: {ballMove}.");
+        var planner = new NbaAutopilotPlanner();
+        var move = planner.Decide(1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, [],
+            movement: new("Lockdown", .35, -.55, true));
+        Check(move is { Action: NbaAutopilotAction.Defend, StickX: .35, StickY: -.55 }, "Lost Lockdown movement.");
+        Check(planner.Decide(2, NbaAutopilotPhase.TheirBall, false, 0, 18, null, [],
+            movement: new("Lost", .5, .5, false)).StickX == 0, "Movement without a lock.");
     }
 
     private static void HudAndRematchParsing()
@@ -341,7 +380,7 @@ internal static class AutopilotChecks
     private static void LiveSessionAndOnlineGuard()
     {
         var saved = new List<NbaAutopilotState>();
-        var session = new NbaLiveAutopilotSession(new(1, 0, 2, 2), s => saved.Add(s));
+        var session = new NbaLiveAutopilotSession(new(1, 0, 2, 2), s => saved.Add(s), Lockdown);
         Check(session.HudCrops.Count == 5, $"Expected 5 HUD crops, got {session.HudCrops.Count}.");
 
         // Verify online-mode cue immediately triggers OfflineEligible=false + StopRequired=true.
@@ -353,7 +392,7 @@ internal static class AutopilotChecks
         Check(!onlineStop.OfflineEligible && onlineStop.StopRequired, $"Online cue did not stop session: {onlineStop}");
 
         // Verify confirmed make persists and transitions toward completion.
-        var fresh = new NbaLiveAutopilotSession(new(1, 1, 2, 2), s => saved.Add(s));
+        var fresh = new NbaLiveAutopilotSession(new(1, 1, 2, 2), s => saved.Add(s), Lockdown);
         void FeedHud(long tick, string pts, string? banner = null) => fresh.ObserveHud(new VisionAutopilotHudSample(
             tick, new Dictionary<string, VisionTextRegion[]>
             {
@@ -383,6 +422,16 @@ internal static class AutopilotChecks
         {
             var factory = new Nba2k27AutopilotFactory();
             var plugin = (IVisionAutopilotPlugin)factory.Create(new GamePluginContext(dir.FullName, dir.FullName) { DataDirectory = dir.FullName });
+            try
+            {
+                plugin.CreateAutopilotSession(plugin.ExportAutopilotState());
+                throw new Exception("Started without Lockdown Defender.");
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains("Lockdown Defender")) { }
+            plugin = (IVisionAutopilotPlugin)factory.Create(new GamePluginContext(dir.FullName, dir.FullName)
+            {
+                ResolveMovement = id => id == "nba2k27-lockdown-defender" ? Lockdown : null
+            });
             var updated = plugin.UpdateAutopilotSettings(System.Text.Json.JsonSerializer.SerializeToElement(new
             {
                 midRangeTarget = 300,
@@ -394,6 +443,8 @@ internal static class AutopilotChecks
             }));
             Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && updated.GetProperty("defenseMode").GetString() == "ballHandler",
                 $"Unexpected updated plugin state: {updated}");
+            var delegated = plugin.CreateAutopilotSession(updated);
+            Check(delegated.ExportStatus().GetProperty("defenseMode").GetString() == "ballHandler", "Lost strategy.");
             var resetMid = plugin.ResetAutopilotProgress(System.Text.Json.JsonSerializer.SerializeToElement(new { scope = "midRange" }));
             Check(resetMid.GetProperty("midRangeDone").GetInt32() == 0 && resetMid.GetProperty("threePointDone").GetInt32() == 12,
                 $"Reset midRange failed: {resetMid}");
@@ -407,17 +458,17 @@ internal static class AutopilotChecks
     private static void CourtCalibrationAndFloorGuard()
     {
         // Pitch invariance: shifting hoop.Y and foot.Y together keeps the projected floor distance identical.
-        var c1 = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0)!.Value;
-        var c2 = NbaCourtView.From(new(0.5, 0.28, 0.02), 16.0 / 9.0)!.Value;
+        var c1 = ProjectedCourt.From(new(0.5, 0.20, 0.02), 16.0 / 9.0)!.Value;
+        var c2 = ProjectedCourt.From(new(0.5, 0.28, 0.02), 16.0 / 9.0)!.Value;
         var d1 = c1.OnFloor(0.40, 0.65).Length;
         var d2 = c2.OnFloor(0.40, 0.73).Length;
         Check(Math.Abs(d1 - d2) < 1.5, $"Pitch-invariant projection drifted too far across tilt: {d1:0.00} vs {d2:0.00}");
 
         // Distance scaling clamps cleanly to [MinScale, MaxScale].
-        var low = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 0.1)!.Value;
-        var high = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 5.0)!.Value;
-        Check(Math.Abs(low.DistanceScale - NbaCourtView.MinScale) < 1e-6, $"MinScale clamp failed: {low.DistanceScale}");
-        Check(Math.Abs(high.DistanceScale - NbaCourtView.MaxScale) < 1e-6, $"MaxScale clamp failed: {high.DistanceScale}");
+        var low = ProjectedCourt.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 0.1)!.Value;
+        var high = ProjectedCourt.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 5.0)!.Value;
+        Check(Math.Abs(low.DistanceScale - ProjectedCourt.MinScale) < 1e-6, $"MinScale clamp failed: {low.DistanceScale}");
+        Check(Math.Abs(high.DistanceScale - ProjectedCourt.MaxScale) < 1e-6, $"MaxScale clamp failed: {high.DistanceScale}");
 
         // Distance monotonic with foot Y (lower on screen = farther from hoop).
         Check(c1.OnFloor(0.5, 0.70).Out > c1.OnFloor(0.5, 0.58).Out, "Expected lower foot position to map farther from basket.");
@@ -430,7 +481,7 @@ internal static class AutopilotChecks
         Check(theaterFloor.OnlineModeDetected, "Floor crop did not detect THE THEATER online venue cue.");
 
         // Live 1-shot banner self-calibration updates distanceScale and stays bounded.
-        var session = new NbaLiveAutopilotSession(new(0, 0, 600, 600), _ => { });
+        var session = new NbaLiveAutopilotSession(new(0, 0, 600, 600), _ => { }, Lockdown);
         Check(session.ExportStatus().GetProperty("calibrationSamples").GetInt32() == 0, "Unexpected initial calibration sample count.");
         Check(Math.Abs(session.ExportStatus().GetProperty("distanceScale").GetDouble() - 1.0) < 1e-6, "Unexpected initial distanceScale.");
     }

@@ -1,6 +1,6 @@
 using AccessRelayStudio.Core;
 
-namespace AccessRelay.Nba2k27Autopilot;
+namespace AccessRelayStudio.Packs.Nba2K27;
 
 /// <summary>Detects an orange basketball near a player's left or right wrist.
 /// Runs only on the pose worker thread using reusable scratch buffers.</summary>

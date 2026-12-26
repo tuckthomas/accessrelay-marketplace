@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-lockdown-defender",
   "name": "Lockdown Defender",
-  "description": "Hold a control to guard a nearby matchup or review a recording. Uses the shared NBA 2K27 pose model.",
+  "description": "Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking and movement to Autopilot.",
   "author": "AccessRelay",
   "kind": "plugin",
   "license": "0BSD",
@@ -26,7 +26,7 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Plugin.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 25
+    "contractVersion": 27
   },
   "assets": {
     "uiDir": "dist/ui",

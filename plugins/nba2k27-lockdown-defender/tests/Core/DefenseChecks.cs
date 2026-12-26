@@ -13,8 +13,17 @@ internal static class DefenseChecks
         Floor();
         FindsHoop();
         FindsBar();
+        SubjectLock();
+        BaselineRecovery();
         Live();
         Choices();
+        var sag = new CoordinatedDefense(false);
+        Check(sag.Move(2.2, new(8, 20), null).X < 0, "Paint coverage.");
+        Check(sag.Move(2.4, null, null).X < 0, "Brief defensive occlusion.");
+        Check(!sag.Move(2.7, null, null).Tracked, "Expired defensive position.");
+        sag.Reset();
+        Check(!sag.Move(2.3, null, null).Tracked, "Position crossed possessions.");
+        Check(new CoordinatedDefense(true).Move(1, new(0, 10), new(12, 16)).X > 0, "Ball handler coverage.");
         double drive = Guard(Drive, 1.8), cross = Guard(Crossover, 2.4);
         Check(drive > .95, $"A straight drive got past the plan ({drive:P0}).");
         // A hard change of direction still wins some ground. This only guards against getting worse.
@@ -179,6 +188,55 @@ internal static class DefenseChecks
         }
     }
 
+    private static void BaselineRecovery()
+    {
+        var defense = new CoordinatedDefense(false);
+        var pixels = Blank();
+        Fill(pixels, 1266, 196, 28, 6, (210, 60, 50));
+        Fill(pixels, 1268, 202, 24, 20, (210, 210, 210));
+        VisionSceneInput Scene(double s) => new(new(0, 0, (long)(s * Stopwatch.Frequency), [], 0, "test"),
+            new(0, 0, 1, 1), W, H);
+        defense.ObserveSubject(Scene(1), new(.51, .86), true);
+        defense.Reset();
+        var move = defense.Analyze(Scene(2), pixels, W * 4);
+        Check(move is { Sprint: true, Y: 1, X: 0 } && defense.WorldPosition is null,
+            "Expected a bounded defensive recovery without fabricating a position.");
+        Check(!defense.Analyze(Scene(3), pixels, W * 4).Sprint, "Return sprint exceeded its limit.");
+        defense.Reset();
+        Check(!defense.Analyze(Scene(3.1), pixels, W * 4).Sprint, "Reused the previous inbound.");
+        defense.ObserveSubject(Scene(4), new(.51, .86), true);
+        defense.Reset();
+        Array.Clear(pixels);
+        Check(!defense.Analyze(Scene(5), pixels, W * 4).Sprint, "Sprinted without the far basket.");
+    }
+
+    private static void SubjectLock()
+    {
+        var lockOn = new ControlledPlayer();
+        var mine = Pose(new(0, 15));
+        var other = Pose(new(9, 15));
+        var pixels = Blank();
+        var marker = new VisionPoint(mine.Bounds.Left + mine.Bounds.Width / 2, mine.Bounds.Top + mine.Bounds.Height + .025);
+        VisionPersonPose? Observe(double seconds, VisionPoint? bar, params VisionPersonPose[] people) =>
+            lockOn.Observe(new(new(0, 0, (long)(seconds * Stopwatch.Frequency), people, 0, "test"), new(0, 0, 1, 1), W, H)
+                { Pixels = pixels, Width = W, Height = H, Stride = W * 4 }, bar);
+        Observe(0, marker, mine);
+        Observe(.1, marker, mine);
+        Check(Observe(.2, null, mine) is null, "Trusted a weak identity.");
+        Observe(.3, marker, mine);
+        lockOn.ResetMotion();
+        Check(lockOn.Observe(new(new(0, 0, (long)(.45 * Stopwatch.Frequency), [mine], 0, "test"),
+            new(0, 0, 1, 1), W, H) { Pixels = pixels, Width = W, Height = H, Stride = W * 4 },
+            null, marker.X - .22) is null, "Jumped to a distant player during baseline recovery.");
+        Check(Observe(.5, null, mine, other) is null, "Selected a lookalike after a camera cut.");
+        Check(Observe(.6, null, mine) == mine, "Failed to retain a confirmed player.");
+        Fill(pixels, 0, 0, W, H, (230, 25, 10));
+        Check(Observe(5, marker, mine) is null, "One conflicting observation replaced the lock.");
+        Fill(pixels, 0, 0, W, H, (130, 120, 90));
+        Check(Observe(6, null, mine) == mine, "Lost confirmed identity after a camera cut.");
+        Check(Observe(20, null, mine) is null, "Used an expired appearance.");
+    }
+
     private static void Live()
     {
         var tracker = new LiveDefense(new());
@@ -200,7 +258,12 @@ internal static class DefenseChecks
         VisionMovementDecision move = default;
         for (int i = 0; i < 6; i++) move = Step(i, true);
         Check(move.Tracked && move.X > 0 && Math.Abs(move.X) <= .85, $"Live defense did not follow its matchup: {move}");
-        Check(!Step(6, false).Tracked && !Step(7, true).Tracked, "Lost players moved the stick again without a new hold.");
+        Fill(pixels, x+45, y, 30, 6, (0, 0, 0));
+        Check(Step(6, true) is { Tracked: false, X: 0, Y: 0, ReleaseRequired: false },
+            "Brief cap occlusion should pause movement while the matchup is still visible.");
+        Fill(pixels, x+45, y, 30, 6, (60, 170, 180));
+        Check(Step(7, true).Tracked, "Did not recover the visible matchup.");
+        Check(!Step(8, false).Tracked && !Step(9, true).Tracked, "Lost players moved the stick again without a new hold.");
         Console.WriteLine("SUCCESS live HUD, pose consumption, stick direction and lock loss.");
     }
 
