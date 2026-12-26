@@ -1,6 +1,6 @@
 {
   "name": "@accessrelay/plugin-nba2k27-quick-stop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {

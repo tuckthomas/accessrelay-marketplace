@@ -11,8 +11,11 @@ public sealed class QuickStopFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new QuickStopWorkspace();
 }
 
-internal sealed class QuickStopWorkspace : IVisionGamePlugin
+internal sealed class QuickStopWorkspace : IVisionGamePlugin, IControllerPoseProvider
 {
+    public IControllerPoseSignal? CreateSignal(string actionId) =>
+        actionId == "auto-quick-stop" ? new BallHandSignal() : null;
+
     private const string Prefix = "Quick Stop · ";
     public string Id => "nba2k27-quick-stop";
     public string Name => "Quick Stop";

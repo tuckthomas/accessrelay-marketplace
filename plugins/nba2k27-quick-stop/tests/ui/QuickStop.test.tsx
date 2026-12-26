@@ -44,7 +44,7 @@ function open({ scripts = [], bindings = [], live = {}, status = {}, settings = 
       return { message: 'Saved' };
     });
     const state = {
-      activeProfile: { ...active, luaScripts: active.luaScripts.map(({ id, name }: any) => ({ id, name })) },
+      activeProfile: { ...active, luaScripts: active.luaScripts.map(({ id, name, addOnSteps }: any) => ({ id, name, addOnSteps })) },
       controls: active.bindings.map((item: any) => ({ id: item.control, label: names[item.control] })),
     };
     return <GameAddonPage state={{ ...vision, settings }} status={status} command={visionCommand} controller={{ state, status: live, command }}
@@ -56,14 +56,16 @@ function open({ scripts = [], bindings = [], live = {}, status = {}, settings = 
 
 const script = (file: string, more = {}) => ({ id: move(file).id, name: 'Quick Stop · ' + move(file).label, source: move(file).source, tuning: {}, ...more });
 
-it('renders only Auto Quick Stop and L2 / LT Quick Stop and directs assignment to Controller page', () => {
+it('renders all four Quick Stop actions and directs assignment to Controller page', () => {
   open();
   expect(screen.getByText(/2K bans accounts/)).toBeTruthy();
   expect(screen.getByText('Auto Quick Stop')).toBeTruthy();
   expect(screen.getByText('L2 / LT Quick Stop')).toBeTruthy();
   expect(screen.queryByText('Insta-Stop & Shoot')).toBeNull();
   expect(screen.getByText(/Controller → Button mapping/)).toBeTruthy();
-  expect(screen.getAllByText('Assign on Controller page')).toHaveLength(2);
+  expect(screen.getByText('Auto Quick Stop (Ball Right Hand)')).toBeTruthy();
+  expect(screen.getByText('Auto Quick Stop (Ball Left Hand)')).toBeTruthy();
+  expect(screen.getAllByText('Assign on Controller page')).toHaveLength(4);
   expect(screen.getByLabelText('Auto flick length (ms)')).toHaveProperty('disabled', true);
 });
 
@@ -87,4 +89,12 @@ it('shows read-only Controller assignment badges and saves updated timings', asy
   const l2 = profile.luaScripts.find((item: any) => item.id === move('l2-quick-stop').id);
   expect(auto.tuning).toMatchObject({ 'flick-ms': 55, 'l2-tap-ms': 60, 'settle-ms': 50 });
   expect(l2.tuning).toMatchObject({ 'flick-ms': 55, 'l2-tap-ms': 60, 'settle-ms': 50 });
+});
+
+it('shows the mapped paddle for an action inside a saved chain', async () => {
+  open({ scripts: [{ id: 'chain', name: 'Combined', tuning: {}, addOnSteps: [
+    { pluginId: 'nba2k27-quick-stop', actionId: 'auto-quick-stop' },
+  ] }], bindings: [binding('largeLeft', 'chain')] });
+  expect(screen.getByText('Lower left paddle')).toBeTruthy();
+  await waitFor(() => expect(screen.getByLabelText('Auto flick length (ms)')).toHaveProperty('disabled', false));
 });

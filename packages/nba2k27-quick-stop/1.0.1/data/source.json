@@ -1,0 +1,23 @@
+{
+  "plugin": "plugins/nba2k27-quick-stop",
+  "contractVersion": 23,
+  "sources": {
+    "plugins/nba2k27-quick-stop/accessrelay.quickstop.csproj": "caf5d5da0874b41b785f52155293d241aa56f7e3da5094e98b80dfb4145a4549",
+    "plugins/nba2k27-quick-stop/build-ui.mjs": "046d2239f198747ec04475bbfb8ad5334a73681a943b871cd33aac04c3121eaf",
+    "plugins/nba2k27-quick-stop/package.json": "51c536505c90f1b7bb965402f555d07b60b9735574f54e7809e153507d83ffd9",
+    "plugins/nba2k27-quick-stop/quick-stop/auto-quick-stop-left.lua": "364a0cc3afbd1772bd5e7e9fc04ce9ac6e357eb9f52d78bb4c7d4e70bd6de246",
+    "plugins/nba2k27-quick-stop/quick-stop/auto-quick-stop-right.lua": "659e9c067fdfc033a5188f742a8d06631e661ad4b5b24e151db436b73cd016df",
+    "plugins/nba2k27-quick-stop/quick-stop/auto-quick-stop.lua": "bd2f301a1ac4f2f77c399a3728307ea10e822a0e5711a828cd0af78240e80d49",
+    "plugins/nba2k27-quick-stop/quick-stop/l2-quick-stop.lua": "4e11bdeda5cd32ca65f95440a47fbdefb4eaf2937872f290d984d91f5463ceed",
+    "plugins/nba2k27-quick-stop/quick-stop/moves.json": "790e3a38f4c090e7a314be0bab19d7cc98119594ff0def99add182d794dfd91c",
+    "plugins/nba2k27-quick-stop/src/BallHandSignal.cs": "d606b1307927f68bc43511af3763eca0207f353dfc16321db047f632f8a08eb1",
+    "plugins/nba2k27-quick-stop/src/QuickStopPlugin.cs": "3481677fe562c57e8ba1109a30eb346c4c3468f62b79a9abed73b3dd9248e3a4",
+    "plugins/nba2k27-quick-stop/training/Check-QuickStop.py": "3f692fe1802e4b1692d414b1bea25fd8e5febd4e549df6b1a282facbe8f7c6cf",
+    "plugins/nba2k27-quick-stop/ui/host.ts": "3c39f38ecd12be54c956190e966585df5a53f95402168893f59071f01e4053f3",
+    "plugins/nba2k27-quick-stop/ui/index.ts": "0d9b0e2ef6f38f7e70b82af47c20fa72835215dd3e9ff3f272c6d5f886991210",
+    "plugins/nba2k27-quick-stop/ui/pluginStyles.ts": "1d114657d3b01a62b18490ba986638033cf271f02466a28fd47dddc7c75372e5",
+    "plugins/nba2k27-quick-stop/ui/QuickStop.tsx": "c9d725cb0defdabd415a13d1fa3352d160c88d9d93dd8d355de0771fde36f382",
+    "plugins/nba2k27-quick-stop/ui/quickStopScripts.d.ts": "1a3cb8f194cf33f849be4b66341fe4702a511d02f44bf21e91e0b859b44064a8",
+    "plugins/nba2k27-quick-stop/ui/VisionWorkspace.tsx": "1a03b1ff19d9ecdba4d6612c3ee6be4d9b64e366e2a341037a3ede55ebf23abc"
+  }
+}

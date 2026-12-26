@@ -5,7 +5,21 @@
       "id": "7a4e1c01-27aa-4c0b-8b1d-000000000001",
       "label": "Auto Quick Stop",
       "mode": "auto",
-      "hint": "Kills sprint and movement, fires a micro-flick opposite your travel direction, and plants your feet."
+      "hint": "Uses Pose Tracking to flick opposite the ball hand. Uses the fallback hand if tracking is unavailable or stale."
+    },
+    {
+      "file": "auto-quick-stop-right",
+      "id": "7a4e1c03-27aa-4c0b-8b1d-000000000003",
+      "label": "Auto Quick Stop (Ball Right Hand)",
+      "mode": "auto",
+      "hint": "Always flicks the right stick left, regardless of movement or tracking."
+    },
+    {
+      "file": "auto-quick-stop-left",
+      "id": "7a4e1c04-27aa-4c0b-8b1d-000000000004",
+      "label": "Auto Quick Stop (Ball Left Hand)",
+      "mode": "auto",
+      "hint": "Always flicks the right stick right, regardless of movement or tracking."
     },
     {
       "file": "l2-quick-stop",
@@ -21,20 +35,11 @@
     { "id": "settle-ms", "label": "Feet settle pause (ms)", "default": 45, "minimum": 0, "maximum": 150, "step": 5 },
     {
       "id": "ball-hand",
-      "label": "Default ball hand",
+      "label": "Fallback ball hand",
       "default": 1,
       "choices": [
         { "label": "Right", "value": 1 },
         { "label": "Left", "value": -1 }
-      ]
-    },
-    {
-      "id": "use-left-stick",
-      "label": "Left stick picks direction",
-      "default": 1,
-      "choices": [
-        { "label": "On", "value": 1 },
-        { "label": "Off", "value": 0 }
       ]
     }
   ]

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-quick-stop",
+  "version": "1.0.1",
+  "name": "Quick Stop",
+  "description": "Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in Script Builder or Controller. Intended for offline practice. Input scripts carry an account ban risk.",
+  "license": "0BSD",
+  "gameId": "nba2k27-quick-stop",
+  "gameName": "NBA 2K27",
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.quickstop.dll",
+    "factory": "AccessRelay.QuickStop.QuickStopFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-QuickStop.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 23
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.quickstop.dll",
+      "kind": "runtime",
+      "bytes": 18432,
+      "sha256": "5519e1385aa12a184f90b8218bce0bba5dab0e59119487c30706539970147534"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1634,
+      "sha256": "bab42d2d20192f631c95f764ee99f7c93f7ccfc866245101ed80c4e942ff2d3c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 185,
+      "sha256": "580143472d012d1ce21c00b5d84b3342be614e154dde6981ec8c0d68902fcd88"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 1301,
+      "sha256": "1d114657d3b01a62b18490ba986638033cf271f02466a28fd47dddc7c75372e5"
+    },
+    {
+      "path": "ui/QuickStop.js",
+      "kind": "ui",
+      "bytes": 8052,
+      "sha256": "3ab72038cd96babd839088b11d7d8b3a2a386cb382328457191ded396b5259b8"
+    },
+    {
+      "path": "ui/quickStopScripts.js",
+      "kind": "ui",
+      "bytes": 4050,
+      "sha256": "c9eb93cbbb7ff3c45cea0cd23a5acbae657f11fad0c416ebe72b8e99178fbca6"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 456,
+      "sha256": "e98f9a5dd2c4517b90811e72ba1836899db6f37c532a7f9d1d9f0c23b59fa638"
+    },
+    {
+      "path": "training/Check-QuickStop.py",
+      "kind": "workflow",
+      "bytes": 910,
+      "sha256": "3f692fe1802e4b1692d414b1bea25fd8e5febd4e549df6b1a282facbe8f7c6cf"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 2213,
+      "sha256": "ec5f6ba7777fc5e97ad2c06d6c5c28132463a2e57c4da815760215e5f6ac9e5c"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

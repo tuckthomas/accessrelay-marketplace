@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-quick-stop",
   "name": "Quick Stop",
-  "description": "Exposes Auto Quick Stop and L2 / LT Quick Stop scripts to Studio's Controller page so you can assign them to any button or paddle. Intended for offline practice. Input scripts carry an account ban risk.",
+  "description": "Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in Script Builder or Controller. Intended for offline practice. Input scripts carry an account ban risk.",
   "author": "AccessRelay",
   "kind": "plugin",
   "license": "0BSD",

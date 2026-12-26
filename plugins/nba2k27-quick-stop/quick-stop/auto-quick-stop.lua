@@ -1,16 +1,13 @@
--- Auto Quick Stop: kill sprint & movement, micro-flick Right Stick opposite travel direction, settle feet.
-local steer = input.axis("LeftX")
-local dir = tuning.get("ball-hand")
-if tuning.get("use-left-stick") == 1 and math.abs(steer) >= 25 then
-    dir = steer > 0 and 1 or -1
-end
+-- Snapshot the latest possession estimate once, before moving either stick.
+local dir = input.signal("nba2k27-quick-stop")
+if dir == 0 then dir = tuning.get("ball-hand") end
 
 -- Kill sprint and movement momentum immediately.
 output.axis("RightTrigger", 0)
 output.axis("LeftX", 0)
 output.axis("LeftY", 0)
 
--- Micro-flick opposite the ball/travel direction to trigger the quick-stop animation.
+-- Micro-flick opposite the ball hand to trigger the quick-stop animation.
 output.axis("RightX", -100 * dir)
 output.axis("RightY", 0)
 wait(tuning.get("flick-ms"))

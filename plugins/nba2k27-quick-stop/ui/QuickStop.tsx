@@ -46,7 +46,10 @@ function QuickStopEditor({ controller, profile, status: vision }: Page & { profi
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  const present = scripts.map(script => script.id).filter(managed);
+  const usesMove = (script: any, move: QuickStopMove) => script?.id === move.id ||
+    script?.addOnSteps?.some((step: any) => step.pluginId === 'nba2k27-quick-stop' && step.actionId === move.file);
+  const present = [...scripts.filter(script => managed(script.id)),
+    ...scripts.filter(script => !managed(script.id) && moves.some(move => usesMove(script, move)))].map(script => script.id);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
@@ -62,7 +65,7 @@ function QuickStopEditor({ controller, profile, status: vision }: Page & { profi
   const controls: any[] = state.controls || [];
   const controlLabel = (id: string): string => controls.find(control => control.id === id)?.label ?? id;
   const buttonsFor = (id: string) => bindings
-    .filter(item => item.enabled !== false && item.script === 'lua' && item.luaScriptId === id)
+    .filter(item => item.enabled !== false && item.script === 'lua' && moves.some(move => move.id === id && usesMove(scripts.find(script => script.id === item.luaScriptId), move)))
     .map(item => controlLabel(item.control));
 
   const values = { ...defaults, ...loaded?.tuning, ...changes };
@@ -121,7 +124,7 @@ function QuickStopEditor({ controller, profile, status: vision }: Page & { profi
 
     <Card title="Timing settings" description="Shared micro-timings for the quick-stop scripts in this controller profile.">
       <div className="stack">
-        {!inUse && <StatusText>Assign Auto Quick Stop or L2 / LT Quick Stop on the Controller page first to tune its timings.</StatusText>}
+        {!inUse && <StatusText>Assign a Quick Stop action in Controller or save a macro with it in Script Builder to tune timings.</StatusText>}
         <div className="form-grid">
           {settings.map(item => <Field key={item.id} label={item.label} valueText={item.choices ? undefined : `${values[item.id]} ms`}>
             {item.choices

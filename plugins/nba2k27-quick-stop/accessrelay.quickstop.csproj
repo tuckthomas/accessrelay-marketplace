@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>accessrelay.quickstop</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -11,7 +11,7 @@
   <ItemGroup>
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="quick-stop/moves.json" LogicalName="QuickStop.moves.json" />
-    <EmbeddedResource Include="quick-stop/auto-quick-stop.lua" LogicalName="QuickStop.auto-quick-stop.lua" />
+    <EmbeddedResource Include="quick-stop/auto-quick-stop*.lua" LogicalName="QuickStop.%(Filename).lua" />
     <EmbeddedResource Include="quick-stop/l2-quick-stop.lua" LogicalName="QuickStop.l2-quick-stop.lua" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <InternalsVisibleTo Include="AccessRelay.PluginVerification" />
