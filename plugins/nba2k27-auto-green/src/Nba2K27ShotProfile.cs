@@ -179,6 +179,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => ResolveMeter(settings);
     JsonElement IVisionCaptureProfile.ConfigureLiveAssistance(VisionSettings current, JsonElement proposed)
     {
+        if (proposed.TryGetProperty("copyCalibration", out var copy))
+            return CopyCalibration(current, copy);
         var previous = NbaMeterSettings.Read(current);
         var edited = NbaMeterSettings.Parse(proposed);
         bool Has(string name) => proposed.EnumerateObject().Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -222,6 +224,37 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         }
         return edited.LogControlChanges(previous).Export();
     }
+    private JsonElement CopyCalibration(VisionSettings current, JsonElement request)
+    {
+        string Mode(string field) => Nba2K27GameModes.Normalize(request.GetProperty(field).GetString())
+            ?? throw new InvalidDataException("Choose a supported game mode.");
+        string from = Mode("from"), to = Mode("to");
+        bool timing = request.GetProperty("timing").GetBoolean(), tempo = request.GetProperty("tempo").GetBoolean();
+        if (from == to || !(timing || tempo)) throw new InvalidDataException("Choose two different modes and a setting to copy.");
+        var meter = ResolveMeter(current);
+        var source = meter with { GameMode = from };
+        var destination = meter with { GameMode = to };
+        string sourceKey = source.Key(this, current), destinationKey = destination.Key(this, current);
+        double? saved = current.FeedbackTimingCorrections?.TryGetValue(sourceKey, out var exact) == true
+            ? exact : source.Baseline?.TimingMs;
+        if (!saved.HasValue && !source.VariedStroke &&
+            SharedGameSettings?.ModeShotTimings?.GetValueOrDefault(from)?.TryGetValue(source.ShotGroupKey(this, current), out var clean) == true)
+            saved = clean;
+        if (!saved.HasValue) throw new InvalidDataException("Choose a mode calibrated for this shot profile.");
+
+        double release = timing ? saved.Value : InitialCorrectionForMode(destination, current, destinationKey) ?? current.CorrectionMs;
+        double offset = current.FeedbackTempoCorrection(tempo ? sourceKey : destinationKey, true) - current.TempoCorrectionMs
+            + ((tempo ? source : destination).Baseline?.TempoMs ?? 0);
+        var baselines = meter.Baselines is null ? new Dictionary<string, NbaModeBaseline>() : new(meter.Baselines);
+        baselines[to] = new(release, offset) { CopyId = Guid.NewGuid() };
+        var updated = meter with { Baselines = baselines };
+        var preset = meter.TimingPresets?.GetValueOrDefault(timing ? sourceKey : destinationKey);
+        if (preset is not null)
+            updated = updated.WithTimingPreset((updated with { GameMode = to }).Key(this, current), preset);
+        updated.Validate();
+        return updated.Export();
+    }
+
     public JsonElement ConfigureFeedbackPreferences(VisionSettings current, JsonElement preferences)
     {
         if (preferences.ValueKind != JsonValueKind.Object || !preferences.EnumerateObject().Any())

@@ -16,7 +16,10 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     private static string ModeIcon(Nba2K27GameMode mode)
     {
-        using var stream = typeof(Nba2K27GameModes).Assembly.GetManifestResourceStream($"Modes.{mode.Id}.png");
+        var assembly = typeof(Nba2K27GameModes).Assembly;
+        string icon = mode.TeamSize == 1 ? mode.Id + "-1v1" : mode.Id;
+        using var stream = assembly.GetManifestResourceStream($"Modes.{icon}.png")
+            ?? (mode.Venue is null ? null : assembly.GetManifestResourceStream($"Modes.{mode.Venue}.png"));
         if (stream is null) return mode.IconGeometry;
         byte[] bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);

@@ -793,6 +793,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         NbaShotVariation variation, double lobbyLatencyBiasMs, string? gameMode, bool contested) => new
     {
         timestampUtc = DateTimeOffset.UtcNow, gameMode, contested,
+        venue = Nba2K27GameModes.Find(gameMode)?.Venue ?? gameMode,
+        teamSize = Nba2K27GameModes.Find(gameMode)?.TeamSize,
         actualReleaseFromPressMs = receipt.TriggerSample is { } physical && receipt.ActualAnchorTimestamp > physical.Timestamp
             ? Stopwatch.GetElapsedTime(physical.Timestamp, receipt.ActualAnchorTimestamp).TotalMilliseconds : (double?)null,
         autoTuneEnabled,

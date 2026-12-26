@@ -8,12 +8,24 @@ internal sealed record Nba2K27GameMode(
     string Description,
     string IconGeometry,
     // The text under the controlled player is the build's Last Name, not the gamertag.
-    bool ShowsLastName = false);
+    bool ShowsLastName = false,
+    string? Venue = null,
+    int? TeamSize = null);
 
 /// <summary>Catalog of NBA 2K27 shooting environments so latency/mode baselines stay separate from jump-shot settings.</summary>
 internal static class Nba2K27GameModes
 {
     internal const string DefaultId = "mycareer";
+
+    // Existing venue keys keep the original 1v1 calibration and feedback history.
+    internal static string FormatId(string venue, int size) => size == 1 ? venue : $"{venue}-{size}v{size}";
+
+    private static IEnumerable<Nba2K27GameMode> Formats(string venue, string label, string icon)
+    {
+        for (int size = 1; size <= 3; size++)
+            yield return new(FormatId(venue, size), $"{label} {size}v{size}", true, true,
+                $"{size}v{size} matchmaking in {label}.", icon, Venue: venue, TeamSize: size);
+    }
 
     internal static IReadOnlyList<Nba2K27GameMode> All { get; } =
     [
@@ -32,8 +44,7 @@ internal static class Nba2K27GameModes
         new("crew-hq", "CrewHQ", true, false,
             "Squad headquarters practice and crew home courts.",
             "M12,3 L20,6.2 V12.2 C20,17 16.5,20 12,22 C7.5,20 4,17 4,12.2 V6.2 Z M15,9.5 A3.5,3.5 0 1 0 15,14.5"),
-        new("theater", "Theater", true, true,
-            "Casual 3v3 rotating-modifier outdoor matchmaking venue.",
+        .. Formats("theater", "The Theater",
             "M3,10 A9,6.5 0 0 1 21,10 V19 H3 Z M6,10 H18 M8.5,13 V17 M12,13 V17 M15.5,13 V17"),
         new("park", "Park", true, false,
             "Open City park courts.",
@@ -50,13 +61,21 @@ internal static class Nba2K27GameModes
         new("starting-5", "Starting 5", true, true,
             "5v5 online matchmaking with a full squad.",
             "M12,3 A2,2 0 1 1 11.99,3 Z M5,8 A2,2 0 1 1 4.99,8 Z M19,8 A2,2 0 1 1 18.99,8 Z M8,16 A2,2 0 1 1 7.99,16 Z M16,16 A2,2 0 1 1 15.99,16 Z", ShowsLastName: true),
-        new("proving-grounds", "Proving Grounds", true, true,
-            "Ranked 1v1–5v5 competitive arena with strict green windows.",
+        .. Formats("proving-grounds", "Proving Grounds",
             "M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7"),
     ];
 
     private static readonly Dictionary<string, Nba2K27GameMode> ById =
         All.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+
+    static Nba2K27GameModes()
+    {
+        foreach (var mode in All.Where(m => m.TeamSize.HasValue))
+        {
+            ById[mode.Label] = mode;
+            if (mode.TeamSize == 1) ById[mode.Venue + "-1v1"] = mode;
+        }
+    }
 
     internal static string DefaultFor(bool isOnline) => isOnline ? "theater" : DefaultId;
 

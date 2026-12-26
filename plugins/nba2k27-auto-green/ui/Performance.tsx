@@ -82,13 +82,24 @@ export function download(name:string, content:string, type='application/json') {
   a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 export function csv(shots:Shot[]) {
-  const keys=['timestampUtc','profileName','profileId','gameMode','runId','sessionGeneration','receiptId','timing','tempo','coverage','distance','pingMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs','nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message'];
+  const keys=['timestampUtc','profileName','profileId','gameMode','venue','teamSize','configurationKey','runId','sessionGeneration','receiptId',
+    'timing','tempo','coverage','distance','pingMs','pingSource','streamJitterMs','streamDecodeMs','streamDelayAdjustmentMs',
+    'lobbyLatencyBiasMs','sessionOffsetMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs',
+    'nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message'];
   const cell=(v:any)=> {
     const raw=String(v??'');
     const safe=typeof v==='string' && /^\s*[=+@-]/.test(raw) ? "'"+raw : raw;
     return '"'+safe.replaceAll('"','""')+'"';
   };
-  return [keys.join(','), ...shots.map(s=>keys.map(k=>cell(k==='pingMs'?ping(s):s[k])).join(','))].join('\r\n');
+  return [keys.join(','), ...shots.map(s=>{
+    const mode = findGameMode(s.gameMode);
+    const direct = s.streamTelemetry?.direct;
+    const row: Shot = { ...s, venue: s.venue ?? mode?.venue ?? s.gameMode,
+      teamSize: s.teamSize ?? mode?.teamSize, pingMs: ping(s),
+      pingSource: finite(s.streamTelemetry?.latest?.pingMs) ? 'Stream telemetry' : direct?.rttSource,
+      streamJitterMs: direct?.jitterMs, streamDecodeMs: direct?.decodeMs };
+    return keys.map(k=>cell(row[k])).join(',');
+  })].join('\r\n');
 }
 
 export function Dashboard(props:VisionWorkspaceProps & {checks:[string,boolean][]}) {

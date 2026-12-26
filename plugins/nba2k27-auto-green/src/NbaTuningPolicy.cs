@@ -1,6 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-internal sealed record NbaModeBaseline(double TimingMs, double TempoMs);
+internal sealed record NbaModeBaseline(double TimingMs, double TempoMs)
+{
+    // A replacement must not resurrect a previous correction for identical baseline values.
+    // Omit the new field on existing calibrations to preserve their configuration keys.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CopyId { get; init; }
+}
 
 internal sealed record NbaTuningPolicy
 {

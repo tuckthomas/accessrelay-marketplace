@@ -8,6 +8,11 @@ import {differences, policyValid, snapshot, validTransfer} from '../../dist/ui/P
 afterEach(()=>{cleanup();localStorage.clear();});
 const shot={runId:'r',profileId:'p',gameMode:'theater',configurationKey:'cfg',feedbackEligible:true,timing:'early',tempo:'fast',shotType:'rhythm',coverage:'Open'};
 const sample=Array.from({length:10},(_,i)=>({...shot,receiptId:i,timestampUtc:new Date(Date.now()+i+10000).toISOString()}));
+it('keeps venue, team size and stream measurements together for latency analysis',()=>{
+  const [header,line]=csv([{...shot,gameMode:'proving-grounds-2v2',streamTelemetry:{direct:{rttMs:3,rttSource:'LAN',jitterMs:1,decodeMs:4}}}]).split('\r\n');
+  const row=Object.fromEntries(header.split(',').map((key,i)=>[key,line.split(',')[i].slice(1,-1)]));
+  expect(row).toMatchObject({venue:'proving-grounds',teamSize:'2',pingMs:'3',pingSource:'LAN',streamJitterMs:'1',streamDecodeMs:'4'});
+});
 it('excludes duplicates, manual reviews, contests, interruptions and stale stream samples',()=>{
   expect(unify([...sample,sample[0],{...shot,manualReview:true}])).toHaveLength(10);
   for(const reason of [{coverage:'Tight'},{contested:true},{feedbackEligible:false},{usedCaptureGapTiming:true},{cancellationReason:'stale'},{streamTelemetry:{canAdapt:false}},{strokeClamped:true},{tempo:'invalid'}])

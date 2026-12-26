@@ -1,6 +1,7 @@
 import {React,useEffect,useState,Button,Card,Disclosure,Field,Input,Notice,Select,SelectOption,StatusText,Toggle,hasUnsavedChanges,type VisionWorkspaceProps} from './host.js';
-import {GAME_MODES,initialConfig,initialTiming,meterArguments} from './ShotProfile.js';
-import {download,ms,finite} from './Performance.js';
+import {initialConfig,initialTiming,meterArguments} from './ShotProfile.js';
+import {CopyCalibration} from './GameModes.js';
+import {download,finite} from './Performance.js';
 import {pickFiles} from './Review.js';
 
 const historyKey='nba2k27-auto-green.versions.1';
@@ -87,18 +88,13 @@ function Comparison({before,after}:{before:Version;after:Version}){
 export function ProfileManager({state={},status,command,list,error,busy,setBusy}:VisionWorkspaceProps & {list:Version[];error:string;busy:boolean;setBusy:(v:boolean)=>void}){
   const [opened,expand]=useState(false);
   const [choice,choose]=useState(''),[message,note]=useState(''),[pending,preview]=useState<Version|null>(null);
-  const [source,from]=useState(''),[target,to]=useState(''),[timing,copyTime]=useState(true),[tempo,copyTempo]=useState(true);
   const s=status??state.status??{},profile=state.selectedProfile,active=s.session?.running||s.stopping||s.diagnosticRecording?.isRecording;
-  const now=snapshot(state),cfg=initialConfig(state.settings,state.assistance),baselines=cfg.baselines??{};
+  const now=snapshot(state),cfg=initialConfig(state.settings,state.assistance);
   const prior=list.filter(v=>v.profile.id===profile?.id);
   const saved=list.filter(v=>v!==prior[0]);
   const unvisited=(state.profiles??[]).filter((p:any)=>p.id!==profile?.id&&!list.some(v=>v.profile.id===p.id));
   const comparisons=[...saved,...unvisited.map((p:any,i:number)=>({profile:p,time:-1-i,source:'Profile only',controls:now.controls}))];
   const other=comparisons.find((v:Version)=>String(v.time)===choice);
-  const available=GAME_MODES.filter(m=>baselines[m.id]||finite(state.assistance?.gameSettings?.modeTimingOffsets?.[m.id]));
-  const origin=baselines[source]??{timingMs:state.assistance?.gameSettings?.modeTimingOffsets?.[source],tempoMs:0};
-  const destination=baselines[target]??{timingMs:state.assistance?.gameSettings?.modeTimingOffsets?.[target]??0,tempoMs:0};
-  const copied={...destination,...(timing?{timingMs:origin.timingMs}:{}),...(tempo?{tempoMs:origin.tempoMs}:{})};
   async function run(task:()=>Promise<void>){
     if(hasUnsavedChanges()){note('Save or discard the shot profile edits first.');return;}
     setBusy(true);note('');
@@ -161,18 +157,7 @@ export function ProfileManager({state={},status,command,list,error,busy,setBusy}
         <StatusText>See Analytics for each recorded Auto-Tune and manual review adjustment.</StatusText>
       </Disclosure>
       <Disclosure title="Copy game mode calibration">
-        {!available.length?<StatusText>Calibrate a mode or record a learned mode baseline first.</StatusText>:<>
-          <div className="meter-game-grid">
-            <Field label="Copy from mode"><Select value={source||'*'} onValueChange={from}><SelectOption value="*">Choose source</SelectOption>{available.map(m=><SelectOption key={m.id} value={m.id}>{m.label}</SelectOption>)}</Select></Field>
-            <Field label="Copy to mode"><Select value={target||'*'} onValueChange={to}><SelectOption value="*">Choose destination</SelectOption>{GAME_MODES.map(m=><SelectOption key={m.id} value={m.id}>{m.label}</SelectOption>)}</Select></Field>
-          </div>
-          <Toggle label="Copy release timing" checked={timing} onChange={copyTime}/>
-          <Toggle label="Copy tempo offset" checked={tempo} onChange={copyTempo}/>
-          {source&&target&&<StatusText>Timing {ms(destination.timingMs)} → {ms(copied.timingMs)} · Tempo {ms(destination.tempoMs)} → {ms(copied.tempoMs)}</StatusText>}
-          <Button disabled={busy||!!active||!finite(origin.timingMs)||!GAME_MODES.some(m=>m.id===target)||source===target||(!timing&&!tempo)} onClick={()=>void run(async()=>{
-            await command('signalConfigure',{...meterArguments({...cfg,baselines:{...baselines,[target]:copied}},initialTiming(state.settings)),restart:false});note('Mode calibration copied.');
-          })}>Copy selected settings</Button>
-        </>}
+        <CopyCalibration key={profile?.id} state={state} status={s} command={command} />
       </Disclosure>
     </>}
     {message&&<StatusText live>{message}</StatusText>}

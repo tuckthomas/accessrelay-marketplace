@@ -155,7 +155,7 @@ internal static class NameTrackingChecks
             now += Stopwatch.Frequency * 61;
             tracker.Find(scene.Pixels, Width, Height, Width * 4, now);
             label = new(Other, IsLastName: false);
-            Check(monitor.SearchRegion == scoreboard && Observe(scoreboard, "THE THEATER") is { OptionId: "theater" } && monitor.SearchRegion == scoreboard,
+            Check(monitor.SearchRegion == scoreboard && Observe(scoreboard, "THE THEATER 1V1") is { OptionId: "theater" } && monitor.SearchRegion == scoreboard,
                 "Reading the name interrupted a game mode change.");
 
             VisionCrop Next()

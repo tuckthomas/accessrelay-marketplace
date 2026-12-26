@@ -231,7 +231,7 @@ internal static class ShotTuningChecks
                 throw new Exception("Player menu did not advertise gameMode as its QuickChoiceControlId.");
             var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
                 ?? throw new Exception("Player menu omitted gameMode selector.");
-            if (modeControl.Options is not { Count: 12 } ||
+            if (modeControl.Options is not { Count: 16 } ||
                 modeControl.Options.Any(o => o.IconGeometry?.StartsWith("data:image/png;base64,", StringComparison.Ordinal) != true))
                 throw new Exception("Every game mode in the player menu must have an embedded PNG icon.");
 
@@ -258,9 +258,31 @@ internal static class ShotTuningChecks
             var modes = JsonSerializer.SerializeToElement(report.Describe(magic, reportSettings, null), JsonSerializerOptions.Web)[0].GetProperty("modes");
             double? Correction(string id) => modes.EnumerateArray().Single(m => m.GetProperty("id").GetString() == id)
                 .GetProperty("correction").Deserialize<double?>();
-            if (modes.GetArrayLength() != 12 || Correction("theater") != -21.1875 || Correction("street-kings") != .875 ||
+            if (modes.GetArrayLength() != 16 || Correction("theater") != -21.1875 || Correction("street-kings") != .875 ||
                 Correction("rec") != null || magic.ResolveMeter(theaterSettings).GameMode != "theater")
                 throw new Exception("Game mode inspection changed modes or confused saved and uncalibrated timing.");
+            var sizedModes = Nba2K27GameModes.All.Where(m => m.TeamSize.HasValue).ToArray();
+            var formatKeys = sizedModes.Select(m => (streetMeter with { GameMode = m.Id }).Key(magic, theaterSettings)).ToArray();
+            if (sizedModes.Length != 6 || formatKeys.Distinct().Count() != 6 || formatKeys[0] != theaterKey ||
+                sizedModes.Skip(1).Any(m => Correction(m.Id) is not null))
+                throw new Exception("Team formats shared timing or lost the original Theater 1v1 calibration.");
+            var copyRequest = JsonSerializer.SerializeToElement(new
+            {
+                copyCalibration = new { from = "theater", to = "proving-grounds", timing = true, tempo = true }
+            });
+            var copySource = reportSettings with { FeedbackTempoCorrections = new() { [theaterKey] = 6 } };
+            var copied = copySource with { PluginAssistance = ((IVisionCaptureProfile)magic).ConfigureLiveAssistance(copySource, copyRequest) };
+            var afterCopy = magic.ResolveMeter(copied);
+            var proving = afterCopy with { GameMode = "proving-grounds" };
+            if (afterCopy.GameMode != "theater" || afterCopy.Key(magic, copied) != theaterKey ||
+                proving.Baseline?.TimingMs != -21.1875 || proving.Baseline.TempoMs + copied.TempoCorrectionMs != 6 ||
+                afterCopy.Baselines?.Count != 1 || magic.InitialCorrectionForMode(proving, copied, proving.Key(magic, copied)) != -21.1875)
+                throw new Exception("Copying Theater 1v1 did not isolate the Proving Grounds timing and tempo.");
+            var trained = copied with { FeedbackTimingCorrections = new() { [theaterKey] = -21.1875, [proving.Key(magic, copied)] = 9 } };
+            var replaced = trained with { PluginAssistance = ((IVisionCaptureProfile)magic).ConfigureLiveAssistance(trained, copyRequest) };
+            var reset = magic.ResolveMeter(replaced) with { GameMode = "proving-grounds" };
+            if (magic.InitialCorrectionForMode(reset, replaced, reset.Key(magic, replaced)) != -21.1875)
+                throw new Exception("The previous destination correction masked the copied baseline.");
             var crewPrefs = ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
                 ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("crew-hq"))!.Value);
             var crewSettings = baseSettings with { PluginAssistance = crewPrefs };
@@ -441,6 +463,7 @@ internal static class ShotTuningChecks
         {
             new VisionTextRegion("THE", 0.95, new VisionCrop(0.24, 0.30, 0.04, 0.12)),
             new VisionTextRegion("THEATER", 0.98, new VisionCrop(0.22, 0.42, 0.08, 0.22)),
+            new VisionTextRegion("1v1", 0.98, new VisionCrop(0.32, 0.42, 0.08, 0.22)),
         };
         var update = detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null)
             ?? throw new Exception("Theater scoreboard text failed to trigger mode switch.");
@@ -452,12 +475,20 @@ internal static class ShotTuningChecks
         if (detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null) is not null)
             throw new Exception("Already active Theater mode should not emit an update.");
 
+        currentMode = "theater-3v3";
+        if (detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText[..2], null) is not null)
+            throw new Exception("A venue-only banner changed the chosen team size.");
+
         // 3. Explicit mode banners: REC, Proving Grounds, Casual Corner, Gatorade, Park.
         currentMode = "mycareer";
         foreach (var (text, expected) in new[]
         {
             ("THE REC", "rec"),
-            ("PROVING GROUNDS", "proving-grounds"),
+            ("PROVING GROUNDS 1v1", "proving-grounds"),
+            ("PROVING GROUNDS 2 VS 2", "proving-grounds-2v2"),
+            ("3v3 PROVING GROUNDS", "proving-grounds-3v3"),
+            ("THE THEATER 2v2", "theater-2v2"),
+            ("THEATER 3 ON 3", "theater-3v3"),
             ("CASUAL CORNER", "casual-corner"),
             ("GATORADE", "gatorade"),
             ("THE REC STARTING 5", "starting-5"),

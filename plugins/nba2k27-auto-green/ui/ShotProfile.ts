@@ -154,9 +154,22 @@ export type NbaGameMode = {
   isCompetitive: boolean;
   description: string;
   iconGeometry: string;
+  venue?: string;
+  teamSize?: number;
   /** The game shows the build's Last Name under the player instead of the gamertag. */
   showsLastName?: boolean;
 };
+
+function formats(venue: string, label: string, iconGeometry: string): NbaGameMode[] {
+  return [1, 2, 3].map(teamSize => {
+    const size = `${teamSize}v${teamSize}`;
+    return {
+      id: teamSize === 1 ? venue : `${venue}-${size}`, venue, teamSize,
+      label: `${label} ${size}`, isOnline: true, isCompetitive: true,
+      description: `${size} matchmaking in ${label}.`, iconGeometry,
+    };
+  });
+}
 
 export const GAME_MODES: readonly NbaGameMode[] = [
   {
@@ -201,14 +214,8 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     description: 'Squad headquarters practice and crew home courts.',
     iconGeometry: 'M12,3 L20,6.2 V12.2 C20,17 16.5,20 12,22 C7.5,20 4,17 4,12.2 V6.2 Z M15,9.5 A3.5,3.5 0 1 0 15,14.5',
   },
-  {
-    id: 'theater',
-    label: 'Theater',
-    isOnline: true,
-    isCompetitive: true,
-    description: 'Casual 3v3 rotating-modifier outdoor matchmaking venue.',
-    iconGeometry: 'M3,10 A9,6.5 0 0 1 21,10 V19 H3 Z M6,10 H18 M8.5,13 V17 M12,13 V17 M15.5,13 V17',
-  },
+  ...formats('theater', 'The Theater',
+    'M3,10 A9,6.5 0 0 1 21,10 V19 H3 Z M6,10 H18 M8.5,13 V17 M12,13 V17 M15.5,13 V17'),
   {
     id: 'park',
     label: 'Park',
@@ -251,14 +258,8 @@ export const GAME_MODES: readonly NbaGameMode[] = [
     iconGeometry: 'M12,3 A2,2 0 1 1 11.99,3 Z M5,8 A2,2 0 1 1 4.99,8 Z M19,8 A2,2 0 1 1 18.99,8 Z M8,16 A2,2 0 1 1 7.99,16 Z M16,16 A2,2 0 1 1 15.99,16 Z',
     showsLastName: true,
   },
-  {
-    id: 'proving-grounds',
-    label: 'Proving Grounds',
-    isOnline: true,
-    isCompetitive: true,
-    description: 'Ranked 1v1–5v5 competitive arena with strict green windows.',
-    iconGeometry: 'M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7',
-  },
+  ...formats('proving-grounds', 'Proving Grounds',
+    'M12,2.5 L19.5,5.5 V11.5 C19.5,16.5 16.2,19.8 12,21.5 C7.8,19.8 4.5,16.5 4.5,11.5 V5.5 Z M8,14 L16,7 M16,14 L8,7'),
 ];
 
 /** "MyCAREER, Street Kings and Starting 5", for hints. */

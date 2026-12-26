@@ -81,7 +81,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     {method === 'calibration' && <Calibration {...props} />}
     {method === 'review' && <ShotReview {...props} />}
     {method === 'profile' && <ProfileManager {...props} {...versions} busy={busy} setBusy={setBusy} />}
-    {method === 'modes' && <GameModes state={props.state} />}
+    {method === 'modes' && <GameModes {...props} />}
     {method !== 'modes' && method !== 'profile' && method !== 'calibration' && method !== 'review' && (
       <MeterAssistance key={revision} {...props} page={method} onStarting={setStarting}
         editProfile={profile => openTab('profile', profile ?? fresh())} />

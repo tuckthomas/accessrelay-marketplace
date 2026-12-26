@@ -34,14 +34,35 @@ it('inspects saved, zero and estimated mode timings without switching gameplay',
   const command = vi.fn();
   render(<Workspace mode="live" state={state} status={state.status} command={command} />);
   go('Game modes');
-  expect(screen.getByText('2 of 12')).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'The Theater shot profiles' })).toBeTruthy();
+  expect(screen.getByText('2 of 16')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'The Theater 1v1 shot profiles' })).toBeTruthy();
+  for (const venue of ['The Theater', 'Proving Grounds']) for (const size of ['1v1', '2v2', '3v3']) {
+    fireEvent.click(screen.getByRole('button', { name: venue + ' ' + size }));
+    expect(screen.getByRole('heading', { name: venue + ' ' + size + ' shot profiles' })).toBeTruthy();
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Street Kings' }));
   expect(screen.getByRole('heading', { name: 'Street Kings shot profiles' })).toBeTruthy();
   expect(screen.getAllByText('0 ms').length).toBeGreaterThan(1);
   fireEvent.click(screen.getByRole('button', { name: 'The REC' }));
   expect(screen.getAllByText('Uncalibrated').length).toBeGreaterThan(1);
   expect(command).not.toHaveBeenCalled();
+});
+
+it('previews and confirms a copy for the selected profile without changing modes', async () => {
+  const modes = [{ id: 'theater', correction: -21.1875, tempo: 6 }, { id: 'proving-grounds', start: -48, tempo: 0 }];
+  const state = fixture({ assistance: { gameSettings: { gameMode: 'theater', modeProfiles: [{ id: 'shot-profile', modes }] } } });
+  const command = vi.fn().mockResolvedValue(null);
+  render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+  go('Game modes');
+  await selectValue(screen.getByRole('combobox', { name: 'Copy to mode' }), 'proving-grounds');
+  expect(screen.getByText('-48 ms → -21.1875 ms')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy calibration' }));
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm copy' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', {
+    profileId: 'shot-profile', controlsOnly: true, restart: true, shootButton: 'x',
+    configuration: { copyCalibration: { from: 'theater', to: 'proving-grounds', timing: true, tempo: true } },
+  }));
 });
 
 function fixture(overrides: any = {}) {

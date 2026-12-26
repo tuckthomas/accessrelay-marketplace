@@ -1,19 +1,93 @@
-import { React, useState, Badge, Button, Card, DataTable, EmptyState, KeyValueList, MetricGrid, MetricTile, StatusText } from './host.js';
+import { React, useState, Badge, Button, Card, DataTable, EmptyState, Field, KeyValueList, MetricGrid, MetricTile,
+  Notice, Select, SelectOption, StatusText, Toggle, hasUnsavedChanges, type PageProps } from './host.js';
 import { GAME_MODES } from './ShotProfile.js';
 
 type Timing = {
-  id: string; correction?: number; tempo?: number; measured?: number; start?: number;
+  id: string; correction?: number; tempo?: number; measured?: number; start?: number; baseline?: number; copied?: boolean;
   moving?: number; minimalGreen?: number;
   variants?: Record<string, number>;
 };
 type Report = { id: string; inputMode: string; variedStroke: boolean; modes: Timing[] };
 const present = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const ms = (value?: number) => present(value) ? Number(value.toFixed(4)) + ' ms' : '—';
-const label = (id: string) => id === 'theater' ? 'The Theater' : id === 'rec' ? 'The REC' : GAME_MODES.find(m => m.id === id)?.label;
-const calibrated = (t?: Timing, report?: Report) => present(t?.correction) || (!report?.variedStroke && present(t?.measured));
-const status = (t?: Timing, report?: Report) => !t ? 'Unavailable' : calibrated(t, report) ? 'Calibrated' : 'Uncalibrated';
+const label = (id: string) => id === 'rec' ? 'The REC' : GAME_MODES.find(m => m.id === id)?.label;
+const saved = (t?: Timing, report?: Report) => t?.correction ?? t?.baseline ?? (report?.variedStroke ? undefined : t?.measured);
+const calibrated = (t?: Timing, report?: Report) => present(saved(t, report));
+const status = (t?: Timing, report?: Report) => !t ? 'Unavailable' : t.copied && !present(t.correction) ? 'Copied' :
+  calibrated(t, report) ? 'Calibrated' : 'Uncalibrated';
 
-export function GameModes({ state }: { state: any }) {
+export function CopyCalibration({ state, status, command, preferred }: PageProps & { preferred?: string }) {
+  const profile = state.selectedProfile;
+  const shared = state.assistance?.gameSettings;
+  const report: Report | undefined = shared?.modeProfiles?.find((r: Report) => r.id === profile?.id);
+  const available = report?.modes.filter(t => calibrated(t, report)) ?? [];
+  const [choice, choose] = useState('');
+  const [to, target] = useState('');
+  const [timing, setTiming] = useState(true);
+  const [tempo, setTempo] = useState(true);
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const source = available.find(t => t.id === choice) ?? available.find(t => t.id === (preferred || shared?.gameMode)) ?? available[0];
+  const dest = report?.modes.find(t => t.id === to);
+  const s = status ?? state.status ?? {};
+  const blocked = busy || s.busy || s.stopping || s.diagnosticRecording?.isRecording || s.training?.isRecording;
+  if (!source) return <StatusText>Save a calibration for this shot profile before copying it.</StatusText>;
+  const from = source.id;
+  const ready = !!dest && from !== to && (timing || tempo);
+  function reset() { setReview(false); setMessage(''); setError(''); }
+  async function copy() {
+    if (!ready || blocked) return;
+    if (hasUnsavedChanges()) { setError('Save or discard your edits before copying.'); return; }
+    setBusy(true); setError('');
+    try {
+      await command('signalConfigure', {
+        controlsOnly: true, profileId: profile.id, restart: true, shootButton: state.settings?.shootButton ?? 'x',
+        configuration: { copyCalibration: { from, to, timing, tempo } },
+      });
+      setMessage(`Copied ${label(from)} to ${label(to)} for ${profile.name}.`);
+      target(''); setReview(false);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  return <div className="stack">
+    <div className="form-grid">
+      <Field label="Copy from mode">
+        <Select value={from} disabled={busy} onValueChange={value => { reset(); choose(value); if (value === to) target(''); }}>
+          {available.map(t => <SelectOption key={t.id} value={t.id}>{label(t.id)}</SelectOption>)}
+        </Select>
+      </Field>
+      <Field label="Copy to mode">
+        <Select value={to || '*'} disabled={busy} onValueChange={value => { reset(); choose(from); target(value === '*' ? '' : value); }}>
+          <SelectOption value="*">Choose destination</SelectOption>
+          {GAME_MODES.filter(m => m.id !== from).map(m => <SelectOption key={m.id} value={m.id}>{m.label}</SelectOption>)}
+        </Select>
+      </Field>
+    </div>
+    <div className="form-grid">
+      <Toggle label="Copy release timing" checked={timing} disabled={busy} onChange={v => { reset(); setTiming(v); }} />
+      <Toggle label="Copy tempo offset" checked={tempo} disabled={busy} onChange={v => { reset(); setTempo(v); }} />
+    </div>
+    {dest && ready && <KeyValueList items={[
+      { label: 'Release timing', value: ms(dest.start) + ' → ' + ms(timing ? saved(source, report) : dest.start) },
+      { label: 'Tempo offset', value: ms(dest.tempo) + ' → ' + ms(tempo ? source.tempo : dest.tempo) },
+    ]} />}
+    {review && <Notice>Replace the selected values for {profile.name} in {label(to)}? {label(from)} will stay unchanged.
+      {s.session?.running && ' Detection will restart.'}</Notice>}
+    <div className="button-group">
+      {review ? <>
+        <Button variant="primary" busy={busy} disabled={blocked || !ready} onClick={() => void copy()}>Confirm copy</Button>
+        <Button disabled={busy} onClick={reset}>Cancel</Button>
+      </> : <Button variant="primary" disabled={!ready || blocked} onClick={() => setReview(true)}>Copy calibration</Button>}
+    </div>
+    {message && <StatusText live>{message}</StatusText>}
+    {error && <Notice tone="danger">{error}</Notice>}
+  </div>;
+}
+
+export function GameModes(props: PageProps) {
+  const { state } = props;
   const shared = state.assistance?.gameSettings ?? {};
   const active = shared.gameMode ?? state.settings?.pluginAssistance?.gameMode;
   const [inspect, setInspect] = useState('');
@@ -25,6 +99,9 @@ export function GameModes({ state }: { state: any }) {
   const profiles = [selected, ...(state.profiles ?? []).filter((p: any) => p.id !== selected.id)];
   const count = current?.modes.filter(t => calibrated(t, current)).length;
   return <div className="page-stack">
+    <Card title="Copy calibration" description={selected.name + ' · Each mode keeps its own timing after copying.'}>
+      <CopyCalibration key={selected.id} {...props} preferred={mode.id} />
+    </Card>
     <Card title="Game modes" description={selected.name}>
       <MetricGrid>
         <MetricTile label="Active mode" value={label(active) ?? 'Not set'} />
@@ -40,7 +117,7 @@ export function GameModes({ state }: { state: any }) {
             <Button variant="ghost" aria-pressed={item.id === mode.id} onClick={() => setInspect(item.id)}>{label(item.id)}</Button>,
             item.isOnline ? 'Online' : 'Offline',
             <Badge tone={calibrated(t, current) ? 'success' : 'neutral'}>{status(t, current)}</Badge>,
-            ms(t?.correction ?? (current?.variedStroke ? undefined : t?.measured)), ms(shared.modeTimingOffsets?.[item.id]),
+            ms(saved(t, current)), ms(shared.modeTimingOffsets?.[item.id]),
             reports.length ? matches + ' / ' + profiles.length : '—',
           ] };
         })} />
@@ -64,6 +141,7 @@ export function GameModes({ state }: { state: any }) {
               ]} />
               <KeyValueList items={[
                 { label: 'Saved correction', value: ms(t?.correction) },
+                { label: 'Calibration baseline', value: ms(t?.baseline) },
                 { label: 'Clean release timing', value: ms(t?.measured) },
                 { label: 'Starting correction', value: ms(t?.start) },
                 { label: 'Tempo correction', value: ms(t?.tempo) },

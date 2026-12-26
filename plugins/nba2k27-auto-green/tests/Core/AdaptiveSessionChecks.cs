@@ -517,6 +517,11 @@ internal static class AdaptiveSessionChecks
                 Excellent();
                 if (graded.Entry.GetProperty("effectiveTiming").GetString() != "excellent")
                     throw new Exception($"An Excellent grade was relabeled in mode '{mode}'.");
+                if (Nba2K27GameModes.Find(mode) is { TeamSize: int size } format &&
+                    (graded.Entry.GetProperty("teamSize").GetInt32() != size ||
+                     graded.Entry.GetProperty("venue").GetString() != format.Venue ||
+                     graded.Entry.GetProperty("gameMode").GetString() != format.Id))
+                    throw new Exception($"Shot history lost team size or venue for '{mode}'.");
                 graded.Shot(miss, position, 10, coverage: online, speed: .5, retraction: .5);
                 Excellent();
                 if (graded.Current != 0) throw new Exception($"A single Excellent moved timing in mode '{mode}': {graded.Current}.");

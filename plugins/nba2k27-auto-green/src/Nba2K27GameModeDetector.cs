@@ -105,9 +105,9 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
 
         if (CasualCornerRegex().IsMatch(combined)) return "casual-corner";
         if (OpenCourtRegex().IsMatch(combined)) return "open-court-athletics";
-        if (TheaterRegex().IsMatch(combined)) return "theater";
+        if (TheaterRegex().IsMatch(combined)) return SizedMode("theater", combined);
         if (StreetKingsRegex().IsMatch(combined)) return "street-kings";
-        if (ProvingGroundsRegex().IsMatch(combined)) return "proving-grounds";
+        if (ProvingGroundsRegex().IsMatch(combined)) return SizedMode("proving-grounds", combined);
         if (GatoradeRegex().IsMatch(combined)) return "gatorade";
         if (StartingFiveRegex().IsMatch(combined)) return "starting-5";
         if (RecRegex().IsMatch(combined)) return "rec";
@@ -180,6 +180,17 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
             ? "street-kings"
             : null;
     }
+
+    // A venue-only banner cannot identify a calibration. Leave the current mode alone.
+    private static string? SizedMode(string venue, string text)
+    {
+        var sizes = TeamSizeRegex().Matches(text).Select(m => m.Groups[1].Value).Distinct().ToArray();
+        return sizes.Length == 1 && sizes[0][0] is >= '1' and <= '3'
+            ? Nba2K27GameModes.FormatId(venue, sizes[0][0] - '0') : null;
+    }
+
+    [GeneratedRegex(@"\b([1-5])\s*(?:VS?\.?|ON)\s*\1\b")]
+    private static partial Regex TeamSizeRegex();
 
     private static string NormalizeText(string raw) =>
         WhitespaceRegex().Replace(raw.Trim().ToUpperInvariant(), " ");
