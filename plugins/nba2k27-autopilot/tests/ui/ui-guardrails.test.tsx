@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const uiDir = resolve('ui');
+
+describe('Autopilot UI guardrails', () => {
+  const tsxFiles = readdirSync(uiDir).filter(name => name.endsWith('.tsx'));
+
+  it('uses Studio shared primitives with no raw controls, unstyled buttons, or clickable div/span', () => {
+    for (const name of tsxFiles) {
+      const code = readFileSync(join(uiDir, name), 'utf8');
+      expect(code, `${name}: raw form/button/details element`).not.toMatch(/<(?:input|select|textarea|button|details)\b/);
+      expect(code, `${name}: variant="unstyled"`).not.toMatch(/variant\s*=\s*["']unstyled["']/);
+      expect(code, `${name}: clickable <div> or <span>`).not.toMatch(/<(?:div|span)\b[^>]*\bonClick\s*=/);
+      if (name !== 'VisionWorkspace.tsx') {
+        expect(code, `${name}: <style> allowed only in VisionWorkspace.tsx`).not.toMatch(/<style\b/);
+      }
+    }
+  });
+
+  it('uses theme tokens without hardcoded colors in TSX or pluginStyles.ts', () => {
+    for (const name of tsxFiles) {
+      const code = readFileSync(join(uiDir, name), 'utf8');
+      expect(code, `${name}: hardcoded hex/rgb color`).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+    }
+    const styles = readFileSync(join(uiDir, 'pluginStyles.ts'), 'utf8');
+    expect(styles, 'pluginStyles.ts: hardcoded hex/rgb color').not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+  });
+
+  it('keeps all font sizes in pluginStyles.ts >= 14px', () => {
+    const styles = readFileSync(join(uiDir, 'pluginStyles.ts'), 'utf8');
+    for (const match of styles.matchAll(/font-size:\s*([0-9]+(?:\.[0-9]+)?)px/gi)) {
+      expect(Number(match[1]), `pluginStyles.ts: font-size ${match[0]}`).toBeGreaterThanOrEqual(14);
+    }
+  });
+});

@@ -160,12 +160,12 @@ export type NbaGameMode = {
   showsLastName?: boolean;
 };
 
-function formats(venue: string, label: string, iconGeometry: string): NbaGameMode[] {
-  return [1, 2, 3].map(teamSize => {
+function formats(venue: string, label: string, iconGeometry: string, sizes = [1, 2, 3], isCompetitive = true): NbaGameMode[] {
+  return sizes.map(teamSize => {
     const size = `${teamSize}v${teamSize}`;
     return {
       id: teamSize === 1 ? venue : `${venue}-${size}`, venue, teamSize,
-      label: `${label} ${size}`, isOnline: true, isCompetitive: true,
+      label: `${label} ${size}`, isOnline: true, isCompetitive,
       description: `${size} matchmaking in ${label}.`, iconGeometry,
     };
   });
@@ -216,14 +216,8 @@ export const GAME_MODES: readonly NbaGameMode[] = [
   },
   ...formats('theater', 'The Theater',
     'M3,10 A9,6.5 0 0 1 21,10 V19 H3 Z M6,10 H18 M8.5,13 V17 M12,13 V17 M15.5,13 V17'),
-  {
-    id: 'park',
-    label: 'Park',
-    isOnline: true,
-    isCompetitive: false,
-    description: 'Open City park courts.',
-    iconGeometry: 'M4,4 H20 V13 H4 Z M9,9 H15 V13 H9 Z M8,13 H16 M9,13 L10.5,20 H13.5 L15,13 M10,16.5 H14',
-  },
+  ...formats('park', 'The Park',
+    'M4,4 H20 V13 H4 Z M9,9 H15 V13 H9 Z M8,13 H16 M9,13 L10.5,20 H13.5 L15,13 M10,16.5 H14', [2, 3], false),
   {
     id: 'casual-corner',
     label: 'Casual Corner',

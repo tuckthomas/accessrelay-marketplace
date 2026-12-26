@@ -6,7 +6,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal enum NbaAutopilotPhase { Unknown, Stopped, OurBall, TheirBall }
 
-internal sealed record NbaAutopilotMake(double Seconds, int Points, double? Feet);
+internal sealed record NbaAutopilotMake(double Seconds, int Points, double? Feet, CourtPoint? Release = null, bool PostShot = false);
 
 /// <summary>Street Kings HUD snapshot parsed from OCR text. Uses shot-clock side, player name labels,
 /// and PTS counters — never jersey colors or the defensive matchup arrow.</summary>
@@ -21,7 +21,8 @@ internal sealed record NbaAutopilotHudRead(
     double? BannerFeet = null,
     bool OtherHasBall = false,
     bool RematchPromptVisible = false,
-    bool OnlineModeDetected = false)
+    bool OnlineModeDetected = false,
+    bool PostShot = false)
 {
     private static readonly string[] OnlineVenueMarkers =
     [
@@ -96,7 +97,9 @@ internal sealed record NbaAutopilotHudRead(
             BannerFeet: bannerFeet,
             OtherHasBall: other,
             RematchPromptVisible: false,
-            OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor));
+            OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor),
+            PostShot: Regex.IsMatch(string.Join(" ", bannerLines.Concat(stats).Select(r => r.Text)),
+                @"\bPOST\s*(?:FADE|SHOT|HOOK)", RegexOptions.IgnoreCase));
     }
 
     internal static (string? Key, double? Feet) ParseBannerDistance(VisionTextRegion[] regions)
@@ -136,15 +139,19 @@ internal sealed class NbaAutopilotGameTracker
     private int? _clock, _maybe;
     private int _votes;
     private bool _stopped, _scored;
+    private double _postSeen = double.NegativeInfinity;
 
     internal int? Points { get; private set; }
     internal int? Clock => _clock;
+    internal bool InboundWindow(double seconds) => _ours == false && _clock == 24 && !_stopped && seconds - _clockChanged >= .9 &&
+        seconds - _clockSeen is >= 0 and <= 1.25 && seconds - _playing <= 1.25;
     internal NbaAutopilotPhase Phase { get; private set; }
     internal bool Mine { get; private set; }
 
     internal NbaAutopilotMake[] Update(double seconds, NbaAutopilotHudRead read)
     {
         if (read.Playing) _playing = seconds;
+        if (read.PostShot) _postSeen = seconds;
         if (read is { OurClock: { } ours, Clock: { } clock })
         {
             if (ours != _ours || clock != _clock)
@@ -160,6 +167,7 @@ internal sealed class NbaAutopilotGameTracker
             if (_banners.Count == 0 || _banners[^1].Key != read.BannerKey)
                 _banners.Add((seconds, read.BannerKey, read.BannerFeet));
         }
+        _banners.RemoveAll(b => seconds - b.Seconds > 6);
         if (ReadPoints(seconds, read)) _scored = true;
         Phase = seconds - _playing > 1.2 || seconds - _clockSeen > Forget ? NbaAutopilotPhase.Unknown
             : _stopped || _scored || _clockSeen - _clockChanged >= Frozen ? NbaAutopilotPhase.Stopped
@@ -171,7 +179,9 @@ internal sealed class NbaAutopilotGameTracker
         {
             int shot = _banners.FindLastIndex(b => b.Seconds >= rise.Seconds - 4);
             if (shot < 0 && seconds - rise.Seconds < 1.5) continue;
-            makes.Add(new(rise.Seconds, rise.Points, shot < 0 ? null : _banners[shot].Feet));
+            makes.Add(new(rise.Seconds, rise.Points, shot < 0 ? null : _banners[shot].Feet,
+                PostShot: _postSeen >= rise.Seconds - 2));
+            if (shot >= 0) _banners.RemoveRange(0, shot + 1);
             _rises.Remove(rise);
         }
         return makes.ToArray();

@@ -1,0 +1,25 @@
+{
+  "plugin": "plugins/nba2k27-autopilot",
+  "contractVersion": 26,
+  "sources": {
+    "plugins/nba2k27-autopilot/accessrelay.nba2k27-autopilot.csproj": "4b918963839e1019cbfaa6d52a390b0576bfb7ac68460ad963dd9898c2c64d5a",
+    "plugins/nba2k27-autopilot/build-ui.mjs": "8baf72684ca2dc56467d97c784c3d793b0471f1216accbb1f76abbb1edcff3d4",
+    "plugins/nba2k27-autopilot/package.json": "3286c385defad684b44ea9d4396292087e405370b8575ed2cbe13601f42ec45a",
+    "plugins/nba2k27-autopilot/src/AutopilotPlugin.cs": "00bbfbd6774c7a3fe96d0ef5933548ff26fcfaff6640f57a12ecfd6acfb939a0",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotHud.cs": "ff68f4cf6dfe29266e18833d2c5d735b1a1342e88986138d13305220fcb9d9e6",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotProgressStore.cs": "5a20c4788d2ff4c3c22778bce05b364980b91292c8d58ea5cc8a9dbb0d9a021a",
+    "plugins/nba2k27-autopilot/src/NbaBallHandDetector.cs": "ca7d5f96c9af9ee7bdc6455ce11269d4ad84cdd3dda94939a5fe3bf983be3fcd",
+    "plugins/nba2k27-autopilot/src/NbaCourtView.cs": "ba08d3a5f3941195174e2618b4c0b32592ce412ff3656062fa2a4ccebe0a64ba",
+    "plugins/nba2k27-autopilot/src/NbaLiveAutopilotSession.cs": "b0b037a15cd52b918c96ad5a3213f1d068b7f52bb2ee91588d83b2de744ab9c7",
+    "plugins/nba2k27-autopilot/src/NbaShootingGoals.cs": "45a389ec35600dbaa0bc13c11ee145a9148fbd504f9c940918b8b233d130e84d",
+    "plugins/nba2k27-autopilot/src/NbaStaminaBar.cs": "d8f6f6e562a311e4dbcfd6707d3287d7291d8e773598178ae591ce98a8ffb859",
+    "plugins/nba2k27-autopilot/training/Check-Plugin.py": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488",
+    "plugins/nba2k27-autopilot/ui/host.ts": "52a830d6add62dfd029476ae81acbd00f3a7774ff60dcfabc85f8515e6f8ae4a",
+    "plugins/nba2k27-autopilot/ui/index.ts": "8cae556fd346b269fdeead2e28d192e0a0800a245994cea80fe1b00cae8c409a",
+    "plugins/nba2k27-autopilot/ui/pluginStyles.ts": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198",
+    "plugins/nba2k27-autopilot/ui/VisionWorkspace.tsx": "4e7a74b8cf52ff4ab6239401403aaf10ac873b633e7c903b49efa110ef3247ea",
+    "shared/nba2k27/CaptureModels.cs": "5836d197bc0eb8d27e61a9c571bd8e5e69ade12ef56917cabc11cf0e92cd79bd",
+    "shared/nba2k27/Floor.cs": "12b767276c45681dd0ccabfedc8238e2ce0f7a8c3e60ce33e6980f1a7ac32461",
+    "shared/nba2k27/PlayerAppearance.cs": "2cd8970c3a70199cf4ddd0015f717c6d60a8bebda7ccc5347e860848fbd6d6ff"
+  }
+}

@@ -28,12 +28,17 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
     private readonly Queue<(double Seconds, double RawDistFt)> _recentRawDists = new();
     private NbaAutopilotState _state;
     private NbaHoop? _hoop;
-    private VisionPoint? _bar;
+    private VisionPoint? _bar, _lastMarker;
     private bool _rematchVisible;
     private bool _onlineDetected;
     private double _distanceScale = 1.0;
     private int _calibrationSamples;
-    private string? _lastCalibratedBannerKey;
+    private double _lastCalibration = double.NegativeInfinity;
+    private double _barSeen = double.NegativeInfinity, _hoopSeen = double.NegativeInfinity;
+    private double _lastShot = double.NegativeInfinity;
+    private CourtPoint? _release;
+    private CourtPoint? _lastPosition, _shotCandidate;
+    private double _candidateTime;
     private string _lastAction = "Wait";
     private string _lastGoal = "";
     private string _lastReason = "Waiting for gameplay frames.";
@@ -78,7 +83,12 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             {
                 int prevMid = _planner.MidRangeDone;
                 int prevThree = _planner.ThreePointDone;
-                foreach (var make in makes) _planner.RecordMake(make);
+                foreach (var make in makes)
+                {
+                    var release = make.Seconds - _lastShot is >= 0 and <= 4 ? _release : null;
+                    _planner.RecordMake(make with { Release = release });
+                    _release = null;
+                }
                 if (_planner.MidRangeDone != prevMid || _planner.ThreePointDone != prevThree)
                 {
                     _state = _state with
@@ -99,12 +109,12 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
 
     private void TrySelfCalibrateDistanceLocked(double seconds, NbaAutopilotHudRead read)
     {
-        if (string.IsNullOrEmpty(read.BannerKey) || read.BannerKey == _lastCalibratedBannerKey) return;
+        if (string.IsNullOrEmpty(read.BannerKey) || read.PostShot || seconds - _lastCalibration < 4 ||
+            seconds - _lastShot is < .4 or > 4 || _tracker.Phase != NbaAutopilotPhase.OurBall) return;
         if (read.BannerFeet is not { } reportedFt || reportedFt is < 8.0 or > 35.0) return;
-        _lastCalibratedBannerKey = read.BannerKey;
 
         var window = _recentRawDists
-            .Where(s => s.Seconds >= seconds - 3.5 && s.Seconds <= seconds - 0.6 && double.IsFinite(s.RawDistFt))
+            .Where(s => s.Seconds >= _lastShot - .35 && s.Seconds <= _lastShot + .1 && double.IsFinite(s.RawDistFt))
             .Select(s => s.RawDistFt)
             .Order()
             .ToArray();
@@ -118,6 +128,7 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             ? 0.35 * _distanceScale + 0.65 * ratio
             : 0.70 * _distanceScale + 0.30 * ratio;
         _distanceScale = Math.Clamp(blended, NbaCourtView.MinScale, NbaCourtView.MaxScale);
+        _lastCalibration = seconds;
         _calibrationSamples++;
     }
 
@@ -125,7 +136,8 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
     {
         bool online, rematch, allDone;
         NbaAutopilotPhase phase;
-        bool hudMine;
+        double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
+        bool hudMine, inboundWindow;
         int? clock;
         int midDone, midTarget, threeDone, threeTarget;
         double scale;
@@ -137,6 +149,7 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             allDone = _planner.AllGoalsFinished;
             phase = _tracker.Phase;
             hudMine = _tracker.Mine;
+            inboundWindow = _tracker.InboundWindow(seconds);
             clock = _tracker.Clock;
             midDone = _planner.MidRangeDone;
             midTarget = _state.MidRangeTarget;
@@ -154,40 +167,80 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             return Record("All shooting goals completed!", "Wait", "",
                 new("All shooting goals completed!", StopRequired: true));
 
-        double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
         int w = scene.SourceWidth, h = scene.SourceHeight;
         CourtPoint? me = null;
         var others = new List<CourtPoint>();
         CourtPoint? ballHandler = null;
         double ballHandSignal = 0;
 
-        if (w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h && scene.Region.Width >= .99 && scene.Region.Height >= .99)
+        bool full = w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h
+            && scene.Region.Width >= .99 && scene.Region.Height >= .99;
+        var people = scene.Sample.People;
+        VisionPoint? marker = null;
+        if (full)
         {
-            _hoop = NbaCourtView.FindHoop(frame, w, h, stride, _hoop);
-            _bar = NbaStaminaBar.Find(frame, w, h, stride, _bar);
+            if (seconds - _barSeen > .3) _bar = null;
+            if (seconds - _hoopSeen > .25) _hoop = null;
+            marker = NbaStaminaBar.Find(frame, w, h, stride, _bar);
+            if (phase == NbaAutopilotPhase.TheirBall && clock != 24)
+            {
+                marker ??= NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
+                // A new lock during the camera flip cannot use the previous basket.
+                if (marker.HasValue && _bar is null) _hoop = null;
+            }
+            if (NbaCourtView.FindHoop(frame, w, h, stride, _hoop) is { } rim)
+            {
+                // Compressing a thin rim by one pixel can move the projected baseline several feet.
+                // Bound the apparent width against the camera zoom before smoothing consecutive views.
+                double expected = rim.Y * .155 * h / w;
+                rim = rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) };
+                if (_hoop is { } prior && Math.Abs(prior.X - rim.X) < .04 && Math.Abs(prior.Y - rim.Y) < .04)
+                    rim = rim with { Width = .6 * prior.Width + .4 * rim.Width };
+                _hoop = rim;
+                _hoopSeen = seconds;
+            }
+            if (marker is { } found)
+            {
+                // Without a basket the next frame may be on the other side of a camera cut.
+                _bar = _hoop.HasValue ? found : null;
+                _barSeen = seconds;
+            }
         }
 
-        var people = scene.Sample.People;
-        if (_hoop is { } hoop && h > 0 && people.Length > 0
-            && NbaCourtView.From(hoop, w / (double)h, scale) is { } court)
-        {
-            VisionPersonPose? myPose = null;
-            if (_bar is { } bar)
-            {
-                myPose = people
-                    .Where(p => p.Confidence >= .35)
-                    .Select(p => (Pose: p, Dist: Math.Abs(p.Bounds.Left + p.Bounds.Width * .5 - bar.X) + Math.Abs(p.Bounds.Top + p.Bounds.Height - bar.Y)))
-                    .Where(x => x.Dist < .18)
-                    .OrderBy(x => x.Dist)
-                    .Select(x => x.Pose)
-                    .FirstOrDefault();
-            }
+        // The player at the baseline is behind the scoreboard. On a made opponent basket
+        // the right-hand clock holds 24 until the inbound, then the left clock starts.
+        bool inbound = full && inboundWindow && seconds - _barSeen > .55 &&
+            people.Any(p => p.Confidence >= .35 && p.Bounds.Top > .58 &&
+                p.Bounds.Left + p.Bounds.Width / 2 is > .26 and < .74 &&
+                p.Bounds.Top + p.Bounds.Height > .84 && p.Bounds.Height >= .13);
 
-            if (myPose is not null)
-            {
+        if (full && _hoop is { } hoop && _bar is { } bar &&
+            NbaCourtView.From(hoop, w / (double)h, scale) is { } court)
+        {
+            // Track the floor marker independently of the pose. A jump, overlap or missing
+            // ankle must not switch control to the player standing next to the marker.
+            var myPose = people.Where(p => p.Confidence >= .35)
+                .Select(p => (Pose: p, Dist: Math.Abs(p.Bounds.Left + p.Bounds.Width * .5 - bar.X) +
+                    Math.Abs(p.Bounds.Top + p.Bounds.Height - (bar.Y - .025))))
+                .Where(x => x.Dist < (marker == null ? .065 : .14))
+                .OrderBy(x => x.Dist).Select(x => x.Pose).FirstOrDefault();
+            if (marker is { } current)
+                me = court.OnFloor(current.X, current.Y - .025);
+            else if (myPose is not null && phase == NbaAutopilotPhase.TheirBall)
                 me = court.OnFloor(myPose.Bounds.Left + myPose.Bounds.Width * .5, myPose.Bounds.Top + myPose.Bounds.Height);
-                double rawDist = scale > 0 ? me.Value.Length / scale : me.Value.Length;
-                if (double.IsFinite(rawDist) && rawDist is >= 4.0 and <= 45.0)
+            // A partial rim during a camera turn can project the correct marker far
+            // outside the court. Allow about five feet of error beyond each boundary.
+            if (phase == NbaAutopilotPhase.TheirBall && me is { } projected &&
+                (Math.Abs(projected.Across) > 30 || projected.Out is < -11 or > 94))
+            {
+                me = null;
+                _bar = null;
+                _hoop = null;
+            }
+            if (me is { } position)
+            {
+                double rawDist = position.Length / scale;
+                if (phase == NbaAutopilotPhase.OurBall && rawDist is >= 4.0 and <= 45.0)
                 {
                     lock (_gate)
                     {
@@ -196,7 +249,7 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
                             _recentRawDists.Dequeue();
                     }
                 }
-                ballHandSignal = _ball.Detect(scene, myPose);
+                if (myPose is not null) ballHandSignal = _ball.Detect(scene, myPose);
             }
 
             foreach (var p in people)
@@ -212,7 +265,25 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
         NbaAutopilotDecision decision;
         lock (_gate)
         {
-            decision = _planner.Decide(seconds, phase, hudMine, ballHandSignal, clock, me, others, ballHandler, rematch);
+            _lastPosition = me;
+            _lastMarker = marker;
+            decision = _planner.Decide(seconds, phase, hudMine, ballHandSignal, clock, me, others, ballHandler, rematch, inbound,
+                awaitingBasket: marker.HasValue && _hoop is null);
+            if (decision.TriggerAutoGreen && me is { } at)
+            {
+                bool stable = _shotCandidate is { } prior && seconds - _candidateTime <= .3 &&
+                    (prior - at).Length <= 2 && _hoopSeen == seconds;
+                _shotCandidate = at;
+                _candidateTime = seconds;
+                if (!stable)
+                    decision = new(NbaAutopilotAction.Wait, decision.GoalKind, "Settling at the shot location.");
+                else if (seconds - _lastShot > 3)
+                {
+                    _release = me;
+                    _lastShot = seconds;
+                }
+            }
+            else _shotCandidate = null;
         }
 
         string goalPrefix = decision.GoalKind == NbaThreePointGoal.Kind
@@ -227,7 +298,7 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             X: decision.StickX,
             Y: decision.StickY,
             Active: decision.Action is not NbaAutopilotAction.Wait,
-            TapButton: decision.PressCallForPass || decision.PressAdvanceMenu ? ControlId.A : 0,
+            TapButton: decision.PressInbound || decision.PressCallForPass || decision.PressAdvanceMenu ? ControlId.A : 0,
             TapDurationMs: 70,
             TriggerVisionAction: decision.TriggerAutoGreen,
             StopRequired: false,
@@ -255,6 +326,10 @@ internal sealed class NbaLiveAutopilotSession : IVisionAutopilotSession
             {
                 phase = _tracker.Phase.ToString(),
                 action = _lastAction,
+                markerX = _lastMarker?.X,
+                markerY = _lastMarker?.Y,
+                across = _lastPosition?.Across,
+                outFt = _lastPosition?.Out,
                 activeGoal = _lastGoal,
                 midRangeDone = _planner.MidRangeDone,
                 midRangeTarget = _state.MidRangeTarget,

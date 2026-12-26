@@ -135,6 +135,11 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
           <div className="row">
             <Badge tone="neutral">{String(details.phase ?? 'Unknown')}</Badge>
             <Badge tone="neutral">{String(details.action ?? 'Wait')}</Badge>
+            {(details.phase === 'TheirBall' || details.phase === 'OurBall') && details.clock !== 24 && (
+              <Badge tone={details.across == null ? 'neutral' : 'success'}>
+                {details.across == null ? 'Locating player' : 'Player tracked'}
+              </Badge>
+            )}
             {details.points != null && <Badge tone="neutral">{'PTS ' + details.points}</Badge>}
             {details.clock != null && <Badge tone="neutral">{'SC ' + details.clock}</Badge>}
           </div>
@@ -150,11 +155,11 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
 
     <Card
       title="Autopilot shooting goals"
-      description="Sequential offline goal planner persisted across games and restarts. Uses no jersey colors and no defensive matchup arrow."
+      description="Progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal."
     >
       <div className="stack">
         <MetricGrid columns={2}>
-          <MetricTile label="Goal 1 · Mid-Range" value={midDone} unit={'/ ' + midTarget} detail="Safe band: 12–20 ft">
+          <MetricTile label="Goal 1 · Mid-Range" value={midDone} unit={'/ ' + midTarget} detail="Outside the key and inside the arc. Target 12–20 ft.">
             <Meter value={midDone} max={midTarget} label="Mid-range progress" />
           </MetricTile>
           <MetricTile label="Goal 2 · 3-Point" value={threeDone} unit={'/ ' + threeTarget} detail="Safe band: 24.5–27.5 ft">

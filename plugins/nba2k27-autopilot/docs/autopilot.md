@@ -40,6 +40,16 @@ uses jersey color detection or 2K's defensive matchup arrow:
 - **Spacing on offense:** treats all other players as obstacles (4 ft clearance) so spacing stays clean even without team labels.
 - **Defense (`TheirBall`):** supports two modes — **Sag / paint zone** (default: drift to `(0, 10)` for fast possessions and zero teammate confusion) and **Guard ball-handler** (shade the opponent holding the ball).
 
+## Tracking and shot rules in 0.2.1
+
+- The floor bar locates the controlled player independently of pose detection. On defense, when the teal end of the bar disappears, the tracker can match the remaining gold strip to the star beside the name. It does not require readable text. A matching pose can bridge a brief gap. A change of possession clears the previous defensive position.
+- When the player becomes visible before the basket during a camera turn, Autopilot tracks the marker on screen and keeps the stick centered until the basket returns. The shot feedback banner is excluded from rim detection. Defensive projections more than about five feet outside the court are discarded.
+- On a camera switch the stick stays centered while the view settles. Upcourt movement depends on the projected player position. Targets remain inside the sidelines.
+- After a basket, the right clock can remain at 24 while the inbounder stands behind the scoreboard. When the floor marker disappears and a baseline pose is visible, the planner centers the stick and taps A. One retry is allowed. A running offensive clock ends the inbound sequence.
+- The key extends eight feet on each side of the basket through the free-throw line, 13.75 feet from the rim. Midrange aims outside that rectangle with extra clearance and inside the three-point line. The planner checks the position twice before requesting a shot.
+- A post badge vetoes midrange credit. An ambiguous two needs a matching shot position. Distance alone can exclude the entire key only beyond the distance to its farthest corner.
+- Replay rows include the current floor marker in normalized screen coordinates (`markerX`, `markerY`) and the projected position in feet (`across`, `outFt`). Missing values are null. A visible marker can lack a court position during a camera turn. A stationary clock, an inbound and a lost marker are separate conditions.
+
 ## Implementation checklist
 
 - [x] **Standalone `nba2k27-autopilot` add-on** with Marketplace `prerequisites` (`nba2k27-auto-green`, `nba2k27-lockdown-defender`, `nba2k27-quick-stop`).
@@ -54,7 +64,7 @@ uses jersey color detection or 2K's defensive matchup arrow:
 - [x] **End-to-end `nba2k27-autopilot` `0.2.0` live wiring & persisted UI** (`IVisionAutopilotPlugin` / `IVisionAutopilotSession`, online venue safety stop, persisted settings/counts, live Start/Stop and reset controls).
 - [x] **Floor-distance calibration & supervised Street Kings validation** (pitch-invariant `NbaCourtView` + live 1-shot banner distance self-calibration + graffiti-safe `NbaStaminaBar`; validated across Theater, MyCOURT, and Street Kings recordings).
 
-## Floor-distance calibration & replay validation (2026-12-25)
+## Historical 0.2.0 floor-distance calibration and replay validation (2026-12-25)
 
 Calibrated against real recorded sessions (`2026-12-24 23.50` Theater, `2026-12-25 00.20` MyCOURT, `2026-12-24 03.03` / `03.04` Street Kings Claremont Court):
 

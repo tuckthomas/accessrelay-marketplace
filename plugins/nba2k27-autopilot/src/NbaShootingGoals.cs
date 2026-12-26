@@ -14,6 +14,7 @@ internal enum NbaAutopilotDefenseMode
 internal enum NbaAutopilotAction
 {
     Wait,
+    Inbound,
     BringUp,
     GetOpen,
     MoveToSpot,
@@ -31,35 +32,53 @@ internal sealed record NbaAutopilotDecision(
     bool PressCallForPass = false,
     bool PressAdvanceMenu = false,
     bool TriggerAutoGreen = false,
-    CourtPoint? Target = null);
+    CourtPoint? Target = null,
+    bool PressInbound = false);
 
 /// <summary>Tracks when the camera has flipped after a rebound or steal so shots never target the wrong hoop.</summary>
 internal sealed class NbaAttack
 {
-    private const double Far = 30, Longest = 6;
     private double? _gained;
-    private bool _turned;
 
     internal bool Update(double seconds, NbaAutopilotPhase phase, CourtPoint? me)
     {
-        if (phase == NbaAutopilotPhase.TheirBall) (_gained, _turned) = (null, false);
-        if (phase != NbaAutopilotPhase.OurBall) return false;
+        if (phase != NbaAutopilotPhase.OurBall)
+        {
+            _gained = null;
+            return false;
+        }
         _gained ??= seconds;
-        _turned |= me is { Length: > Far } || seconds - _gained > Longest;
-        return _turned;
+        // Let a camera cut settle with the stick centered. Never run upcourt on a timer.
+        return seconds - _gained >= .55 && me is not null;
     }
 }
 
 internal static class NbaMidRangeGoal
 {
     internal const string Kind = "nba.midRange";
-    internal const double Nearest = 10;
-    private const double Closest = 12, Farthest = 20, Spot = 15, Room = 4, Hurry = 4;
+    // Measurements from the rim, 5.25 ft inside the baseline. The lane includes its lines.
+    internal const double HalfLane = 8, FreeThrow = 19 - 5.25;
+    private const double KeyClearance = 3;
+    private const double Closest = 12, Farthest = 20, Spot = 17.5, Room = 4, Hurry = 4;
+    internal static bool InKey(CourtPoint at, double margin = 0) =>
+        Math.Abs(at.Across) <= HalfLane + margin && at.Out <= FreeThrow + margin;
 
-    internal static bool Counts(NbaAutopilotMake make) => make is { Points: 2, Feet: >= Nearest };
-    internal static bool InRange(CourtPoint at) => at.Length >= Nearest && !BeyondLine(at);
+    internal static bool Counts(NbaAutopilotMake make)
+    {
+        if (make.Points != 2 || make.PostShot || make.Feet is not (> 0 and <= 23.75)) return false;
+        if (make.Release is { } at)
+        {
+            // Reconcile the projected direction with the actual banner distance.
+            var reported = at.Unit() * make.Feet.Value;
+            return InRange(at) && InRange(reported);
+        }
+        // Distance alone can rule out the entire key only beyond its farthest corner.
+        return make.Feet * make.Feet > HalfLane * HalfLane + FreeThrow * FreeThrow;
+    }
+
+    internal static bool InRange(CourtPoint at) => at.Out >= -5.25 && !InKey(at) && !BeyondLine(at);
     internal static bool BeyondLine(CourtPoint at) => at.Length > 23.75 || Math.Abs(at.Across) > 22;
-    internal static bool SafeBand(CourtPoint at) => at.Length is >= Closest and <= Farthest && !BeyondLine(at);
+    internal static bool SafeBand(CourtPoint at) => at.Length is >= Closest and <= Farthest && at.Out >= 0 && !InKey(at, KeyClearance) && !BeyondLine(at);
 
     internal static (CourtPoint At, double Quality) BestSpot(CourtPoint me, IReadOnlyList<CourtPoint> others) =>
         NbaGoalSpotPicker.Best(me, others, Spot, -75, 75, 15);
@@ -74,7 +93,7 @@ internal static class NbaMidRangeGoal
         double room = NbaGoalSpotPicker.Space(me, others);
         bool sure = SafeBand(me), open = room >= Room, late = clock <= Hurry;
         var shot = BeyondLine(me) ? new PlayOption("shootThree", "Beyond the three-point line.", .1) { Breaks = [Kind] }
-            : !InRange(me) ? new PlayOption("shootClose", "Too close to the basket.", .1) { Breaks = [Kind] }
+            : !InRange(me) || InKey(me, KeyClearance) ? new PlayOption("shootClose", "Inside or too close to the key.", .1) { Breaks = [Kind] }
             : Helps("shootMidRange",
                 late ? "Shot clock expiring in mid-range." : !sure ? "Near edge of mid-range." : open ? "Open in mid-range." : "Defender nearby.",
                 late ? 1.0 : open && sure ? .7 + .3 * Fit(me) : .2);
@@ -134,6 +153,7 @@ internal static class NbaGoalSpotPicker
         {
             double a = angle * Math.PI / 180.0;
             var at = new CourtPoint(Math.Sin(a), Math.Cos(a)) * radius;
+            if (Math.Abs(at.Across) > 22 || (radius < 22 && !NbaMidRangeGoal.SafeBand(at))) continue;
             double quality = .7 * Math.Min(1, Space(at, others) / 8) + .3 * Math.Max(0, 1 - (at - me).Length / 30);
             if (quality > best.Quality) best = (at, quality);
         }
@@ -160,6 +180,11 @@ internal sealed class NbaAutopilotPlanner
     private readonly NbaAttack _attack = new();
     private CourtPoint? _lastMe;
     private double _lastMeSeen = double.NegativeInfinity;
+    private NbaAutopilotPhase _previousPhase;
+    private double? _inboundSince;
+    private double _lastInboundPass = double.NegativeInfinity;
+    private int _inboundAttempts;
+    private double _returnUntil;
     private double _lastPassCall = double.NegativeInfinity;
 
     internal NbaAutopilotDefenseMode DefenseMode { get; set; }
@@ -202,10 +227,42 @@ internal sealed class NbaAutopilotPlanner
         CourtPoint? me,
         IReadOnlyList<CourtPoint> others,
         CourtPoint? ballHandler = null,
-        bool rematchPromptVisible = false)
+        bool rematchPromptVisible = false,
+        bool inbound = false,
+        bool awaitingBasket = false)
     {
         if (rematchPromptVisible && AutoRematch && phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.AdvanceMenu, "", "Advancing past post-game menu.", PressAdvanceMenu: true);
+
+        if (phase != _previousPhase)
+        {
+            _lastMe = null;
+            _previousPhase = phase;
+        }
+        bool attacking = _attack.Update(seconds, phase, me);
+        if (inbound)
+        {
+            _inboundSince ??= seconds;
+            _lastMe = null;
+            bool pass = seconds - _inboundSince >= .45 && seconds - _lastInboundPass >= 1.25 && _inboundAttempts < 2;
+            if (pass) { _lastInboundPass = seconds; _inboundAttempts++; }
+            return new(NbaAutopilotAction.Inbound, "", pass ? "Passing the ball in." : "Waiting for the inbound pass.",
+                PressInbound: pass);
+        }
+        if (phase == NbaAutopilotPhase.OurBall && clock is < 24 && _inboundSince.HasValue)
+        {
+            if (_inboundAttempts > 0 && seconds - _lastInboundPass <= 5) _returnUntil = seconds + .75;
+            _inboundSince = null;
+            _inboundAttempts = 0;
+        }
+        if (me != null || phase != NbaAutopilotPhase.OurBall) _returnUntil = 0;
+        if (seconds < _returnUntil)
+            return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Stepping back onto the court.", StickY: .65);
+        if (clock != 24)
+        {
+            _inboundSince = null;
+            _inboundAttempts = 0;
+        }
 
         if (me is { } visible)
         {
@@ -217,15 +274,23 @@ internal sealed class NbaAutopilotPlanner
         if (phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.Wait, "", "Ball is not in play.");
 
+        if (clock == 24)
+            return new(NbaAutopilotAction.Wait, "", "Waiting for the clock to restart.");
+
         if (phase == NbaAutopilotPhase.TheirBall)
         {
-            _attack.Update(seconds, phase, trackedMe);
+            if (awaitingBasket)
+            {
+                _lastMe = null;
+                return new(NbaAutopilotAction.Wait, "", "Player located. Waiting for a clear view of the basket.");
+            }
             if (trackedMe is null)
                 return new(NbaAutopilotAction.Defend, "", "Defense: player temporarily hidden.");
             var anchor = DefenseMode == NbaAutopilotDefenseMode.BallHandler && ballHandler is { } handler
                 ? handler.Unit() * Math.Max(4.0, handler.Length - 5.0)
                 : SagAnchor;
-            var (dx, dy) = NbaGoalSpotPicker.SteerToward(trackedMe.Value, anchor);
+            anchor = new(Math.Clamp(anchor.Across, -20, 20), Math.Clamp(anchor.Out, 3, 40));
+            var (dx, dy) = NbaGoalSpotPicker.SteerToward(trackedMe.Value, anchor, 6);
             string reason = DefenseMode == NbaAutopilotDefenseMode.BallHandler && ballHandler is not null
                 ? "Shading opponent ball-handler (no jerseys or arrow)."
                 : "Holding sag/paint zone for fast possessions (no jerseys or arrow).";
@@ -235,9 +300,15 @@ internal sealed class NbaAutopilotPlanner
         if (trackedMe is not { } player)
             return new(NbaAutopilotAction.Wait, "", "Your player is not visible.");
 
-        bool attacking = _attack.Update(seconds, phase, player);
+        if (me is null)
+            return new(NbaAutopilotAction.Wait, "", "Reacquiring player before moving.");
         if (!attacking)
-            return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Bringing ball upcourt before shooting.", StickX: 0, StickY: 1);
+            return new(NbaAutopilotAction.Wait, "", "Waiting for the camera to settle.");
+        if (player.Out > 30)
+        {
+            var (x, y) = NbaGoalSpotPicker.SteerToward(player, new(0, 24), 10);
+            return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Bringing the ball upcourt.", StickX: x, StickY: y);
+        }
 
         // Fuse 2 Hz HUD name-label check with ~12-15 Hz BallHandSignal wrist/ball check.
         bool hasBall = hudMine || ballHandSignal != 0;
@@ -256,7 +327,7 @@ internal sealed class NbaAutopilotPlanner
 
         if (choice.Option.Id == "getOpen" && target is { } openSpot)
         {
-            var (gx, gy) = NbaGoalSpotPicker.SteerToward(player, openSpot);
+            var (gx, gy) = NbaGoalSpotPicker.SteerToward(player, openSpot, 7);
             bool callPass = seconds - _lastPassCall >= CallForPassIntervalSeconds;
             if (callPass) _lastPassCall = seconds;
             return new(NbaAutopilotAction.GetOpen, goalKind, choice.Option.Reason,
@@ -265,7 +336,7 @@ internal sealed class NbaAutopilotPlanner
 
         if (target is { } moveSpot)
         {
-            var (mx, my) = NbaGoalSpotPicker.SteerToward(player, moveSpot);
+            var (mx, my) = NbaGoalSpotPicker.SteerToward(player, moveSpot, 7);
             return new(NbaAutopilotAction.MoveToSpot, goalKind, choice.Option.Reason,
                 StickX: mx, StickY: my, Target: moveSpot);
         }

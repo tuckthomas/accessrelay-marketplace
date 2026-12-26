@@ -353,7 +353,10 @@ internal static class Program
             if (i % 40 == 0)
                 Console.WriteLine(FormattableString.Invariant($"  [{sec,6:0.0}s] phase={phase,-9} action={action,-14} mid={midDone} 3pt={threeDone} pts={pts} sc={clock}"));
 
-            ticks.Add(new(sec, phase, action, decision.X, decision.Y, decision.TapButton != 0, decision.TriggerVisionAction, decision.OfflineEligible, decision.Status, midDone, threeDone, pts, clock));
+            ticks.Add(new(sec, phase, action, decision.X, decision.Y, decision.TapButton != 0,
+                decision.TriggerVisionAction, decision.OfflineEligible, decision.Status, midDone, threeDone, pts, clock,
+                statusJson.GetProperty("across").Deserialize<double?>(), statusJson.GetProperty("outFt").Deserialize<double?>(),
+                statusJson.GetProperty("markerX").Deserialize<double?>(), statusJson.GetProperty("markerY").Deserialize<double?>()));
         }
         decoder.WaitForExit();
 
@@ -489,5 +492,6 @@ internal static class Program
     private sealed record ReplayTickRow(
         double Sec, string Phase, string Action, double StickX, double StickY,
         bool TapA, bool TriggerAutoGreen, bool OfflineEligible, string Status,
-        int MidRangeDone, int ThreePointDone, int? Points, int? Clock);
+        int MidRangeDone, int ThreePointDone, int? Points, int? Clock, double? Across, double? OutFt,
+        double? MarkerX, double? MarkerY);
 }

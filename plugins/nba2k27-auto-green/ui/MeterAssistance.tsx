@@ -468,7 +468,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
             <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
               onChange={e => edit('gamertag', e.target.value)} />
           </Field>
-          <Field label="Game mode" info="Choose the matching team size for The Theater and Proving Grounds. Each format saves its own timing and calibration.">
+          <Field label="Game mode" info="Choose the matching team size for The Theater, The Park, and Proving Grounds. Each format saves its own timing and calibration.">
             <Select value={activeGameMode.id} disabled={savingLocked || working} onValueChange={v => edit('gameMode', v)}>
               {GAME_MODES.map(mode => (
                 <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>

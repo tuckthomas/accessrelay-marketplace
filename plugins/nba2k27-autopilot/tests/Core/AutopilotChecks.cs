@@ -11,6 +11,11 @@ internal static class AutopilotChecks
     public static void Main()
     {
         GoalTransition();
+        ShotZones();
+        Inbound();
+        MarkerTracking();
+        DefensiveNameplate();
+        LiveInbound();
         PossessionFusionAndPassCalls();
         BringUpAndOcclusionGrace();
         DefenseModesWithoutJerseysOrArrow();
@@ -28,7 +33,7 @@ internal static class AutopilotChecks
         planner.Decide(0, NbaAutopilotPhase.TheirBall, false, 0, 20, new(0, 10), []);
         planner.Decide(1, NbaAutopilotPhase.OurBall, true, 0, 20, new(0, 35), []);
 
-        var mid = planner.Decide(2, NbaAutopilotPhase.OurBall, true, 0, 18, new(0, 15), [new(0, 4)]);
+        var mid = planner.Decide(2, NbaAutopilotPhase.OurBall, true, 0, 18, new(0, 17), [new(0, 4)]);
         Check(mid is { Action: NbaAutopilotAction.SettleAndShoot, GoalKind: NbaMidRangeGoal.Kind, TriggerAutoGreen: true, StickX: 0, StickY: 0 },
             $"Expected SettleAndShoot for open mid-range, got {mid}.");
 
@@ -38,7 +43,7 @@ internal static class AutopilotChecks
         Check(planner.MidRangeDone == 0 && planner.ThreePointDone == 1,
             $"Unexpected make counts: mid={planner.MidRangeDone}, three={planner.ThreePointDone}.");
 
-        planner.RecordMake(new(5, 2, 15.5));
+        planner.RecordMake(new(5, 2, 15.5, new(12, 10)));
         planner.RecordMake(new(6, 2, 22.0));
         Check(planner.MidRangeDone == 2, $"Expected 2 mid-range makes, got {planner.MidRangeDone}.");
 
@@ -69,7 +74,7 @@ internal static class AutopilotChecks
         Check(call3.PressCallForPass, "Pass call did not resume after >= 1.0 s.");
 
         // BallHandSignal != 0 triggers possession immediately even while HUD Mine is still false.
-        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 15), []);
+        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 17), []);
         Check(shoot is { Action: NbaAutopilotAction.SettleAndShoot, TriggerAutoGreen: true },
             $"BallHandSignal failed to fuse possession: {shoot}.");
     }
@@ -78,16 +83,214 @@ internal static class AutopilotChecks
     {
         var planner = new NbaAutopilotPlanner();
         planner.Decide(0, NbaAutopilotPhase.TheirBall, false, 0, 18, new(0, 8), []);
-        var bringUp = planner.Decide(1.0, NbaAutopilotPhase.OurBall, true, 0, 20, new(0, 15), []);
-        Check(bringUp.Action == NbaAutopilotAction.BringUp && !bringUp.TriggerAutoGreen, "Shot before camera flip.");
+        var transition = planner.Decide(1.0, NbaAutopilotPhase.OurBall, true, 0, 20, new(0, 15), []);
+        Check(transition is { Action: NbaAutopilotAction.Wait, StickY: 0, TriggerAutoGreen: false }, "Drive during camera flip.");
+        var bringUp = planner.Decide(1.7, NbaAutopilotPhase.OurBall, true, 0, 20, new(15, 40), []);
+        Check(bringUp.Action == NbaAutopilotAction.BringUp && bringUp.StickX < 0 && bringUp.StickY > 0, "No centering in backcourt.");
+        var baseline = planner.Decide(1.9, NbaAutopilotPhase.OurBall, true, 0, 20, new(19, -3), []);
+        Check(baseline.StickY < 0 && baseline.StickX < 0, "Should move away from baseline and sideline.");
+        var hidden = planner.Decide(2, NbaAutopilotPhase.OurBall, true, 0, 20, null, []);
+        Check(hidden is { Action: NbaAutopilotAction.Wait, StickY: 0, TriggerAutoGreen: false }, "Blind movement on offense.");
+        Check(!planner.Decide(2.05, NbaAutopilotPhase.OurBall, true, 0, 24, new(0, 18), []).TriggerAutoGreen,
+            "Shot on clock reset.");
+        var defense = planner.Decide(2.1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []);
+        Check(defense.StickX == 0 && defense.StickY == 0, "Reused an offensive position on defense.");
+        planner.Decide(2.2, NbaAutopilotPhase.TheirBall, false, 0, 18, new(8, 20), []);
+        Check(planner.Decide(2.4, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []).StickX < 0, "Brief defensive occlusion.");
+        Check(planner.Decide(2.7, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []).StickX == 0, "Expired defensive position.");
+    }
 
-        // Brief occlusion (<= 0.4 s) preserves last position instead of oscillating to Wait.
-        var occluded = planner.Decide(1.2, NbaAutopilotPhase.OurBall, true, 0, 20, null, []);
-        Check(occluded.Action == NbaAutopilotAction.BringUp, $"Occlusion grace failed: {occluded}.");
+    private static void ShotZones()
+    {
+        foreach (var point in new CourtPoint[] { new(0, 12), new(-8, 13.75), new(7, 13), new(0, 3) })
+        {
+            Check(!NbaMidRangeGoal.InRange(point), $"Key counted as midrange: {point}.");
+            Check(!NbaMidRangeGoal.Counts(new(1, 2, point.Length, point)), "Post make counted.");
+            var planner = new NbaAutopilotPlanner();
+            planner.Decide(0, NbaAutopilotPhase.OurBall, true, 0, 10, point, []);
+            var move = planner.Decide(1, NbaAutopilotPhase.OurBall, true, 0, 1, point, []);
+            Check(!move.TriggerAutoGreen && move.Target is { } spot && NbaMidRangeGoal.SafeBand(spot), "Clock overrode key.");
+        }
+        Check(NbaMidRangeGoal.InRange(new(-11, 5)) && NbaMidRangeGoal.InRange(new(0, 17)), "Valid outside-key twos.");
+        Check(!NbaMidRangeGoal.InRange(new(22.1, 1)) && !NbaMidRangeGoal.InRange(new(0, 24)), "Corner or arc three.");
+        Check(!NbaMidRangeGoal.Counts(new(1, 2, 12, new(0, 18))), "Reported distance put release in the key.");
+        Check(!NbaMidRangeGoal.Counts(new(1, 2, 15.08)), "Distance-only 15 ft 1 in post fade.");
+        Check(!NbaMidRangeGoal.Counts(new(1, 2, 17, new(0, 17), PostShot: true)), "Post badge override.");
+        Check(NbaMidRangeGoal.Counts(new(1, 2, 11, new(-11, 0))), "Wing make outside the key.");
+        var read = NbaAutopilotHudRead.Parse(crop =>
+            crop == NbaAutopilotHudRead.Stats ? [new("PTS", .98, new(.2, .1, .1, .1))]
+            : crop == NbaAutopilotHudRead.Banners ? [new("Post Fade Phenom", .95, new(.4, .1, .3, .1))] : []);
+        Check(read.PostShot, "Post fade badge missing.");
+    }
 
-        // Long occlusion (> 0.4 s) safely falls back to Wait.
-        var expired = planner.Decide(2.0, NbaAutopilotPhase.OurBall, true, 0, 20, null, []);
-        Check(expired.Action == NbaAutopilotAction.Wait, $"Expired occlusion should Wait: {expired}.");
+    private static void Inbound()
+    {
+        var tracker = new NbaAutopilotGameTracker();
+        tracker.Update(0, new(true, OurClock: false, Clock: 24));
+        Check(!tracker.InboundWindow(.25), "Right clock just appeared.");
+        tracker.Update(1, new(true, OurClock: false, Clock: 24));
+        Check(tracker.InboundWindow(1) && !tracker.InboundWindow(3), "Inbound evidence must expire.");
+        tracker.Update(2, new(true, OurClock: true, Clock: 24));
+        Check(!tracker.InboundWindow(2), "Inbound on opponent possession.");
+        var planner = new NbaAutopilotPlanner();
+        NbaAutopilotDecision Step(double s) => planner.Decide(s, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
+        Check(!Step(0).PressInbound, "Premature inbound.");
+        Check(Step(.5) is { Action: NbaAutopilotAction.Inbound, PressInbound: true, TriggerAutoGreen: false, StickX: 0, StickY: 0 }, "Expected stationary A pass.");
+        Check(!Step(.75).PressInbound && !Step(1.5).PressInbound && Step(1.8).PressInbound, "Inbound retry cadence.");
+        Check(!Step(2.5).PressInbound && !Step(3.2).PressInbound, "Unbounded inbound taps.");
+        var resume = planner.Decide(3.3, NbaAutopilotPhase.OurBall, false, 0, 23, null, []);
+        Check(resume.StickY > 0 && !resume.PressInbound, "No return from inbound.");
+        Check(planner.Decide(4.2, NbaAutopilotPhase.OurBall, false, 0, 22, null, []).StickY == 0, "Blind return did not expire.");
+    }
+
+    private static void LiveInbound()
+    {
+        const int width = 640, height = 360;
+        var frame = new byte[width * height * 4];
+        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        long f = Stopwatch.Frequency;
+        // Project right-side clock text from the clocks crop into the Street Kings scoreboard.
+        void Clock(long tick, double left, string value) => session.ObserveHud(new(tick,
+            new Dictionary<string, VisionTextRegion[]>
+            {
+                ["stats"] = [new("PTS", .99, new(.1, .5, .1, .1))],
+                ["clocks"] = [new(value, .99, new(left, .78, .04, .04))],
+            }));
+        VisionAutopilotDecision Observe(long tick, params VisionPersonPose[] people) =>
+            session.Analyze(new(new(0, 0, tick, people, 0, "test"), new(0, 0, 1, 1), width, height),
+                frame, width * 4);
+        var inbounder = new VisionPersonPose(new(.6, .69, .06, .23), .9, []);
+        var spectator = new VisionPersonPose(new(.83, .7, .1, .2), .99, []);
+        Clock(f, .83, "24");
+        Clock(2 * f, .83, "24");
+        Check(Observe(2 * f, spectator).TapButton == 0 && Observe(3 * f, spectator).TapButton == 0,
+            "Crowd triggered an inbound.");
+        Clock(3 * f, .83, "24");
+        Check(Observe(3 * f, inbounder).TapButton == 0, "Must wait for the inbounder to settle.");
+        var pass = Observe(3 * f + f / 2, inbounder);
+        Check(pass is { TapButton: ControlId.A, X: 0, Y: 0, TriggerVisionAction: false, Active: true },
+            $"Expected an A tap from a baseline pose without a floor marker, got {pass}.");
+        Clock(4 * f, .07, "23");
+        Check(Observe(4 * f, inbounder) is { TapButton: 0, Y: > 0 }, "Pass continued into live play.");
+        Check(Observe(5 * f, inbounder) is { TapButton: 0, Y: 0 }, "Inbound recovery exceeded the limit.");
+    }
+
+    private static void MarkerTracking()
+    {
+        const int w = 1280, h = 720;
+        var frame = new byte[w * h * 4];
+        void Draw(int y0, int y1)
+        {
+            for (int y = y0; y < y1; y++)
+                for (int x = 580; x < 696; x++)
+                {
+                    int i = (y * w + x) * 4;
+                    bool gold = x < 674;
+                    frame[i] = gold ? (byte)30 : (byte)180;
+                    frame[i + 1] = 160;
+                    frame[i + 2] = gold ? (byte)190 : (byte)75;
+                }
+        }
+        Draw(470, 475);
+        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        var bar = NbaStaminaBar.Find(frame, w, h, w * 4, null);
+        Check(bar is { X: > .49 and < .51 }, "Large marker missed.");
+        // Rim and net, but no pose (the user is hidden under another player's box).
+        for (int y = 150; y < 175; y++)
+            for (int x = 626; x < 654; x++)
+            {
+                int i = (y * w + x) * 4;
+                frame[i + 2] = 200;
+                if (y >= 156) frame[i] = frame[i + 1] = 200;
+            }
+        session.Analyze(new(new(0, 0, Stopwatch.Frequency, [], 0, "test"), new(0, 0, 1, 1), w, h), frame, w * 4);
+        Check(session.ExportStatus().GetProperty("across").ValueKind == JsonValueKind.Number, "Marker-only tracking lost the player.");
+        // Far camera: compressed fill can have slightly more green than red and
+        // the narrow blue end cap blends into the court.
+        var far = new byte[w * h * 4];
+        for (int x = 500; x < 546; x++)
+        {
+            int i = (205 * w + x) * 4;
+            far[i] = x < 536 ? (byte)86 : (byte)143;
+            far[i + 1] = x < 536 ? (byte)173 : (byte)149;
+            far[i + 2] = x < 536 ? (byte)171 : (byte)130;
+        }
+        Check(NbaStaminaBar.Find(far, w, h, w * 4, null) is { Y: > .28 and < .29 }, "Far marker lost.");
+        Draw(450, 490);
+        Check(NbaStaminaBar.Find(frame, w, h, w * 4, null) == null, "Thick floor graphic accepted.");
+    }
+
+    private static void DefensiveNameplate()
+    {
+        const int w = 1280, h = 720, stride = w * 4;
+        var frame = new byte[stride * h];
+        void Paint(int x, int y, byte red, byte green, byte blue)
+        {
+            int i = y * stride + x * 4;
+            frame[i] = blue;
+            frame[i + 1] = green;
+            frame[i + 2] = red;
+        }
+        void PartialMarker(int x, int y)
+        {
+            for (int dx = 0; dx < 20; dx++) Paint(x + dx, y, 180, 150, 25);
+            // Five white arms on a dark ground, just below the visible gold strip.
+            for (int i = 0; i < 5; i++)
+            for (int r = 0; r <= 4; r++)
+            {
+                double angle = 2 * Math.PI * i / 5;
+                Paint(x + 6 + (int)Math.Round(r * Math.Sin(angle)), y + 10 - (int)Math.Round(r * Math.Cos(angle)), 215, 215, 215);
+            }
+        }
+        void RedWithWhiteBelow(int top)
+        {
+            for (int y = top; y < top + 18; y++)
+            for (int x = 628; x < 652; x++)
+            {
+                byte other = y < top + 4 ? (byte)0 : (byte)205;
+                Paint(x, y, 205, other, other);
+            }
+        }
+        VisionPoint? Recover() => NbaStaminaBar.Find(frame, w, h, stride, null, useNameplate: true);
+
+        PartialMarker(470, 240);
+        Check(NbaStaminaBar.Find(frame, w, h, stride, null) is null, "Partial bar alone passed the full marker test.");
+        Check(Recover() is { X: > .38 and < .40 }, "Covered cap did not recover.");
+        PartialMarker(870, 240);
+        Check(Recover() is null, "Ambiguous nameplates should not select a new player.");
+        Check(NbaStaminaBar.Find(frame, w, h, stride, new(.39, .33), true) is { X: < .4 }, "Lost the previous marker.");
+        Array.Clear(frame);
+        for (int x = 470; x < 490; x++) Paint(x, 240, 180, 150, 25);
+        for (int x = 470; x < 482; x++)
+        for (int y = 244; y < 256; y++) Paint(x, y, 215, 215, 215);
+        Check(Recover() is null, "Plain lettering was mistaken for the star.");
+
+        Array.Clear(frame);
+        var session = new NbaLiveAutopilotSession(new(), _ => { });
+        long f = Stopwatch.Frequency;
+        session.ObserveHud(new(f, new Dictionary<string, VisionTextRegion[]>
+        {
+            ["stats"] = [new("PTS", .99, new(.1, .5, .1, .1))],
+            ["clocks"] = [new("23", .99, new(.83, .78, .04, .04))],
+        }));
+        VisionAutopilotDecision Observe(long tick) =>
+            session.Analyze(new(new(0, 0, tick, [], 0, "test"), new(0, 0, 1, 1), w, h), frame, stride);
+        PartialMarker(270, 82);
+        RedWithWhiteBelow(38);
+        Check(NbaCourtView.FindHoop(frame, w, h, stride) is null, "Feedback banner mistaken for a rim.");
+        var hold = Observe(f);
+        Check(hold is { X: 0, Y: 0, TapButton: 0, Active: false } && hold.Status.Contains("basket")
+            && session.ExportStatus().GetProperty("markerX").GetDouble() < .25, "Lost marker during camera turn.");
+        Array.Clear(frame);
+        PartialMarker(150, 125);
+        RedWithWhiteBelow(90);
+        Check(Observe(f + f / 8) is { X: 0, Y: 0, Active: false } &&
+            session.ExportStatus().GetProperty("across").ValueKind == JsonValueKind.Null,
+            "A bad rim during a camera turn projected the player outside the court.");
+        Array.Clear(frame);
+        PartialMarker(485, 226);
+        RedWithWhiteBelow(90);
+        Check(Observe(f + f / 4) is { X: > 0, Active: true }, "Failed to reacquire after a camera turn.");
     }
 
     private static void DefenseModesWithoutJerseysOrArrow()

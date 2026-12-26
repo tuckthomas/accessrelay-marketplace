@@ -11,10 +11,12 @@ internal readonly record struct NbaHoop(double X, double Y, double Width);
 /// and supports live per-court distance scaling from 2K's reported shot banner.</summary>
 internal readonly struct NbaCourtView
 {
-    internal const double HorizonOffset = 0.12;
+    // The far rim shrinks to half its frontcourt width as the camera pulls back.
+    // A constant horizon offset places midcourt players behind that basket.
+    private const double RimSpan = 1.7; // visible outside edges of the red rim, in feet
     internal const double MinScale = 0.75;
     internal const double MaxScale = 1.35;
-    private const double Focal = 2.0, Rim = 10.0, DefaultCameraHeight = 14.0;
+    private const double Focal = 1.05, Rim = 10.0, DefaultCameraHeight = 20.0;
     private readonly double _aspect, _camera, _horizon, _sin, _cos, _across, _out, _scale;
 
     private NbaCourtView(double aspect, NbaHoop hoop, double distanceScale)
@@ -22,12 +24,16 @@ internal readonly struct NbaCourtView
         _aspect = aspect;
         _camera = DefaultCameraHeight;
         _scale = Math.Clamp(double.IsFinite(distanceScale) ? distanceScale : 1.0, MinScale, MaxScale);
-        _horizon = hoop.Y - HorizonOffset;
+        // Rim width estimates optical depth. Recover pitch before converting depth to a horizon offset.
+        double span = hoop.Width * aspect * (_camera - Rim) / RimSpan;
+        double slope = (.5 - hoop.Y + span) / Focal;
+        double offset = Math.Clamp(span * Math.Sqrt(1 + slope * slope), .1, .29);
+        _horizon = hoop.Y - offset;
         double t = 0.5 - _horizon;
         double hyp = Math.Sqrt(Focal * Focal + t * t);
         _sin = t / hyp;
         _cos = Focal / hyp;
-        double depthRim = Focal * (_camera - Rim) / (_cos * HorizonOffset);
+        double depthRim = Focal * (_camera - Rim) / (_cos * offset);
         _across = (hoop.X - 0.5) * aspect * depthRim / Focal;
         _out = (depthRim - (_camera - Rim) * _sin) / _cos;
     }
@@ -37,7 +43,7 @@ internal readonly struct NbaCourtView
     internal double Horizon => _horizon;
 
     internal static NbaCourtView? From(NbaHoop hoop, double aspect, double distanceScale = 1.0) =>
-        aspect is < 1.0 or > 3.0 || hoop.Y is < 0.05 or > 0.55 || !double.IsFinite(hoop.X) || !double.IsFinite(hoop.Y)
+        aspect is < 1.0 or > 3.0 || hoop.Y is < 0.05 or > 0.55 || !double.IsFinite(hoop.X) || !double.IsFinite(hoop.Y) || !double.IsFinite(hoop.Width) || hoop.Width <= 0
             ? null
             : new NbaCourtView(aspect, hoop, distanceScale);
 
@@ -93,7 +99,10 @@ internal readonly struct NbaCourtView
                 White(bgra, stride, width, height, left + x0 * Cell + w * .2, w * .6, top + y0 * Cell + h * .3, h * .4) > .8;
             double x = (left + x0 * Cell + w / 2) / width, y = (top + (square ? y1 * Cell + h * .25 : y0 * Cell + Math.Min(h, w * .3) / 2)) / height;
             if (!square && h > w * .55) y = (top + y1 * Cell - w * .15) / height;
-            double rank = net - 1.2 * Math.Abs(x - .5) - y + (square ? .3 : 0) + Math.Min(.3, w / height * 6);
+            // Top-center shot feedback draws red text over a bright court, which
+            // can win the net test while the basket is off screen.
+            if (y < .07 && x is > .35 and < .65) continue;
+            double rank = net - 2.4 * Math.Abs(x - .5) - y + (square ? .3 : 0) + Math.Min(.3, w / height * 6);
             if (last is { } old) rank += Math.Abs(x - old.X) < .04 && Math.Abs(y - old.Y) < .04 ? .6 : 0;
             if (rank > score) (score, best) = (rank, new(x, y, (square ? w * .75 : w) / width));
         }

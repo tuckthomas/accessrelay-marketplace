@@ -34,9 +34,10 @@ it('inspects saved, zero and estimated mode timings without switching gameplay',
   const command = vi.fn();
   render(<Workspace mode="live" state={state} status={state.status} command={command} />);
   go('Game modes');
-  expect(screen.getByText('2 of 16')).toBeTruthy();
+  expect(screen.getByText('2 of 17')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'The Theater 1v1 shot profiles' })).toBeTruthy();
-  for (const venue of ['The Theater', 'Proving Grounds']) for (const size of ['1v1', '2v2', '3v3']) {
+  expect(screen.queryByRole('button', { name: 'The Park 1v1' })).toBeNull();
+  for (const venue of ['The Theater', 'Proving Grounds', 'The Park']) for (const size of (venue === 'The Park' ? ['2v2', '3v3'] : ['1v1', '2v2', '3v3'])) {
     fireEvent.click(screen.getByRole('button', { name: venue + ' ' + size }));
     expect(screen.getByRole('heading', { name: venue + ' ' + size + ' shot profiles' })).toBeTruthy();
   }

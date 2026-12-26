@@ -18,12 +18,12 @@ internal static class Nba2K27GameModes
     internal const string DefaultId = "mycareer";
 
     // Existing venue keys keep the original 1v1 calibration and feedback history.
-    internal static string FormatId(string venue, int size) => size == 1 ? venue : $"{venue}-{size}v{size}";
+    private static string FormatId(string venue, int size) => size == 1 ? venue : $"{venue}-{size}v{size}";
 
-    private static IEnumerable<Nba2K27GameMode> Formats(string venue, string label, string icon)
+    private static IEnumerable<Nba2K27GameMode> Formats(string venue, string label, string icon, int minimumSize = 1, bool competitive = true)
     {
-        for (int size = 1; size <= 3; size++)
-            yield return new(FormatId(venue, size), $"{label} {size}v{size}", true, true,
+        for (int size = minimumSize; size <= 3; size++)
+            yield return new(FormatId(venue, size), $"{label} {size}v{size}", true, competitive,
                 $"{size}v{size} matchmaking in {label}.", icon, Venue: venue, TeamSize: size);
     }
 
@@ -46,9 +46,9 @@ internal static class Nba2K27GameModes
             "M12,3 L20,6.2 V12.2 C20,17 16.5,20 12,22 C7.5,20 4,17 4,12.2 V6.2 Z M15,9.5 A3.5,3.5 0 1 0 15,14.5"),
         .. Formats("theater", "The Theater",
             "M3,10 A9,6.5 0 0 1 21,10 V19 H3 Z M6,10 H18 M8.5,13 V17 M12,13 V17 M15.5,13 V17"),
-        new("park", "Park", true, false,
-            "Open City park courts.",
-            "M4,4 H20 V13 H4 Z M9,9 H15 V13 H9 Z M8,13 H16 M9,13 L10.5,20 H13.5 L15,13 M10,16.5 H14"),
+        .. Formats("park", "The Park",
+            "M4,4 H20 V13 H4 Z M9,9 H15 V13 H9 Z M8,13 H16 M9,13 L10.5,20 H13.5 L15,13 M10,16.5 H14",
+            minimumSize: 2, competitive: false),
         new("casual-corner", "Casual Corner", true, false,
             "Casual Corner courts in The City.",
             "M3,20 V4 H21 V20 Z M3,12 H21 M12,4 V20"),
@@ -92,6 +92,7 @@ internal static class Nba2K27GameModes
             "my career" or "my_career" => "mycareer",
             "my court" or "my_court" => "mycourt",
             "the theater" => "theater",
+            "park" or "the park" => "park-2v2",
             "the rec" => "rec",
             "starting5" or "starting 5" or "starting_5" or "starting five" => "starting-5",
             "gatorade training center" or "gatorade training facility" => "gatorade",

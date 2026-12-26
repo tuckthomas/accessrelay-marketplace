@@ -231,7 +231,7 @@ internal static class ShotTuningChecks
                 throw new Exception("Player menu did not advertise gameMode as its QuickChoiceControlId.");
             var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
                 ?? throw new Exception("Player menu omitted gameMode selector.");
-            if (modeControl.Options is not { Count: 16 } ||
+            if (modeControl.Options is not { Count: 17 } ||
                 modeControl.Options.Any(o => o.IconGeometry?.StartsWith("data:image/png;base64,", StringComparison.Ordinal) != true))
                 throw new Exception("Every game mode in the player menu must have an embedded PNG icon.");
 
@@ -258,12 +258,13 @@ internal static class ShotTuningChecks
             var modes = JsonSerializer.SerializeToElement(report.Describe(magic, reportSettings, null), JsonSerializerOptions.Web)[0].GetProperty("modes");
             double? Correction(string id) => modes.EnumerateArray().Single(m => m.GetProperty("id").GetString() == id)
                 .GetProperty("correction").Deserialize<double?>();
-            if (modes.GetArrayLength() != 16 || Correction("theater") != -21.1875 || Correction("street-kings") != .875 ||
+            if (modes.GetArrayLength() != 17 || Correction("theater") != -21.1875 || Correction("street-kings") != .875 ||
                 Correction("rec") != null || magic.ResolveMeter(theaterSettings).GameMode != "theater")
                 throw new Exception("Game mode inspection changed modes or confused saved and uncalibrated timing.");
             var sizedModes = Nba2K27GameModes.All.Where(m => m.TeamSize.HasValue).ToArray();
             var formatKeys = sizedModes.Select(m => (streetMeter with { GameMode = m.Id }).Key(magic, theaterSettings)).ToArray();
-            if (sizedModes.Length != 6 || formatKeys.Distinct().Count() != 6 || formatKeys[0] != theaterKey ||
+            if (sizedModes.Length != 8 || formatKeys.Distinct().Count() != 8 || formatKeys[0] != theaterKey ||
+                !sizedModes.Where(m => m.Venue == "park").Select(m => m.Id).SequenceEqual(["park-2v2", "park-3v3"]) ||
                 sizedModes.Skip(1).Any(m => Correction(m.Id) is not null))
                 throw new Exception("Team formats shared timing or lost the original Theater 1v1 calibration.");
             var copyRequest = JsonSerializer.SerializeToElement(new
@@ -499,10 +500,16 @@ internal static class ShotTuningChecks
             if (hit?.OptionId != expected)
                 throw new Exception($"Expected '{expected}' from '{text}', got '{hit?.OptionId}'.");
         }
-        var parkHit = detector.Observe(crop, blank, 120, 40, 120 * 4,
-            [new("PARK", 0.9, new VisionCrop(0.24, 0.4, 0.08, 0.2)), new("14", 0.9, new VisionCrop(0.28, 0.5, 0.05, 0.2))], null);
-        if (parkHit?.OptionId != "park")
-            throw new Exception("Park scoreboard with score digits should detect 'park'.");
+        foreach (var (banner, expected) in new[] {
+            ("THE PARK 2v2", "park-2v2"), ("PARK 3 ON 3", "park-3v3"),
+            ("PARK", null), ("PARK 1v1", null), ("PARK 2v2 3v3", null)
+        })
+        {
+            var parkHit = detector.Observe(crop, blank, 120, 40, 120 * 4,
+                [new(banner, 0.9, new VisionCrop(0.24, 0.4, 0.08, 0.2)), new("14", 0.9, new VisionCrop(0.28, 0.5, 0.05, 0.2))], null);
+            if (parkHit?.OptionId != expected)
+                throw new Exception($"Incorrect Park format for {banner}: {parkHit?.OptionId}.");
+        }
 
         // 4. Stylized Street Kings fallback: empty OCR + dark metallic scoreboard bar + gold crown + orange ball.
         int w = 400, h = 120, stride = w * 4;

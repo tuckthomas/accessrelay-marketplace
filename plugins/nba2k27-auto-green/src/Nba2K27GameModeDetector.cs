@@ -119,7 +119,7 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
             return absX is >= 0.35 and <= 0.65 && DigitsRegex().IsMatch(r.Text);
         });
         if (hasCenterScoreboardDigits && ParkRegex().IsMatch(combined))
-            return "park";
+            return SizedMode("park", combined);
 
         return null;
     }
@@ -185,8 +185,9 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
     private static string? SizedMode(string venue, string text)
     {
         var sizes = TeamSizeRegex().Matches(text).Select(m => m.Groups[1].Value).Distinct().ToArray();
-        return sizes.Length == 1 && sizes[0][0] is >= '1' and <= '3'
-            ? Nba2K27GameModes.FormatId(venue, sizes[0][0] - '0') : null;
+        if (sizes.Length != 1) return null;
+        int size = sizes[0][0] - '0';
+        return Nba2K27GameModes.All.FirstOrDefault(mode => mode.Venue == venue && mode.TeamSize == size)?.Id;
     }
 
     [GeneratedRegex(@"\b([1-5])\s*(?:VS?\.?|ON)\s*\1\b")]
