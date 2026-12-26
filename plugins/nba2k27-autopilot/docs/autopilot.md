@@ -19,8 +19,12 @@ Already-installed prerequisites are kept as-is.
 | File | Job |
 | --- | --- |
 | Studio `Core/GoalEngine.cs` | Picks the best option for the highest unfinished goal (`AcrossGames = true`). Knows no game. |
+| Studio `Core/VisionAutopilot.cs` | Contract 26 hands-free Autopilot host state machine, physical-input kill-switch, staleness expiry, offline gate, and virtual trigger handoff. |
+| Studio `Vision/VisionHudOcrWorker.cs` | Low-priority ~2 Hz HUD OCR worker that yields immediately to live shots and post-shot feedback OCR. |
 | Studio `Core/ControllerActionResolver.cs` | Exposes `IControllerPoseProvider` / `IControllerPoseSignal` for live pose observations. |
-| `src/AutopilotPlugin.cs` | Registers the standalone `nba2k27-autopilot` add-on inside Studio. |
+| `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
+| `src/NbaLiveAutopilotSession.cs` | Implements `IVisionAutopilotSession` combining court/stamina-bar tracking, HUD OCR, `BallHandDetector`, `NbaAutopilotPlanner`, and online-mode safety stops. |
+| `src/NbaCourtView.cs`, `src/NbaStaminaBar.cs`, `src/NbaBallHandDetector.cs` | Self-contained court projection, stamina-bar player tracking, and orange-ball wrist detection (no jerseys, no defensive arrow). |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
 | `src/NbaShootingGoals.cs` | Implements `NbaMidRangeGoal`, `NbaThreePointGoal`, `NbaAttack` camera-flip check, Street Kings defense modes, and `NbaAutopilotPlanner` (with `BallHandSignal` + HUD fusion and `0.4 s` occlusion grace). |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
@@ -45,9 +49,38 @@ uses jersey color detection or 2K's defensive matchup arrow:
 - [x] **Street Kings defense without jerseys or arrow** (`SagZone` default + `BallHandler` option).
 - [x] **Post-game rematch prompt parser** (`PLAY AGAIN` / `REMATCH` / `CONTINUE` / `NEXT`).
 - [x] **Atomic progress persistence** (`NbaAutopilotProgressStore`).
-- [ ] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract bump).
-- [ ] **Live periodic ~2 Hz HUD OCR loop** running alongside `VisionPoseWorker` without interfering with the 60 Hz shot-meter loop.
-- [ ] **Floor-distance calibration & supervised Street Kings validation** on recordings with real mid-range and three-point makes (checking the `12–20 ft` and `24.5–27.5 ft` bands against observed ~4 ft drift).
+- [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 26).
+- [x] **Live periodic ~2 Hz HUD OCR loop** (`VisionHudOcrWorker` + atomic multi-crop slicing, yielding immediately to live shot-meter decisions and feedback OCR).
+- [x] **End-to-end `nba2k27-autopilot` `0.2.0` live wiring & persisted UI** (`IVisionAutopilotPlugin` / `IVisionAutopilotSession`, online venue safety stop, persisted settings/counts, live Start/Stop and reset controls).
+- [x] **Floor-distance calibration & supervised Street Kings validation** (pitch-invariant `NbaCourtView` + live 1-shot banner distance self-calibration + graffiti-safe `NbaStaminaBar`; validated across Theater, MyCOURT, and Street Kings recordings).
+
+## Floor-distance calibration & replay validation (2026-12-25)
+
+Calibrated against real recorded sessions (`2026-12-24 23.50` Theater, `2026-12-25 00.20` MyCOURT, `2026-12-24 03.03` / `03.04` Street Kings Claremont Court):
+
+| Method | Matched | Median Error | p10..p90 | Max Abs Error |
+| --- | --- | --- | --- | --- |
+| Baseline (`HeightFrom`, `Horizon = -0.10`) | 13 pure bar-matched | `-2.58 ft` | `-13.84..+14.60 ft` | `18.48 ft` (`RMSE 10.62 ft`) |
+| Pitch-invariant `NbaCourtView` (zero-shot, `horizon = hoop.Y - 0.12`, `Focal = 2.0`) | 13 pure bar-matched | `+0.53 ft` | `-4.00..+4.49 ft` | `4.58 ft` |
+| + Live 1-shot banner self-calibration (held-out) | 11 held-out shots | `+1.00 ft` | `-1.14..+2.37 ft` | `3.56 ft` (`MyCOURT: 1.45 ft`) |
+
+### Key fixes from real-footage inspection
+
+- **Removed noisy `HeightFrom` camera height estimation:** Tall cosmetics (e.g., elf hat) and mid-shot jumps swung `HeightFrom` from `14.1` to `35.5 ft`, turning small bounding-box jitter into `14+ ft` floor-distance errors.
+- **Pitch-invariant vanishing line + live 1-shot banner scaling:** Tracking `horizon = hoop.Y - 0.12` removes camera-tilt drift across venues; observing 2K's reported shot banner distance blends `_distanceScale` (clamped `[0.75, 1.35]`) for the active court.
+- **Graffiti-safe `NbaStaminaBar`:** On Claremont Court (`2026-12-24 03.04`), thick yellow/cyan floor graffiti (`~20 px` tall) sits beside the thin (`3–4 px`) stamina bar. Requiring clear vertical borders above and below and scoring candidate bars improved cold detection on `03.04` from **`0/5` → `5/5`**.
+- **`Floor` online-venue guard:** Added the `floor` crop to `ContainsOnlineMarker` so venues painted on the court floor (e.g., `THE THEATER`) halt Autopilot even without matching scorebug text.
+- **Null-safe pose matching:** Replaced `.MinBy(...).Pose` (which threw `InvalidOperationException` on empty filtered tuples) with `.OrderBy(...).Select(...).FirstOrDefault()`.
+
+### Continuous replay validation (`NbaLiveAutopilotSession`, 4 Hz pose / 2 Hz OCR)
+
+| Recording | Venue | Duration / Ticks | Online Guard Hits | Phases | Makes & Self-Cal |
+| --- | --- | --- | --- | --- | --- |
+| `2026-12-24 03.03 NBA 2K27` | Street Kings (Claremont Court) | `60 s` / `240` | `0` false positives | `OurBall=86, TheirBall=92, Stopped=62` (`0` Unknown) | `MidRange=1` persisted (`pts=2`), `scale=0.822` (`1` sample) |
+| `2026-12-24 23.50 Auto-Green` | The Theater (online) | `20 s` / `80` | **`80/80` (`100%`)** | Halted immediately | `OfflineEligible=false` |
+| `2026-12-25 00.20 Auto-Green` | MyCOURT (practice gym) | `90 s` / `344` | `0` false positives | `Unknown=344` (no live `PTS`/clock HUD) | Safe `Wait` |
+
+> **Follow-up tuning note:** In `2026-12-24 03.03`, `OurBall` tracking reported `Your player is not visible` on `82/86` ticks during rapid dribbles/jumps. Widening or temporally smoothing the stamina-bar-to-pose association on Claremont Court (plus non-red hoop detection if needed on other courts) is the next live polish item before long unattended runs.
 
 ## First baseline results (from Auto-Green replay prototype)
 

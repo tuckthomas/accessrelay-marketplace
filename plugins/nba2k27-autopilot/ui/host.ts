@@ -3,7 +3,9 @@ export type { PageProps, VisionWorkspaceProps } from '@accessrelay/plugin-ui';
 
 export let React: GameUiHost['React'];
 export let useState: GameUiHost['React']['useState'];
+export let useEffect: GameUiHost['React']['useEffect'];
 export let Badge: GameUiHost['ui']['Badge'];
+export let Button: GameUiHost['ui']['Button'];
 export let Card: GameUiHost['ui']['Card'];
 export let Checkbox: GameUiHost['ui']['Checkbox'];
 export let Field: GameUiHost['ui']['Field'];
@@ -19,8 +21,8 @@ export let StatusText: GameUiHost['ui']['StatusText'];
 export function bindHost(host: GameUiHost) {
   if (host.apiVersion !== 1) throw new Error('This plugin requires Studio UI API 1.');
   React = host.React;
-  ({ useState } = host.React);
+  ({ useState, useEffect } = host.React);
   ({
-    Badge, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText,
+    Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText,
   } = host.ui);
 }

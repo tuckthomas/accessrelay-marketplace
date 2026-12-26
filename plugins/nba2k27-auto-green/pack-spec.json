@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-auto-green",
   "name": "Auto-Green",
-  "description": "Shot meter assistance, player profiles, timing feedback and diagnostics.",
+  "description": "Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline testing.",
   "author": "AccessRelay",
   "kind": "training-plugin",
   "license": "0BSD; capture models Apache-2.0",

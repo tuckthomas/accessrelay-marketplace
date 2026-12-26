@@ -92,7 +92,7 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
         string active = currentModeId();
         return string.Equals(detected, active, StringComparison.OrdinalIgnoreCase)
             ? null
-            : new VisionEnvironmentUpdate("gameMode", detected, RequiredConfirmations: 2);
+            : new VisionEnvironmentUpdate("detectedMode", detected, RequiredConfirmations: 2);
     }
 
     internal static string? ClassifyFromText(VisionCrop crop, VisionTextRegion[]? regions)

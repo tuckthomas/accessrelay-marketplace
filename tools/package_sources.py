@@ -15,7 +15,7 @@ def implementation_files(plugin: Path) -> list[Path]:
 
 
 def shared_sources(plugin: Path) -> set[Path]:
-    if plugin.name not in {"nba2k27-auto-green", "nba2k27-lockdown-defender"}:
+    if plugin.name not in {"nba2k27-auto-green", "nba2k27-lockdown-defender", "nba2k27-autopilot"}:
         return set()
     folder = plugin.parents[1] / "shared" / "nba2k27"
     return {p for p in folder.glob("*.cs") if p.resolve().parent == folder}

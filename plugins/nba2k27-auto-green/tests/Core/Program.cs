@@ -5,6 +5,8 @@ if (args is ["--check-upgrade", var prior, var current, var fixture])
 
 if (args is ["--lua-shot-calibration"]) { LuaShotCalibrationVerification.Run(); return; }
 if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
+if (args is ["--compare-recording", var recording, var plan, var destination])
+{ RecordingComparison.Run(recording, plan, destination); return; }
 if (args is ["--meter-forecast"]) { MeterForecastChecks.Run(); return; }
 if (args is ["--meter-continuity"]) { MeterContinuityChecks.Run(); return; }
 if (args is ["--meter-fixtures", var oldMeterSession, var armedMeterDiagnostic, var heldMeterReplay])
@@ -73,11 +75,13 @@ if (args is ["--court-only"])
 
 if (args is ["--game-plugin"])
 {
-    Nba2K27ShotProfileVerification.Run();
+    TuningPolicyChecks.Run();
+Nba2K27ShotProfileVerification.Run();
     Console.WriteLine("SUCCESS Game plugin profile contracts and saved-profile compatibility.");
     return;
 }
 
+TuningPolicyChecks.Run();
 Nba2K27ShotProfileVerification.Run();
 FeedbackChecks.Run();
 ShotFeedbackVerification.Run();

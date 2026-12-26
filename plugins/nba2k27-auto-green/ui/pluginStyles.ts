@@ -1,6 +1,14 @@
 // Single scoped stylesheet for NBA 2K27-specific diagrams, overlays, and capture editors.
 // Uses exclusively Studio theme tokens (no hardcoded hex/rgb colors, no sub-14px text, unified radii).
 export const nbaPluginStyles = `
+.ag-scroll { overflow: auto; max-height: 26rem; }
+.ag-scroll table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+.ag-scroll td, .ag-scroll th { padding: var(--space-3); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; min-width: 6rem; }
+.ag-checks { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); }
+.ag-video { position: relative; }
+.ag-video video { display: block; width: 100%; }
+.ag-video svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; color: var(--success); }
+.ag-trace { width: 100%; height: 100px; color: var(--accent, currentColor); }
 .meter-profile-row { display: flex; align-items: end; gap: var(--space-4); flex-wrap: wrap; }
 .meter-profile-row > .field, .meter-profile-row > .profile-picker { flex: 1; min-width: 220px; }
 .meter-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); align-items: start; }

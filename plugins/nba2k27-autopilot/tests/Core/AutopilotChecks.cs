@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text.Json;
+using AccessRelay.Nba2k27Autopilot;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Packs.Nba2K27;
 
@@ -13,7 +16,10 @@ internal static class AutopilotChecks
         DefenseModesWithoutJerseysOrArrow();
         HudAndRematchParsing();
         ProgressPersistence();
-        Console.WriteLine("SUCCESS Autopilot goal transitions, possession fusion, Street Kings defense, rematch detection, and persistence.");
+        LiveSessionAndOnlineGuard();
+        PluginPersistenceLifecycle();
+        CourtCalibrationAndFloorGuard();
+        Console.WriteLine("SUCCESS Autopilot goal transitions, possession fusion, Street Kings defense, rematch detection, online guard, live session, court calibration, and persistence.");
     }
 
     private static void GoalTransition()
@@ -127,5 +133,102 @@ internal static class AutopilotChecks
             Check(loaded == saved, $"Persisted state mismatch: {loaded} vs {saved}.");
         }
         finally { dir.Delete(recursive: true); }
+    }
+
+    private static void LiveSessionAndOnlineGuard()
+    {
+        var saved = new List<NbaAutopilotState>();
+        var session = new NbaLiveAutopilotSession(new(1, 0, 2, 2), s => saved.Add(s));
+        Check(session.HudCrops.Count == 5, $"Expected 5 HUD crops, got {session.HudCrops.Count}.");
+
+        // Verify online-mode cue immediately triggers OfflineEligible=false + StopRequired=true.
+        session.ObserveHud(new VisionAutopilotHudSample(Stopwatch.Frequency, new Dictionary<string, VisionTextRegion[]>
+        {
+            ["banners"] = [new("STARTING 5", 0.95, new(0.1, 0.1, 0.3, 0.1))],
+        }));
+        var onlineStop = session.Analyze(new(new(0, 0, Stopwatch.Frequency * 2, [], 0, "test"), new(0, 0, 1, 1), 0, 0), [], 0);
+        Check(!onlineStop.OfflineEligible && onlineStop.StopRequired, $"Online cue did not stop session: {onlineStop}");
+
+        // Verify confirmed make persists and transitions toward completion.
+        var fresh = new NbaLiveAutopilotSession(new(1, 1, 2, 2), s => saved.Add(s));
+        void FeedHud(long tick, string pts, string? banner = null) => fresh.ObserveHud(new VisionAutopilotHudSample(
+            tick, new Dictionary<string, VisionTextRegion[]>
+            {
+                ["stats"] =
+                [
+                    new("PTS", 0.95, new(0.1, 0.5, 0.2, 0.1)),
+                    new(pts, 0.95, new(0.1, 0.2, 0.2, 0.1)),
+                ],
+                ["banners"] = banner is null ? [] : [new(banner, 0.95, new(0.1, 0.1, 0.5, 0.1))],
+            }));
+        long f = Stopwatch.Frequency;
+        FeedHud(f * 1, "10");
+        FeedHud(f * 2, "10");
+        FeedHud(f * 3, "12", "RHYTHM 16 FT");
+        FeedHud(f * 4, "12", "RHYTHM 16 FT");
+        Check(saved.Any(s => s.MidRangeDone == 2), "Expected mid-range make to persist automatically.");
+        FeedHud(f * 5, "15", "RHYTHM 25 FT");
+        FeedHud(f * 6, "15", "RHYTHM 25 FT");
+        var done = fresh.Analyze(new(new(0, 0, f * 7, [], 0, "test"), new(0, 0, 1, 1), 0, 0), [], 0);
+        Check(done.StopRequired, $"Expected StopRequired after all goals finished: {done}");
+    }
+
+    private static void PluginPersistenceLifecycle()
+    {
+        var dir = Directory.CreateTempSubdirectory("AccessRelay.AutopilotPlugin.");
+        try
+        {
+            var factory = new Nba2k27AutopilotFactory();
+            var plugin = (IVisionAutopilotPlugin)factory.Create(new GamePluginContext(dir.FullName, dir.FullName) { DataDirectory = dir.FullName });
+            var updated = plugin.UpdateAutopilotSettings(System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                midRangeTarget = 300,
+                threePointTarget = 400,
+                midRangeDone = 55,
+                threePointDone = 12,
+                defenseMode = "ballHandler",
+                autoRematch = false,
+            }));
+            Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && updated.GetProperty("defenseMode").GetString() == "ballHandler",
+                $"Unexpected updated plugin state: {updated}");
+            var resetMid = plugin.ResetAutopilotProgress(System.Text.Json.JsonSerializer.SerializeToElement(new { scope = "midRange" }));
+            Check(resetMid.GetProperty("midRangeDone").GetInt32() == 0 && resetMid.GetProperty("threePointDone").GetInt32() == 12,
+                $"Reset midRange failed: {resetMid}");
+            var exported = plugin.ExportAutopilotState();
+            Check(exported.GetProperty("threePointTarget").GetInt32() == 400 && !exported.GetProperty("autoRematch").GetBoolean(),
+                $"Exported plugin state mismatch: {exported}");
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private static void CourtCalibrationAndFloorGuard()
+    {
+        // Pitch invariance: shifting hoop.Y and foot.Y together keeps the projected floor distance identical.
+        var c1 = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0)!.Value;
+        var c2 = NbaCourtView.From(new(0.5, 0.28, 0.02), 16.0 / 9.0)!.Value;
+        var d1 = c1.OnFloor(0.40, 0.65).Length;
+        var d2 = c2.OnFloor(0.40, 0.73).Length;
+        Check(Math.Abs(d1 - d2) < 1.5, $"Pitch-invariant projection drifted too far across tilt: {d1:0.00} vs {d2:0.00}");
+
+        // Distance scaling clamps cleanly to [MinScale, MaxScale].
+        var low = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 0.1)!.Value;
+        var high = NbaCourtView.From(new(0.5, 0.20, 0.02), 16.0 / 9.0, 5.0)!.Value;
+        Check(Math.Abs(low.DistanceScale - NbaCourtView.MinScale) < 1e-6, $"MinScale clamp failed: {low.DistanceScale}");
+        Check(Math.Abs(high.DistanceScale - NbaCourtView.MaxScale) < 1e-6, $"MaxScale clamp failed: {high.DistanceScale}");
+
+        // Distance monotonic with foot Y (lower on screen = farther from hoop).
+        Check(c1.OnFloor(0.5, 0.70).Out > c1.OnFloor(0.5, 0.58).Out, "Expected lower foot position to map farther from basket.");
+
+        // Floor online-venue cue catches "THE THEATER" even when stats/clocks don't contain it.
+        var theaterFloor = NbaAutopilotHudRead.Parse(crop =>
+            crop == NbaAutopilotHudRead.Stats ? [new VisionTextRegion("PTS", 0.95, new(0.1, 0.5, 0.2, 0.1))]
+            : crop == NbaAutopilotHudRead.Floor ? [new VisionTextRegion("THE THEATER", 0.95, new(0.1, 0.3, 0.3, 0.1))]
+            : []);
+        Check(theaterFloor.OnlineModeDetected, "Floor crop did not detect THE THEATER online venue cue.");
+
+        // Live 1-shot banner self-calibration updates distanceScale and stays bounded.
+        var session = new NbaLiveAutopilotSession(new(0, 0, 600, 600), _ => { });
+        Check(session.ExportStatus().GetProperty("calibrationSamples").GetInt32() == 0, "Unexpected initial calibration sample count.");
+        Check(Math.Abs(session.ExportStatus().GetProperty("distanceScale").GetDouble() - 1.0) < 1e-6, "Unexpected initial distanceScale.");
     }
 }

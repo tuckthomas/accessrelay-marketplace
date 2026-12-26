@@ -21,7 +21,7 @@ const selected = (name: string) => tab(name).getAttribute('aria-selected') === '
 it('opens every tab while Auto-assistance runs, without touching it', () => {
   const { command } = open(running);
   expect(screen.queryByRole('tab', { name: 'Dribble moves' })).toBeNull();
-  for (const name of ['Settings', 'Diagnostics', 'Feedback', 'Shot profile', 'Shot meter']) {
+  for (const name of ['Game settings', 'Diagnostics', 'Analytics', 'Shot profile', 'Shot meter']) {
     fireEvent.click(tab(name));
     expect(selected(name)).toBe(true);
   }
@@ -36,9 +36,12 @@ it('looks at a tab without changing the shot method, running or not', () => {
   expect(command).not.toHaveBeenCalled();
 });
 
-it('defaults to the meter even for an inactive profile and renders the profile inline', () => {
+it('defaults to game settings even for an inactive profile and renders the profile inline', () => {
   const { command } = open({}, { meter: false });
-  expect(selected('Shot meter')).toBe(true);
+  expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual([
+    'Game settings', 'Shot profile', 'Shot meter', 'Dashboard', 'Calibration', 'Analytics', 'Shot review', 'Diagnostics',
+  ]);
+  expect(selected('Game settings')).toBe(true);
   expect(screen.queryByRole('tab', { name: 'Animation model' })).toBeNull();
   expect(screen.queryByRole('tab', { name: 'Lua shot trainer' })).toBeNull();
   fireEvent.click(tab('Shot profile'));
@@ -52,6 +55,7 @@ it('lets Auto-assistance finish starting before it opens another tab', async () 
   let started!: () => void;
   const command = vi.fn((action: string) => action === 'start' ? new Promise<void>(resolve => { started = resolve; }) : Promise.resolve(null));
   open({ controllerConnection: { connected: true } }, { command: command as any });
+  fireEvent.click(tab('Shot meter'));
   fireEvent.click(screen.getByRole('checkbox', { name: /^Auto-assistance/ }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: true, armed: true }));
   fireEvent.click(tab('Diagnostics'));

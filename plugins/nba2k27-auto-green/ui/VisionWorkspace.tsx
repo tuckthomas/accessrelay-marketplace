@@ -12,16 +12,24 @@ import { AutomaticCaptureReview, LayoutEditor } from './CaptureReviewModals.js';
 import { ClipReviewPanel } from './ClipReviewPanel.js';
 import { nbaPluginStyles } from './pluginStyles.js';
 
+import { ProfileManager, useVersions } from './Profiles.js';
+import { Calibration } from './Performance.js';
+import { ShotReview } from './Review.js';
+
 const tools = [
-  { id: 'meter', label: 'Shot meter' },
+  { id: 'settings', label: 'Game settings' },
   { id: 'profile', label: 'Shot profile' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'feedback', label: 'Feedback' },
+  { id: 'meter', label: 'Shot meter' },
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'calibration', label: 'Calibration' },
+  { id: 'feedback', label: 'Analytics' },
+  { id: 'review', label: 'Shot review' },
   { id: 'diagnostics', label: 'Diagnostics' },
 ];
 
 export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
-  const [method, setMethod] = useState('meter');
+  const versions = useVersions(props.mode === 'training' ? undefined : props.state);
+  const [method, setMethod] = useState('settings');
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<any>(null);
   const [error, setError] = useState('');
@@ -45,6 +53,12 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     setMethod(next);
   };
 
+  const savedId = props.state?.selectedProfile?.id;
+  useEffect(() => {
+    if (method === 'profile' && savedId)
+      setEditor(props.state?.selectedProfile);
+  }, [savedId]);
+
   // Training owns clip recording and review regardless of the selected Live
   // assistance method. Opening training must never configure or enable output.
   if (props.mode === 'training') return <TrainingWorkspace {...props} includeStyles />;
@@ -62,7 +76,10 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
       items={tools}
     />
     {waitingTab && <StatusText live>Opening {tools.find(tool => tool.id === waitingTab)?.label} when Auto-assistance has started.</StatusText>}
-    {method !== 'profile' && (
+    {method === 'calibration' && <Calibration {...props} />}
+    {method === 'review' && <ShotReview {...props} />}
+    {method === 'profile' && <ProfileManager {...props} {...versions} busy={busy} setBusy={setBusy} />}
+    {method !== 'profile' && method !== 'calibration' && method !== 'review' && (
       <MeterAssistance key={revision} {...props} page={method} onStarting={setStarting}
         editProfile={profile => openTab('profile', profile ?? fresh())} />
     )}
@@ -71,8 +88,8 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     }} />
     {editor && (
       <ProfileEditorModal
-        key={editor.id}
-        profile={editor}
+        key={editor.id + ":" + (props.state?.selectedFingerprint ?? "")}
+        profile={props.state?.selectedProfile?.id === editor.id ? props.state.selectedProfile : editor}
         isSaved={(props.state?.profiles ?? []).some((p: any) => p.id === editor.id)}
         fingerprint={editor.id === props.state?.selectedProfile?.id ? props.state?.selectedFingerprint : ''}
         settings={props.state?.settings}

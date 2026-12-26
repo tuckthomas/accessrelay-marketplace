@@ -45,12 +45,17 @@ internal static class MeterDiagnosticChecks
 {
     internal static void Inspect(string directory, string output, string? referenceFile = null, bool useLoggedSignals = false,
         string? pixelReport = null, double? effectiveCorrection = null, bool preferImages = false, bool replayShots = false,
-        string? referenceDiagnostic = null, IMeterReplayPose? poses = null)
+        string? referenceDiagnostic = null, IMeterReplayPose? poses = null, double? minimumConfidence = null)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "diagnostic.json")));
         var root = document.RootElement; var context = root.GetProperty("context");
         var profile = context.GetProperty("selection").GetProperty("profile").Deserialize<Nba2K27ShotProfile>(NbaMeterSettings.Json)!;
         var settings = context.GetProperty("settings").Deserialize<VisionSettings>(NbaMeterSettings.Json)!;
+        if (minimumConfidence.HasValue)
+        {
+            settings = settings with { MinimumConfidence = minimumConfidence.Value };
+            settings.Validate();
+        }
         var config = NbaMeterSettings.Read(settings);
         if (referenceFile is not null)
         {

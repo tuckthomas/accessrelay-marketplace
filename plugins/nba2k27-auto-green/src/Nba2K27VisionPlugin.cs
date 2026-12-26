@@ -42,8 +42,9 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         var profile = _selected;
         // Read the persisted choices before ResolveMeter supplies an online/offline default.
         // Changing mode restarts capture, so the next monitor sees the new selection.
-        bool detectMode = Nba2K27GameModes.Normalize(_store.TryLoadGameSettings()?.GameMode) is null
-            && Nba2K27GameModes.Normalize(NbaMeterSettings.Read(settings).GameMode) is null;
+        var options = NbaMeterSettings.Read(settings);
+        bool detectMode = options.ModeLocked == false || (options.ModeLocked is null && Nba2K27GameModes.Normalize(_store.TryLoadGameSettings()?.GameMode) is null
+            && Nba2K27GameModes.Normalize(options.GameMode) is null);
         return new Nba2K27GameModeDetector(() => ResolveActiveMode(settings)?.Id ?? Nba2K27GameModes.DefaultId,
             profile?.MeterEvidence.Names, () => profile?.PlayerLabel(settings), profile?.MeterTimingDirectory,
             detectMode: detectMode);
@@ -87,7 +88,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
                 Enabled: usesMeter,
                 BoolValue: outputArmed),
             new("autoTune", "Auto-tune shot timing", VisionPlayerControlKind.Toggle,
-                Enabled: usesMeter && outputArmed,
+                Enabled: usesMeter && outputArmed && !meter.Policy.Locked,
                 BoolValue: usesMeter && outputArmed && meter.AutoOcrTiming),
             new("poseMeterSearch", "Use pose to find meter", VisionPlayerControlKind.Toggle,
                 Enabled: hasProfile,
@@ -102,17 +103,19 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
                 MaxValue: int.MaxValue)
         ], QuickChoiceControlId: "gameMode");
     }
-    public bool PlayerControlRequiresRestart(string controlId) => controlId == "gameMode";
+    public bool PlayerControlRequiresRestart(string controlId) => controlId is "gameMode" or "detectedMode";
     public JsonElement? PreparePlayerControlPreferences(string controlId, JsonElement value)
     {
         switch (controlId)
         {
+            case "detectedMode":
             case "gameMode":
             {
                 string raw = value.ValueKind == JsonValueKind.String ? (value.GetString() ?? "") : "";
                 var mode = Nba2K27GameModes.Find(raw)
                     ?? throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
-                return JsonSerializer.SerializeToElement(new { gameMode = mode.Id });
+                return controlId == "detectedMode" ? JsonSerializer.SerializeToElement(new { detectedMode = mode.Id })
+                    : JsonSerializer.SerializeToElement(new { gameMode = mode.Id });
             }
             case "poseMeterSearch":
             {

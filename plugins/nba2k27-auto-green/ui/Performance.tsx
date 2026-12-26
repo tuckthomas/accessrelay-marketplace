@@ -1,0 +1,250 @@
+import {React, useState, useEffect, useRef, Button, Card, Disclosure, Field, Input, MetricGrid, MetricTile, Notice,
+  Select, SelectOption, StatusText, type VisionWorkspaceProps} from './host.js';
+import {ShotDistribution} from './ShotDistribution.js';
+import {initialConfig, initialTiming, meterArguments, findGameMode} from './ShotProfile.js';
+
+
+export type Shot = Record<string, any>;
+export const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+export const ms = (n: unknown) => finite(n) ? n.toFixed(2) + ' ms' : '—';
+export const stamp = (s: Shot) => Date.parse(s.timestampUtc) || 0;
+export const date = (s: Shot) => stamp(s) ? new Date(stamp(s)).toLocaleString() : 'Unknown date';
+export const session = (s: Shot) => s.runId ? String(s.runId) + '/' + (s.sessionGeneration ?? '') : 'Unknown session';
+export const modeName = (s: Shot) => findGameMode(s.gameMode)?.label || 'Unclassified';
+export const ping = (s: Shot) => s.streamTelemetry?.latest?.pingMs ?? s.streamTelemetry?.direct?.rttMs;
+export const graded = (s: Shot) => /^(early|slightlyEarly|excellent|slightlyLate|late)$/.test(s.timing) && !s.cancellationReason && !s.disposition;
+export const green = (s: Shot) => graded(s) && s.timing === 'excellent' && (!s.tempo || ['none','excellent'].includes(s.tempo));
+export const clean = (s: Shot) => graded(s) && s.feedbackEligible === true && !s.contested && !s.strokeClamped &&
+  !s.usedTimingBackup && !s.usedCaptureGapTiming && !s.streamDelayChanging && s.streamTelemetry?.canAdapt !== false &&
+  (!s.coverage || /^(wide )?open$/i.test(s.coverage)) && (s.shotType !== 'rhythm' || /^(none|excellent|fast|slow|slightlyFast|slightlySlow)$/.test(s.tempo));
+export function rate(shots: Shot[]) {
+  const valid = shots.filter(graded);
+  return valid.length ? Math.round(valid.filter(green).length * 100 / valid.length) + '%' : '—';
+}
+export function group(shots: Shot[], key: (shot: Shot) => string) {
+  const grouped = new Map<string, Shot[]>();
+  for (const shot of shots) {
+    const k = key(shot) || 'Unknown';
+    if (!grouped.has(k)) grouped.set(k, []);
+    grouped.get(k)!.push(shot);
+  }
+  return [...grouped.entries()];
+}
+export function unify(entries: Shot[]) {
+  const ids = new Set<string>();
+  return entries.filter(s => {
+    if (!s || s.manualReview || (!s.timing && !s.cancellationReason && !s.message)) return false;
+    const key = s.runId && s.receiptId != null ? session(s) + '/' + s.receiptId :
+      JSON.stringify([s.timestampUtc,s.profileId,s.receiptId,s.shotToken,s.captureTicks]);
+    if (ids.has(key)) return false;
+    ids.add(key); return true;
+  }).sort((a,b) => stamp(b) - stamp(a));
+}
+
+export function useShots({ state = {}, status, command }: VisionWorkspaceProps) {
+  const s = status ?? state.status ?? {};
+  const [stored, set] = useState<Shot[]>([]);
+  const [error, fail] = useState('');
+  const [revision, refresh] = useState(0);
+  const run = useRef(command);
+  run.current = command;
+  useEffect(() => {
+    if (!state.supportsFeedbackHistory) return;
+    let active = true;
+    run.current('feedbackHistoryRead', {limit:5000}).then(result => {
+      if (active) { set(Array.isArray(result?.entries) ? result.entries : []); fail(''); }
+    }).catch(e => { if (active) fail(String(e)); });
+    return () => { active = false; };
+  }, [revision, state.supportsFeedbackHistory]);
+  const data = React.useMemo(() => {
+    const live = [...(Array.isArray(s.ocrHistory) ? s.ocrHistory : [])];
+    if (s.ocrFeedback && !live.some(entry=>entry?.runId===s.ocrFeedback.runId && entry?.receiptId===s.ocrFeedback.receiptId)) live.push(s.ocrFeedback);
+    live.reverse();
+    const entries = [...live,...stored];
+    return { shots: unify(entries), reviews: entries.filter(s => s?.manualReview) };
+  }, [stored,s.ocrHistory,s.ocrFeedback]);
+  return {...data, error, refresh: () => refresh(n=>n+1) };
+}
+
+export function recommend(shots: Shot[], axis: 'timing'|'tempo') {
+  const scores: Record<string,number> = {early:1,slightlyEarly:.5,late:-1,slightlyLate:-.5,fast:1,slightlyFast:.5,slow:-1,slightlySlow:-.5,excellent:0};
+  const sample = shots.filter(clean).map(s=>scores[s[axis]]).filter(finite);
+  if (!sample.length) return { change:0, count:0, confidence:0 };
+  const mean = sample.reduce((a,b)=>a+b,0)/sample.length;
+  const variance = sample.reduce((a,b)=>a+(b-mean)**2,0)/sample.length;
+  // A bounded first step, not a claim that an ordinal grade measures milliseconds.
+  const confidence = Math.round(100*Math.min(1,sample.length/10)*(1-Math.sqrt(variance)));
+  return { change: Math.round(mean*(axis==='timing'?4:2)*10)/10, count:sample.length, confidence };
+}
+export function download(name:string, content:string, type='application/json') {
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  const a=document.createElement('a');
+  a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+export function csv(shots:Shot[]) {
+  const keys=['timestampUtc','profileName','profileId','gameMode','runId','sessionGeneration','receiptId','timing','tempo','coverage','distance','pingMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs','nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message'];
+  const cell=(v:any)=> {
+    const raw=String(v??'');
+    const safe=typeof v==='string' && /^\s*[=+@-]/.test(raw) ? "'"+raw : raw;
+    return '"'+safe.replaceAll('"','""')+'"';
+  };
+  return [keys.join(','), ...shots.map(s=>keys.map(k=>cell(k==='pingMs'?ping(s):s[k])).join(','))].join('\r\n');
+}
+
+export function Dashboard(props:VisionWorkspaceProps & {checks:[string,boolean][]}) {
+  const {state={},status,checks}=props;
+  const s=status??state.status??{}, profile=state.selectedProfile, cfg=initialConfig(state.settings,state.assistance);
+  const {shots,error}=useShots(props);
+  const matching=shots.filter(r=>r.profileId===profile?.id && (r.gameMode===cfg.gameMode || (!r.gameMode && r.configurationKey && r.configurationKey===state.assistance?.key)));
+  const runId=s.lastAction?.runId??s.ocrFeedback?.runId??s.ocrHistory?.at(-1)?.runId;
+  const recent=matching.filter(r=>runId && r.runId===runId && s.session?.running && (s.output?.sessionGeneration==null||r.sessionGeneration===s.output.sessionGeneration));
+  const telemetry=s.streamTelemetry??s.lastAction?.streamTelemetry;
+  return <>
+    <Card title="Session overview" description={[profile?.name,findGameMode(cfg.gameMode)?.label].filter(Boolean).join(' · ') || 'Choose a shot profile.'}>
+      <MetricGrid>
+        <MetricTile label="Assistance" value={s.output?.armed?'On':'Off'}/>
+        <MetricTile label="Auto-Tune" value={cfg.policy?.locked?'Locked':s.output?.armed && cfg.autoOcrTiming?'On':'Off'}/>
+        <MetricTile label="Session greens" value={rate(recent)}/>
+        <MetricTile label="Graded shots" value={String(recent.filter(graded).length)}/>
+        <MetricTile label="Timing" value={ms(s.ocrEffectiveTimingMs??state.assistance?.startingCorrectionMs??state.settings?.correctionMs)}/>
+        <MetricTile label="Tempo correction" value={ms(state.settings?.tempoCorrectionMs)}/>
+        <MetricTile label="Meter confidence" value={finite(s.signal?.confidence)?Math.round(s.signal.confidence*100)+'%':'—'}/>
+        <MetricTile label="Capture" value={s.session?.sourceStale?'Stale':s.session?.running?'Live':'Stopped'}/>
+        <MetricTile label="Stream ping" value={ms(ping({streamTelemetry:telemetry}))}/>
+      </MetricGrid>
+      <StatusText>{telemetry?.message || 'No live stream statistics.'}</StatusText>
+    </Card>
+    <Card title="Preflight" description="Checked against the active setup. Starting assistance remains a separate action.">
+      <div className="ag-checks">{checks.map(([name,ok])=><span key={name}><strong>{ok?'Ready':'Check'}</strong> · {name}</span>)}</div>
+    </Card>
+    <Card title="Recent results" description="Graded shots for this profile and mode across sessions. A green requires excellent timing and, when graded, excellent tempo.">
+      {error && <Notice tone="danger">{error}</Notice>}
+      <MetricGrid>{[10,25,50].map(n=><MetricTile key={n} label={'Last '+n} value={rate(matching.filter(graded).slice(0,n))}/>)}</MetricGrid>
+      {matching.slice(0,5).map((r,i)=><StatusText key={i}>{date(r)} · {r.timing || 'Ungraded'} · {r.tempo || '—'} · {ms(r.actionCorrectionMs)}</StatusText>)}
+    </Card>
+  </>;
+}
+
+function spread(values:number[]){
+  const sample=values.filter(finite);
+  if(sample.length<2)return '—';
+  const mean=sample.reduce((a,b)=>a+b,0)/sample.length;
+  return ms(Math.sqrt(sample.reduce((a,b)=>a+(b-mean)**2,0)/sample.length));
+}
+function Trend({rows}:{rows:Shot[]}) {
+  const days=group(rows.filter(s=>stamp(s)&&graded(s)),s=>new Date(stamp(s)).toLocaleDateString()).slice(0,30).reverse();
+  if(days.length<2)return null;
+  const values=days.map(([,list])=>100*list.filter(green).length/list.length);
+  const x=(i:number)=>10+980*i/(days.length-1);
+  return <div className="stack">
+    <StatusText>Green rate · {days[0][0]} through {days.at(-1)![0]} · {days.length} days played</StatusText>
+    <svg className="ag-trace" role="img" aria-label={'Daily green rates from '+Math.round(Math.min(...values))+'% to '+Math.round(Math.max(...values))+'%'} viewBox="0 0 1000 120" preserveAspectRatio="none">
+      <path d="M0 10h1000M0 60h1000M0 110h1000" stroke="currentColor" opacity=".2" />
+      <polyline points={values.map((v,i)=>x(i)+','+(110-v)).join(' ')} fill="none" stroke="currentColor" strokeWidth="3"/>
+      {values.map((v,i)=><circle key={i} cx={x(i)} cy={110-v} r="4" fill="currentColor"><title>{days[i][0]} · {Math.round(v)}% · {days[i][1].length} graded</title></circle>)}
+    </svg>
+  </div>;
+}
+function Breakdown({title,rows,by}:{title:string;rows:Shot[];by:(r:Shot)=>string}){
+  const [limit,more]=useState(12);
+  const groups=group(rows,by);
+  return <Disclosure title={title}>
+    <div className="ag-scroll"><table><thead><tr>{['Group','Graded','Green','Early','Late','Timing σ','Tempo σ'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+      <tbody>{groups.slice(0,limit).map(([k,list])=>{
+        const valid=list.filter(graded);
+        return <tr key={k}><td>{by===session?date(list.at(-1)!)+' · '+k.slice(0,8):k}</td><td>{valid.length}</td><td>{rate(valid)}</td>
+          <td>{valid.filter(x=>/early/i.test(x.timing)).length}</td><td>{valid.filter(x=>/late/i.test(x.timing)).length}</td>
+          <td>{spread(valid.map(x=>x.actionCorrectionMs))}</td><td>{spread(valid.map(x=>x.strokeDurationMs))}</td></tr>;
+      })}</tbody></table></div>
+    {groups.length>limit && <Button onClick={()=>more(limit+25)}>Show more groups</Button>}
+  </Disclosure>;
+}
+export function Analytics(props:VisionWorkspaceProps){
+  const {shots, reviews, error, refresh}=useShots(props);
+  const [start,from]=useState(''),[end,to]=useState(''),[profile,choose]=useState(''),[mode,venue]=useState(''),[run,select]=useState('');
+  const filter=(s:Shot)=>(!start||stamp(s)>=+new Date(start+'T00:00:00'))&&(!end||stamp(s)<=+new Date(end+'T23:59:59.999'))&&(!profile||s.profileId===profile)&&(!mode||modeName(s)===mode);
+  const all=shots.filter(filter), rows=all.filter(s=>!run||session(s)===run), valid=rows.filter(graded);
+  const changes=unifiedChanges([...rows,...reviews.filter(s=>filter(s)&&(!run||session(s)===run))]);
+  const s=props.status??props.state?.status??{};
+  return <><Card title="Shot analytics" description="Up to 5,000 saved records plus live feedback. Reviews and unreadable results do not count toward percentages. Timing σ shows correction spread and tempo σ shows stroke duration spread.">
+    <div className="meter-game-grid">
+      <Field label="From"><Input type="date" value={start} onChange={e=>{from(e.target.value);select('');}}/></Field>
+      <Field label="Through"><Input type="date" value={end} onChange={e=>{to(e.target.value);select('');}}/></Field>
+      <Field label="Filter profile"><Select value={profile||'*'} onValueChange={v=>{choose(v==='*'?'':v);select('');}}><SelectOption value="*">All profiles</SelectOption>
+        {group(shots.filter(s=>s.profileId),s=>s.profileId).map(([id,list])=><SelectOption key={id} value={id}>{list[0].profileName||id}</SelectOption>)}</Select></Field>
+      <Field label="Filter mode"><Select value={mode||'*'} onValueChange={v=>{venue(v==='*'?'':v);select('');}}><SelectOption value="*">All modes</SelectOption>
+        {group(shots,modeName).map(([m])=><SelectOption key={m} value={m}>{m}</SelectOption>)}</Select></Field>
+      <Field label="Session"><Select value={run||'*'} onValueChange={v=>select(v==='*'?'':v)}><SelectOption value="*">All sessions</SelectOption>
+        {group(all,session).map(([id,list])=><SelectOption key={id} value={id}>{date(list.at(-1)!)} · {list.length} shots</SelectOption>)}</Select></Field>
+    </div>
+    {error && <Notice tone="danger">{error}</Notice>}
+    <div className="button-group"><Button onClick={refresh}>Refresh history</Button><Button disabled={!rows.length} onClick={()=>download('Auto-Green.csv',csv(rows),'text/csv')}>Export CSV</Button></div>
+    {!rows.length ? <StatusText>No shots in this selection.</StatusText> : <>
+      <MetricGrid>
+        <MetricTile label="Graded" value={String(valid.length)}/><MetricTile label="Green rate" value={rate(rows)}/>
+        <MetricTile label="Early" value={String(valid.filter(x=>/early/i.test(x.timing)).length)}/>
+        <MetricTile label="Late" value={String(valid.filter(x=>/late/i.test(x.timing)).length)}/>
+        <MetricTile label="Clean samples" value={String(rows.filter(clean).length)}/>
+      </MetricGrid>
+      <Trend rows={valid}/>
+      <Breakdown title="Daily trend" rows={rows} by={s=>stamp(s)?new Date(stamp(s)).toLocaleDateString():'Unknown'}/>
+      <Breakdown title="Session history" rows={rows} by={session}/>
+      <Breakdown title="By profile" rows={rows} by={s=>(s.profileName||'Unnamed')+' · '+(s.profileId||'').slice(0,8)}/>
+      <Breakdown title="By game mode" rows={rows} by={modeName}/>
+      <Breakdown title="By coverage" rows={rows} by={s=>s.contested?'Contested':s.coverage}/>
+      <Breakdown title="By distance" rows={rows} by={s=>s.distance}/>
+      <Breakdown title="By stream latency" rows={rows} by={s=>finite(ping(s))?Math.floor(ping(s)/10)*10+'–'+(Math.floor(ping(s)/10)*10+9)+' ms':'Unknown'}/>
+      <Disclosure title="Adjustment history">
+        {changes.slice(0,100).map((s,i)=><StatusText key={i}>{date(s)} · {s.manualReview?'Manual review':'Auto-Tune'} · {modeName(s)} · Timing {ms(s.previousCorrectionMs)} → {ms(s.nextCorrectionMs)} · Tempo {ms(s.previousTempoCorrectionMs)} → {ms(s.nextTempoCorrectionMs)} · {s.message}</StatusText>)}
+        {!changes.length && <StatusText>No adjustments recorded.</StatusText>}
+      </Disclosure>
+    </>}
+  </Card>
+  <ShotDistribution history={s.ocrHistory} historyPath={s.ocrHistoryPath} profileId={props.state?.selectedProfile?.id} shots={rows}/>
+  </>;
+}
+function unifiedChanges(shots: Shot[]) {
+  return [...new Map(shots.filter(s=>s.adjusted).map(s=>[s.timestampUtc+'/'+s.receiptId,s])).values()].sort((a,b)=>stamp(b)-stamp(a));
+}
+
+export function Calibration(props:VisionWorkspaceProps) {
+  const {state={},command,status}=props, {shots,error,refresh}=useShots(props);
+  const s=status??state.status??{}, profile=state.selectedProfile, cfg=initialConfig(state.settings,state.assistance);
+  const key=[profile?.id,cfg.gameMode,state.assistance?.key,cfg.autoOcrTiming].join('/');
+  const [target,count]=useState(10),[start,begin]=useState(0),[busy,setBusy]=useState(false),[message,notify]=useState('');
+  useEffect(()=>{begin(0);notify('');},[key]);
+  const attempts=start?shots.filter(x=>stamp(x)>=start && x.profileId===profile?.id && x.gameMode===cfg.gameMode &&
+    (!state.assistance?.key||x.configurationKey===state.assistance.key)):[];
+  const usable=attempts.filter(clean).reverse().slice(0,target);
+  const timing=recommend(usable,'timing'),tempo=recommend(usable,'tempo');
+  const baseline=cfg.baselines?.[cfg.gameMode];
+  const current=state.assistance?.startingCorrectionMs??state.settings?.feedbackTimingCorrections?.[state.assistance?.key]??baseline?.timingMs??0;
+  const next={timingMs:Math.min(1000,Math.max(-1000,current+timing.change)),tempoMs:Math.min(100,Math.max(-100,(baseline?.tempoMs??0)+(tempo.confidence>=50?tempo.change:0)))};
+  const ready=usable.length===target && timing.confidence>=50;
+  const blocked=!profile?.usesShotMeter||!cfg.gameMode||!!s.stopping||!!s.diagnosticRecording?.isRecording||busy;
+  async function apply(){
+    setBusy(true);
+    try{
+      await command('signalConfigure',{...meterArguments({...cfg,baselines:{...cfg.baselines,[cfg.gameMode]:next}},initialTiming(state.settings)),restart:!!s.session?.running});
+      begin(0);notify('Saved the calibration for '+findGameMode(cfg.gameMode)?.label+'.');
+    }catch(e){notify(String(e));}finally{setBusy(false);}
+  }
+  return <Card title="Guided calibration" description="Choose a profile on Shot meter and a mode in Game settings. Turn on assistance and pause Auto-Tune before collecting practice shots. Stay on this page until finished.">
+    <StatusText>{profile?.name || 'No profile'} · {findGameMode(cfg.gameMode)?.label || 'No mode'} · {s.output?.armed?'Assistance on':'Assistance off'} · {cfg.autoOcrTiming?'Auto-Tune on':'Auto-Tune off'}</StatusText>
+    <Field label="Practice shots"><Input type="number" min={5} max={50} disabled={!!start} value={target} onChange={e=>count(+e.target.value)}/></Field>
+    <div className="button-group">
+      {!start?<Button variant="primary" disabled={blocked||!s.output?.armed||cfg.autoOcrTiming||target<5||target>50||!Number.isInteger(target)} onClick={()=>{begin(Date.now());notify('');}}>Begin calibration</Button>
+      :<><Button onClick={refresh}>Refresh samples</Button><Button disabled={busy} onClick={()=>begin(0)}>Cancel calibration</Button></>}
+    </div>
+    {error && <Notice tone="danger">{error}</Notice>}
+    {!!start && <>
+      <StatusText live>{usable.length} of {target} clean shots · {attempts.filter(x=>!clean(x)).length} excluded. Use open shots with a stable stream and readable grades.</StatusText>
+      <MetricGrid><MetricTile label="Timing step" value={ms(timing.change)}/><MetricTile label="Timing confidence" value={timing.confidence+'%'}/>
+        <MetricTile label="Tempo step" value={tempo.count?ms(tempo.change):'—'}/><MetricTile label="Tempo confidence" value={tempo.count?tempo.confidence+'%':'—'}/></MetricGrid>
+      <StatusText>Proposed mode baseline {ms(current)} → {ms(next.timingMs)}. Tempo offset {ms(baseline?.tempoMs??0)} → {ms(next.tempoMs)}. Confidence reflects sample size and grade consistency. Each axis needs 50% confidence. Missing tempo grades leave tempo unchanged.</StatusText>
+      <Button variant="primary" disabled={!ready||blocked||cfg.autoOcrTiming||(!timing.change&&(!tempo.change||tempo.confidence<50))} busy={busy} onClick={()=>void apply()}>Apply calibration</Button>
+      {ready&&!timing.change&&(!tempo.change||tempo.confidence<50) && <StatusText>No correction recommended.</StatusText>}
+    </>}
+    {message && <StatusText live>{message}</StatusText>}
+  </Card>;
+}

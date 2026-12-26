@@ -1,5 +1,5 @@
 import {
-  React, useEffect, useState, Button, Card, EmptyState, Field, MetricGrid, MetricTile, Notice,
+  React, useState, Card, EmptyState, Field, MetricGrid, MetricTile, Notice,
   Select, SelectOption, StatusText,
 } from './host.js';
 
@@ -207,60 +207,20 @@ export function analyzeShotDistribution(entries: any[], metric: DistributionMetr
   };
 }
 
-function mergeEntries(primary: any[], secondary: any[]): any[] {
-  const seen = new Set<string>();
-  const merged: any[] = [];
-  const push = (entry: any) => {
-    if (!entry || typeof entry !== 'object') return;
-    const key = entry.runId != null && entry.receiptId != null
-      ? `${entry.runId}:${entry.receiptId}`
-      : JSON.stringify([entry.timestampUtc, entry.shotToken, entry.strokeDurationMs, entry.anchorLatenessMs]);
-    if (seen.has(key)) return;
-    seen.add(key);
-    merged.push(entry);
-  };
-  for (const e of primary) push(e);
-  for (const e of secondary) push(e);
-  return merged;
-}
-
-export function ShotDistribution({ history = [], historyPath, profileId, command, supportsHistoryRead }: {
+export function ShotDistribution({ history = [], historyPath, profileId, shots }: {
   history?: any[];
   historyPath?: string;
   profileId?: string;
-  command: (action: string, args?: any) => Promise<any>;
-  supportsHistoryRead?: boolean;
+  shots: any[];
 }) {
   const [metric, setMetric] = useState<DistributionMetric>('releaseOffset');
   const [scope, setScope] = useState<DistributionScope>('all');
-  const [persisted, setPersisted] = useState<any[]>([]);
-  const [totalStored, setTotalStored] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  async function refresh() {
-    if (!supportsHistoryRead) return;
-    setLoading(true);
-    setLoadError('');
-    try {
-      const result = await command('feedbackHistoryRead', { limit: 1500 });
-      const entries = Array.isArray(result?.entries) ? result.entries : [];
-      setPersisted(entries);
-      setTotalStored(typeof result?.total === 'number' ? result.total : entries.length);
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (supportsHistoryRead) void refresh();
-  }, [supportsHistoryRead, history?.length]);
-
-  const liveList = Array.isArray(history) ? history : [];
-  const combined = mergeEntries(persisted, liveList);
+  const available = new Set(shots);
+  const liveList = history.filter(s => available.has(s));
+  const combined = shots;
+  const totalStored = combined.length;
   const filtered = scope === 'session' ? liveList
     : scope === 'profile' && profileId ? combined.filter(e => !e.profileId || e.profileId === profileId)
     : combined;
@@ -295,9 +255,6 @@ export function ShotDistribution({ history = [], historyPath, profileId, command
   return <Card
     title="Shot distribution histogram"
     description="Inspect biological bell curve shape, fat-tail outliers, variance floor, and timing–tempo correlation from shot logs."
-    actions={supportsHistoryRead ? (
-      <Button disabled={loading} busy={loading} onClick={() => void refresh()}>Refresh logs</Button>
-    ) : undefined}
   >
     <div className="stack">
       <div className="nba-hist-controls">
@@ -320,7 +277,7 @@ export function ShotDistribution({ history = [], historyPath, profileId, command
         </Field>
       </div>
 
-      {loadError && <Notice tone="danger">{loadError}</Notice>}
+
 
       {stats.count === 0 ? (
         <EmptyState
@@ -421,7 +378,7 @@ export function ShotDistribution({ history = [], historyPath, profileId, command
 
       {historyPath && (
         <StatusText>
-          Log file: {historyPath}{totalStored !== null ? ` · ${totalStored} stored entries` : ''}
+          Log file: {historyPath}{totalStored !== null ? ` · ${totalStored} filtered entries` : ''}
         </StatusText>
       )}
     </div>

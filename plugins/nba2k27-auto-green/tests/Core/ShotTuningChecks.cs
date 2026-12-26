@@ -37,7 +37,9 @@ internal static class ShotTuningChecks
                 poseMeterSearch = false, poseShotGrouping = true })) };
         var edited = NbaMeterSettings.Read(preferences);
         var expectedPreferences = meter with { ConsecutiveMissesRequired = 1, PoseDetection = false, PoseMeterSearch = false };
-        if (edited.Export().GetRawText() != expectedPreferences.Export().GetRawText() ||
+        if (!edited.ControlChanges.Select(x => x.Setting).SequenceEqual(["Pose detection", "Meter search", "Miss threshold"]))
+            throw new Exception("The control log did not identify the three changed preferences.");
+        if ((edited with { ControlChanges = [] }).Export().GetRawText() != expectedPreferences.Export().GetRawText() ||
             edited.Key(profile, preferences) != key)
             throw new Exception("The plugin options changed unrelated profile settings or the timing key.");
         var resumed = NbaMeterSettings.Parse(profile.ConfigureFeedbackPreferences(preferences,
@@ -429,7 +431,7 @@ internal static class ShotTuningChecks
         };
         var update = detector.Observe(crop, blank, 120, 40, 120 * 4, theaterText, null)
             ?? throw new Exception("Theater scoreboard text failed to trigger mode switch.");
-        if (update.ControlId != "gameMode" || update.OptionId != "theater" || update.RequiredConfirmations < 2)
+        if (update.ControlId != "detectedMode" || update.OptionId != "theater" || update.RequiredConfirmations < 2)
             throw new Exception($"Unexpected mode update: {update}");
 
         // 2. When already in Theater, no update is raised.

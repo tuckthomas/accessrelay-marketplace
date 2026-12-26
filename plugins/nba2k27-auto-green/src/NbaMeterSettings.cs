@@ -9,6 +9,8 @@ internal sealed record NbaMeterCalibrationResult(long ReceiptId, string Key, str
     string? TuningContextKey = null, double? CorrectionMs = null, double? StrokeDurationMs = null, string? ShotType = null, double? TempoCorrectionMs = null, double? EffectiveStrokeDurationMs = null);
 internal sealed record NbaPoseOptions(bool Enabled = true, bool MeterSearch = true, bool ShotGrouping = true);
 
+internal sealed record NbaControlChange(DateTimeOffset Time, string Source, string Setting, string Before, string After);
+
 internal sealed record NbaMeterSettings
 {
     public int Version { get; init; } = 1;
@@ -20,6 +22,33 @@ internal sealed record NbaMeterSettings
     public string ShotMeterSize { get; init; } = "Large";
     public string ShotMeterPlacement { get; init; } = "To The Side";
     public string Gamertag { get; init; } = "";
+    public NbaControlChange[] ControlChanges { get; init; } = [];
+    // Changes from the player can happen while the add-on workspace is closed.
+    internal NbaMeterSettings LogControlChanges(NbaMeterSettings previous, bool automatic = false)
+    {
+        List<NbaControlChange> changes = [];
+        var now = DateTimeOffset.UtcNow;
+        void Log(string setting, object before, object after)
+        {
+            if (!Equals(before, after))
+                changes.Add(new(now, automatic ? "Automatic mode detection" : "Manual control", setting,
+                    before.ToString() ?? "", after.ToString() ?? ""));
+        }
+        Log("Game mode", previous.GameMode, GameMode);
+        Log("Auto-Tune", previous.AutoOcrTiming, AutoOcrTiming);
+        Log("Pose detection", previous.PoseDetection, PoseDetection);
+        Log("Meter search", previous.PoseMeterSearch, PoseMeterSearch);
+        Log("Pose grouping", previous.PoseShotGrouping, PoseShotGrouping);
+        Log("Miss threshold", previous.ConsecutiveMissesRequired, ConsecutiveMissesRequired);
+        Log("Game mode lock", previous.ModeLocked?.ToString() ?? "Default", ModeLocked?.ToString() ?? "Default");
+        Log("Profile lock", previous.Policy.Locked, Policy.Locked);
+        return this with { ControlChanges = changes.Concat(previous.ControlChanges).Take(60).ToArray() };
+    }
+    public bool ModeDetected { get; init; }
+    public bool? ModeLocked { get; init; }
+    public NbaTuningPolicy Policy { get; init; } = new();
+    public Dictionary<string, NbaModeBaseline>? Baselines { get; init; }
+    internal NbaModeBaseline? Baseline => Baselines?.GetValueOrDefault(GameMode);
     public string GameMode { get; init; } = "";
     internal static readonly string[] ShotMeterGraphics = ["Curve", "Arrow 2"];
     internal static readonly string[] ShotMeterSizes = ["Large"];
@@ -135,6 +164,10 @@ internal sealed record NbaMeterSettings
         direction => JsonNamingPolicy.CamelCase.ConvertName(direction.ToString()));
     internal void Validate()
     {
+        if (Policy is null || Baselines?.Any(item => Nba2K27GameModes.Find(item.Key) is null ||
+            item.Value is null || !Between(item.Value.TimingMs, -1000, 1000) || !Between(item.Value.TempoMs, -100, 100)) == true)
+            throw new InvalidDataException("Invalid tuning policy or game mode calibration.");
+        Policy.Validate();
         Viewport.Validate();
         if (ConsecutiveMissesRequired < 1)
             throw new InvalidDataException("Choose at least one consecutive miss for automatic timing adjustments.");
@@ -212,6 +245,7 @@ internal sealed record NbaMeterSettings
         // When a specific Game Mode is active, keep its timing isolated from every other mode
         // (so CrewHQ never shares with Theater or REC). When unset, preserve pre-mode keys.
         if (activeMode is not null) identity["gameMode"] = activeMode.Id;
+        if (Baseline is { } baseline) identity["baseline"] = JsonSerializer.SerializeToNode(baseline, Json);
         else if (profile.UsesOriginalMode) identity.Remove("isOnline");
         IncludeVariation(identity);
         string value = identity.ToJsonString(Json);
@@ -225,7 +259,8 @@ internal sealed record NbaMeterSettings
         IncludeVariation(identity);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToJsonString(Json))));
     }
-    internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(StrokeDurationMs + settings.TempoCorrectionMs, 8, 500);
+    private double ModeStrokeMs => Math.Clamp(StrokeDurationMs + (Baseline?.TempoMs ?? 0), 8, 500);
+    internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(ModeStrokeMs + settings.TempoCorrectionMs, 8, 500);
     // Group tuning evidence across the two adjustable values while retaining every
     // other profile, detector, capture and latency setting in its identity.
     internal string TuningContextKey(Nba2K27ShotProfile profile, VisionSettings settings) =>
@@ -238,7 +273,7 @@ internal sealed record NbaMeterSettings
         ContinueAfterTriggerRelease = Activation == "tap",
         HoldQualificationMs = Activation == "tap" ? 0 : HoldMs,
         AdaptStreamDelay = true,
-        StrokeDurationMs = StrokeDurationMs, AnchorFraction = AnchorFraction, EndHoldMs = UpHoldMs,
+        StrokeDurationMs = ModeStrokeMs, AnchorFraction = AnchorFraction, EndHoldMs = UpHoldMs,
         Curve = EffectiveStrokeCurve, Variation = EffectiveVariation, ConfigurationKey = Key(profile, settings)
     };
     private static bool Between(double value, double low, double high) => double.IsFinite(value) && value >= low && value <= high;

@@ -115,6 +115,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     {
         if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
             return settings.FeedbackCorrection(actionKey, true);
+        if (meter.Baseline is { } baseline) return baseline.TimingMs;
         // Seed a new variation from the player's saved clean release once.
         // Its own saved timing wins thereafter. Never feed it back into mode averages.
         if (meter.VariedStroke)
@@ -178,6 +179,10 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         bool Has(string name) => proposed.EnumerateObject().Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         edited = edited with
         {
+            Policy = Has("policy") ? edited.Policy : previous.Policy,
+            Baselines = Has("baselines") ? edited.Baselines : previous.Baselines,
+            ModeDetected = previous.ModeDetected && edited.GameMode == previous.GameMode,
+            ModeLocked = Has("modeLocked") ? edited.ModeLocked : previous.ModeLocked,
             ConsecutiveMissesRequired = Has("consecutiveMissesRequired") ? edited.ConsecutiveMissesRequired : previous.ConsecutiveMissesRequired,
             PoseDetection = Has("poseDetection") ? edited.PoseDetection : previous.PoseDetection,
             PoseMeterSearch = Has("poseMeterSearch") ? edited.PoseMeterSearch : previous.PoseMeterSearch,
@@ -203,19 +208,21 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             ShotGroupDeltas = previous.ShotGroupDeltas,
             GameMode = Has("gameMode") ? (Nba2K27GameModes.Normalize(edited.GameMode) ?? "") : previous.GameMode,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
+        if (edited.Policy?.Locked == true) edited = edited with { AutoOcrTiming = false };
         edited.Validate();
         if (MeterTimingDirectory is { } directory)
         {
             new Nba2K27ShotProfileStore(directory).SaveGameSettings(
                 new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement, edited.GameMode));
         }
-        return edited.Export();
+        return edited.LogControlChanges(previous).Export();
     }
     public JsonElement ConfigureFeedbackPreferences(VisionSettings current, JsonElement preferences)
     {
         if (preferences.ValueKind != JsonValueKind.Object || !preferences.EnumerateObject().Any())
             throw new InvalidDataException("Choose a plugin setting to change.");
         var meter = NbaMeterSettings.Read(current);
+        var before = meter;
         var seen = new HashSet<string>();
         string? newMode = null;
         NbaShotNotices? newNotices = null;
@@ -241,13 +248,17 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 case "poseShotGrouping" when flag:
                     meter = meter with { PoseShotGrouping = value.GetBoolean() };
                     break;
-                case "gameMode" when value.ValueKind == JsonValueKind.String:
+                case "detectedMode" when value.ValueKind == JsonValueKind.String:
+                    if (meter.ModeLocked == true || (meter.ModeLocked is null &&
+                        (!string.IsNullOrEmpty(SharedGameSettings?.GameMode) || !string.IsNullOrEmpty(meter.GameMode))))
+                        throw new InvalidOperationException("Game mode is locked.");
+                    goto case "gameMode";
+                case "gameMode":
+                    if (value.ValueKind != JsonValueKind.String) throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
                     newMode = Nba2K27GameModes.Normalize(value.GetString())
                         ?? throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
-                    meter = meter with { GameMode = newMode };
+                    meter = meter with { GameMode = newMode, ModeDetected = property.Name == "detectedMode" };
                     break;
-                case "gameMode":
-                    throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
                 case "shotNotices":
                     newNotices = ShotNotices.With(value);
                     break;
@@ -262,10 +273,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         {
             var store = new Nba2K27ShotProfileStore(directory);
             var game = store.TryLoadGameSettings() ?? new Nba2K27GameSettings(EffectiveGamertag, meter.ShotMeterGraphic, meter.ShotMeterSize, meter.ShotMeterPlacement);
+            before = before with { GameMode = game.GameMode };
             store.SaveGameSettings(game with { GameMode = newMode });
         }
         MeterEvidence.Timing.PoseOptions = meter.PoseOptions;
-        return meter.Export();
+        return meter.LogControlChanges(before, seen.Contains("detectedMode")).Export();
     }
     public JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation)
     {
@@ -275,7 +287,8 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         if (!enabled && generation.HasValue &&
             MeterEvidence.Timing.Snapshot(key, generation.Value, shared) is { } live)
             meter = meter.WithTimingPreset(key, live);
-        return (meter with { AutoOcrTiming = enabled }).Export();
+        if (enabled && meter.Policy.Locked) throw new InvalidOperationException("Unlock this shot profile before enabling Auto-Tune.");
+        return (meter with { AutoOcrTiming = enabled }).LogControlChanges(meter).Export();
     }
     object IVisionCaptureProfile.DescribeLiveAssistance(VisionSettings settings)
     {
@@ -285,10 +298,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var shared = SharedGameSettings;
         string gameMode = Nba2K27GameModes.Normalize(meter.GameMode)
             ?? Nba2K27GameModes.DefaultFor(IsOnline);
-        return new { key, minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
+        return new { key, startingCorrectionMs = InitialCorrectionForMode(meter, settings, key), minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
             gameSettings = new { gamertag = meter.Gamertag, shotMeterGraphic = meter.ShotMeterGraphic,
                 shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement,
-                gameMode, modeTimingOffsets = shared?.ModeTimingOffsets,
+                gameMode, modeLocked = meter.ModeLocked ?? (!string.IsNullOrEmpty(shared?.GameMode) || !string.IsNullOrEmpty(meter.GameMode)),
+                modeTimingOffsets = shared?.ModeTimingOffsets,
                 shotNotices = ShotNotices },
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {

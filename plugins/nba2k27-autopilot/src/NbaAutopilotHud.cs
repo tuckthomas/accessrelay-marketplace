@@ -20,13 +20,32 @@ internal sealed record NbaAutopilotHudRead(
     string? BannerKey = null,
     double? BannerFeet = null,
     bool OtherHasBall = false,
-    bool RematchPromptVisible = false)
+    bool RematchPromptVisible = false,
+    bool OnlineModeDetected = false)
 {
+    private static readonly string[] OnlineVenueMarkers =
+    [
+        "THE REC", "PRO-AM", "THEATER", "STARTING 5", "ANTE-UP", "PROVING GROUNDS", "CITY SLAM",
+    ];
+
     internal static readonly VisionCrop Clocks = new(.32, .6, .38, .4);
     internal static readonly VisionCrop Stats = new(.8, 0, .2, .3);
     internal static readonly VisionCrop Banners = new(.22, 0, .56, .38);
     internal static readonly VisionCrop Floor = new(0, .2, 1, .8);
     internal static readonly VisionCrop Menus = new(.2, .65, .6, .35);
+
+    internal static bool ContainsOnlineMarker(params VisionTextRegion[][] groups)
+    {
+        foreach (var group in groups)
+        {
+            if (group.Length == 0) continue;
+            var joined = string.Join(' ', group.Select(r => r.Text)).ToUpperInvariant();
+            foreach (var marker in OnlineVenueMarkers)
+                if (joined.Contains(marker, StringComparison.Ordinal))
+                    return true;
+        }
+        return false;
+    }
 
     internal static NbaAutopilotHudRead Parse(Func<VisionCrop, VisionTextRegion[]> text)
     {
@@ -36,15 +55,17 @@ internal sealed record NbaAutopilotHudRead(
             .ToArray();
 
         var stats = Read(Stats);
+        var bannerLines = Read(Banners);
         var heading = stats.FirstOrDefault(t => t.Text.StartsWith("PTS", StringComparison.OrdinalIgnoreCase));
         if (heading is null)
         {
-            var menuText = string.Join(' ', Read(Menus).Select(t => t.Text)).ToUpperInvariant();
+            var menuRegions = Read(Menus);
+            var menuText = string.Join(' ', menuRegions.Select(t => t.Text)).ToUpperInvariant();
             bool rematch = menuText.Contains("PLAY AGAIN", StringComparison.Ordinal)
                 || menuText.Contains("REMATCH", StringComparison.Ordinal)
                 || menuText.Contains("CONTINUE", StringComparison.Ordinal)
                 || menuText.Contains("NEXT", StringComparison.Ordinal);
-            return new(false, RematchPromptVisible: rematch);
+            return new(false, RematchPromptVisible: rematch, OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, menuRegions));
         }
 
         var rebounds = stats.FirstOrDefault(t => string.Equals(t.Text, "REB", StringComparison.OrdinalIgnoreCase));
@@ -62,7 +83,6 @@ internal sealed record NbaAutopilotHudRead(
         string own = Letters(floor.Where(t => t.Bounds.Top > .9 && Middle(t.Bounds).X < .35).MaxBy(t => t.Bounds.Width)?.Text ?? "");
         bool other = own.Length >= 4 && floor.Any(t => t.Bounds.Top is > .22 and < .84 && Letters(t.Text) is { Length: >= 4 } name && !Shares(own, name));
 
-        var bannerLines = Read(Banners);
         var (bannerKey, bannerFeet) = ParseBannerDistance(bannerLines);
 
         return new(
@@ -75,7 +95,8 @@ internal sealed record NbaAutopilotHudRead(
             BannerKey: bannerKey,
             BannerFeet: bannerFeet,
             OtherHasBall: other,
-            RematchPromptVisible: false);
+            RematchPromptVisible: false,
+            OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor));
     }
 
     internal static (string? Key, double? Feet) ParseBannerDistance(VisionTextRegion[] regions)

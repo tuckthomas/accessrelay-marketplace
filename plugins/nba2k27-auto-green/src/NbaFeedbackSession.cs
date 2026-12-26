@@ -10,6 +10,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 {
     private readonly string? _fingerprint = profile?.ConfigurationFingerprint;
     private readonly ShotFeedbackBannerSequence _sequence = new();
+    private readonly NbaTuningGuard _guard = new();
     private readonly ShotFeedbackLearningGate _feedbackLearning = new();
     private readonly History _standing = new(), _moving = new(), _minimalGreen = new(true);
     private readonly Dictionary<string, History> _groupHistories = [];
@@ -274,7 +275,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (isOnlineMode && hasSavedBaseline && _lobbyLatencyBiasMs != 0 &&
             Math.Abs((currentTiming - savedTiming) - _lobbyLatencyBiasMs) > 0.001)
             _lobbyLatencyBiasMs = 0;
-        bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming;
+        var policy = meterSettings.Policy;
+        _guard.Start(latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey);
+        bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming && !policy.Locked;
         int required = meterSettings.ConsecutiveMissesRequired;
         double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
             ? Stopwatch.GetElapsedTime(latestReceipt.StartedTimestamp, latestReceipt.AnchorTimestamp).TotalMilliseconds : null;
@@ -310,6 +313,22 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             learningBlocked = "Timing held because this shot could not be validated.";
         if (_tuningChangedAt > 0 && (latestReceipt.TriggerSample?.Timestamp ?? latestReceipt.StartedTimestamp) <= _tuningChangedAt)
             learningBlocked ??= "This shot started before the tuning setting changed. Timing held.";
+        bool clean = learningBlocked is null && assignedTrigger && !strokeClamped && !latestReceipt.UsedTimingBackup
+            && !latestReceipt.UsedCaptureGapTiming && latestReceipt.StreamTelemetry?.CanAdapt == true
+            && !latestReceipt.StreamDelayChanging && latestReceipt.EligibleForFeedback && latestReceipt.Outcome == VisionActionOutcome.Completed
+            && opening?.Gather?.Contest != true && read.Coverage is null or "Open" or "Wide Open"
+            && (read.ShotType != "rhythm" || read.Tempo is "none" or "excellent" or "fast" or "slow" or "slightlyFast" or "slightlySlow")
+            && read.Timing is "excellent" or "early" or "late" or "slightlyEarly" or "slightlyLate";
+        if (policy.Filter && !clean)
+        {
+            learningBlocked ??= "Sample excluded by the clean-shot filter.";
+            return Plan(null, learningBlocked);
+        }
+        if (autoAdjust && policy.Rollback && clean && !moving && !minimalGreen && offset == 0 &&
+            _guard.Observe(read.Timing == "excellent" && read.Tempo is "excellent" or "none",
+                currentTiming, active.TempoCorrectionMs) is { } restore)
+            return Plan(restore.Timing, "Regression across two sets of ten clean shots. Restoring the earlier timing.",
+                proposedTempo: context.CanAdjustTempo(restore.Tempo) ? restore.Tempo : null);
         if (!autoAdjust)
         {
             // Keep the last verified release available for a capture gap,
@@ -326,6 +345,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             evidence?.Timing.Confirm(latestReceipt);
         if (latestReceipt.UsedTimingBackup)
         {
+            if (policy.Limits) return Plan(null, "Backup timing held while correction limits are active.");
             if (learningBlocked is null && assignedTrigger && !strokeClamped && read.ShotType == "rhythm" &&
                 evidence is not null)
                 backupDelta = evidence.RefineBackup(latestReceipt, finish, read.Timing, required,
@@ -645,6 +665,19 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         {
             if (opening?.PostFade == true && !message.StartsWith("Post fade", StringComparison.Ordinal))
                 message = "Post fade. " + message;
+            if (policy.Limits)
+            {
+                var before = (proposed, proposedTempo, movingNext, minimalGreenNext);
+                proposed = _guard.Limit(policy, "timing", currentTiming, proposed);
+                proposedTempo = _guard.Limit(policy, "tempo", active.TempoCorrectionMs, proposedTempo);
+                movingNext = _guard.Limit(policy, "move:" + variant, shotTiming, movingNext);
+                minimalGreenNext = _guard.Limit(policy, "minimal:" + variant, shotTiming, minimalGreenNext);
+                if (before != (proposed, proposedTempo, movingNext, minimalGreenNext))
+                {
+                    message = "Auto-Tune adjustment limited by the shot profile.";
+                    if (lobbySessionOnly) _lobbyLatencyBiasMs = (proposed ?? currentTiming) - savedTiming;
+                }
+            }
             bool saveTiming = !lobbySessionOnly && (proposed.HasValue || proposedTempo.HasValue || saveGroup);
             NbaTimingPreset? projection = null;
             if (!lobbySessionOnly && proposed is { } next && evidence is not null)
@@ -713,7 +746,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
-                    history.BaselineFinishes, bracketDecision, review, variation, _lobbyLatencyBiasMs);
+                    history.BaselineFinishes, bracketDecision, review, variation, _lobbyLatencyBiasMs, activeModeId, opening?.Gather?.Contest == true);
             }) { SessionOnly = lobbySessionOnly || !saveTiming, ProposedTempoCorrectionMs = proposedTempo, AcceptTimingSettings = lobbySessionOnly || projection is null ? null : Accepted, Notify = review ? null : Notice };
 
             // Contract 20. Studio calls this after Describe, with the timing now in use.
@@ -757,9 +790,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming, TimingStatus minimalGreenTiming,
         NbaReleaseEstimate? releaseResponse, double? confirmedMagnitude, int baselineFinishes, string? bracketDecision, bool manualReview,
-        NbaShotVariation variation, double lobbyLatencyBiasMs) => new
+        NbaShotVariation variation, double lobbyLatencyBiasMs, string? gameMode, bool contested) => new
     {
-        timestampUtc = DateTimeOffset.UtcNow,
+        timestampUtc = DateTimeOffset.UtcNow, gameMode, contested,
+        actualReleaseFromPressMs = receipt.TriggerSample is { } physical && receipt.ActualAnchorTimestamp > physical.Timestamp
+            ? Stopwatch.GetElapsedTime(physical.Timestamp, receipt.ActualAnchorTimestamp).TotalMilliseconds : (double?)null,
         autoTuneEnabled,
         // A review repeats the last shot's evidence. It is not another shot.
         manualReview,

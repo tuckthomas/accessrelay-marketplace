@@ -4,7 +4,9 @@ import {
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
-import { ShotDistribution } from './ShotDistribution.js';
+import { Analytics, Dashboard } from './Performance.js';
+import { Guardrails, policyValid } from './Profiles.js';
+import { OfflineTests } from './Review.js';
 import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
   GAME_MODES, findGameMode, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
@@ -96,7 +98,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const working = !!busy || !!s.busy;
   const output = s.output ?? {};
   const calibration = state.assistance ?? {};
-  const tuning = config.autoOcrTiming !== false;
+  const tuning = !config.policy?.locked && config.autoOcrTiming !== false;
   // The saved choice waits while assistance is off, so nothing tunes unseen.
   const tuningActive = !!profile?.usesShotMeter && !!output.armed && tuning;
   const liveTuning = !!state.supportsFeedbackTuning && !!saved.pluginAssistance?.enabled;
@@ -105,7 +107,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const tracking = Number(output.shotToken) > 0;
   const lastAttempt = tracking ? undefined : s.lastAttempt;
   const receipt = tracking ? undefined : lastAttempt ?? s.lastAction;
-  const savedCorrection = saved.feedbackTimingCorrections?.[calibration.key] ?? saved.correctionMs ?? 0;
+  const savedCorrection = saved.feedbackTimingCorrections?.[calibration.key] ?? calibration.startingCorrectionMs ?? saved.correctionMs ?? 0;
   const strokeCorrection = session.running && session.modelReady && Number.isFinite(s.ocrEffectiveTimingMs) ? s.ocrEffectiveTimingMs : savedCorrection;
   const diagnostic = s.diagnosticRecording;
   const recordingDiagnostics = !!diagnostic?.isRecording;
@@ -125,7 +127,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const savingLocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording;
   const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
   const noticesDisabled = working || !!s.stopping || !profile || !livePreferences;
-  const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount)
+  const cannotApply = !policyValid(config.policy) || working || savingLocked || !profile || !dirty || (!livePreferences && !validCount)
     || (preferencesChanged && !!preferencesBlocked);
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
@@ -342,6 +344,11 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
 
   return <div className="page-stack meter-workflow">
     {error && <Notice tone="danger">{error}</Notice>}
+    {page === 'dashboard' && <Dashboard state={state} status={s} command={command} mode="live" checks={[
+      ['Shot profile', !!profile?.usesShotMeter], ['Capture source', !!source], ['Fresh frames', !!session.running && !session.sourceStale],
+      ['Controller input', !inputMissing], ['Controller output', !!connected], ['Shot assignment', !needsControllerAssignment],
+      ['Output ready', ready && !!session.running && !!session.canArm],
+    ]}/>}
     {page === 'meter' && <>
       <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
         <div className="stack">
@@ -358,7 +365,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
                 : !liveTuning ? 'Update Studio to change this setting during play.'
                 : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
                 : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
-              disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning}
+              disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning || !!config.policy?.locked}
               onChange={enabled => void changeTuning(enabled)} />
           </div>
           {needsControllerAssignment && (
@@ -473,6 +480,9 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
         {config.shotMeterGraphic === 'Arrow 2' && (
           <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
         )}
+        <Toggle label="Lock game mode" description="Keep the chosen mode until you change it. Turn off to allow scoreboard detection." checked={config.modeLocked ?? calibration.gameSettings?.modeLocked ?? true}
+          disabled={!profile || savingLocked || working} onChange={v => edit('modeLocked', v)} />
+        <Guardrails config={config} edit={edit} disabled={!profile || savingLocked || working} />
         {!preferencesChanged && settingsActions}
       </Card>
 
@@ -598,6 +608,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
       </Disclosure>
     </>}
     {page === 'feedback' && <>
+      <Analytics state={state} status={s} command={command} mode="live" />
       {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && (
         <Disclosure title={`Shot feedback log (${s.ocrHistory.length})`}>
           <div className="meter-ocr-summary">
@@ -620,15 +631,9 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
           {s.ocrHistoryPath && <StatusText>Saved to {s.ocrHistoryPath}</StatusText>}
         </Disclosure>
       )}
-      <ShotDistribution
-        history={s.ocrHistory}
-        historyPath={s.ocrHistoryPath}
-        profileId={profile?.id}
-        command={command}
-        supportsHistoryRead={!!state.supportsFeedbackHistory}
-      />
     </>}
     {page === 'diagnostics' && <>
+      <Disclosure title="Replay and compare recordings"><OfflineTests state={state} status={s} command={command} mode="live" /></Disclosure>
       <Disclosure title="Detection details" defaultOpen>
         <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
         <MetricGrid columns={4} className="meter-results">

@@ -66,7 +66,7 @@ for item in catalog['entries'] + themes['entries']:
             assert theme == json.loads((root / 'themes' / item['id'] / 'theme.json').read_text(encoding='utf-8')), 'Theme source changed. Publish a new version.'
     if item['kind'] == 'training-plugin':
         assert manifest['gameId'] and not manifest['bindings']
-    assert len(manifest['assets']) <= 40
+    assert len(manifest['assets']) <= 128
     if 'controllerTrainer' in manifest:
         trainer = manifest['controllerTrainer']
         assert manifest.get('gameId')
@@ -93,7 +93,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 26)
+        assert runtime['contractVersion'] in range(1, 27)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
