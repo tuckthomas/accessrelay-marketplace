@@ -21,6 +21,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
     [JsonIgnore] internal NbaGamertagSync? Gamertags { get; init; }
+    [JsonIgnore] internal NbaModeReport? ModeReport { get; init; }
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
     [JsonIgnore] internal NbaMeterEvidence MeterEvidence { get; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -113,6 +114,9 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         Nba2K27GameModes.Find(ResolveMeter(settings).GameMode)?.ShowsLastName == true
             ? new(EffectiveLastName, IsLastName: true) : new(EffectiveGamertag, IsLastName: false);
     internal double? InitialCorrectionForMode(NbaMeterSettings meter, VisionSettings settings, string actionKey)
+        => InitialCorrectionForMode(meter, settings, actionKey, () => SharedGameSettings);
+
+    internal double? InitialCorrectionForMode(NbaMeterSettings meter, VisionSettings settings, string actionKey, Func<Nba2K27GameSettings?> shared)
     {
         if (settings.FeedbackTimingCorrections?.ContainsKey(actionKey) == true)
             return settings.FeedbackCorrection(actionKey, true);
@@ -123,11 +127,11 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         {
             var clean = meter with { HumanizationEnabled = false };
             string cleanKey = clean.Key(this, settings);
-            return InitialCorrectionForMode(clean, settings, cleanKey);
+            return InitialCorrectionForMode(clean, settings, cleanKey, shared);
         }
         string modeId = Nba2K27GameModes.Normalize(meter.GameMode) ?? "";
         // An estimate from two saved differences can exceed the range of either.
-        return modeId.Length != 0 && SharedGameSettings?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
+        return modeId.Length != 0 && shared()?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
             Math.Abs(start) <= 1000 ? start : null;
     }
     internal NbaMeterSettings ResolveMeter(VisionSettings settings)
@@ -305,6 +309,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
                 shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement,
                 gameMode, modeLocked = meter.ModeLocked ?? (!string.IsNullOrEmpty(shared?.GameMode) || !string.IsNullOrEmpty(meter.GameMode)),
                 modeTimingOffsets = shared?.ModeTimingOffsets,
+                modeProfiles = ModeReport?.Describe(this, settings, shared),
                 shotNotices = ShotNotices },
             stickTrajectory = meter.Enabled && action.Kind == VisionActionKind.RightStickStroke ? new
             {

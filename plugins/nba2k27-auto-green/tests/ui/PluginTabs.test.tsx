@@ -21,7 +21,7 @@ const selected = (name: string) => tab(name).getAttribute('aria-selected') === '
 it('opens every tab while Auto-assistance runs, without touching it', () => {
   const { command } = open(running);
   expect(screen.queryByRole('tab', { name: 'Dribble moves' })).toBeNull();
-  for (const name of ['Game settings', 'Diagnostics', 'Analytics', 'Shot profile', 'Shot meter']) {
+  for (const name of ['Game settings', 'Game modes', 'Diagnostics', 'Analytics', 'Shot profile', 'Shot meter']) {
     fireEvent.click(tab(name));
     expect(selected(name)).toBe(true);
   }
@@ -39,7 +39,7 @@ it('looks at a tab without changing the shot method, running or not', () => {
 it('defaults to game settings even for an inactive profile and renders the profile inline', () => {
   const { command } = open({}, { meter: false });
   expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual([
-    'Game settings', 'Shot profile', 'Shot meter', 'Dashboard', 'Calibration', 'Analytics', 'Shot review', 'Diagnostics',
+    'Game settings', 'Shot profile', 'Shot meter', 'Game modes', 'Dashboard', 'Calibration', 'Analytics', 'Shot review', 'Diagnostics',
   ]);
   expect(selected('Game settings')).toBe(true);
   expect(screen.queryByRole('tab', { name: 'Animation model' })).toBeNull();

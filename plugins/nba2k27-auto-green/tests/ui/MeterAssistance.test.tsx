@@ -15,6 +15,35 @@ function renderMeter(element: Parameters<typeof render>[0]) {
   go('Shot meter');
   return view;
 }
+it('saves the camera on the selected profile without changing meter settings', async () => {
+  const state = fixture({ selectedFingerprint: 'saved', cameraViews: ['2K', '2K Low', '2K Legacy'] });
+  const command = vi.fn().mockResolvedValue(null);
+  render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+  await selectValue(screen.getByRole('combobox', { name: 'Camera view' }), '2K Low');
+  const card = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
+  fireEvent.click(within(card).getByRole('button', { name: 'Apply settings' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('profileSave', {
+    profile: { ...state.selectedProfile, cameraView: '2K Low' }, expectedFingerprint: 'saved',
+  }));
+  expect(command).toHaveBeenCalledTimes(1);
+});
+
+it('inspects saved, zero and estimated mode timings without switching gameplay', () => {
+  const modes = [{ id: 'theater', correction: -21.1875 }, { id: 'street-kings', correction: 0 }, { id: 'rec', start: -21.1875 }];
+  const state = fixture({ assistance: { gameSettings: { gameMode: 'theater', modeProfiles: [{ id: 'shot-profile', modes }] } } });
+  const command = vi.fn();
+  render(<Workspace mode="live" state={state} status={state.status} command={command} />);
+  go('Game modes');
+  expect(screen.getByText('2 of 12')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'The Theater shot profiles' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Street Kings' }));
+  expect(screen.getByRole('heading', { name: 'Street Kings shot profiles' })).toBeTruthy();
+  expect(screen.getAllByText('0 ms').length).toBeGreaterThan(1);
+  fireEvent.click(screen.getByRole('button', { name: 'The REC' }));
+  expect(screen.getAllByText('Uncalibrated').length).toBeGreaterThan(1);
+  expect(command).not.toHaveBeenCalled();
+});
+
 function fixture(overrides: any = {}) {
   const profile = { id: 'shot-profile', name: 'Stretch Big', cameraView: '2K', meterReleaseType: 'Push', usesShotMeter: true };
   return { selectedProfile: profile, profiles: [profile], selectedSourceId: 'remote-play', assistance: { key: 'current-setup', successfulTrials: 0, currentResults: [] },

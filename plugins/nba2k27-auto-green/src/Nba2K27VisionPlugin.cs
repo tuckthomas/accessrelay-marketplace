@@ -6,7 +6,8 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPlugin
 {
     private readonly Nba2K27ShotProfileStore _store;
-    private Nba2K27ShotProfile[] _profiles;
+    private Nba2K27ShotProfile[] _profiles = [];
+    private readonly NbaModeReport _modeReport;
     private Nba2K27ShotProfile? _selected;
     private static readonly JsonSerializerOptions Format = new() { PropertyNameCaseInsensitive = true, MaxDepth = 8 };
     private static readonly VisionPlayerControlOption[] ModeOptions = Nba2K27GameModes.All
@@ -159,6 +160,9 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     internal Nba2K27VisionPlugin(string? directory, NbaGamertagSync? sync = null)
     {
         _store = new(directory, sync);
+        _modeReport = new(() => _profiles, directory is null
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Vision")
+            : null);
         _store.RepairGamertags();
         _profiles = LoadProfiles();
         if (_store.LoadSelectedId() is Guid id) _selected = _profiles.FirstOrDefault(profile => profile.Id == id);
@@ -166,7 +170,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public void SelectProfile(Guid id)
     {
-        var selected = _store.Load(id) with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags };
+        var selected = _store.Load(id) with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags, ModeReport = _modeReport };
         _store.Select(id);
         _selected = selected;
     }
@@ -175,7 +179,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     {
         var profile = data.Deserialize<Nba2K27ShotProfile>(Format) ?? throw new InvalidDataException("The shot setup is empty.");
         string gamertag = _store.TryLoadGameSettings() is { } game ? game.Gamertag : (profile.Gamertag ?? "").Trim().Normalize();
-        profile = profile with { Gamertag = gamertag, MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags };
+        profile = profile with { Gamertag = gamertag, MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags, ModeReport = _modeReport };
         if (profile.Id == Guid.Empty) profile = profile with { Id = Guid.NewGuid() };
         // The migration metadata belongs to the saved profile, never the editor.
         profile = profile with { LegacySetup = _profiles.FirstOrDefault(p => p.Id == profile.Id)?.LegacySetup };
@@ -215,7 +219,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     }
 
     private Nba2K27ShotProfile[] LoadProfiles() =>
-        _store.LoadAll().Select(profile => profile with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags }).ToArray();
+        _store.LoadAll().Select(profile => profile with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags, ModeReport = _modeReport }).ToArray();
     private void Reload() => _profiles = LoadProfiles();
 
     public (StudioProfile Profile, object Result) ApplyControllerAction(StudioProfile profile, string action, JsonElement args)

@@ -51,7 +51,15 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const profile = state.selectedProfile;
   const [config, setConfig] = useState<any>(() => initialConfig(saved, state.assistance));
   const [timing, setTiming] = useState<any>(() => initialTiming(saved));
-  const [dirty, setDirty] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [cameraDraft, setCamera] = useState<string | null>(null);
+  const camera = cameraDraft ?? profile?.cameraView ?? '2K';
+  const cameraChanged = page === 'settings' && camera !== (profile?.cameraView ?? '2K');
+  const dirty = settingsDirty || cameraChanged;
+  function setDirty(value: boolean) {
+    setSettingsDirty(value);
+    if (!value) setCamera(null);
+  }
   // Save only changed preferences while a session is running. Game edits stay separate.
   const [draft, setDraft] = useState<Partial<PluginPreferences>>({});
   const hasDraft = Object.keys(draft).length !== 0;
@@ -89,8 +97,9 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
     if (dirty && !profileChanged) return;
     if (profileChanged) { setDirty(false); setDraft({}); }
     setConfig(initialConfig(saved, state.assistance));
+    setCamera(null);
     setTiming(initialTiming(saved));
-  }, [saved, state.assistance, dirty, profile?.id]);
+  }, [saved, state.assistance, dirty, profile?.id, profile?.cameraView]);
 
   useEffect(() => { setNotices({ ...noticeDefaults, ...savedNotices }); }, [savedNotices]);
 
@@ -195,7 +204,12 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const edit = (key: string, value: any) => { setConfig((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   const editTiming = (key: string, value: number) => { setTiming((old: any) => ({ ...old, [key]: value })); setDirty(true); };
   async function save(next = config, restart = false) {
-    await run('signalConfigure', { ...meterArguments(next, timing), restart, stopDetection: !restart });
+    if (profile && cameraChanged) {
+      await run('profileSave', { profile: { ...profile, cameraView: camera }, expectedFingerprint: state.selectedFingerprint,
+        ...(settingsDirty ? { stopDetection: true } : {}) });
+    }
+    if (!cameraChanged || settingsDirty)
+      await run('signalConfigure', { ...meterArguments(next, timing), restart, stopDetection: !restart });
     if (lifecycle.current.mounted) { setConfig(next); setDirty(false); }
   }
   function editPreference<K extends keyof PluginPreferences>(key: K, value: PluginPreferences[K]) {
@@ -459,6 +473,12 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               {GAME_MODES.map(mode => (
                 <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>
               ))}
+            </Select>
+          </Field>
+          <Field label="Camera view" info="Match the in-game camera for the selected shot profile. Each camera uses separate timing.">
+            <Select value={camera} disabled={!profile || savingLocked || working} onValueChange={setCamera}>
+              {(state.cameraViews?.length ? state.cameraViews : ['2K', '2K Low', '2K Legacy']).map((view: string) =>
+                <SelectOption key={view} value={view}>{view}</SelectOption>)}
             </Select>
           </Field>
           <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">

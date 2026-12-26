@@ -248,6 +248,19 @@ internal static class ShotTuningChecks
                     ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("theater"))!.Value)
             };
             string theaterKey = magic.ResolveMeter(theaterSettings).Key(magic, theaterSettings);
+            var streetMeter = magic.ResolveMeter(theaterSettings) with { GameMode = "street-kings" };
+            string streetKey = streetMeter.Key(magic, theaterSettings);
+            var reportSettings = theaterSettings with
+            {
+                FeedbackTimingCorrections = new() { [theaterKey] = -21.1875, [streetKey] = .875 }
+            };
+            var report = new NbaModeReport(() => [magic], null);
+            var modes = JsonSerializer.SerializeToElement(report.Describe(magic, reportSettings, null), JsonSerializerOptions.Web)[0].GetProperty("modes");
+            double? Correction(string id) => modes.EnumerateArray().Single(m => m.GetProperty("id").GetString() == id)
+                .GetProperty("correction").Deserialize<double?>();
+            if (modes.GetArrayLength() != 12 || Correction("theater") != -21.1875 || Correction("street-kings") != .875 ||
+                Correction("rec") != null || magic.ResolveMeter(theaterSettings).GameMode != "theater")
+                throw new Exception("Game mode inspection changed modes or confused saved and uncalibrated timing.");
             var crewPrefs = ((IVisionCaptureProfile)magic).ConfigureFeedbackPreferences(baseSettings,
                 ivp.PreparePlayerControlPreferences("gameMode", JsonSerializer.SerializeToElement("crew-hq"))!.Value);
             var crewSettings = baseSettings with { PluginAssistance = crewPrefs };

@@ -15,11 +15,13 @@ import { nbaPluginStyles } from './pluginStyles.js';
 import { ProfileManager, useVersions } from './Profiles.js';
 import { Calibration } from './Performance.js';
 import { ShotReview } from './Review.js';
+import { GameModes } from './GameModes.js';
 
 const tools = [
   { id: 'settings', label: 'Game settings' },
   { id: 'profile', label: 'Shot profile' },
   { id: 'meter', label: 'Shot meter' },
+  { id: 'modes', label: 'Game modes' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'calibration', label: 'Calibration' },
   { id: 'feedback', label: 'Analytics' },
@@ -79,7 +81,8 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     {method === 'calibration' && <Calibration {...props} />}
     {method === 'review' && <ShotReview {...props} />}
     {method === 'profile' && <ProfileManager {...props} {...versions} busy={busy} setBusy={setBusy} />}
-    {method !== 'profile' && method !== 'calibration' && method !== 'review' && (
+    {method === 'modes' && <GameModes state={props.state} />}
+    {method !== 'modes' && method !== 'profile' && method !== 'calibration' && method !== 'review' && (
       <MeterAssistance key={revision} {...props} page={method} onStarting={setStarting}
         editProfile={profile => openTab('profile', profile ?? fresh())} />
     )}
