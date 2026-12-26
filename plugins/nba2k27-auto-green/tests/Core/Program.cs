@@ -75,12 +75,14 @@ if (args is ["--court-only"])
 
 if (args is ["--game-plugin"])
 {
-    TuningPolicyChecks.Run();
+    GamertagChecks.Run();
+TuningPolicyChecks.Run();
 Nba2K27ShotProfileVerification.Run();
     Console.WriteLine("SUCCESS Game plugin profile contracts and saved-profile compatibility.");
     return;
 }
 
+GamertagChecks.Run();
 TuningPolicyChecks.Run();
 Nba2K27ShotProfileVerification.Run();
 FeedbackChecks.Run();

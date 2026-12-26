@@ -20,6 +20,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     string Position = "", string Nickname = "", string LastName = "") : IVisionCaptureProfile
 {
     public string AnalysisPolicy => "identity-pose-multicolor-floor-v3";
+    [JsonIgnore] internal NbaGamertagSync? Gamertags { get; init; }
     [JsonIgnore] internal string? MeterTimingDirectory { get; init; }
     [JsonIgnore] internal NbaMeterEvidence MeterEvidence { get; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -212,7 +213,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         edited.Validate();
         if (MeterTimingDirectory is { } directory)
         {
-            new Nba2K27ShotProfileStore(directory).SaveGameSettings(
+            new Nba2K27ShotProfileStore(directory, Gamertags).SaveGameSettings(
                 new(edited.Gamertag, edited.ShotMeterGraphic, edited.ShotMeterSize, edited.ShotMeterPlacement, edited.GameMode));
         }
         return edited.LogControlChanges(previous).Export();
@@ -296,6 +297,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var action = meter.Action(this, settings);
         string key = action.ConfigurationKey;
         var shared = SharedGameSettings;
+        if (shared is not null) Gamertags?.CheckActive(Id, shared.Gamertag, settings);
         string gameMode = Nba2K27GameModes.Normalize(meter.GameMode)
             ?? Nba2K27GameModes.DefaultFor(IsOnline);
         return new { key, startingCorrectionMs = InitialCorrectionForMode(meter, settings, key), minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,

@@ -108,7 +108,7 @@ internal sealed class Nba2K27ShotProfileStore
     private const string GameSettingsFile = "game-settings.json";
     // Not .json: those files count toward the shot profile limit.
     private const string ShotNoticesFile = "shot-notices.config";
-    private readonly object _gate = new();
+    private static readonly object _gate = new();
     private sealed record Document(int Version, Nba2K27ShotProfile Profile);
     private sealed record GameSettingsDocument(int Version, Nba2K27GameSettings Settings);
     private static readonly JsonSerializerOptions Format = new()
@@ -121,10 +121,16 @@ internal sealed class Nba2K27ShotProfileStore
 
     public string DirectoryPath { get; }
 
-    public Nba2K27ShotProfileStore(string? directory)
+    internal NbaGamertagSync Gamertags { get; }
+
+    public Nba2K27ShotProfileStore(string? directory, NbaGamertagSync? sync = null)
     {
         DirectoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Nba2K27", "ShotProfiles")));
+        // Isolated profile stores must never reach into a user's live Vision settings.
+        Gamertags = sync ?? new NbaGamertagSync(DirectoryPath, directory is null
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Vision")
+            : null);
     }
 
     public IReadOnlyList<Nba2K27ShotProfile> LoadAll()
@@ -265,6 +271,16 @@ internal sealed class Nba2K27ShotProfileStore
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new GameSettingsDocument(Version, normalized), Format);
             if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("The game settings file is too large.");
             WriteAtomically(path, bytes);
+            if (normalized.Gamertag != existing?.Gamertag)
+                Gamertags.Refresh(normalized.Gamertag);
+        }
+    }
+
+    internal void RepairGamertags()
+    {
+        lock (_gate)
+        {
+            if (TryLoadGameSettings() is { } shared) Gamertags.Refresh(shared.Gamertag);
         }
     }
 
@@ -323,6 +339,7 @@ internal sealed class Nba2K27ShotProfileStore
             if (!File.Exists(path) && Directory.EnumerateFiles(DirectoryPath, "*.json", SearchOption.TopDirectoryOnly)
                 .Take(Nba2K27ShotProfile.MaximumProfiles).Count() >= Nba2K27ShotProfile.MaximumProfiles)
                 throw new InvalidOperationException($"Save up to {Nba2K27ShotProfile.MaximumProfiles} shot profiles. Delete one before creating another.");
+            if (TryLoadGameSettings() is { } shared) profile = profile with { Gamertag = shared.Gamertag };
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Document(Version, profile), Format);
             if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("The shot profile is too large.");
             WriteAtomically(path, bytes);

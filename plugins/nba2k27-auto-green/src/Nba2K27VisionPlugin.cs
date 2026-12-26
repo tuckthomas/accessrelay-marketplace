@@ -156,16 +156,17 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     public IReadOnlyList<IVisionCaptureProfile> Profiles => _profiles;
     public IVisionCaptureProfile? SelectedProfile => _selected;
 
-    internal Nba2K27VisionPlugin(string? directory)
+    internal Nba2K27VisionPlugin(string? directory, NbaGamertagSync? sync = null)
     {
-        _store = new(directory);
+        _store = new(directory, sync);
+        _store.RepairGamertags();
         _profiles = LoadProfiles();
         if (_store.LoadSelectedId() is Guid id) _selected = _profiles.FirstOrDefault(profile => profile.Id == id);
     }
 
     public void SelectProfile(Guid id)
     {
-        var selected = _store.Load(id) with { MeterTimingDirectory = _store.DirectoryPath };
+        var selected = _store.Load(id) with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags };
         _store.Select(id);
         _selected = selected;
     }
@@ -174,7 +175,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     {
         var profile = data.Deserialize<Nba2K27ShotProfile>(Format) ?? throw new InvalidDataException("The shot setup is empty.");
         string gamertag = _store.TryLoadGameSettings() is { } game ? game.Gamertag : (profile.Gamertag ?? "").Trim().Normalize();
-        profile = profile with { Gamertag = gamertag, MeterTimingDirectory = _store.DirectoryPath };
+        profile = profile with { Gamertag = gamertag, MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags };
         if (profile.Id == Guid.Empty) profile = profile with { Id = Guid.NewGuid() };
         // The migration metadata belongs to the saved profile, never the editor.
         profile = profile with { LegacySetup = _profiles.FirstOrDefault(p => p.Id == profile.Id)?.LegacySetup };
@@ -214,7 +215,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     }
 
     private Nba2K27ShotProfile[] LoadProfiles() =>
-        _store.LoadAll().Select(profile => profile with { MeterTimingDirectory = _store.DirectoryPath }).ToArray();
+        _store.LoadAll().Select(profile => profile with { MeterTimingDirectory = _store.DirectoryPath, Gamertags = _store.Gamertags }).ToArray();
     private void Reload() => _profiles = LoadProfiles();
 
     public (StudioProfile Profile, object Result) ApplyControllerAction(StudioProfile profile, string action, JsonElement args)
