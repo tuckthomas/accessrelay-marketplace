@@ -232,8 +232,8 @@ internal static class ShotTuningChecks
             var modeControl = menu.Controls.FirstOrDefault(c => c.Id == "gameMode")
                 ?? throw new Exception("Player menu omitted gameMode selector.");
             if (modeControl.Options is not { Count: 12 } ||
-                modeControl.Options.Any(o => string.IsNullOrWhiteSpace(o.IconGeometry)))
-                throw new Exception("Game mode options in player menu missed icons.");
+                modeControl.Options.Any(o => o.IconGeometry?.StartsWith("data:image/png;base64,", StringComparison.Ordinal) != true))
+                throw new Exception("Every game mode in the player menu must have an embedded PNG icon.");
 
             // Tuning is shown on only while assistance is on, and keeps the saved choice for when it returns.
             foreach (bool armed in new[] { false, true })
