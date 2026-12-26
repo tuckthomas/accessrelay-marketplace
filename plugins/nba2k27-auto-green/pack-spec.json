@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-auto-green",
   "name": "Auto-Green",
-  "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
+  "description": "Shot meter assistance, player profiles, timing feedback and diagnostics.",
   "author": "AccessRelay",
   "kind": "training-plugin",
   "license": "0BSD; capture models Apache-2.0",

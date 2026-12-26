@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "nba2k27-autopilot",
+  "name": "Autopilot",
+  "description": "Offline goal planner for farming shooting goals (mid-range and three-point makes) in Street Kings. Uses Auto-Green, Lockdown Defender, and Quick Stop.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "tags": [
+    "nba2k27",
+    "nba 2k27",
+    "autopilot",
+    "offline",
+    "shooting"
+  ],
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop"
+  ],
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "build": {
+    "csproj": "accessrelay.nba2k27-autopilot.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.nba2k27-autopilot.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 25
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "trainingGlob": "training/*.py"
+  }
+}

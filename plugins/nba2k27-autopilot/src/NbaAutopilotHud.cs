@@ -1,0 +1,188 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using AccessRelayStudio.Core;
+
+namespace AccessRelayStudio.Packs.Nba2K27;
+
+internal enum NbaAutopilotPhase { Unknown, Stopped, OurBall, TheirBall }
+
+internal sealed record NbaAutopilotMake(double Seconds, int Points, double? Feet);
+
+/// <summary>Street Kings HUD snapshot parsed from OCR text. Uses shot-clock side, player name labels,
+/// and PTS counters — never jersey colors or the defensive matchup arrow.</summary>
+internal sealed record NbaAutopilotHudRead(
+    bool Playing,
+    bool OutOfBounds = false,
+    bool? OurClock = null,
+    int? Clock = null,
+    string? Points = null,
+    bool PointsTouchRebounds = false,
+    string? BannerKey = null,
+    double? BannerFeet = null,
+    bool OtherHasBall = false,
+    bool RematchPromptVisible = false)
+{
+    internal static readonly VisionCrop Clocks = new(.32, .6, .38, .4);
+    internal static readonly VisionCrop Stats = new(.8, 0, .2, .3);
+    internal static readonly VisionCrop Banners = new(.22, 0, .56, .38);
+    internal static readonly VisionCrop Floor = new(0, .2, 1, .8);
+    internal static readonly VisionCrop Menus = new(.2, .65, .6, .35);
+
+    internal static NbaAutopilotHudRead Parse(Func<VisionCrop, VisionTextRegion[]> text)
+    {
+        VisionTextRegion[] Read(VisionCrop crop) => text(crop)
+            .Where(t => t.Confidence >= .8)
+            .Select(t => t with { Bounds = ProjectCrop(crop, t.Bounds) })
+            .ToArray();
+
+        var stats = Read(Stats);
+        var heading = stats.FirstOrDefault(t => t.Text.StartsWith("PTS", StringComparison.OrdinalIgnoreCase));
+        if (heading is null)
+        {
+            var menuText = string.Join(' ', Read(Menus).Select(t => t.Text)).ToUpperInvariant();
+            bool rematch = menuText.Contains("PLAY AGAIN", StringComparison.Ordinal)
+                || menuText.Contains("REMATCH", StringComparison.Ordinal)
+                || menuText.Contains("CONTINUE", StringComparison.Ordinal)
+                || menuText.Contains("NEXT", StringComparison.Ordinal);
+            return new(false, RematchPromptVisible: rematch);
+        }
+
+        var rebounds = stats.FirstOrDefault(t => string.Equals(t.Text, "REB", StringComparison.OrdinalIgnoreCase));
+        var points = stats
+            .Where(t => Regex.IsMatch(t.Text, @"^\d{1,4}$") && t.Bounds.Top < heading.Bounds.Top && Math.Abs(t.Bounds.Left - heading.Bounds.Left) < .012)
+            .MaxBy(t => t.Confidence);
+
+        var clocks = Read(Clocks);
+        var clock = clocks.FirstOrDefault(t => Regex.IsMatch(t.Text, @"^\d{1,2}$")
+            && Middle(t.Bounds) is { X: (> .33 and < .38) or (> .62 and < .67), Y: > .9 and < .96 });
+        int? seconds = clock is null ? null : int.Parse(clock.Text, CultureInfo.InvariantCulture);
+        if (seconds > 24) (clock, seconds) = (null, null);
+
+        var floor = Read(Floor);
+        string own = Letters(floor.Where(t => t.Bounds.Top > .9 && Middle(t.Bounds).X < .35).MaxBy(t => t.Bounds.Width)?.Text ?? "");
+        bool other = own.Length >= 4 && floor.Any(t => t.Bounds.Top is > .22 and < .84 && Letters(t.Text) is { Length: >= 4 } name && !Shares(own, name));
+
+        var bannerLines = Read(Banners);
+        var (bannerKey, bannerFeet) = ParseBannerDistance(bannerLines);
+
+        return new(
+            Playing: true,
+            OutOfBounds: clocks.Any(t => Letters(t.Text).Contains("outofbounds", StringComparison.Ordinal)),
+            OurClock: clock is null ? null : Middle(clock.Bounds).X < .5,
+            Clock: seconds,
+            Points: points?.Text,
+            PointsTouchRebounds: points is not null && rebounds is not null && points.Bounds.Left + points.Bounds.Width > rebounds.Bounds.Left,
+            BannerKey: bannerKey,
+            BannerFeet: bannerFeet,
+            OtherHasBall: other,
+            RematchPromptVisible: false);
+    }
+
+    internal static (string? Key, double? Feet) ParseBannerDistance(VisionTextRegion[] regions)
+    {
+        if (regions.Length == 0) return (null, null);
+        string joined = string.Join(" | ", regions.OrderBy(r => r.Bounds.Top).ThenBy(r => r.Bounds.Left).Select(r => r.Text.Trim()));
+        if (!Regex.IsMatch(joined, @"\b(RHYTHM|TIMING)\b", RegexOptions.IgnoreCase)) return (null, null);
+        var match = Regex.Match(joined, @"(\d{1,2})\s*['′]\s*(\d{1,2})?|(\d{1,2})\s*ft\b", RegexOptions.IgnoreCase);
+        if (!match.Success) return (joined, null);
+        double? feet = match.Groups[1].Success
+            ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)
+              + (match.Groups[2].Success ? int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) / 12.0 : 0.0)
+            : int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+        return (joined, feet);
+    }
+
+    internal static VisionCrop ProjectCrop(VisionCrop parent, VisionCrop child)
+    {
+        double left = parent.Left + child.Left * parent.Width;
+        double top = parent.Top + child.Top * parent.Height;
+        return new(left, top, Math.Min(1 - left, parent.Width * child.Width), Math.Min(1 - top, parent.Height * child.Height));
+    }
+
+    private static string Letters(string text) => string.Concat(text.ToLowerInvariant().Replace('l', 'i').Replace('1', 'i').Where(char.IsAsciiLetter));
+    private static bool Shares(string own, string name) => Enumerable.Range(0, name.Length - 3).Any(i => own.Contains(name.Substring(i, 4), StringComparison.Ordinal));
+    private static VisionPoint Middle(VisionCrop b) => new(b.Left + b.Width / 2, b.Top + b.Height / 2);
+}
+
+/// <summary>Turns periodic Street Kings HUD reads into game phase, possession, and confirmed made baskets.</summary>
+internal sealed class NbaAutopilotGameTracker
+{
+    private const double Forget = 2.5, Frozen = 1.8;
+    private readonly List<(double Seconds, string Key, double? Feet)> _banners = [];
+    private readonly List<(double Seconds, int Points)> _rises = [];
+    private double _clockSeen = double.NegativeInfinity, _clockChanged, _playing = double.NegativeInfinity, _maybeSeen;
+    private bool? _ours;
+    private int? _clock, _maybe;
+    private int _votes;
+    private bool _stopped, _scored;
+
+    internal int? Points { get; private set; }
+    internal int? Clock => _clock;
+    internal NbaAutopilotPhase Phase { get; private set; }
+    internal bool Mine { get; private set; }
+
+    internal NbaAutopilotMake[] Update(double seconds, NbaAutopilotHudRead read)
+    {
+        if (read.Playing) _playing = seconds;
+        if (read is { OurClock: { } ours, Clock: { } clock })
+        {
+            if (ours != _ours || clock != _clock)
+            {
+                if (ours != _ours || clock < 24) _scored = false;
+                (_ours, _clock, _clockChanged) = (ours, clock, seconds);
+            }
+            _clockSeen = seconds;
+        }
+        if (read.Playing) _stopped = read.OutOfBounds;
+        if (!string.IsNullOrEmpty(read.BannerKey))
+        {
+            if (_banners.Count == 0 || _banners[^1].Key != read.BannerKey)
+                _banners.Add((seconds, read.BannerKey, read.BannerFeet));
+        }
+        if (ReadPoints(seconds, read)) _scored = true;
+        Phase = seconds - _playing > 1.2 || seconds - _clockSeen > Forget ? NbaAutopilotPhase.Unknown
+            : _stopped || _scored || _clockSeen - _clockChanged >= Frozen ? NbaAutopilotPhase.Stopped
+            : _ours == true ? NbaAutopilotPhase.OurBall : NbaAutopilotPhase.TheirBall;
+        Mine = Phase == NbaAutopilotPhase.OurBall && !read.OtherHasBall;
+
+        var makes = new List<NbaAutopilotMake>();
+        foreach (var rise in _rises.ToArray())
+        {
+            int shot = _banners.FindLastIndex(b => b.Seconds >= rise.Seconds - 4);
+            if (shot < 0 && seconds - rise.Seconds < 1.5) continue;
+            makes.Add(new(rise.Seconds, rise.Points, shot < 0 ? null : _banners[shot].Feet));
+            _rises.Remove(rise);
+        }
+        return makes.ToArray();
+    }
+
+    private bool ReadPoints(double seconds, NbaAutopilotHudRead read)
+    {
+        if (!read.Playing || read.Points is not { } text)
+        {
+            if (read.Playing || seconds - _maybeSeen < .9 || _maybe is not { } final
+                || final - Points is not (>= 1 and <= 3) || _banners.Count == 0 || _maybeSeen - _banners[^1].Seconds > 4)
+                return false;
+            return Accept(final, _maybeSeen);
+        }
+        int value = int.Parse(text, CultureInfo.InvariantCulture);
+        if (read.PointsTouchRebounds && text.Length > 1)
+            value = Enumerable.Range(1, text.Length - 1)
+                .Select(n => int.Parse(text[..n], CultureInfo.InvariantCulture))
+                .FirstOrDefault(n => Points is { } p && n - p is >= 0 and <= 3, -1);
+        if (value < 0 || value == Points) { _maybe = null; return false; }
+        _votes = value == _maybe ? _votes + 1 : 1;
+        (_maybe, _maybeSeen) = (value, seconds);
+        bool basket = Points is { } before && value - before is >= 1 and <= 3;
+        if (_votes < (basket || Points is null ? 2 : 5)) return false;
+        return Accept(value, seconds);
+    }
+
+    private bool Accept(int value, double seconds)
+    {
+        bool basket = Points is { } before && value - before is >= 1 and <= 3;
+        if (basket) _rises.Add((seconds, value - Points!.Value));
+        (Points, _maybe) = (value, null);
+        return basket;
+    }
+}

@@ -494,6 +494,33 @@ internal static class ShotTuningChecks
         if (streetKings?.OptionId != "street-kings")
             throw new Exception($"Street Kings visual scoreboard fallback failed: {streetKings?.OptionId}");
 
+        // Repeated scoreboard reads must never replace a saved game or shot-profile choice.
+        var directory = Directory.CreateTempSubdirectory("ModeSelection-");
+        try
+        {
+            var plugin = new Nba2K27VisionPlugin(directory.FullName);
+            var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export() };
+            var fresh = plugin.CreateEnvironmentMonitor(settings)!;
+            if (fresh.Observe(crop, bgra, w, h, stride, [], null)?.OptionId != "street-kings")
+                throw new Exception("A new setup cannot detect the scoreboard.");
+            var theater = settings with { PluginAssistance = new NbaMeterSettings { GameMode = "theater" }.Export() };
+            AssertPinned(plugin.CreateEnvironmentMonitor(theater)!);
+            var store = new Nba2K27ShotProfileStore(directory.FullName);
+            store.SaveGameSettings(new(GameMode: "theater"));
+            AssertPinned(new Nba2K27VisionPlugin(directory.FullName).CreateEnvironmentMonitor(settings)!);
+            if (store.TryLoadGameSettings()?.GameMode != "theater") throw new Exception("Theater was overwritten.");
+
+            void AssertPinned(IVisionEnvironmentMonitor monitor)
+            {
+                for (int i = 0; i < 3; i++)
+                    if (monitor.Observe(monitor.SearchRegion, bgra, w, h, stride, [], null) != null ||
+                        monitor.Observe(monitor.SearchRegion, blank, 120, 40, 480,
+                            [new("STREET KINGS", .99, new VisionCrop(.4, .3, .2, .1))], null) != null)
+                        throw new Exception("Scoreboard overrode a saved Theater selection.");
+            }
+        }
+        finally { directory.Delete(true); }
+
         // 5. Unrelated court text must not falsely switch.
         if (detector.Observe(crop, blank, 120, 40, 120 * 4, [new("Exit", 0.95, new VisionCrop(0.9, 0.7, 0.08, 0.2))], null) is not null)
             throw new Exception("Generic 'Exit' button should never switch game mode.");

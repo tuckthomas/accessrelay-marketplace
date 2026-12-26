@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Nba2k27Autopilot.Verification</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <HostSdkRoot Condition="'$(HostSdkRoot)' == ''">$(MSBuildProjectDirectory)/../../../../../AccessRelayStudio-Source</HostSdkRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../accessrelay.nba2k27-autopilot.csproj" />
+    <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
+  </ItemGroup>
+</Project>

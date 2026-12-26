@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.1.0",
+  "name": "Autopilot",
+  "description": "Offline goal planner for farming shooting goals (mid-range and three-point makes) in Street Kings. Uses Auto-Green, Lockdown Defender, and Quick Stop.",
+  "license": "0BSD",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 25
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 54272,
+      "sha256": "fa955bbfc31e89a5da9981a1b88475e4daba8c68a04aff3df6568226cc8019b0"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 613,
+      "sha256": "e3918547ed0d9ef76eb7087dd5dd1a0730113fa06e9a0ef7ed477a3fadd55b7b"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 113,
+      "sha256": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 3601,
+      "sha256": "fcaea8c1f76787c2257fb9cdd0558e61198f0eb876f2d7eae3e7817b46a9cbf7"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 1556,
+      "sha256": "2c0b6b5010455b2e37ff2e4ea247d23981f59de3a7f3b06806dad94e0751504e"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

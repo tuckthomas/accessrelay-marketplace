@@ -7,7 +7,8 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 /// <summary>Periodically inspects the NBA 2K27 scoreboard/HUD strip when armed and idle to detect mode transitions.
 /// Between those checks it reads the name under the player, but only until there is an image of it to match.</summary>
 internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId, NbaNameTracking? names = null,
-    Func<NbaPlayerLabel?>? currentLabel = null, string? directory = null, Func<long>? clock = null) : IVisionEnvironmentMonitor
+    Func<NbaPlayerLabel?>? currentLabel = null, string? directory = null, Func<long>? clock = null,
+    bool detectMode = true) : IVisionEnvironmentMonitor
 {
     private static readonly VisionCrop Scoreboard = new(0.32f, 0.82f, 0.66f, 0.18f);
     private static readonly TimeSpan ModeInterval = TimeSpan.FromSeconds(60);
@@ -35,7 +36,7 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
             }
             long now = Now;
             bool modeDue = _modeCheckedAt == 0 || _confirmingMode || Stopwatch.GetElapsedTime(_modeCheckedAt, now) >= ModeInterval;
-            if (modeDue || !ReadsName) return Scoreboard;
+            if ((detectMode && modeDue) || !ReadsName) return Scoreboard;
             // Studio's text reader skips lines taller than 12% of the picture it is given,
             // so this area is much taller than the name itself.
             // Gold floors can hide which bar is the player's. Then look at one part of the court at a time,
@@ -73,6 +74,8 @@ internal sealed partial class Nba2K27GameModeDetector(Func<string> currentModeId
                 _reads = 0;
             return null;
         }
+        // A saved mode owns the selection. Keep name recognition independent of scoreboard guesses.
+        if (!detectMode) return null;
         _modeCheckedAt = Now;
         var update = ObserveMode(crop, pixels, width, height, stride, text);
         _confirmingMode = update is not null;

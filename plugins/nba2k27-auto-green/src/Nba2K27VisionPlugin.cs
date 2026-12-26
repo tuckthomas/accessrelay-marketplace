@@ -40,8 +40,13 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
     public IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings)
     {
         var profile = _selected;
+        // Read the persisted choices before ResolveMeter supplies an online/offline default.
+        // Changing mode restarts capture, so the next monitor sees the new selection.
+        bool detectMode = Nba2K27GameModes.Normalize(_store.TryLoadGameSettings()?.GameMode) is null
+            && Nba2K27GameModes.Normalize(NbaMeterSettings.Read(settings).GameMode) is null;
         return new Nba2K27GameModeDetector(() => ResolveActiveMode(settings)?.Id ?? Nba2K27GameModes.DefaultId,
-            profile?.MeterEvidence.Names, () => profile?.PlayerLabel(settings), profile?.MeterTimingDirectory);
+            profile?.MeterEvidence.Names, () => profile?.PlayerLabel(settings), profile?.MeterTimingDirectory,
+            detectMode: detectMode);
     }
     public bool UseSavedFeedback(VisionSettings settings) => true;
     public double? InitialFeedbackCorrection(VisionSettings settings, string actionKey)

@@ -18,6 +18,7 @@ themes = json.loads((root / 'themes.json').read_text(encoding='utf-8'))
 assert catalog['schemaVersion'] == themes['schemaVersion'] == 1
 assert all(item['kind'] != 'theme' for item in catalog['entries']) and all(item['kind'] == 'theme' for item in themes['entries'])
 assert not {item['id'] for item in catalog['entries']} & {item['id'] for item in themes['entries']}
+catalog_ids = {item['id'] for item in catalog['entries']}
 seen = set()
 for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version'):
@@ -42,6 +43,16 @@ for item in catalog['entries'] + themes['entries']:
         assert item[key] == manifest[key], key
     assert item.get('gameId', '') == manifest.get('gameId', '')
     assert item.get('gameName', '') == manifest.get('gameName', '')
+    item_prereqs = item.get('prerequisites', [])
+    manifest_prereqs = manifest.get('prerequisites', [])
+    assert item_prereqs == manifest_prereqs, 'Catalog and manifest prerequisites differ.'
+    if item_prereqs:
+        assert item['kind'] != 'theme'
+        assert isinstance(item_prereqs, list) and len(item_prereqs) <= 16
+        assert len(set(item_prereqs)) == len(item_prereqs)
+        for req in item_prereqs:
+            assert isinstance(req, str) and re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,59}', req)
+            assert req != item['id'] and req in catalog_ids, f'Invalid or missing prerequisite {req!r} for {item["id"]!r}.'
     if item.get('gameName'):
         assert isinstance(item['gameName'], str) and 1 <= len(item['gameName']) <= 80
     assert (item['kind'] == 'training-plugin') == (manifest.get('trainingAdapter', 'none') != 'none')
@@ -135,6 +146,20 @@ for item in catalog['entries'] + themes['entries']:
         files = {str(f.relative_to(path.parent)).replace('\\','/') for f in path.parent.rglob('*') if f.is_file()}
         assert files == set(declared) | {'pack.json'}, 'Unlisted package resources'
 scope = "catalog assets" if args.catalog_only else "catalog assets and current source hashes"
+# Verify prerequisite graph across catalog entries is acyclic.
+deps = {item['id']: item.get('prerequisites', []) for item in catalog['entries']}
+visiting, visited = set(), set()
+def check_cycle(node: str) -> None:
+    if node in visited:
+        return
+    assert node not in visiting, f'Circular prerequisite dependency involving {node!r}.'
+    visiting.add(node)
+    for req in deps.get(node, []):
+        check_cycle(req)
+    visiting.remove(node)
+    visited.add(node)
+for entry_id in deps:
+    check_cycle(entry_id)
 checked = sum(not args.package or package == args.package for package, _ in seen)
 assert checked or not args.package, 'That package is not listed.'
 print(f"SUCCESS: {checked} versioned marketplace packages validated ({scope}).")

@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@studio/*": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/src/*"],
+      "@accessrelay/plugin-ui": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/src/game-plugins/api.ts"],
+      "react": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/node_modules/@types/react/index.d.ts"],
+      "react/*": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/node_modules/@types/react/*.d.ts"],
+      "@testing-library/react": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/node_modules/@testing-library/react"]
+    }
+  },
+  "include": [
+    "ui",
+    "../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/src/env.d.ts"
+  ]
+}

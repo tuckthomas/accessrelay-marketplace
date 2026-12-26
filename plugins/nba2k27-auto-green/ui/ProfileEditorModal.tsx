@@ -1,5 +1,5 @@
 import {
-  React, useEffect, useRef, useState, Badge, Button, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
+  React, useEffect, useRef, useState, Badge, Button, Card, DiscardDialog, Disclosure, Field, Icon, Input, Modal, Notice,
   Select, SelectOption, Slider, StatusText, Toggle, useUnsavedChanges,
 } from './host.js';
 import { NumberField, type Run } from './VisionShared.js';
@@ -22,8 +22,17 @@ function normalizeBuildType(value: unknown): BuildType {
   return value === 'goat' ? 'goat' : 'custom';
 }
 
-export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, status, command, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
-  profile: any; isSaved: boolean; fingerprint: string; settings?: any; status?: any; command?: (action: string, args?: any) => Promise<any>; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
+function ProfilePage({ title, description, footer, children }: Parameters<typeof Modal>[0]) {
+  return <div role="region" aria-label={String(title)}><Card title={title} description={description}>
+    <div className="stack">
+      {children}
+      <div className="button-group">{footer}</div>
+    </div>
+  </Card></div>;
+}
+
+export function ProfileEditorModal({ page = false, profile, isSaved, fingerprint, settings, status, command, assistance, supportsProfileControls = false, saveControlsOnCreate = false, locked = false, run, busy, error, close }: {
+  page?: boolean; profile: any; isSaved: boolean; fingerprint: string; settings?: any; status?: any; command?: (action: string, args?: any) => Promise<any>; assistance?: any; supportsProfileControls?: boolean; saveControlsOnCreate?: boolean; locked?: boolean; run: Run; busy: boolean; error: string; close: () => void;
 }) {
   const initialBuildType = normalizeBuildType(profile.buildType);
   const initialGoatPreset = initialBuildType === 'goat'
@@ -398,8 +407,9 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
     });
   }
 
+  const Surface = page ? ProfilePage : Modal;
   return <>
-    <Modal
+    <Surface
       open
       title={operation === 'delete' ? 'Delete this shot profile?' : operation === 'copy' ? 'Duplicate shot profile' : isSaved ? 'Edit shot profile' : 'Create a shot profile'}
       onClose={() => leave(close)}
@@ -751,7 +761,7 @@ export function ProfileEditorModal({ profile, isSaved, fingerprint, settings, st
           </>
         )}
       </div>
-    </Modal>
+    </Surface>
     <DiscardDialog open={pending !== null} onKeep={() => setPending(null)} onDiscard={() => {
       const action = pending; setPending(null); reset(); action?.();
     }} />

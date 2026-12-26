@@ -246,6 +246,8 @@ def stage_plugin_package(
     for optional_key in ('gameId', 'gameName', 'trainingAdapter', 'visionAdapter'):
         if optional_key in spec:
             manifest[optional_key] = spec[optional_key]
+    if spec.get('prerequisites'):
+        manifest['prerequisites'] = list(spec['prerequisites'])
     manifest['runtime'] = runtime_cfg
     trainer_file = spec.get('controllerTrainerFile')
     if trainer_file:
@@ -327,6 +329,8 @@ def publish_plugin_package(
             catalog_entry['gameId'] = spec['gameId']
         if 'gameName' in spec:
             catalog_entry['gameName'] = spec['gameName']
+        if spec.get('prerequisites'):
+            catalog_entry['prerequisites'] = list(spec['prerequisites'])
         if cover_entry is not None:
             catalog_entry['coverPath'] = f'packages/{pack_id}/{version}/{cover_entry["path"]}'
             catalog_entry['coverSha256'] = cover_entry['sha256']

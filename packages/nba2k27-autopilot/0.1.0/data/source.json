@@ -1,0 +1,18 @@
+{
+  "plugin": "plugins/nba2k27-autopilot",
+  "contractVersion": 25,
+  "sources": {
+    "plugins/nba2k27-autopilot/accessrelay.nba2k27-autopilot.csproj": "96eca44064a6695281a673c7dbad3a66e35d87d6ad90d041d811c446c8e503df",
+    "plugins/nba2k27-autopilot/build-ui.mjs": "8baf72684ca2dc56467d97c784c3d793b0471f1216accbb1f76abbb1edcff3d4",
+    "plugins/nba2k27-autopilot/package.json": "7c7f776a85a111ba6097f4af2e2fdbf902edaa0892290e0435131032e770159d",
+    "plugins/nba2k27-autopilot/src/AutopilotPlugin.cs": "7e46c57ef9d14054949ed8c18f15bb5f40da73e2165e042312111e07540371c5",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotHud.cs": "ca47e247f0cac77c9de1e9b0f5e8f4fb80147e3af9c2855f1abae993267ea94f",
+    "plugins/nba2k27-autopilot/src/NbaAutopilotProgressStore.cs": "5a20c4788d2ff4c3c22778bce05b364980b91292c8d58ea5cc8a9dbb0d9a021a",
+    "plugins/nba2k27-autopilot/src/NbaShootingGoals.cs": "4e71b57fd43ea259fe933a0b7231c6239762ca503e46ffda1118b1e874a6fdb4",
+    "plugins/nba2k27-autopilot/training/Check-Plugin.py": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488",
+    "plugins/nba2k27-autopilot/ui/host.ts": "1e374cc8e25e7977331fd180d229ac0535595d207cece95e5df943d03d99590c",
+    "plugins/nba2k27-autopilot/ui/index.ts": "8cae556fd346b269fdeead2e28d192e0a0800a245994cea80fe1b00cae8c409a",
+    "plugins/nba2k27-autopilot/ui/pluginStyles.ts": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198",
+    "plugins/nba2k27-autopilot/ui/VisionWorkspace.tsx": "56e5940dea3d3766e198efb4bd49ff852fe507c45b4359e324cec73b36754164"
+  }
+}

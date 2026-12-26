@@ -6,6 +6,7 @@ import { GamePluginProvider, loadGameUiHost } from '@studio/game-plugins/registr
 // Test the same emitted module that is installed, with the real host shared controls.
 import { createPlugin } from '../../dist/ui/index.js';
 const initial = { 'nba2k27-auto-green': createPlugin(await loadGameUiHost()) };
+export const TrainingWorkspace = initial['nba2k27-auto-green'].VisionWorkspace!;
 export function VisionPage(props: ComponentProps<typeof HostVisionPage>) {
   return <GamePluginProvider initial={initial}><HostVisionPage {...props} /></GamePluginProvider>;
 }

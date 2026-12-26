@@ -38,8 +38,8 @@ type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKey
   consecutiveMissesRequired: number | '';
 };
 
-export function MeterAssistance({ state = {}, status, command, controller, captureWindow, editProfile, onStarting }: VisionWorkspaceProps & {
-  editProfile: (profile?: any) => void; onStarting?: (starting: boolean) => void;
+export function MeterAssistance({ state = {}, status, command, controller, captureWindow, page, editProfile, onStarting }: VisionWorkspaceProps & {
+  page: string; editProfile: (profile?: any) => void; onStarting?: (starting: boolean) => void;
 }) {
   const saved = state.settings ?? emptySettings;
   const s = status ?? state.status ?? {};
@@ -128,8 +128,6 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const cannotApply = working || savingLocked || !profile || !dirty || (!livePreferences && !validCount)
     || (preferencesChanged && !!preferencesBlocked);
   const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
-  const nativeStats = s.streamTelemetry?.direct;
-  const streamStats = nativeStats ?? s.streamTelemetry?.latest;
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
   const inputMissing = s.controllerConnection?.inputConnected === false;
   const source = s.selectedSourceId ?? state.selectedSourceId;
@@ -343,385 +341,345 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   );
 
   return <div className="page-stack meter-workflow">
-    <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
-      <div className="stack">
-        <div className="meter-shot-controls" role="group" aria-label="Shot controls">
-          <Toggle label="Auto-assistance" checked={!!output.armed}
-            description={output.armed ? 'On. Releases your shot using the current timing.'
-              : busy === 'start' || busy === 'armedSet' ? 'Updating assistance…'
-              : 'Off. Turn on to time your release when you press the shot control.'}
-            disabled={!output.armed && (working || !ready)}
-            onChange={enabled => { if (enabled) void begin(); else void pauseAssistance(); }} />
-          <Toggle label="Auto-tune shot timing" checked={tuningActive}
-            description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
-              : !output.armed ? 'Off until auto-assistance is on. Your timings stay as they are.'
-              : !liveTuning ? 'Update Studio to change this setting during play.'
-              : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
-              : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
-            disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning}
-            onChange={enabled => void changeTuning(enabled)} />
-        </div>
-        {error && <Notice tone="danger">{error}</Notice>}
-        {needsControllerAssignment && (
-          <Notice tone="warning">Assign Auto-Green Shot to a button or paddle on Studio’s Controller → Button mapping page before enabling Auto-assistance.</Notice>
-        )}
-        {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
-        {output.armed && output.message && <StatusText>{output.message}</StatusText>}
-      </div>
-    </Card>
-
-    <Card title="Plugin settings" description={preferencesBlocked || 'Changes apply to this profile starting with the next shot.'}>
-      <div className="stack">
-        <Field label="Consecutive misses required" className="meter-miss-count"
-          info="Auto-tuning counts consecutive Early or Late results separately for each timing group in this profile."
-          hint={missCount > maxMissCount ? 'Enter a value no higher than 2,147,483,647.'
-            : !validCount ? 'Enter a whole number of at least 1.'
-            : 'Set to 1 to adjust on the first eligible miss. Once the count is reached, each matching miss can adjust timing until the fill stops at the top or the direction changes.'}>
-          <Input type="number" required min={1} max={maxMissCount} step={1} aria-invalid={!validCount}
-            value={missCount} disabled={preferencesDisabled}
-            onChange={e => editPreference('consecutiveMissesRequired', e.target.value === '' ? '' : e.target.valueAsNumber)} />
-        </Field>
-        <div className="meter-shot-controls" role="group" aria-label="Pose settings">
-          <Toggle label="Pose detection" checked={poseDetection} disabled={preferencesDisabled}
-            description={!poseDetection ? 'Off. Your pose settings are saved for when you turn detection back on.'
-              : !poseMeterSearch && !poseShotGrouping ? 'Diagnostics only. Pose data has no effect on shot timing or meter search.'
-              : 'Tracks the shooter’s movement at the start of each rhythm shot.'}
-            onChange={value => editPreference('poseDetection', value)} />
-          <Toggle label="Use pose to find the meter" checked={poseDetection && poseMeterSearch}
-            disabled={preferencesDisabled || !poseDetection}
-            description="Search near the shooter first, then widen the search if the meter is missing."
-            onChange={value => editPreference('poseMeterSearch', value)} />
-          <Toggle label="Use pose for shot timing" checked={poseDetection && poseShotGrouping}
-            disabled={preferencesDisabled || !poseDetection}
-            description="Use movement, catches and defensive pressure to choose the shot’s timing group."
-            onChange={value => editPreference('poseShotGrouping', value)} />
-        </div>
-      </div>
-      {livePreferences && hasDraft && (
-        <div className="button-group meter-game-actions">
-          <Button variant="primary" disabled={preferencesDisabled || !validCount}
-            busy={busy === 'feedbackTuningSet'} onClick={() => void applyPreferences()}>Apply settings</Button>
-          <Button disabled={working} onClick={() => setDraft({})}>Discard changes</Button>
-        </div>
-      )}
-      {preferencesChanged && settingsActions}
-    </Card>
-
-    <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
-      <div className="meter-game-grid">
-        <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup. Some game modes show the build's Last Name instead, which you set in Edit profile.">
-          <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
-            onChange={e => edit('gamertag', e.target.value)} />
-        </Field>
-        <Field label="Game mode" info="Keeps latency baselines isolated per venue (CrewHQ, Theater, REC, MyCAREER) while sharing your jumper deltas.">
-          <Select value={activeGameMode.id} disabled={savingLocked || working} onValueChange={v => edit('gameMode', v)}>
-            {GAME_MODES.map(mode => (
-              <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">
-          <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
-            <SelectOption value="Curve">Curve</SelectOption>
-          </Select>
-        </Field>
-        <Field label="Shot Meter Size" info="Match your NBA 2K27 Shot Meter Size setting. Large is currently supported.">
-          <Select value={config.shotMeterSize} disabled={savingLocked || working} onValueChange={v => edit('shotMeterSize', v)}>
-            <SelectOption value="Large">Large</SelectOption>
-          </Select>
-        </Field>
-        <Field label="Shot Meter Placement" info="Match your NBA 2K27 Shot Meter Placement setting. To The Side is currently supported.">
-          <Select value={config.shotMeterPlacement} disabled={savingLocked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
-            <SelectOption value="To The Side">To The Side</SelectOption>
-          </Select>
-        </Field>
-      </div>
-      {config.shotMeterGraphic === 'Arrow 2' && (
-        <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
-      )}
-      {!preferencesChanged && settingsActions}
-    </Card>
-
-    <Card title="Shot notifications" description={!profile ? 'Choose a shot profile to change these settings.'
-      : !livePreferences ? 'Turn on auto-assistance once with this profile to change these settings.'
-      : 'Messages over the game in the native player. These choices save right away and apply to every shot profile.'}>
-      <div className="meter-shot-controls" role="group" aria-label="Shot notifications">
-        <Toggle label="Show shot notifications" checked={notices.enabled} disabled={noticesDisabled}
-          description="Shows the result, the gap from the top of the meter and your timing before and after."
-          onChange={on => void changeNotice('enabled', on)} />
-        {noticeEvents.map(([key, label, description]) => (
-          <Toggle key={key} label={label} description={description} checked={notices.enabled && notices[key]}
-            disabled={noticesDisabled || !notices.enabled} onChange={on => void changeNotice(key, on)} />
-        ))}
-      </div>
-    </Card>
-
-    <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
-      <div className="meter-profile-row">
-        <ProfilePicker
-          label="Shot profile"
-          value={profile?.id ?? ''}
-          disabled={switchingBlocked}
-          options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
-          onSelect={id => { void switchProfile(id); }}
-          onCreate={() => editProfile()}
-        />
-        <Button disabled={!profile || savingLocked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
-        <Button disabled={!profile || switchingBlocked} onClick={() => setCopying(true)}><Icon name="copy" size={16} />Duplicate</Button>
-      </div>
-      {copying && profile && (
-        <div className="meter-profile-row meter-copy-row">
-          <p className="subtle">Duplicate <strong>{profile.name}</strong>?</p>
-          <Button variant="primary" disabled={switchingBlocked} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
-          <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
-        </div>
-      )}
-      {profile && (
-        <p className="subtle meter-profile-summary">{activeGameMode.label} ({activeGameMode.isOnline ? 'Online' : 'Offline'}) · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
-      )}
-    </Card>
-
-    <Card
-      title="Xbox stream statistics"
-      description={s.xbox?.direct ? 'Studio reads network and decoder statistics from the active Xbox stream.' : 'Enable the statistics overlay in the Xbox app so Studio can read it during window capture.'}
-    >
-      <div className="stack">
-        <StatusText>{s.streamTelemetry?.message || 'Statistics will appear when gameplay capture starts.'}</StatusText>
-        {s.streamTelemetryReader && <StatusText>{s.streamTelemetryReader}</StatusText>}
-        <MetricGrid columns={4}>
-          {([
-            [nativeStats?.rttSource === 'ICMP to selected LAN peer' ? 'LAN ping' : nativeStats ? 'ICE RTT' : 'Ping', nativeStats ? nativeStats.rttMs : streamStats?.pingMs, 'ms'],
-            ['Jitter', streamStats?.jitterMs, 'ms'],
-            ['Decode', streamStats?.decodeMs, 'ms'],
-            ['Stream FPS', streamStats?.fps, 'FPS'],
-          ] as const).map(([label, value, unit]) => (
-            <MetricTile key={label} label={label} value={typeof value !== 'number' ? '—' : `${fmt(value)} ${unit}`} />
-          ))}
-        </MetricGrid>
-        {receipt?.eligibleForFeedback === false && lastAttempt?.outcome !== 'cancelled' && (
-          <Notice>{receipt.usedCaptureGapTiming ? 'Video paused during this shot. Timing unchanged.'
-            : receipt.usedTimingBackup && backupValidated === true ? 'Backup timing was used. Live timing unchanged.'
-            : receipt.usedTimingBackup && backupValidated == null ? 'Backup timing was used.'
-            : 'Local output timing was not validated. This shot won’t change your timing.'}</Notice>
-        )}
-        {lastAttempt?.outcome === 'cancelled' && (
-          <Notice>{cancellationMessage(lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
-        )}
-      </div>
-    </Card>
-
-    <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
-      {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} />}
-      <div className="meter-controls">
-        <Card title="Detection and feedback">
-          <div className="stack">
-            <div className="meter-readiness" aria-label="Connection readiness">
-              <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
-              <div>
-                <span>Controller output</span>
-                {connected ? (
-                  <strong className="meter-connected"><Icon name="check" size={17} />Connected</strong>
-                ) : (
-                  <Button active={false} aria-pressed={undefined} disabled={working || inputMissing} busy={busy === 'connectOutput'} onClick={() => void connect()}>
-                    {busy === 'connectOutput' ? 'Connecting…' : 'Connect controller'}
-                  </Button>
-                )}
-              </div>
-            </div>
-            {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
-            {session.running && profile?.usesShotMeter &&
-              config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
-              Number.isFinite(calibration.minimalGreenSeedMs) && (
-              <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
-                configurationKey={calibration.key} generation={output.sessionGeneration}
-                normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
-                tuning={tuningActive} savedMinimalMs={preset?.minimalGreen} />
-            )}
-            {(ocr?.message || s.ocrHistory?.length > 0) && <div className="meter-ocr-box">
-              {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (
-                <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
-              )}
-              {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && (
-                <Disclosure title={`Shot feedback log (${s.ocrHistory.length})`}>
-                  <div className="meter-ocr-summary">
-                    {Object.entries(s.ocrHistory.reduce((acc: any, r: any) => {
-                      const key = r.distance || 'Distance unknown';
-                      const g = acc[key] ?? { total: 0, excellent: 0, early: 0, late: 0, fast: 0, slow: 0 };
-                      g.total++;
-                      if (r.timing === 'excellent') g.excellent++;
-                      else if (r.timing === 'early' || r.timing === 'slightlyEarly') g.early++;
-                      else if (r.timing === 'late' || r.timing === 'slightlyLate') g.late++;
-                      if (r.tempo === 'fast' || r.tempo === 'slightlyFast') g.fast++;
-                      else if (r.tempo === 'slow' || r.tempo === 'slightlySlow') g.slow++;
-                      acc[key] = g;
-                      return acc;
-                    }, {})).map(([dist, g]: [string, any]) => (
-                      <StatusText key={dist}>{dist}: {g.total} shots · {g.excellent} excellent · {g.early} early · {g.late} late · {g.fast} fast · {g.slow} slow</StatusText>
-                    ))}
-                  </div>
-                  {ocr?.rawText && <StatusText>{ocr.rawText}</StatusText>}
-                  {s.ocrHistoryPath && <StatusText>Saved to {s.ocrHistoryPath}</StatusText>}
-                </Disclosure>
-              )}
-            </div>}
+    {error && <Notice tone="danger">{error}</Notice>}
+    {page === 'meter' && <>
+      <Card title="Meter assistance" description={profile ? `Shot profile · ${profile.name}` : undefined}>
+        <div className="stack">
+          <div className="meter-shot-controls" role="group" aria-label="Shot controls">
+            <Toggle label="Auto-assistance" checked={!!output.armed}
+              description={output.armed ? 'On. Releases your shot using the current timing.'
+                : busy === 'start' || busy === 'armedSet' ? 'Updating assistance…'
+                : 'Off. Turn on to time your release when you press the shot control.'}
+              disabled={!output.armed && (working || !ready)}
+              onChange={enabled => { if (enabled) void begin(); else void pauseAssistance(); }} />
+            <Toggle label="Auto-tune shot timing" checked={tuningActive}
+              description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
+                : !output.armed ? 'Off until auto-assistance is on. Your timings stay as they are.'
+                : !liveTuning ? 'Update Studio to change this setting during play.'
+                : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
+                : `Off. Keeps your saved timings. Normal timing is ${milliseconds(strokeCorrection)} ms.`}
+              disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning}
+              onChange={enabled => void changeTuning(enabled)} />
           </div>
-        </Card>
-      </div>
-    </div>
+          {needsControllerAssignment && (
+            <Notice tone="warning">Assign Auto-Green Shot to a button or paddle on Studio’s Controller → Button mapping page before enabling Auto-assistance.</Notice>
+          )}
+          {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
+          {output.armed && output.message && <StatusText>{output.message}</StatusText>}
+        </div>
+      </Card>
 
-    <ShotDistribution
-      history={s.ocrHistory}
-      historyPath={s.ocrHistoryPath}
-      profileId={profile?.id}
-      command={command}
-      supportsHistoryRead={!!state.supportsFeedbackHistory}
-    />
-
-    <Disclosure title="Detection details" defaultOpen>
-      <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
-      <MetricGrid columns={4} className="meter-results">
-        <MetricTile label="Fill" value={`${fmt(signal.progress * 100)}%`} />
-        <MetricTile label="Predicted target" value={`${fmt(signal.timeToTargetMs)} ms`} />
-        <MetricTile label="Fill velocity" value={signal.continueCommittedAction ? '—' : `${fmt(signal.velocityPerMs * 1000 * 100)}% / s`} />
-        <MetricTile label="Samples" value={signal.samples ?? 0} />
-        <MetricTile label="Action phase" value={signal.continueCommittedAction
-          ? (output.armed ? 'Finishing anchored stroke' : 'Observation only — assistance off')
-          : signal.invalidateAttempt ? 'Attempt cancelled'
-          : signal.timeToTargetMs != null ? (output.armed ? 'Live forecast' : 'Observation only — assistance off') : 'Observing'} />
-        <MetricTile label="Uncertainty" value={signal.continueCommittedAction ? '—' : `${fmt(signal.uncertaintyMs)} ms`} />
-        <MetricTile label="Processing" value={`${fmt(signal.processingMs, 2)} ms`} />
-        <MetricTile label="Geometry score" value={fmt(signal.confidence, 2)} />
-      </MetricGrid>
-    </Disclosure>
-
-    <Disclosure title="Diagnostic recording">
-      <p className="subtle">
-        Each press of the assigned shooting control saves a video starting up to 0.3 seconds before the press. It ends 0.5 seconds after feedback or 4 seconds after the press if feedback is missing.
-        {' '}{output.armed ? 'Automatic reversal is on.' : 'Automatic reversal is off. Recording captures observations only.'}
-      </p>
-      <div className="button-group">
-        <Button active={diagnosticsOn} aria-pressed={undefined}
-          busy={startingDiagnostics}
-          onClick={() => void toggleDiagnostics()}>
-          {diagnosticsOn ? 'Stop diagnostic recording' : 'Record diagnostics'}
-        </Button>
-        {diagnostic?.isFinalized && (
-          <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
+      <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
+        <div className="meter-profile-row">
+          <ProfilePicker
+            label="Shot profile"
+            value={profile?.id ?? ''}
+            disabled={switchingBlocked}
+            options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
+            onSelect={id => { void switchProfile(id); }}
+            onCreate={() => editProfile()}
+          />
+          <Button disabled={!profile || savingLocked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
+          <Button disabled={!profile || switchingBlocked} onClick={() => setCopying(true)}><Icon name="copy" size={16} />Duplicate</Button>
+        </div>
+        {copying && profile && (
+          <div className="meter-profile-row meter-copy-row">
+            <p className="subtle">Duplicate <strong>{profile.name}</strong>?</p>
+            <Button variant="primary" disabled={switchingBlocked} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
+            <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
+          </div>
         )}
+        {profile && (
+          <p className="subtle meter-profile-summary">{activeGameMode.label} ({activeGameMode.isOnline ? 'Online' : 'Offline'}) · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
+        )}
+      </Card>
+
+      <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
+        {!direct && <GameplayPreview status={s} window={captureWindow} onError={setError} />}
+        <div className="meter-controls">
+          <Card title="Detection and feedback">
+            <div className="stack">
+              <div className="meter-readiness" aria-label="Connection readiness">
+                <div><span>{direct ? 'Shot detection' : 'Gameplay'}</span><strong>{session.sourceStale ? 'Stream paused' : direct ? (session.running ? 'Running' : 'Off') : session.running ? 'Capture running' : 'Preview stopped'}</strong></div>
+                <div>
+                  <span>Controller output</span>
+                  {connected ? (
+                    <strong className="meter-connected"><Icon name="check" size={17} />Connected</strong>
+                  ) : (
+                    <Button active={false} aria-pressed={undefined} disabled={working || inputMissing} busy={busy === 'connectOutput'} onClick={() => void connect()}>
+                      {busy === 'connectOutput' ? 'Connecting…' : 'Connect controller'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {receipt?.eligibleForFeedback === false && lastAttempt?.outcome !== 'cancelled' && (
+                <Notice>{receipt.usedCaptureGapTiming ? 'Video paused during this shot. Timing unchanged.'
+                  : receipt.usedTimingBackup && backupValidated === true ? 'Backup timing was used. Live timing unchanged.'
+                  : receipt.usedTimingBackup && backupValidated == null ? 'Backup timing was used.'
+                  : 'Local output timing was not validated. This shot won’t change your timing.'}</Notice>
+              )}
+              {lastAttempt?.outcome === 'cancelled' && (
+                <Notice>{cancellationMessage(lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
+              )}
+              {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
+              {session.running && profile?.usesShotMeter &&
+                config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
+                Number.isFinite(calibration.minimalGreenSeedMs) && (
+                <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
+                  configurationKey={calibration.key} generation={output.sessionGeneration}
+                  normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
+                  tuning={tuningActive} savedMinimalMs={preset?.minimalGreen} />
+              )}
+              {ocr?.message && <div className="meter-ocr-box">
+                {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (
+                  <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
+                )}
+              </div>}
+            </div>
+          </Card>
+        </div>
       </div>
-      {game && <>
-        <Toggle label="Also record the whole game" checked={wholeGame} disabled={diagnosticsOn || startingDiagnostics} onChange={setWholeGame} />
-        <StatusText>Uses about 11.5 GB an hour from an Xbox. Open or delete recordings on the Capture page.</StatusText>
-        {recordingGame && <StatusText live>Whole game: {game.current.message} {Math.floor(game.current.seconds / 60)} min · {(game.current.bytes / 1e9).toFixed(1)} GB</StatusText>}
-        {!recordingGame && game.forDiagnostics && game.current && <StatusText tone={game.current.failed ? 'danger' : 'muted'}>Whole game: {game.current.message}</StatusText>}
-      </>}
-      {diagnosticError && <Notice tone="danger">{diagnosticError}</Notice>}
-      {diagnostic && (
-        <div className="stack-sm">
-          <StatusText live>{diagnostic.message}</StatusText>
-          <StatusText>{diagnostic.savedClips ?? 0} clips saved · {diagnostic.storedFrames ?? 0} unique frames saved · {diagnostic.droppedFrames ?? 0} frames skipped</StatusText>
-        </div>
-      )}
-      {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}
-    </Disclosure>
-
-    {profile?.usesShotMeter && config.inputMode === 'rhythm' && calibration.stickTrajectory && (
-      <StickTrajectoryGraph stroke={calibration.stickTrajectory} correctionMs={strokeCorrection} />
-    )}
-
-    <Disclosure title="Advanced settings" className="meter-advanced">
-      {s.ocrReaderStatus && (
-        <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Normal timing correction ${milliseconds(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
-      )}
-      <Toggle
-        label="Monitor Xbox stream statistics"
-        checked={timing.streamTelemetry?.enabled !== false}
-        disabled={working || savingLocked}
-        onChange={checked => {
-          setTiming((old: any) => ({ ...old, streamTelemetry: { ...meterArguments(config, old).streamTelemetry, enabled: checked } }));
-          setDirty(true);
-        }}
-      />
-      {!s.xbox?.direct && (
-        <div className="form-grid">
-          {(['left', 'top', 'width', 'height'] as const).map(key => (
-            <Field key={key} label={`Statistics region ${key} · %`}>
-              <Input type="number" min={0} max={100} step={1}
-                value={Math.round(meterArguments(config, timing).streamTelemetry.region[key] * 100)}
-                disabled={working || savingLocked}
-                onChange={e => {
-                  const stats = meterArguments(config, timing).streamTelemetry;
-                  setTiming((old: any) => ({ ...old, streamTelemetry: { ...stats, region: { ...stats.region, [key]: +e.target.value / 100 } } }));
-                  setDirty(true);
-                }} />
-            </Field>
-          ))}
-        </div>
-      )}
-      <div className="form-grid">
-        <Field label="Game build" info="Optional. Use a patch number to keep timing corrections separate after a game update.">
-          <Input value={config.gameBuild} maxLength={80} disabled={working || savingLocked} onChange={e => edit('gameBuild', e.target.value)} />
-        </Field>
-        {number('Stroke duration · ms', 'strokeDurationMs', 8, 500, 1, 'How fast the virtual right stick flips from down to up for a rhythm shot. Lower = faster tempo; higher = slower tempo.')}
-        {number('Timing anchor · axis fraction', 'anchorFraction', 0, 1, 0.05, 'Point along the stick flip that counts as your release timing point (0.5 = center crossing; 0.85 = near full-up).')}
-        {number('Full-up hold · ms', 'upHoldMs', 0, 500, 1, 'How long the virtual stick stays held at full-up after flipping so NBA 2K27 reliably registers the finish.')}
-        {config.activation === 'hold' && number('Hold qualification · ms', 'holdMs', 0, 250, 1, 'How long you must hold the assigned shot control before meter tracking starts.')}
-        {number('Target fill', 'targetProgress', 0.7, 1.1, 0.01, 'Target point along the shot meter (1.0 = top of the bar). Forecasting 1.0 scales release lead automatically for fast, slow, contested, and post-fade shots.')}
-        {([
-          ['estimatedVideoDelayMs', 'Video delay estimate · ms', 'Estimated time between NBA 2K27 rendering a frame on Xbox and it appearing on your PC screen (typically 50–80 ms on Remote Play).'],
-          ['estimatedInputDelayMs', 'Input delay estimate · ms', 'Estimated time for a controller command from Studio to reach NBA 2K27 on this Remote Play setup.'],
-          ['correctionMs', 'Timing correction · ms', 'Fine-tune release offset in milliseconds. Negative values (for example, -5) release earlier to fix Late; positive values release later to fix Early.'],
-          ['tempoCorrectionMs', 'Tempo correction · ms', 'Fine-tune live stick-flip duration offset in milliseconds. Positive values slow a Fast flip; negative values speed up a Slow flip.'],
-          ['maximumUncertaintyMs', 'Maximum uncertainty · ms', 'Largest prediction error in milliseconds allowed before releasing. Lower is stricter; higher tolerates noisier streams.'],
-          ['minimumConfidence', 'Minimum geometry score', 'Minimum visual match score (0–1) needed to trust that the detected bar on screen is actually the NBA 2K27 shot meter.'],
-        ] as const).map(([key, label, info]) => (
-          <Field key={key} label={label} info={info}>
-            <Input type="number"
-              min={key === 'correctionMs' ? -1000 : key === 'tempoCorrectionMs' ? -200 : 0}
-              max={key === 'minimumConfidence' ? 1 : key === 'tempoCorrectionMs' ? 200 : 1000}
-              step={key === 'minimumConfidence' ? 0.05 : key === 'correctionMs' ? 0.125 : 1}
-              value={timing[key] ?? 0} disabled={working || savingLocked}
-              onChange={e => editTiming(key, e.target.value === '' ? NaN : +e.target.value)} />
+    </>}
+    {page === 'settings' && <>
+      <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
+        <div className="meter-game-grid">
+          <Field label="Gamertag" info="Exact displayed text and capitalization across all shot profiles for automatic capture setup. Some game modes show the build's Last Name instead, which you set on the Shot profile page.">
+            <Input value={config.gamertag ?? ''} maxLength={32} disabled={savingLocked || working} placeholder="Displayed gamertag"
+              onChange={e => edit('gamertag', e.target.value)} />
           </Field>
-        ))}
-        {config.inputMode === 'button' && (
-          <Field label="Shoot button" info="Xbox controller button Studio holds and releases when Shooting input is set to Shoot button.">
-            <Select value={timing.shootButton ?? 'x'} disabled={working || savingLocked}
-              onValueChange={v => { setTiming((old: any) => ({ ...old, shootButton: v })); setDirty(true); }}>
-              {[['x', 'X'], ['y', 'Y'], ['a', 'A'], ['b', 'B'], ['leftBumper', 'LB'], ['rightBumper', 'RB']].map(([value, label]) => (
-                <SelectOption key={value} value={value}>{label}</SelectOption>
+          <Field label="Game mode" info="Keeps latency baselines isolated per venue (CrewHQ, Theater, REC, MyCAREER) while sharing your jumper deltas.">
+            <Select value={activeGameMode.id} disabled={savingLocked || working} onValueChange={v => edit('gameMode', v)}>
+              {GAME_MODES.map(mode => (
+                <SelectOption key={mode.id} value={mode.id}>{mode.label}</SelectOption>
               ))}
             </Select>
           </Field>
-        )}
-      </div>
-      <div className="vision-divider" />
-      <h3>Meter appearance &amp; gameplay viewport</h3>
-      <div className="form-grid">
-        {number('Acquisition window · ms', 'acquisitionWindowMs', 100, 3000, 1, 'Maximum time after pressing shot input that Studio keeps scanning for the shot meter to appear.')}
-        {number('Target red', 'targetRed', 0, 255, 1, 'Expected red channel (0–255) of the shot meter bar color used for visual matching.')}
-        {number('Target green', 'targetGreen', 0, 255, 1, 'Expected green channel (0–255) of the shot meter bar color used for visual matching.')}
-        {number('Target blue', 'targetBlue', 0, 255, 1, 'Expected blue channel (0–255) of the shot meter bar color used for visual matching.')}
-        {number('Hue tolerance · degrees', 'colorToleranceDegrees', 5, 60, 1, 'How far (in hue degrees) pixels may differ from the target meter color and still count. Higher handles dimmer courts; lower rejects background noise.')}
-        {([
-          ['left', 'Left edge of the gameplay area inside the captured window (0–1 fraction) so black bars or browser tabs are ignored.'],
-          ['top', 'Top edge of the gameplay area inside the captured window (0–1 fraction) so title bars or browser chrome are ignored.'],
-          ['width', 'Width of the gameplay area inside the captured window (0–1 fraction).'],
-          ['height', 'Height of the gameplay area inside the captured window (0–1 fraction).'],
-        ] as const).map(([key, info]) => (
-          <Field key={key} label={`Gameplay ${key} · fraction`} info={info}>
-            <Input type="number" min={0} max={1} step={0.01} value={config.viewport[key]}
-              disabled={working || savingLocked} onChange={e => edit('viewport', { ...config.viewport, [key]: +e.target.value })} />
+          <Field label="Shot Meter Graphic" info="Match your NBA 2K27 Shot Meter Graphic setting. Curve is currently supported.">
+            <Select value={config.shotMeterGraphic} disabled={savingLocked || working} onValueChange={v => edit('shotMeterGraphic', v)}>
+              <SelectOption value="Curve">Curve</SelectOption>
+            </Select>
           </Field>
-        ))}
-      </div>
-      <div className="button-group">
-        <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
-          onClick={() => { void save(config, false).catch(() => {}); }}>Apply settings</Button>
-        {dirty && (
-          <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
+          <Field label="Shot Meter Size" info="Match your NBA 2K27 Shot Meter Size setting. Large is currently supported.">
+            <Select value={config.shotMeterSize} disabled={savingLocked || working} onValueChange={v => edit('shotMeterSize', v)}>
+              <SelectOption value="Large">Large</SelectOption>
+            </Select>
+          </Field>
+          <Field label="Shot Meter Placement" info="Match your NBA 2K27 Shot Meter Placement setting. To The Side is currently supported.">
+            <Select value={config.shotMeterPlacement} disabled={savingLocked || working} onValueChange={v => edit('shotMeterPlacement', v)}>
+              <SelectOption value="To The Side">To The Side</SelectOption>
+            </Select>
+          </Field>
+        </div>
+        {config.shotMeterGraphic === 'Arrow 2' && (
+          <Notice>Arrow 2 detection uses preview geometry and still needs a real rhythm-shot recording to verify and tune its rising fill and tempo tick.</Notice>
         )}
-      </div>
-    </Disclosure>
+        {!preferencesChanged && settingsActions}
+      </Card>
+
+      <Card title="Plugin settings" description={preferencesBlocked || 'Changes apply to this profile starting with the next shot.'}>
+        <div className="stack">
+          <Field label="Consecutive misses required" className="meter-miss-count"
+            info="Auto-tuning counts consecutive Early or Late results separately for each timing group in this profile."
+            hint={missCount > maxMissCount ? 'Enter a value no higher than 2,147,483,647.'
+              : !validCount ? 'Enter a whole number of at least 1.'
+              : 'Set to 1 to adjust on the first eligible miss. Once the count is reached, each matching miss can adjust timing until the fill stops at the top or the direction changes.'}>
+            <Input type="number" required min={1} max={maxMissCount} step={1} aria-invalid={!validCount}
+              value={missCount} disabled={preferencesDisabled}
+              onChange={e => editPreference('consecutiveMissesRequired', e.target.value === '' ? '' : e.target.valueAsNumber)} />
+          </Field>
+          <div className="meter-shot-controls" role="group" aria-label="Pose settings">
+            <Toggle label="Pose detection" checked={poseDetection} disabled={preferencesDisabled}
+              description={!poseDetection ? 'Off. Your pose settings are saved for when you turn detection back on.'
+                : !poseMeterSearch && !poseShotGrouping ? 'Diagnostics only. Pose data has no effect on shot timing or meter search.'
+                : 'Tracks the shooter’s movement at the start of each rhythm shot.'}
+              onChange={value => editPreference('poseDetection', value)} />
+            <Toggle label="Use pose to find the meter" checked={poseDetection && poseMeterSearch}
+              disabled={preferencesDisabled || !poseDetection}
+              description="Search near the shooter first, then widen the search if the meter is missing."
+              onChange={value => editPreference('poseMeterSearch', value)} />
+            <Toggle label="Use pose for shot timing" checked={poseDetection && poseShotGrouping}
+              disabled={preferencesDisabled || !poseDetection}
+              description="Use movement, catches and defensive pressure to choose the shot’s timing group."
+              onChange={value => editPreference('poseShotGrouping', value)} />
+          </div>
+        </div>
+        {livePreferences && hasDraft && (
+          <div className="button-group meter-game-actions">
+            <Button variant="primary" disabled={preferencesDisabled || !validCount}
+              busy={busy === 'feedbackTuningSet'} onClick={() => void applyPreferences()}>Apply settings</Button>
+            <Button disabled={working} onClick={() => setDraft({})}>Discard changes</Button>
+          </div>
+        )}
+        {preferencesChanged && settingsActions}
+      </Card>
+
+      <Card title="Shot notifications" description={!profile ? 'Choose a shot profile to change these settings.'
+        : !livePreferences ? 'Turn on auto-assistance once with this profile to change these settings.'
+        : 'Messages over the game in the native player. These choices save right away and apply to every shot profile.'}>
+        <div className="meter-shot-controls" role="group" aria-label="Shot notifications">
+          <Toggle label="Show shot notifications" checked={notices.enabled} disabled={noticesDisabled}
+            description="Shows the result, the gap from the top of the meter and your timing before and after."
+            onChange={on => void changeNotice('enabled', on)} />
+          {noticeEvents.map(([key, label, description]) => (
+            <Toggle key={key} label={label} description={description} checked={notices.enabled && notices[key]}
+              disabled={noticesDisabled || !notices.enabled} onChange={on => void changeNotice(key, on)} />
+          ))}
+        </div>
+      </Card>
+
+      <Disclosure title="Advanced settings" className="meter-advanced">
+        {s.ocrReaderStatus && (
+          <StatusText>{s.ocrReaderStatus}{typeof s.ocrEffectiveTimingMs === 'number' ? ` Normal timing correction ${milliseconds(s.ocrEffectiveTimingMs)} ms.` : ''}</StatusText>
+        )}
+        <div className="form-grid">
+          <Field label="Game build" info="Optional. Use a patch number to keep timing corrections separate after a game update.">
+            <Input value={config.gameBuild} maxLength={80} disabled={working || savingLocked} onChange={e => edit('gameBuild', e.target.value)} />
+          </Field>
+          {number('Stroke duration · ms', 'strokeDurationMs', 8, 500, 1, 'How fast the virtual right stick flips from down to up for a rhythm shot. Lower = faster tempo; higher = slower tempo.')}
+          {number('Timing anchor · axis fraction', 'anchorFraction', 0, 1, 0.05, 'Point along the stick flip that counts as your release timing point (0.5 = center crossing; 0.85 = near full-up).')}
+          {number('Full-up hold · ms', 'upHoldMs', 0, 500, 1, 'How long the virtual stick stays held at full-up after flipping so NBA 2K27 reliably registers the finish.')}
+          {config.activation === 'hold' && number('Hold qualification · ms', 'holdMs', 0, 250, 1, 'How long you must hold the assigned shot control before meter tracking starts.')}
+          {number('Target fill', 'targetProgress', 0.7, 1.1, 0.01, 'Target point along the shot meter (1.0 = top of the bar). Forecasting 1.0 scales release lead automatically for fast, slow, contested, and post-fade shots.')}
+          {([
+            ['estimatedVideoDelayMs', 'Video delay estimate · ms', 'Estimated time between NBA 2K27 rendering a frame on Xbox and it appearing on your PC screen (typically 50–80 ms on Remote Play).'],
+            ['estimatedInputDelayMs', 'Input delay estimate · ms', 'Estimated time for a controller command from Studio to reach NBA 2K27 on this Remote Play setup.'],
+            ['correctionMs', 'Timing correction · ms', 'Fine-tune release offset in milliseconds. Negative values (for example, -5) release earlier to fix Late; positive values release later to fix Early.'],
+            ['tempoCorrectionMs', 'Tempo correction · ms', 'Fine-tune live stick-flip duration offset in milliseconds. Positive values slow a Fast flip; negative values speed up a Slow flip.'],
+            ['maximumUncertaintyMs', 'Maximum uncertainty · ms', 'Largest prediction error in milliseconds allowed before releasing. Lower is stricter; higher tolerates noisier streams.'],
+            ['minimumConfidence', 'Minimum geometry score', 'Minimum visual match score (0–1) needed to trust that the detected bar on screen is actually the NBA 2K27 shot meter.'],
+          ] as const).map(([key, label, info]) => (
+            <Field key={key} label={label} info={info}>
+              <Input type="number"
+                min={key === 'correctionMs' ? -1000 : key === 'tempoCorrectionMs' ? -200 : 0}
+                max={key === 'minimumConfidence' ? 1 : key === 'tempoCorrectionMs' ? 200 : 1000}
+                step={key === 'minimumConfidence' ? 0.05 : key === 'correctionMs' ? 0.125 : 1}
+                value={timing[key] ?? 0} disabled={working || savingLocked}
+                onChange={e => editTiming(key, e.target.value === '' ? NaN : +e.target.value)} />
+            </Field>
+          ))}
+          {config.inputMode === 'button' && (
+            <Field label="Shoot button" info="Xbox controller button Studio holds and releases when Shooting input is set to Shoot button.">
+              <Select value={timing.shootButton ?? 'x'} disabled={working || savingLocked}
+                onValueChange={v => { setTiming((old: any) => ({ ...old, shootButton: v })); setDirty(true); }}>
+                {[['x', 'X'], ['y', 'Y'], ['a', 'A'], ['b', 'B'], ['leftBumper', 'LB'], ['rightBumper', 'RB']].map(([value, label]) => (
+                  <SelectOption key={value} value={value}>{label}</SelectOption>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+        <div className="vision-divider" />
+        <h3>Meter appearance &amp; gameplay viewport</h3>
+        <div className="form-grid">
+          {number('Acquisition window · ms', 'acquisitionWindowMs', 100, 3000, 1, 'Maximum time after pressing shot input that Studio keeps scanning for the shot meter to appear.')}
+          {number('Target red', 'targetRed', 0, 255, 1, 'Expected red channel (0–255) of the shot meter bar color used for visual matching.')}
+          {number('Target green', 'targetGreen', 0, 255, 1, 'Expected green channel (0–255) of the shot meter bar color used for visual matching.')}
+          {number('Target blue', 'targetBlue', 0, 255, 1, 'Expected blue channel (0–255) of the shot meter bar color used for visual matching.')}
+          {number('Hue tolerance · degrees', 'colorToleranceDegrees', 5, 60, 1, 'How far (in hue degrees) pixels may differ from the target meter color and still count. Higher handles dimmer courts; lower rejects background noise.')}
+          {([
+            ['left', 'Left edge of the gameplay area inside the captured window (0–1 fraction) so black bars or browser tabs are ignored.'],
+            ['top', 'Top edge of the gameplay area inside the captured window (0–1 fraction) so title bars or browser chrome are ignored.'],
+            ['width', 'Width of the gameplay area inside the captured window (0–1 fraction).'],
+            ['height', 'Height of the gameplay area inside the captured window (0–1 fraction).'],
+          ] as const).map(([key, info]) => (
+            <Field key={key} label={`Gameplay ${key} · fraction`} info={info}>
+              <Input type="number" min={0} max={1} step={0.01} value={config.viewport[key]}
+                disabled={working || savingLocked} onChange={e => edit('viewport', { ...config.viewport, [key]: +e.target.value })} />
+            </Field>
+          ))}
+        </div>
+        <div className="button-group">
+          <Button variant="primary" disabled={cannotApply} busy={busy === 'signalConfigure'}
+            onClick={() => { void save(config, false).catch(() => {}); }}>Apply settings</Button>
+          {dirty && (
+            <Button disabled={working} onClick={() => setDirty(false)}>Discard changes</Button>
+          )}
+        </div>
+      </Disclosure>
+    </>}
+    {page === 'feedback' && <>
+      {Array.isArray(s.ocrHistory) && s.ocrHistory.length > 0 && (
+        <Disclosure title={`Shot feedback log (${s.ocrHistory.length})`}>
+          <div className="meter-ocr-summary">
+            {Object.entries(s.ocrHistory.reduce((acc: any, r: any) => {
+              const key = r.distance || 'Distance unknown';
+              const g = acc[key] ?? { total: 0, excellent: 0, early: 0, late: 0, fast: 0, slow: 0 };
+              g.total++;
+              if (r.timing === 'excellent') g.excellent++;
+              else if (r.timing === 'early' || r.timing === 'slightlyEarly') g.early++;
+              else if (r.timing === 'late' || r.timing === 'slightlyLate') g.late++;
+              if (r.tempo === 'fast' || r.tempo === 'slightlyFast') g.fast++;
+              else if (r.tempo === 'slow' || r.tempo === 'slightlySlow') g.slow++;
+              acc[key] = g;
+              return acc;
+            }, {})).map(([dist, g]: [string, any]) => (
+              <StatusText key={dist}>{dist}: {g.total} shots · {g.excellent} excellent · {g.early} early · {g.late} late · {g.fast} fast · {g.slow} slow</StatusText>
+            ))}
+          </div>
+          {ocr?.rawText && <StatusText>{ocr.rawText}</StatusText>}
+          {s.ocrHistoryPath && <StatusText>Saved to {s.ocrHistoryPath}</StatusText>}
+        </Disclosure>
+      )}
+      <ShotDistribution
+        history={s.ocrHistory}
+        historyPath={s.ocrHistoryPath}
+        profileId={profile?.id}
+        command={command}
+        supportsHistoryRead={!!state.supportsFeedbackHistory}
+      />
+    </>}
+    {page === 'diagnostics' && <>
+      <Disclosure title="Detection details" defaultOpen>
+        <StatusText>{signal.message || 'Detection runs when you hold the shooting input.'}</StatusText>
+        <MetricGrid columns={4} className="meter-results">
+          <MetricTile label="Fill" value={`${fmt(signal.progress * 100)}%`} />
+          <MetricTile label="Predicted target" value={`${fmt(signal.timeToTargetMs)} ms`} />
+          <MetricTile label="Fill velocity" value={signal.continueCommittedAction ? '—' : `${fmt(signal.velocityPerMs * 1000 * 100)}% / s`} />
+          <MetricTile label="Samples" value={signal.samples ?? 0} />
+          <MetricTile label="Action phase" value={signal.continueCommittedAction
+            ? (output.armed ? 'Finishing anchored stroke' : 'Observation only — assistance off')
+            : signal.invalidateAttempt ? 'Attempt cancelled'
+            : signal.timeToTargetMs != null ? (output.armed ? 'Live forecast' : 'Observation only — assistance off') : 'Observing'} />
+          <MetricTile label="Uncertainty" value={signal.continueCommittedAction ? '—' : `${fmt(signal.uncertaintyMs)} ms`} />
+          <MetricTile label="Processing" value={`${fmt(signal.processingMs, 2)} ms`} />
+          <MetricTile label="Geometry score" value={fmt(signal.confidence, 2)} />
+        </MetricGrid>
+      </Disclosure>
+
+      <Disclosure title="Diagnostic recording" defaultOpen>
+        <p className="subtle">
+          Each press of the assigned shooting control saves a video starting up to 0.3 seconds before the press. It ends 0.5 seconds after feedback or 4 seconds after the press if feedback is missing.
+          {' '}{output.armed ? 'Automatic reversal is on.' : 'Automatic reversal is off. Recording captures observations only.'}
+        </p>
+        <div className="button-group">
+          <Button active={diagnosticsOn} aria-pressed={undefined}
+            busy={startingDiagnostics}
+            onClick={() => void toggleDiagnostics()}>
+            {diagnosticsOn ? 'Stop diagnostic recording' : 'Record diagnostics'}
+          </Button>
+          {diagnostic?.isFinalized && (
+            <Button disabled={working} onClick={() => invoke('openDiagnosticFolder')}>Open diagnostic folder</Button>
+          )}
+        </div>
+        {game && <>
+          <Toggle label="Also record the whole game" checked={wholeGame} disabled={diagnosticsOn || startingDiagnostics} onChange={setWholeGame} />
+          <StatusText>Uses about 11.5 GB an hour from an Xbox. Open or delete recordings on the Capture page.</StatusText>
+          {recordingGame && <StatusText live>Whole game: {game.current.message} {Math.floor(game.current.seconds / 60)} min · {(game.current.bytes / 1e9).toFixed(1)} GB</StatusText>}
+          {!recordingGame && game.forDiagnostics && game.current && <StatusText tone={game.current.failed ? 'danger' : 'muted'}>Whole game: {game.current.message}</StatusText>}
+        </>}
+        {diagnosticError && <Notice tone="danger">{diagnosticError}</Notice>}
+        {diagnostic && (
+          <div className="stack-sm">
+            <StatusText live>{diagnostic.message}</StatusText>
+            <StatusText>{diagnostic.savedClips ?? 0} clips saved · {diagnostic.storedFrames ?? 0} unique frames saved · {diagnostic.droppedFrames ?? 0} frames skipped</StatusText>
+          </div>
+        )}
+        {diagnostic?.failed && <Notice tone="danger">The diagnostic recording could not finish. Open its folder to inspect any saved evidence.</Notice>}
+      </Disclosure>
+
+      {profile?.usesShotMeter && config.inputMode === 'rhythm' && calibration.stickTrajectory && (
+        <StickTrajectoryGraph stroke={calibration.stickTrajectory} correctionMs={strokeCorrection} />
+      )}
+    </>}
   </div>;
 }

@@ -2,7 +2,7 @@ import { selectValue } from '@studio/select-test-helper';
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { GameAddonPage, VisionPage } from './TestHost';
+import { TrainingWorkspace as VisionPage, VisionPage as CapturePage } from './TestHost';
 import { hasUnsavedChanges } from '@studio/ui';
 
 afterEach(cleanup);
@@ -65,36 +65,6 @@ describe('vision workflows', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('defaults to CPU preparation and saves experimental GPU as an inactive reviewed setting', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={state} status={null} command={command} />);
-    fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
-    expect(screen.getByRole('combobox', { name: 'Image preparation' }).textContent).toContain('CPU');
-    selectValue(screen.getByRole('combobox', { name: 'Image preparation' }), 'd3D11Cuda');
-    expect(hasUnsavedChanges()).toBe(true);
-    expect(screen.getByText(/Choose CPU image preparation for automatic release/)).toBeTruthy();
-    expect(screen.getByText(/Live pose detection uses separate image processing/)).toBeTruthy();
-    expect(screen.getByText(/Off by default\. The model must pass/)).toBeTruthy();
-    view.rerender(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={{ ...state, settings: { ...state.settings } }} status={{ session: { canArm: true } }} command={command} />);
-    expect((screen.getByRole('checkbox', { name: 'Automatic release' }) as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Save analysis settings' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('settingsSave', { settings: expect.objectContaining({ executionProvider: 'cuda', preprocessingBackend: 'd3D11Cuda' }) }));
-    expect(command.mock.calls.some(([action]) => ['start', 'connectOutput', 'armedSet'].includes(action))).toBe(false);
-  });
-
-  it('uses CPU preparation when the user explicitly chooses CPU inference and locks backend changes during capture', async () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    state.settings.preprocessingBackend = 'd3D11Cuda';
-    const view = render(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={state} status={null} command={command} />);
-    fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
-    selectValue(screen.getByRole('combobox', { name: 'Inference device' }), 'cpu');
-    expect(screen.getByRole('combobox', { name: 'Image preparation' }).textContent).toContain('CPU');
-    fireEvent.click(screen.getByRole('button', { name: 'Save analysis settings' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('settingsSave', { settings: expect.objectContaining({ executionProvider: 'cpu', preprocessingBackend: 'cpu' }) }));
-    view.rerender(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={state} status={{ session: { running: true } }} command={command} />);
-    expect((screen.getByRole('combobox', { name: 'Image preparation' }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
   it('opens and changes workspaces without starting capture or controller output', () => {
     const command = vi.fn().mockResolvedValue(null);
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
@@ -120,10 +90,11 @@ describe('vision workflows', () => {
 
   it('retains a native-validated source selection and requires fresh layout confirmation before recording', async () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<VisionPage mode="training" state={state} status={null} command={command} />);
-    selectValue(screen.getByRole('combobox', { name: 'Capture source' }), 'window-two');
+    const view = render(<CapturePage state={state} status={null} command={command} />);
+    await selectValue(screen.getByRole('combobox', { name: 'Capture source' }), 'window-two');
     await waitFor(() => expect(command).toHaveBeenCalledWith('sourceSelect', { id: 'window-two' }));
-    view.rerender(<VisionPage mode="training" state={{ ...state, selectedSourceId: 'window-two', settings: { ...state.settings,
+    view.unmount();
+    render(<VisionPage mode="training" state={{ ...state, selectedSourceId: 'window-two', settings: { ...state.settings,
       trainingCapture: { ...state.settings.trainingCapture, configured: false } } }} status={state.status} command={command} />);
     expect((screen.getByRole('button', { name: 'Record a clip' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Open manual setup' }) as HTMLButtonElement).disabled).toBe(false);
@@ -132,7 +103,7 @@ describe('vision workflows', () => {
 
   it('keeps the source picker usable while refreshing its window list on focus', () => {
     const command = vi.fn(() => new Promise(() => {}));
-    render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
+    render(<CapturePage state={fixture()} status={null} command={command} />);
     const picker = screen.getByRole('combobox', { name: 'Capture source' }) as HTMLButtonElement;
     fireEvent.focus(picker);
     expect(command).toHaveBeenCalledWith('sourceRefresh');
@@ -146,11 +117,13 @@ describe('vision workflows', () => {
     expect((screen.getByRole('button', { name: 'Record training clip' }) as HTMLButtonElement).disabled).toBe(false);
     view.rerender(<VisionPage mode="training" state={state} status={{ selectedSourceId: '', sources: [state.sources[1]], captureLayoutConfirmed: false,
       notice: 'The selected window closed.' }} command={command} />);
+    const source = render(<CapturePage state={state} status={{ selectedSourceId: '', sources: [state.sources[1]] }} command={command} />);
     expect((screen.getByRole('combobox', { name: 'Capture source' }) as HTMLButtonElement).value).toBe('');
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Capture source' }), { key: 'ArrowDown' });
     expect(screen.queryByRole('option', { name: 'Xbox Remote Play' })).toBeNull();
     expect(screen.getByRole('option', { name: 'Another Remote Play window' })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole('option', { name: 'Another Remote Play window' }), { key: 'Escape' });
+    source.unmount();
     expect((screen.getByRole('button', { name: 'Record training clip' }) as HTMLButtonElement).disabled).toBe(true);
     expect(command.mock.calls.some(([action]) => ['start', 'recordStart', 'connectOutput', 'armedSet'].includes(action))).toBe(false);
   });
@@ -370,17 +343,6 @@ describe('vision workflows', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review detected capture areas' })).toBeNull());
     view.rerender(<VisionPage mode="training" state={state} status={{ captureProposal: { ...proposal } }} command={command} />);
     expect(screen.queryByRole('dialog', { name: 'Review detected capture areas' })).toBeNull();
-  });
-
-  it('keeps unapplied analysis changes through native status refreshes and disallows unvalidated arming', () => {
-    const command = vi.fn().mockResolvedValue(null), state = fixture();
-    const view = render(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={state} status={null} command={command} />);
-    fireEvent.click(screen.getByText('Analysis settings & measured calibration'));
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }), { target: { value: '120' } });
-    view.rerender(<GameAddonPage addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} state={{ ...state, settings: { ...state.settings } }} status={{ session: { running: true, canArm: false }, output: { armed: false }, performance: { totalDecisions: 23 } }} command={command} />);
-    expect((screen.getByRole('spinbutton', { name: 'Estimated stream delay (ms)' }) as HTMLInputElement).value).toBe('120');
-    expect((screen.getByRole('checkbox', { name: /Automatic release/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(command).not.toHaveBeenCalled();
   });
 
   it('keeps the exact unsaved shot profile edits when closing is declined and native status refreshes', async () => {

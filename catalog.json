@@ -4,13 +4,13 @@
     {
       "id": "nba2k27-auto-green",
       "name": "Auto-Green",
-      "description": "Shot meter assistance, animation models, model training and the Lua shot trainer.",
+      "description": "Shot meter assistance, player profiles, timing feedback and diagnostics.",
       "author": "AccessRelay",
-      "version": "2.1.72",
+      "version": "2.1.74",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.1.72/pack.json",
-      "manifestSha256": "ca702197351035cba5a77bbc1698a3e87af18be38567da6a62cf6122564dd770",
+      "manifestPath": "packages/nba2k27-auto-green/2.1.74/pack.json",
+      "manifestSha256": "4eb61a806f42cc59ba7af597753a96748cddae61754007bcaa4cf44cf670dc94",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -22,7 +22,7 @@
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
       "gameName": "NBA 2K27",
-      "coverPath": "packages/nba2k27-auto-green/2.1.72/data/cover.jpg",
+      "coverPath": "packages/nba2k27-auto-green/2.1.74/data/cover.jpg",
       "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
     },
     {
@@ -124,6 +124,32 @@
       "nativeCode": true,
       "gameId": "nba2k27-quick-stop",
       "gameName": "NBA 2K27"
+    },
+    {
+      "id": "nba2k27-autopilot",
+      "name": "Autopilot",
+      "description": "Offline goal planner for farming shooting goals (mid-range and three-point makes) in Street Kings. Uses Auto-Green, Lockdown Defender, and Quick Stop.",
+      "author": "AccessRelay",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/nba2k27-autopilot/0.1.0/pack.json",
+      "manifestSha256": "439025c79af08380276ecf0d42d5703fea31ab01f0e88df3ae0cb240f64de8df",
+      "tags": [
+        "nba2k27",
+        "nba 2k27",
+        "autopilot",
+        "offline",
+        "shooting"
+      ],
+      "nativeCode": true,
+      "gameId": "nba2k27-autopilot",
+      "gameName": "NBA 2K27",
+      "prerequisites": [
+        "nba2k27-auto-green",
+        "nba2k27-lockdown-defender",
+        "nba2k27-quick-stop"
+      ]
     }
   ]
 }

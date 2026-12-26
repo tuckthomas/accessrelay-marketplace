@@ -21,7 +21,7 @@ const selected = (name: string) => tab(name).getAttribute('aria-selected') === '
 it('opens every tab while Auto-assistance runs, without touching it', () => {
   const { command } = open(running);
   expect(screen.queryByRole('tab', { name: 'Dribble moves' })).toBeNull();
-  for (const name of ['Animation model', 'Lua shot trainer', 'Shot meter']) {
+  for (const name of ['Settings', 'Diagnostics', 'Feedback', 'Shot profile', 'Shot meter']) {
     fireEvent.click(tab(name));
     expect(selected(name)).toBe(true);
   }
@@ -31,30 +31,22 @@ it('opens every tab while Auto-assistance runs, without touching it', () => {
 
 it('looks at a tab without changing the shot method, running or not', () => {
   const { command } = open({});
-  fireEvent.click(tab('Animation model'));
+  fireEvent.click(tab('Diagnostics'));
   fireEvent.click(tab('Shot meter'));
   expect(command).not.toHaveBeenCalled();
 });
 
-it('changes to the animation model only on request, and says why it waits', async () => {
-  const { command, update } = open(running);
-  fireEvent.click(tab('Animation model'));
-  expect(screen.getByText(/Stop capture to change it/)).toBeTruthy();
-  const change = () => screen.getByRole('button', { name: 'Use the animation model' }) as HTMLButtonElement;
-  expect(change().disabled).toBe(true);
-  expect(screen.getByRole('checkbox', { name: /^Automatic release/ })).toHaveProperty('disabled', true);
-  update({});
-  expect(screen.getByRole('button', { name: 'Start analysis' })).toHaveProperty('disabled', true);
-  fireEvent.click(change());
-  await waitFor(() => expect(command).toHaveBeenCalledWith('signalConfigure', expect.objectContaining({ configuration: expect.objectContaining({ enabled: false }) })));
+it('defaults to the meter even for an inactive profile and renders the profile inline', () => {
+  const { command } = open({}, { meter: false });
+  expect(selected('Shot meter')).toBe(true);
+  expect(screen.queryByRole('tab', { name: 'Animation model' })).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'Lua shot trainer' })).toBeNull();
+  fireEvent.click(tab('Shot profile'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save shot profile' })).toBeTruthy();
+  expect(command).not.toHaveBeenCalled();
 });
 
-it('has nothing to change when the animation model is already in use', () => {
-  open({}, { meter: false });
-  expect(selected('Animation model')).toBe(true);
-  expect(screen.queryByRole('button', { name: 'Use the animation model' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Start analysis' })).toHaveProperty('disabled', false);
-});
 
 it('lets Auto-assistance finish starting before it opens another tab', async () => {
   let started!: () => void;
@@ -62,9 +54,9 @@ it('lets Auto-assistance finish starting before it opens another tab', async () 
   open({ controllerConnection: { connected: true } }, { command: command as any });
   fireEvent.click(screen.getByRole('checkbox', { name: /^Auto-assistance/ }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: true, armed: true }));
-  fireEvent.click(tab('Animation model'));
-  expect(screen.getByText('Opening Animation model when Auto-assistance has started.')).toBeTruthy();
+  fireEvent.click(tab('Diagnostics'));
+  expect(screen.getByText('Opening Diagnostics when Auto-assistance has started.')).toBeTruthy();
   started();
-  await waitFor(() => expect(selected('Animation model')).toBe(true));
+  await waitFor(() => expect(selected('Diagnostics')).toBe(true));
   expect(command.mock.calls.map(([action]) => action)).toEqual(['start']);
 });
