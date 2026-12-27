@@ -34,7 +34,7 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
 | `src/NbaLiveAutopilotSession.cs` | Implements `IVisionAutopilotSession` combining court/stamina-bar tracking, HUD OCR, `BallHandDetector`, `NbaAutopilotPlanner`, and online-mode safety stops. |
 | `shared/nba2k27/tracking/` | Shared court projection, marker detection and ball detection. |
-| Lockdown Defender `CoordinatedDefense.cs` | Tracks the defender and selects paint or ball-handler coverage. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
+| Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
@@ -71,12 +71,12 @@ Change these settings while Autopilot is stopped. Studio saves each change for t
 Street Kings players wear street clothes, so uniform color splits are unreliable. Autopilot uses appearance only for individual identification. Team possession comes from the HUD.
 
 - **Controlled player** — The stamina bar and adjacent star identify the player. Lockdown Defender learns appearance from three unambiguous marker and pose matches. During an obstruction it compares shirt and shorts colors, size and motion. Ambiguous matches are rejected. A pose alone cannot train the appearance model or authorize a shot.
-- **Transition** — A confirmed inbound holds the stick centered for the pass. After the inbound pass, the first offensive clock reading allows a short return sprint, including at 24. With Don’t pass off, RT and a forward stick can accompany a pass call in the backcourt. The planner limits calls to one per second and stops calling when possession is detected. A lost backcourt position can support up to 650 ms of forward movement. The controller freshness and manual override rules still apply.
+- **Transition** — A confirmed inbound holds the stick centered for the pass. The first frame after the 70 ms A tap requests forward movement and sprint, even if the scoreboard still shows the previous 24. Without an offensive clock update, the run expires 1.15 seconds after the tap. With Don’t pass off, RT and a forward stick can accompany a pass call in the backcourt. The planner limits calls to one per second and stops calling when possession is detected. A lost backcourt position can support up to 650 ms of forward movement. The controller freshness and manual override rules still apply.
 - **Offensive zones** — The key and its boundary are post territory. Mid-range begins outside the key and includes the three-point line. Three-point territory begins beyond the arc or corner line. Approach speed and projection uncertainty determine the required clearance. The live zone badge reports position independently of the current goal.
 - **Possession:** tracked by which side the shot clock sits on (`NbaAutopilotHudRead`).
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
 - **Spacing on offense** - The planner checks the player’s feet and projected stop before comparing routes. It estimates who is defending from repeated observations and treats every other body as traffic. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
-- **Defense (`TheirBall`):** supports two modes — **Sag / paint zone** (default: drift to `(0, 10)` for fast possessions and zero teammate confusion) and **Guard ball-handler** (shade the opponent holding the ball).
+- **Defense** - The blue floor arrows identify the assignment. The target is on the line from the assigned opponent to the hoop, typically 1.2 to 2.75 feet inside the opponent. Hold position when already covering that line. After acquisition, each new visual match keeps the assignment active without an arrow timeout. The tracker uses motion, nearby poses and a shirt and shorts color sample learned from confirmed arrows. It keeps looking through gaps in the controlled player marker. If the opponent disappears completely, prediction stops after 0.4 seconds. The configured fallback protects the paint or shades the ball handler while the tracker looks for the same uniform for up to 1.25 seconds from the last sighting. A clear arrow pair can switch the matchup. A new possession clears it.
 
 ## Tracking and shot rules in 0.2.1
 
@@ -94,7 +94,7 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - [x] **Marketplace prerequisites installer** in Studio (`GamePackManifest`, `MarketplaceCatalog.ResolveInstallOrder`, `DesktopMarketplaceService`, `MarketplacePage` confirmation modal) and Marketplace tooling (`pack_builder.py`, `validate.py`).
 - [x] **Sequential multi-goal planner** (`NbaMidRangeGoal` → `NbaThreePointGoal` via `GoalEngine`).
 - [x] **Possession fusion & pass-call pacing** (`Mine || BallHandSignal != 0`, `A` paced every ≥ 1.0 s, `0.4 s` occlusion grace).
-- [x] **Street Kings defense without team uniform or matchup arrow requirements** (`SagZone` default + `BallHandler` option).
+- [x] **Street Kings assignment coverage** with a choice of paint or ball-handler fallback.
 - [x] **Post-game rematch prompt parser** (`PLAY AGAIN` / `REMATCH` / `CONTINUE` / `NEXT`).
 - [x] **Atomic progress persistence** (`NbaAutopilotProgressStore`).
 - [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 28).

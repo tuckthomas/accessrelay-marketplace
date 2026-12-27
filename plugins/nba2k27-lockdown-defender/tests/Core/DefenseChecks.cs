@@ -15,6 +15,7 @@ internal static class DefenseChecks
         FindsBar();
         SubjectLock();
         BaselineRecovery();
+        ArrowCoverage();
         Live();
         Choices();
         var sag = new CoordinatedDefense(false);
@@ -186,6 +187,117 @@ internal static class DefenseChecks
             Check(view.Me is { } own && (own.At - me).Length < 2.5, $"The user's player moved to someone else on scan {i}.");
             Check(view.Matchup is { } other && (other.At - them).Length < 2.5, $"The matchup was swapped on scan {i}.");
         }
+    }
+
+    private static void ArrowCoverage()
+    {
+        var defense = new CoordinatedDefense(true);
+        foreach (var opponent in new CourtPoint[] { new(18, 8), new(-17, 3), new(0, 30), new(1, 1), new(-12, -2) })
+        foreach (var player in new CourtPoint[] { new(0, 10), new(16, 20), new(-4, 1), new(0, 0) })
+        {
+            var target = CoordinatedDefense.GuardPoint(player, opponent);
+            Check(target.Length < opponent.Length && target.Dot(opponent) > 0 &&
+                Math.Abs(target.Length + (opponent - target).Length - opponent.Length) < .001,
+                "Guard point left the line from the opponent to the hoop.");
+        }
+        Check(defense.Move(1, new(0, 10), new(-17, 15), new(17, 15)).X > 0,
+            "Followed the ball away from the assigned player.");
+        Check(defense.Move(1.1, new(0, 14.5), null, new(0, 16)) is { X: 0, Y: 0 },
+            "Backed away from an already covered opponent.");
+        Check(defense.Move(1.2, new(0, 18), null, new(0, 16)).Y > 0, "Failed to recover basket-side.");
+        Check(defense.Move(1.3, new(0, 4), null) is { X: 0, Y: 0 },
+            "Losing the arrow under the rim pulled the defender away.");
+        Check(defense.Move(1.4, new(0, 14.5), new(0, 16)) is { X: 0, Y: 0 },
+            "Handler fallback backed off a covered opponent.");
+
+        var arrows = new MatchupArrows();
+        var frame = Blank();
+        var court = ProjectedCourt.From(Hoop, Aspect)!.Value;
+        var foot = new VisionPoint(.5, .46);
+        VisionPersonPose Player(double x) => new(new(x - .025, .30, .05, .16), .9, []);
+        var rival = Player(.63);
+        var nearer = Player(.42);
+        CourtPoint? Read(double now)
+        {
+            VisionSceneInput scene = new(new(0, 0, (long)(now * Stopwatch.Frequency), [nearer, rival], 0, "test"),
+                new(0, 0, 1, 1), W, H);
+            return arrows.Observe(now, scene, frame, W * 4, court, foot, null);
+        }
+        void Arrow(double x, int side)
+        {
+            for (int i = 0; i < 48; i++)
+            foreach (var dy in new[] { i / 3, -i / 3 })
+                Fill(frame, (int)(x * W) + side * (116 - i), (int)(foot.Y * H) + dy, 3, 4, (50, 40, 100));
+        }
+        Check(Read(.8) == null, "Invented a matchup without an arrow.");
+        Arrow(.5, 1);
+        Arrow(.63, -1);
+        var match = Read(1);
+        Check(match is { } found && (found - court.OnFloor(.63, .46)).Length < .01,
+            $"Failed to pick the paired blue arrows over the nearer body. Actual {match}, expected {court.OnFloor(.63, .46)}.");
+        var noPoseScene = new VisionSceneInput(new(0, 0, Stopwatch.Frequency, [], 0, "test"),
+            new(0, 0, 1, 1), W, H);
+        var inferred = new MatchupArrows().Observe(1, noPoseScene, frame, W * 4, court, foot, null);
+        Check(inferred is { Across: > 0 }, "Missing pose hid a clear pair of floor arrows.");
+        Array.Clear(frame);
+        Check(Read(1.1) == match, "Dropping the arrows lost a visible assignment.");
+        Check(Read(2) == null, "Kept a stale assignment.");
+        Arrow(.63, -1);
+        Check(Read(3) == null && Read(3.1) == match, "Single pointer must persist across frames.");
+        arrows.Reset();
+        Array.Clear(frame);
+        Fill(frame, (int)(.63 * W) - 116, (int)(.46 * H) - 14, 48, 28, (50, 40, 100));
+        Check(Read(4) == null && Read(4.1) == null, "A blue rectangle became a matchup.");
+
+        Array.Clear(frame);
+        Arrow(.5, 1);
+        Arrow(.63, -1);
+        Check(Read(5) == match, "Failed to acquire a new possession.");
+        Array.Clear(frame);
+        for (int i = 1; i <= 30; i++)
+        {
+            double x = .63 + .002 * i;
+            rival = Player(x);
+            Check(Read(5 + i * .1) is { } current && (current - court.OnFloor(x, foot.Y)).Length < .01,
+                "Arrow timeout dropped a continuously visible moving opponent.");
+        }
+
+        arrows.Reset();
+        void Shirt(double x, (int R, int G, int B) color)
+        {
+            Fill(frame, (int)(W * x) - 20, (int)(H * foot.Y) - 158, 40, 90, color);
+        }
+        CourtPoint? Image(double time) => arrows.Observe(time,
+            new VisionSceneInput(new(0, 0, (long)(time * Stopwatch.Frequency), [], 0, "test"),
+                new(0, 0, 1, 1), W, H), frame, W * 4, court, null, null);
+        rival = Player(.63);
+        Shirt(.63, (200, 45, 30));
+        Arrow(.5, 1);
+        Arrow(.63, -1);
+        Check(Read(9) == match, "Missing initial uniform lock.");
+        for (int i = 1; i <= 25; i++)
+        {
+            Array.Clear(frame);
+            double x = .63 + .004 * i;
+            Shirt(x, (200, 45, 30));
+            Shirt(x - .023, (30, 165, 60));
+            Check(Image(9 + .1 * i) is { } at && Math.Abs(court.OnScreen(at).X - x) < .01,
+                $"Failed to follow the moving shirt without poses or markers at frame {i}.");
+        }
+        Array.Clear(frame);
+        Check(Image(12) == null, "Steered on a stale prediction with no opponent visible.");
+        Shirt(.734, (200, 45, 30));
+        Check(Image(12.1) is { } visible && Math.Abs(court.OnScreen(visible).X - .734) < .01,
+            "Failed to reacquire after a brief obstruction.");
+        Array.Clear(frame);
+        Arrow(.5, -1);
+        Arrow(.35, 1);
+        nearer = Player(.35);
+        Check(Read(12.2) is { Across: < 0 }, "A confirmed switch kept the old matchup.");
+        arrows.Reset();
+        Array.Clear(frame);
+        Shirt(.734, (200, 45, 30));
+        Check(Image(12.3) == null, "Carried an opponent's appearance into another possession.");
     }
 
     private static void BaselineRecovery()

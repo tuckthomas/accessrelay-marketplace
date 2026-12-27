@@ -1,4 +1,4 @@
-import { React, Button, Card, Field, Notice, Select, SelectOption, Slider, useState, type VisionWorkspaceProps } from './host.js';
+import { React, Button, Card, Field, Notice, Select, SelectOption, Slider, useEffect, useRef, useState, type VisionWorkspaceProps } from './host.js';
 
 const id = 'nba2k27-lockdown-defender';
 const controls = [
@@ -8,10 +8,14 @@ const controls = [
   ['LeftStick', 'Left stick click'], ['RightStick', 'Right stick click'],
 ] as const;
 const sliders = [
-  ['distance', 'Defensive distance', 2, 10, 0.5, ' ft'],
-  ['aggression', 'Aggression', 10, 100, 5, '%'],
-  ['prediction', 'Prediction', 0, 350, 10, ' ms'],
-  ['smoothing', 'Movement smoothing', 0, 85, 5, '%'],
+  ['distance', 'Defensive distance', 2, 10, 0.5, ' ft',
+    'Sets the gap between your defender and the matchup on the basket side. Decrease it to contest jumpers or increase it for more room to react to drives.'],
+  ['aggression', 'Aggression', 10, 100, 5, '%',
+    'Controls how far the left stick moves to close a gap. Raise it for quicker closeouts. Lower it if your defender overshoots.'],
+  ['prediction', 'Prediction', 0, 350, 10, ' ms',
+    'Projects both players’ positions this many milliseconds ahead. Lower it if fakes pull you out of position. At zero, the target uses current positions.'],
+  ['smoothing', 'Movement smoothing', 0, 85, 5, '%',
+    'Sets how much of the previous stick movement carries into the next adjustment. Higher values reduce jitter but slow changes of direction.'],
 ] as const;
 const defaults = { control: 'SmallLeft', distance: 5, aggression: 85, prediction: 200, smoothing: 30 };
 const key = id + '.preferences';
@@ -29,6 +33,20 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
   const [settings, setSettings] = useState(preferences);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Keep the native overlay in sync without arming movement or saving the enabled state.
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (settings === defaults) return;
+    const save = () => {
+      pending.current = null;
+      void command('movementConfigure', { id, settings }).catch(reason =>
+        setError(reason instanceof Error ? reason.message : String(reason)));
+    };
+    pending.current = save;
+    const timer = setTimeout(save, 150);
+    return () => clearTimeout(timer);
+  }, [settings, command]);
+  useEffect(() => () => pending.current?.(), []);
   const live = status?.movement;
   const enabled = live?.id === id && live.enabled;
   const running = !!status?.session?.running;
@@ -57,15 +75,15 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
       </div>
       <p role="status">{enabled ? live.message : 'Off. You have manual control.'}</p>
       {error && <Notice tone="danger">{error}</Notice>}
-      <Field label="Hold to guard">
+      <Field label="Hold to guard" info="Choose a control you can hold while defending. Its usual game action stays active. After a manual stick override, release the control and hold it again to resume.">
         <Select value={settings.control} disabled={!!enabled} onValueChange={control => change({ control })}>
           {controls.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
         </Select>
       </Field>
-      <p>Hold {selected} near your matchup. The closest player can be a teammate in street clothes. The control still performs its usual game action.</p>
+      <p>Hold {selected} near your matchup. The closest player can be a teammate in street clothes.</p>
       <div className="form-grid">
-        {sliders.map(([name, label, min, max, step, unit]) =>
-          <Field key={name} label={label} valueText={settings[name] + unit}>
+        {sliders.map(([name, label, min, max, step, unit, info]) =>
+          <Field key={name} label={label} info={info} valueText={settings[name] + unit}>
             <Slider disabled={!!enabled} min={min} max={max} step={step} value={settings[name]}
               onChange={event => change({ [name]: Number(event.target.value) })} />
           </Field>)}

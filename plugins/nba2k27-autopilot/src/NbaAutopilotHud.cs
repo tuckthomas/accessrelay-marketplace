@@ -143,7 +143,7 @@ internal sealed class NbaAutopilotGameTracker
 
     internal int? Points { get; private set; }
     internal int? Clock => _clock;
-    internal bool InboundWindow(double seconds) => _ours == false && _clock == 24 && !_stopped && seconds - _clockChanged >= .9 &&
+    internal bool InboundWindow(double seconds) => _ours == false && _clock == 24 && !_stopped && seconds - _clockChanged >= .5 &&
         seconds - _clockSeen is >= 0 and <= 1.25 && seconds - _playing <= 1.25;
     internal NbaAutopilotPhase Phase { get; private set; }
     internal bool Mine { get; private set; }

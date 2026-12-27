@@ -25,6 +25,18 @@ internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlug
     }
     public string Id => "nba2k27-lockdown-defender";
     public string Name => "Lockdown Defender";
+    public VisionPlayerMenu DescribePlayerMenu(VisionSettings settings, bool outputArmed = false) =>
+        new(Name, "M12,2 L21,5 V11 C21,16 17,20 12,22 C7,20 3,16 3,11 V5 Z M8,11 L11,14 L16,9", []);
+
+    public JsonElement? EnablePlayerAssistance(VisionSettings settings)
+    {
+        var defaults = new DefenseOptions();
+        return JsonSerializer.SerializeToElement(new
+        {
+            control = "SmallLeft", defaults.Distance, defaults.Aggression, defaults.Prediction, defaults.Smoothing
+        }, JsonSerializerOptions.Web);
+    }
+
     public string OutputContract => "none";
     public string TrainingWorkflowFile => "Check-Plugin.py";
     public IReadOnlyList<string> CameraViews => [];

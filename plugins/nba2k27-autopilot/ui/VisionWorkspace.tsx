@@ -245,15 +245,15 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
           />
         </Field>
         <Field
-          label="Street Kings defense strategy"
-          hint="Both options avoid jersey color detection and the defensive matchup arrow."
+          label="Defense when the assignment is lost"
+          hint="Follow the blue matchup arrows and stay between the assigned opponent and the hoop. Use this fallback when tracking is lost."
         >
           <Select
             value={settings.defenseMode}
             disabled={locked}
             onValueChange={defenseMode => void save({ defenseMode: defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone' })}
           >
-            <SelectOption value="sagZone">Sag / paint zone (fastest possessions)</SelectOption>
+            <SelectOption value="sagZone">Protect the paint</SelectOption>
             <SelectOption value="ballHandler">Shade opponent ball-handler</SelectOption>
           </Select>
         </Field>

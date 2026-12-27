@@ -46,6 +46,13 @@ internal readonly struct ProjectedCourt
             ? null
             : new ProjectedCourt(aspect, hoop, distanceScale);
 
+    internal VisionPoint OnScreen(CourtPoint point)
+    {
+        double depth = (_out - point.Out / _scale) * _cos + _camera * _sin;
+        return new(.5 + (point.Across / _scale + _across) * Focal / (_aspect * depth),
+            _horizon + Focal * _camera / (_cos * depth));
+    }
+
     internal CourtPoint OnFloor(double x, double foot)
     {
         double depth = Focal * _camera / (_cos * Math.Max(0.03, foot - _horizon));

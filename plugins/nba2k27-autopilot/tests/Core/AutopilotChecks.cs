@@ -33,7 +33,7 @@ internal static class AutopilotChecks
         LiveInbound();
         PossessionFusionAndPassCalls();
         BringUpAndOcclusionGrace();
-        DefenseModesWithoutJerseysOrArrow();
+        DefensiveMovementHandoff();
         HudAndRematchParsing();
         ProgressPersistence();
         LiveSessionAndOnlineGuard();
@@ -265,11 +265,26 @@ internal static class AutopilotChecks
         NbaAutopilotDecision Step(double s) => planner.Decide(s, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
         Check(!Step(0).PressInbound, "Premature inbound.");
         Check(Step(.5) is { Action: NbaAutopilotAction.Inbound, PressInbound: true, TriggerAutoGreen: false, StickX: 0, StickY: 0 }, "Expected stationary A pass.");
+        Check(Step(.55) is { StickY: 0, Sprint: false, PressInbound: false }, "Moved while tapping A.");
+        Check(Step(.58) is { StickY: 1, Sprint: true, PressInbound: false, TriggerAutoGreen: false },
+            "Waited for the clock instead of running on the first post-tap frame.");
         Check(!Step(.75).PressInbound && !Step(1.5).PressInbound && Step(1.8).PressInbound, "Inbound retry cadence.");
         Check(!Step(2.5).PressInbound && !Step(3.2).PressInbound, "Unbounded inbound taps.");
         var resume = planner.Decide(3.3, NbaAutopilotPhase.OurBall, false, 0, 23, null, []);
         Check(resume.StickY > 0 && !resume.PressInbound, "No return from inbound.");
         Check(planner.Decide(4.2, NbaAutopilotPhase.OurBall, false, 0, 22, null, []).StickY == 0, "Blind return did not expire.");
+
+        planner = new NbaAutopilotPlanner();
+        Step(5);
+        Check(Step(5.16).PressInbound, "Held a confirmed inbound too long.");
+        Check(Step(5.24) is { Sprint: true, StickY: 1, PressInbound: false }, "Delayed the initial sprint.");
+        Check(planner.Decide(5.3, NbaAutopilotPhase.TheirBall, false, 0, 23, null, [])
+            is { Sprint: false, StickY: 0 }, "Ran upcourt after an intercepted inbound.");
+        planner = new NbaAutopilotPlanner();
+        Step(7);
+        Step(7.2);
+        Check(planner.Decide(8.4, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inboundWindow: true)
+            is { Sprint: false, StickY: 0 }, "Blind sprint continued through a stalled clock.");
     }
 
     private static void LiveInbound()
@@ -299,6 +314,10 @@ internal static class AutopilotChecks
         var pass = Observe(3 * f + f / 2, inbounder);
         Check(pass is { TapButton: ControlId.A, X: 0, Y: 0, TriggerVisionAction: false, Active: true },
             $"Expected an A tap from a baseline pose without a floor marker, got {pass}.");
+        Check(Observe(3 * f + 58 * f / 100, inbounder) is { Y: 1, Sprint: true, TapButton: 0 },
+            "Stale right-hand 24 blocked the inbound sprint.");
+        Check(Observe(3 * f + 7 * f / 10) is { Y: 1, Sprint: true, TapButton: 0 },
+            "The disappearing baseline pose stopped the sprint.");
         Clock(4 * f, .07, "23");
         Check(Observe(4 * f, inbounder) is { TapButton: 0, Y: > 0 }, "Pass continued into live play.");
         Check(Observe(5 * f, inbounder) is { TapButton: 0, Y: 0 }, "Inbound recovery exceeded the limit.");
@@ -422,7 +441,7 @@ internal static class AutopilotChecks
         Check(Observe(f + f / 4) is { X: > 0, Active: true }, "Failed to reacquire after a camera turn.");
     }
 
-    private static void DefenseModesWithoutJerseysOrArrow()
+    private static void DefensiveMovementHandoff()
     {
         var planner = new NbaAutopilotPlanner();
         var move = planner.Decide(1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, [],

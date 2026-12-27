@@ -44,6 +44,30 @@ it('arms only on request and permits master off even when output drops', async (
   fireEvent.click(await screen.findByRole('button', { name: 'Enable Lockdown Defender' }));
   expect(command).toHaveBeenCalledWith('movementSet', expect.objectContaining({ id, enabled: true, control: 'SmallLeft' }));
   view.rerender(<GameAddonPage {...props} status={{ movement: { id, enabled: true, message: 'Guarding' } }} />);
+  for (const label of ['Hold to guard', 'Defensive distance', 'Aggression', 'Prediction', 'Movement smoothing']) {
+    const help = await screen.findByRole('button', { name: 'About ' + label });
+    fireEvent.focus(help);
+    expect(screen.getByRole('tooltip').id).toBe(help.getAttribute('aria-describedby'));
+    fireEvent.keyDown(help, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  }
+  expect(command).toHaveBeenCalledTimes(1);
   fireEvent.click(await screen.findByRole('button', { name: 'Disable Lockdown Defender' }));
   expect(command).toHaveBeenLastCalledWith('movementSet', { id, enabled: false });
+});
+
+it('saves the last adjustment for the overlay even when leaving immediately, without enabling movement', async () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const id = 'nba2k27-lockdown-defender';
+  const view = render(<GameAddonPage state={{ plugins: [{ id, name: 'Lockdown Defender' }], sources: [] }}
+    status={{}} command={command} addon={{ gameId: id, pluginId: id, title: 'Lockdown Defender' }} onBack={vi.fn()} />);
+  const distance = await screen.findByRole('slider', { name: /Defensive distance/ });
+  fireEvent.change(distance, { target: { value: '6' } });
+  fireEvent.change(distance, { target: { value: '7.5' } });
+  view.unmount();
+  localStorage.removeItem(id + '.preferences');
+  expect(command).toHaveBeenCalledTimes(1);
+  expect(command).toHaveBeenCalledWith('movementConfigure', {
+    id, settings: { control: 'SmallLeft', distance: 7.5, aggression: 85, prediction: 200, smoothing: 30 }
+  });
 });

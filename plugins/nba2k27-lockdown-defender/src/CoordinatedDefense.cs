@@ -7,6 +7,8 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed class CoordinatedDefense(bool onBall) : ICoordinatedMovementTracker
 {
     private readonly ControlledPlayer _player = new();
+    private readonly MatchupArrows _arrows = new();
+    private CourtPoint? _assigned;
 
     private double _baselineSeen = double.NegativeInfinity, _returnUntil, _baselineX;
     private bool _starting;
@@ -41,6 +43,8 @@ internal sealed class CoordinatedDefense(bool onBall) : ICoordinatedMovementTrac
         _starting = true;
         _returnUntil = 0;
         _player.ResetMotion();
+        _arrows.Reset();
+        _assigned = null;
         _tracking = new();
         _last = null;
         WorldPosition = ScreenMarker = null;
@@ -84,7 +88,19 @@ internal sealed class CoordinatedDefense(bool onBall) : ICoordinatedMovementTrac
                     me = court.OnFloor(myPose.Bounds.Left + myPose.Bounds.Width * .5, myPose.Bounds.Top + myPose.Bounds.Height);
                 }
             }
-            if (onBall)
+            VisionPoint? foot = null;
+            if (me is { } currentPosition)
+            {
+                if (_last is { } last && (currentPosition - last).Length > 8 + 22 * Math.Max(0, seconds - _seen))
+                    _arrows.Reset();
+                foot = marker is { } barPoint
+                    ? new VisionPoint(barPoint.X, barPoint.Y - .025)
+                    : new VisionPoint(myPose!.Bounds.Left + myPose.Bounds.Width / 2,
+                        myPose.Bounds.Top + myPose.Bounds.Height);
+            }
+            // Keep observing the opponent even when our own marker is covered.
+            _assigned = _arrows.Observe(seconds, scene, frame, stride, court, foot, myPose);
+            if (onBall && _assigned == null)
                 foreach (var p in people)
                 {
                     if (p.Confidence < .35 || ReferenceEquals(p, myPose) || _ball.Detect(scene, p) == 0) continue;
@@ -104,22 +120,41 @@ internal sealed class CoordinatedDefense(bool onBall) : ICoordinatedMovementTrac
         if (me.HasValue || rim is not { Y: < .19, X: > .4 and < .6 }) _returnUntil = 0;
         if (seconds < _returnUntil)
             return new VisionMovementDecision("Returning from the baseline.", 0, 1, true) { Sprint = true };
-        var movement = Move(seconds, me, handler);
-        return movement with { Sprint = me is { Out: > 42 } && movement.Y > .5 };
+        var movement = Move(seconds, me, handler, _assigned);
+        return movement with { Sprint = movement.Sprint || (me is { Out: > 42 } && movement.Y > .5) };
     }
 
-    internal VisionMovementDecision Move(double seconds, CourtPoint? position, CourtPoint? handler)
+    internal VisionMovementDecision Move(double seconds, CourtPoint? position, CourtPoint? handler,
+        CourtPoint? assignment = null)
     {
         if (position.HasValue) { _last = position; _seen = seconds; }
         if (_last is not { } player || seconds - _seen is < 0 or > .4)
             return new("Defense: player temporarily hidden.");
-        if (onBall && handler is { } opponent)
+        if ((assignment ?? (onBall ? handler : null)) is { } opponent)
         {
-            var wish = NbaDefensePlan.Decide(new(player, default), new(opponent, default), [], NbaDefensePlan.Delay, 5);
-            return new("Shading the ball handler.", wish.StickX, wish.StickY, true);
+            var target = GuardPoint(player, opponent);
+            var error = target - player;
+            var correction = error.Length < .45 ? default : error.Unit() * Math.Min(1, error.Length / 4);
+            string status = assignment.HasValue ? "Guarding the arrow assignment between the opponent and the hoop."
+                : "Assignment unavailable. Guarding the ball handler.";
+            return new VisionMovementDecision(status, correction.Across, -correction.Out, true)
+                { Sprint = position.HasValue && error.Length > 9 };
         }
-        var path = new CourtPoint(0, 10) - player;
+        // The arrows can vanish during contact at the rim. Never drift back out
+        // to a fixed high-post spot simply because the overlay disappeared.
+        var path = new CourtPoint(0, Math.Clamp(player.Out, 0, 6)) - player;
         var stick = path.Unit() * Math.Min(1, path.Length / 6);
-        return new("Holding the paint.", stick.Across, -stick.Out, true);
+        return new("Assignment unavailable. Protecting the paint.", stick.Across, -stick.Out, true);
+    }
+
+    internal static CourtPoint GuardPoint(CourtPoint player, CourtPoint matchup)
+    {
+        // The hoop is the origin. Hold ground anywhere in the coverage band instead
+        // of retreating from a close assignment to restore a fixed cushion.
+        var lane = matchup.Unit();
+        double distance = matchup.Length;
+        double gap = Math.Clamp(distance - player.Dot(lane),
+            Math.Min(1.2, distance * .25), Math.Min(2.75, distance * .5));
+        return lane * (distance - gap);
     }
 }

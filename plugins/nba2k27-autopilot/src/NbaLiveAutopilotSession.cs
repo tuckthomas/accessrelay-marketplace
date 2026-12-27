@@ -8,7 +8,7 @@ namespace AccessRelay.Nba2k27Autopilot;
 /// <summary>Live Street Kings Autopilot session implementing Studio contract 28.
 /// Fuses ~2 Hz HUD OCR, ~12–15 Hz pose/stamina-bar court projection, and orange-ball wrist detection.
 /// Uses pitch-invariant court geometry plus live 1-shot banner distance self-calibration.
-/// Uses no jersey colors and no defensive matchup arrow.</summary>
+/// Lockdown Defender supplies assignment tracking and defensive movement.</summary>
 internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
 {
     private static readonly VisionAutopilotHudCrop[] Crops =
@@ -300,7 +300,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             double projectionError = !marker.HasValue ? 1.6 : _hoopSeen == seconds ? .6 : 1.2;
             decision = _planner.Decide(seconds, phase, hudMine, ballHandSignal, clock, me, others, rematch, inbound, movement, cue,
                 moves: _tracker.Mine ? _feedback : _feedback with { DribblesAvailable = false, QuickStopAvailable = false },
-                projectionError: projectionError);
+                projectionError: projectionError, inboundWindow: inboundWindow);
             bool valid = !cameraCut && !_onlineDetected && !_planner.AllGoalsFinished && !inbound &&
                 _tracker.Phase == NbaAutopilotPhase.OurBall && _tracker.Clock is > 0 and < 24 &&
                 (_tracker.Mine || _hand != 0) && me.HasValue && marker.HasValue && _hoopSeen == seconds;
@@ -349,7 +349,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                 _ when decision.PressInbound || decision.PressCallForPass || decision.PressAdvanceMenu => ControlId.A,
                 _ => 0
             },
-            TapDurationMs: 70,
+            TapDurationMs: decision.PressInbound ? NbaAutopilotPlanner.InboundTapMs : 70,
             TriggerVisionAction: decision.TriggerAutoGreen,
             StopRequired: false,
             OfflineEligible: true) { Sprint = decision.Sprint };

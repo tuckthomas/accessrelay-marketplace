@@ -2,12 +2,12 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-/// <summary>Street Kings defense mode. Neither option relies on jersey colors or the defensive arrow.</summary>
+/// <summary>Fallback coverage when a defensive assignment cannot be tracked.</summary>
 internal enum NbaAutopilotDefenseMode
 {
-    /// <summary>Drift toward a fixed paint/high-post spot for fast possessions and zero teammate confusion.</summary>
+    /// <summary>Protect the paint when no assignment is available.</summary>
     SagZone,
-    /// <summary>Shade the opponent holding the ball (identified by floor name tag or ball signal).</summary>
+    /// <summary>Shade the ball handler when no assignment is available.</summary>
     BallHandler,
 }
 
@@ -161,9 +161,10 @@ internal static class NbaGoalSpotPicker
 }
 
 /// <summary>Deterministic offline planner over GoalEngine + HUD OCR + BallHandSignal.
-/// Uses no jersey colors and no defensive arrow.</summary>
+/// Defensive assignment tracking is delegated to Lockdown Defender.</summary>
 internal sealed class NbaAutopilotPlanner
 {
+    internal const int InboundTapMs = 70;
     private const double CallForPassIntervalSeconds = 1.0;
     private readonly GoalEngine _goals;
     private readonly string _selection;
@@ -262,7 +263,8 @@ internal sealed class NbaAutopilotPlanner
         VisionMovementDecision? movement = null,
         DefensiveCue cue = DefensiveCue.None,
         NbaMoveFeedback moves = default,
-        double projectionError = .6)
+        double projectionError = .6,
+        bool inboundWindow = false)
     {
         if (AllGoalsFinished) return new(NbaAutopilotAction.Wait, "", "Selected shooting goals completed.");
         if (!double.IsFinite(ballHandSignal)) ballHandSignal = 0;
@@ -290,33 +292,40 @@ internal sealed class NbaAutopilotPlanner
         _previousOffense = phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24 ? me : null;
         if (phase != NbaAutopilotPhase.OurBall || clock is null or <= 0 or 24)
             _backcourtUntil = 0;
-        if (inbound)
-        {
-            _inboundSince ??= seconds;
-            bool pass = seconds - _inboundSince >= .45 && seconds - _lastInboundPass >= 1.25 && _inboundAttempts < 2;
-            if (pass) { _lastInboundPass = seconds; _inboundAttempts++; }
-            return new(NbaAutopilotAction.Inbound, "", pass ? "Passing the ball in." : "Waiting for the inbound pass.",
-                PressInbound: pass);
-        }
-        // The clock changes sides before it ticks down to 23. Leave the baseline on that
-        // first offensive read, without waiting for another OCR cycle or a camera-settle delay.
-        if (phase == NbaAutopilotPhase.OurBall && clock is > 0 && _inboundSince.HasValue)
+        // The scoreboard often keeps the other team's 24 through the entire pass animation.
+        // Queue the run as soon as A is released, even when the baseline marker is occluded.
+        bool staleInbound = clock == 24 && (inbound || inboundWindow) && phase != NbaAutopilotPhase.Unknown;
+        bool liveOffense = phase == NbaAutopilotPhase.OurBall && clock is > 0;
+        if (liveOffense && _inboundSince.HasValue)
         {
             if (_inboundAttempts > 0 && seconds - _lastInboundPass is >= 0 and <= 4)
                 _returnUntil = seconds + .75;
             _inboundSince = null;
             _inboundAttempts = 0;
         }
-        if (phase != NbaAutopilotPhase.OurBall || clock is null or <= 0 || me is { Out: <= 30 })
+        if ((!staleInbound && !liveOffense) || me is { Out: <= 30 } || seconds < _lastInboundPass)
             _returnUntil = 0;
-        if (seconds < _returnUntil)
+        if (seconds < _returnUntil && seconds >= _lastInboundPass + InboundTapMs / 1000.0)
         {
             if (me is { Out: > 42 }) _backcourtUntil = seconds + .65;
             double x = me is { } back ? Math.Clamp(-back.Across / 30, -.55, .55) : 0;
-            return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Returning after the inbound.",
+            return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Sprinting after the inbound.",
                 StickX: x, StickY: 1, Sprint: true);
         }
-        if (clock != 24)
+        if (inbound && staleInbound && !liveOffense)
+        {
+            _inboundSince ??= seconds;
+            bool pass = seconds - _inboundSince >= .15 && seconds - _lastInboundPass >= 1.25 && _inboundAttempts < 2;
+            if (pass)
+            {
+                _lastInboundPass = seconds;
+                _inboundAttempts++;
+                _returnUntil = seconds + 1.15;
+            }
+            return new(NbaAutopilotAction.Inbound, "", pass ? "Passing the ball in." : "Waiting for the inbound pass.",
+                PressInbound: pass);
+        }
+        if (clock != 24 || phase == NbaAutopilotPhase.Unknown)
         {
             _inboundSince = null;
             _inboundAttempts = 0;
