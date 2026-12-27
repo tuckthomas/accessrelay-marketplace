@@ -8,16 +8,14 @@ internal sealed partial class NbaMeterDetector
         double LeadingEdge, double? ParkedLine)
     {
         internal double Span => Foot - Rim;
-        // Preserve the six existing sweep landmarks. On recorded top finishes the
-        // 15% and 75% crossings were 15% and 70% of the outside span respectively.
-        internal double Progress => Math.Clamp(((Foot - LeadingEdge) / Span - .01) / .92, 0, 1);
+        internal double Progress => NbaMeterGeometry.FillFraction(Foot - LeadingEdge, Span);
     }
 
     private static Measurement Project(Measurement m, Shell shell)
     {
         // Express the fit in the locator's units for velocity tolerances and
         // post-stroke observation. The locator itself retains its own hint.
-        double h = shell.Span * (.92 / .90), y = shell.Foot - .96 * h;
+        double h = new NbaMeterGeometry(shell.Span, shell.Width).RibbonHeight, y = shell.Foot - .96 * h;
         return m with
         {
             Geometry = shell, MeasuredFill = true, FootOffsetPx = 0, Progress = shell.Progress, Height = h,
@@ -37,7 +35,7 @@ internal sealed partial class NbaMeterDetector
         // without a shell can supply a separate observed color location.
         var tip = meter.Geometry.HasValue ? null : meter.VisibleCap;
         if (meter.Geometry is null && !tip.HasValue) return null;
-        double span = meter.Geometry?.Span ?? meter.Height * .90 / .92;
+        double span = meter.TravelPx;
         if (!double.IsFinite(span) || span < 48) return null;
         double scale = span / NbaMeterGeometry.CurveSpan1440, half = 11.5 * scale, above = 9.5 * scale, below = 11.5 * scale;
         double nx = 1 / Math.Sqrt(1 + .69 * .69), ny = -Math.Sign(meter.Bow) * .69 * nx;
@@ -253,17 +251,18 @@ internal sealed partial class NbaMeterDetector
             int gap = Math.Max(1, (int)Math.Round(.095 * arc.Width));
             int markerGap = Math.Max(gap, (int)Math.Ceiling(.54 * arc.Width));
             bool marker = false;
-            for (int y = (int)Math.Round(foot); y > top; y--)
+            for (int y = (int)Math.Round(foot), rim = (int)Math.Floor(top); y >= rim; y--)
             {
                 if (start == -1 ? foot - y > .32 * arc.Width : start - y > (marker ? markerGap : gap) + 1) break;
                 var center = Pixel(pixels, width, height, stride, arc.Center(y), y);
                 if (center.Chroma > 44 || center.Luma < 130 || Strip(arc, y) < 143) continue;
-                if (Cross(arc, y, -.37) > 146 && Cross(arc, y, .37) > 146 &&
-                    !Colored(arc, y, -.37) && !Colored(arc, y, .37))
+                bool left = Cross(arc, y, -.37) > 146 && !Colored(arc, y, -.37);
+                bool right = Cross(arc, y, .37) > 146 && !Colored(arc, y, .37);
+                if (left || right)
                 {
-                    // The moving white line can cross an already filled strip.
-                    // Bridge its width only with narrow fill on both sides.
-                    marker = lit >= 4;
+                    // A clipped marker can light just one rail. Exclude that row
+                    // but only bridge a wide gap after seeing both rails lit.
+                    marker |= left && right && lit >= 4;
                     pending = -1;
                     continue;
                 }
@@ -293,7 +292,7 @@ internal sealed partial class NbaMeterDetector
         if (image.Leading(arc, rim, bottom) is not { } leading) return null;
         if (previousProgress is { } previous)
         {
-            double rise = ((bottom - leading) / shape.Span - .01) / .92 - previous;
+            double rise = NbaMeterGeometry.FillFraction(bottom - leading, shape.Span) - previous;
             var view = settings.Viewport;
             if (rise < 1 / shape.Span || rise > .006 * elapsedMs + 2 / shape.Span ||
                 arc.Center(rim) < view.Left * width || arc.Center(rim) >= (view.Left + view.Width) * width ||

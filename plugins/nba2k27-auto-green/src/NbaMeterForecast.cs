@@ -1,14 +1,19 @@
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-/// <summary>Weighted linear OLS in universal curved-meter space (y = p^0.65) with single-frame outlier trimming.</summary>
+/// <summary>Weighted linear OLS in curved-meter time with single-frame outlier trimming.</summary>
 internal static class NbaMeterForecast
 {
     internal const double CurvedExponent = 0.65;
     internal sealed record Estimate(double Tau, double Velocity, double Uncertainty, double ModelSpread, string Model, double NormalizedRate = 0);
     private readonly record struct Fit(double A, double B, double Span, double LastTime, double Rms, int Used);
 
-    private static double Transform(double p, bool curved) => curved ? Math.Pow(Math.Max(1e-6, p), CurvedExponent) : p;
-    private static double Derivative(double p, bool curved) => curved ? CurvedExponent * Math.Pow(Math.Max(1e-6, p), CurvedExponent - 1.0) : 1.0;
+    // Progress and target are physical. Keep the measured 1% onset in the
+    // acceleration fit only, so the fitted time axis now ends at the rim.
+    private const double Onset = .01;
+    private static double Phase(double p) => Math.Max(1e-6, (p - Onset) / (1 - Onset));
+    private static double Transform(double p, bool curved) => curved ? Math.Pow(Phase(p), CurvedExponent) : p;
+    private static double Derivative(double p, bool curved) => curved
+        ? CurvedExponent * Math.Pow(Phase(p), CurvedExponent - 1.0) / (1 - Onset) : 1.0;
 
     internal static Estimate? Predict((double Time, double Progress)[] history, int count, double target, double height, bool curved)
     {

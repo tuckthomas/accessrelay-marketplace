@@ -51,6 +51,8 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         internal double FootOffsetPx { get; init; }
         internal double? ArrowTravelPx { get; init; }
         internal Shell? Geometry { get; init; }
+        internal double TravelPx => Geometry?.Span ?? (Bow != 0
+            ? NbaMeterGeometry.SpanFromRibbon(Height) : Height * .9);
         internal (double X, double Y)? VisibleCap { get; init; }
     }
     private bool[] _mask = [];
@@ -597,9 +599,15 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             bool bottomAnchored = top+maxY>=meter.TargetY+meter.Height*.82 && maxX-minX<=meter.Thickness*2.2;
             double minVerticalSpan = bottomAnchored ? Math.Max(3, meter.Thickness*.35) : meter.Thickness*.8;
             if(top+maxY<meter.TargetY+meter.Height*.72 || maxY-minY<minVerticalSpan || tail<5 || maxX-minX>meter.Height*.7)continue;
-            // The top tenth contains the colored cap and is excluded from this scan.
-            // Fill reaches 100% at that measurable cap boundary, not inside the cap.
-            if(tail>bestArea){bestArea=tail;progress=Math.Clamp((meter.TargetY+meter.Height-(top+minY))/(meter.Height*.9),0,1);}
+            // This coarse acquisition scan cannot see into the tip. Report
+            // only the observed rise and let the rail fit resolve the rest.
+            if (tail > bestArea)
+            {
+                bestArea = tail;
+                progress = meter.Bow != 0
+                    ? CurvedProgress(meter.Height, top + minY - meter.TargetY)
+                    : Math.Clamp((meter.TargetY + meter.Height - (top + minY)) / (meter.Height * .9), 0, 1);
+            }
         }
         return progress;
     }

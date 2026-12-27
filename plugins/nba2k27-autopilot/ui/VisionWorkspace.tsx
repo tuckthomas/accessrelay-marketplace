@@ -1,5 +1,5 @@
 import {
-  React, Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText, Toggle,
+  React, Badge, Button, Card, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText, Toggle,
   useEffect, useState, type VisionWorkspaceProps,
 } from './host.js';
 import { ShotCreation, creationDefaults } from './ShotCreation.js';
@@ -17,6 +17,7 @@ type AutopilotSettings = {
   defenseMode: 'sagZone' | 'ballHandler';
   autoRematch: boolean;
   dontPass: boolean;
+  callForPassIntervalSeconds: number;
   rebound: boolean;
   attemptSteals: boolean;
 };
@@ -31,6 +32,7 @@ const defaults: AutopilotSettings = {
   defenseMode: 'sagZone',
   autoRematch: true,
   dontPass: true,
+  callForPassIntervalSeconds: 2,
   rebound: true,
   attemptSteals: false,
 };
@@ -47,6 +49,7 @@ function parseState(raw: any): AutopilotSettings | null {
     defenseMode: raw.defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone',
     autoRematch: raw.autoRematch !== false,
     dontPass: raw.dontPass !== false,
+    callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
     rebound: raw.rebound !== false,
     attemptSteals: raw.attemptSteals === true,
   };
@@ -54,7 +57,6 @@ function parseState(raw: any): AutopilotSettings | null {
 
 export function Nba2k27AutopilotWorkspace({ status, command, controller }: VisionWorkspaceProps) {
   const [settings, setSettings] = useState<AutopilotSettings>(defaults);
-  const [offlineConfirmed, setOfflineConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -64,7 +66,6 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
   const details = active ? live?.details : null;
   const running = !!status?.session?.running;
   const connected = !!status?.controllerConnection?.connected;
-  const armed = !!status?.output?.armed;
   const locked = active || busy || loading;
 
   const midDone = details ? Math.max(0, Number(details.midRangeDone) || 0) : settings.midRangeDone;
@@ -129,25 +130,15 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <style>{pluginStyles}</style>
     <Card
       title="Live Autopilot (offline only)"
-      description="Hands-free movement, defense, and Auto-Green shot timing for offline Street Kings. Any manual controller input or F9 stops immediately."
+      description="Starting Autopilot enables Auto-Green and Lockdown Defender for offline Street Kings. Use the controller or press F9 to stop."
     >
       <div className="stack">
-        <label className="check-row">
-          <Checkbox
-            checked={offlineConfirmed}
-            disabled={active}
-            onChange={event => setOfflineConfirmed(event.target.checked)}
-          />
-          I am playing an offline mode (e.g., Street Kings). Stop immediately if an online venue is detected.
-        </label>
         <div className="row">
           <Button
             variant={active ? 'danger' : 'primary'}
             active={active}
-            disabled={!active && (busy || loading || !running || !connected || !offlineConfirmed)}
-            onClick={() => void run('autopilotSet', active
-              ? { id, enabled: false }
-              : { id, enabled: true, offlineConfirmed })}
+            disabled={!active && (busy || loading || !connected)}
+            onClick={() => void run('autopilotSet', { id, enabled: !active })}
           >
             {active ? 'Stop Autopilot' : 'Start Autopilot'}
           </Button>
@@ -172,11 +163,6 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
           </div>
         )}
         {details?.actionNotice && <Notice tone="info">{String(details.actionNotice)}</Notice>}
-        {!armed && (
-          <Notice tone="info">
-            Auto-Green is not armed. Arm Auto-Green to enable automatic shot releases. Autopilot can still move and defend.
-          </Notice>
-        )}
         {error && <Notice tone="danger">{error}</Notice>}
       </div>
     </Card>
@@ -187,8 +173,16 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
       <div className="stack">
         <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
-          description="Skip calls for the ball to avoid passing it away. Required inbound passes still run."
+          description="Keep calling for the ball until you receive it, even while waiting at your shot spot. Inbound passes still run."
           onChange={dontPass => void save({ dontPass })} />
+        <Field label="Seconds between calls for the ball"
+          info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">
+          <Select value={String(settings.callForPassIntervalSeconds)} disabled={locked}
+            onValueChange={value => void save({ callForPassIntervalSeconds: Number(value) })}>
+            {Array.from({ length: 20 }, (_, i) => (i + 1) / 2).map(seconds =>
+              <SelectOption key={seconds} value={String(seconds)}>{seconds.toFixed(1)} s</SelectOption>)}
+          </Select>
+        </Field>
         <Toggle label="Rebound" checked={settings.rebound} disabled={locked}
           description="Move toward the basket on an opponent’s shot and jump when close enough."
           onChange={rebound => void save({ rebound })} />

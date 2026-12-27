@@ -30,8 +30,15 @@ Auto-tuning is off whenever **Auto-assistance** is off, and no timing changes on
 Your choice for the profile returns when you turn assistance back on.
 Assistance and shot feedback stay available.
 
-For **Post fade**, hold LT as you press the rhythm shot control. At the
-default 75% prediction target, the plugin checks how fast the meter rises.
+For **Curve**, target fill is the fraction of the vertical distance from the
+meter foot to the outer rim. The default 100% forecasts arrival at the rim,
+even when the green window disappears. A target of 75% forecasts three
+quarters of the physical span. The timing correction and input and video
+delays still affect when the controller moves. Saved sweeps on the old scale
+are kept separate from new measurements.
+
+For **Post fade**, hold LT as you press the rhythm shot control. At a
+75% prediction target, the plugin checks how fast the meter rises.
 An ordinary jumper with LT held keeps its usual timing. A matching slower
 rise uses a separate forecast, saved correction and backup reference.
 The adjustment history lists these shots as **Post fade**.
@@ -209,8 +216,16 @@ To close a smaller gap, use **Re-examine last shot**. Assign the script to a
 button in **Controller → Button mapping**, or choose it in the player's
 plugin controls. It corrects the last shot's group by the whole measured gap
 in one step, up to 100 ms. A shot that went past the top moves earlier.
-A second press for the same shot changes nothing. An unclear meter reading
-or a grade that disagrees with it holds timing. Only a verified finish at the physical top can supply a backup.
+A second press for the same shot changes nothing. A brief touch at the top
+does not count as a full finish. For the curved meter, the detector traces
+the white strip up from the base and checks the tip separately. A full
+colored cap requires a narrow white center with color on both sides in at
+least three of the last five readings. The feedback log records contact
+across the shot in `capContactSamples` and in the last five readings in
+`settledCapContacts`. For an Early or Slightly Early grade with an
+uncertain peak, manual review can use the smaller settled gap when both meter
+readings agree and neither confirms a reversal. Conflicting measurements hold
+timing. Only a verified finish at the physical top can supply a backup.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, pausing assistance, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 

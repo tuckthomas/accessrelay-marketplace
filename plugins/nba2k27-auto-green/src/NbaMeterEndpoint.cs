@@ -17,11 +17,20 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
     internal int SourceHeight { get; init; }
     internal double? AnchorFromHalfMs { get; init; }
     internal NbaFillTurn? Turn { get; init; }
+    internal int? CapContactSamples { get; init; }
+    internal int? SettledCapContacts { get; init; }
     internal bool Conflicting => !InferredCap && Position != "unresolved" &&
         Fill is { Reliable: true } strip && strip.Position != Position;
     internal string MeasuredPosition => Conflicting ? "unresolved" :
         Fill is { Reliable: true } strip ? strip.Position : InferredCap ? "unresolved" : Position;
-    internal bool VerifiedTop => !InferredCap && Position == "top" && !Conflicting;
+    internal static double EdgeTolerance(double width) => Math.Max(1.5, .09 * width);
+
+    // A peak can touch the cap for one frame while the final fill is visibly short.
+    // The connected strip measures whole rows, so allow half a row for rounding.
+    internal bool VerifiedTop => !InferredCap && Position == "top" && !Conflicting &&
+        Samples >= 6 && CapWidthPx >= 5 && StoppedPx >= 0 && StoppedPx <= EdgeTolerance(CapWidthPx) &&
+        !CapRetreat && Turn is not { Reliable: true } && SettledCapContacts is (null or >= 3) &&
+        (Fill?.SettledGapPx is not { } end || end >= 0 && end <= EdgeTolerance(CapWidthPx) + .5);
 
     internal bool SettledWithin(double uncertaintyPx) =>
         SettledNearRim && Fill?.SettledGapPx is { } end && Math.Min(StoppedPx, end) <= uncertaintyPx;
@@ -39,7 +48,7 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
                 Fill is not { VisibleSamples: >= 6, PeakGapPx: { } peak, SettledGapPx: { } end } strip ||
                 strip.Position == "reversed" || !double.IsFinite(ClosestPx + StoppedPx + peak + end + CapWidthPx))
                 return false;
-            double edge = Math.Max(1.5, .09 * CapWidthPx);
+            double edge = EdgeTolerance(CapWidthPx);
             double retreat = Math.Max(2.5, .14 * CapWidthPx);
             return ClosestPx >= 0 && StoppedPx >= ClosestPx && peak >= 0 && end >= peak &&
                 Math.Min(ClosestPx, peak) <= edge + .5 && Math.Abs(ClosestPx - peak) <= edge + .5 &&
@@ -93,7 +102,8 @@ internal sealed class NbaMeterEvidence
         return null;
     }
 
-    internal const double DefaultReferenceRate = 0.00196;
+    // Same reference tempo, expressed in full-rim power-curve units per ms.
+    internal const double DefaultReferenceRate = 0.0018687675431223922;
     private double _referenceRate;
     private sealed record ForecastRateRecord(long Generation, long Token, double Rate);
     private volatile ForecastRateRecord? _lastForecastRate;
@@ -274,6 +284,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
     private readonly double?[] _extents = new double?[5];
     private readonly bool[] _masked = new bool[5];
     private readonly int[] _solid = new int[5];
+    private readonly bool[] _contact = new bool[5];
+    private int _contactSamples;
     private readonly NbaFillTrace _fill = new();
     private readonly NbaFillTurnTrace _turn = new();
     private readonly NbaFillSpeed _speed = new();
@@ -317,7 +329,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _x = meter.TargetX; _y = meter.TargetY;
         _bar = meter.Thickness;
         _side = meter.Bow == 0 ? 0 : Math.Sign(meter.Bow);
-        _samples = _consecutive = 0;
+        _samples = _consecutive = _contactSamples = 0;
         _lastRead = _closestAt = 0;
         _priorExtent = _peakExtent = null;
         _firstLine = _lastLine = _closestLine = _lineAt = null;
@@ -329,8 +341,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         _turn.Reset();
         // The tip can be obscured after release. Keep a separate estimate
         // from this shot's earlier rising fill, scaled to its current shell.
-        double travelPx = meter.Geometry is { Span: > 0 } shell ? .92 * shell.Span :
-            meter.ArrowTravelPx ?? (meter.Bow != 0 && meter.FillTopFromCap.HasValue ? .90 * meter.Height : 0);
+        double travelPx = meter.ArrowTravelPx ??
+            (meter.Geometry.HasValue || meter.Bow != 0 && meter.FillTopFromCap.HasValue ? meter.TravelPx : 0);
         _approachSpeed = travelPx > 0 ? _speed.FromApproach(approach, travelPx, _bar) : null;
         _speed.Reset();
         _stripRetraction.Reset();
@@ -370,7 +382,7 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         if (measured is not { } gap) return;
         if (elapsed < 0) return;
         bool masked = detector.WhiteLineGapPx is { } mark && Math.Abs(mark - gap) <= .35 * _bar;
-        double tolerance = Math.Max(1.5, .09 * _bar);
+        double tolerance = NbaMeterFinish.EdgeTolerance(_bar);
         bool stripAgrees = detector.FillEdge is { Masked: false, GapPx: { } visible } &&
             Math.Abs(visible - gap) <= tolerance;
         if (!masked || stripAgrees)
@@ -387,7 +399,17 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         }
         if (_lastRead == 0 && gap < .70 * _bar) _continuous = false;
         if (gap < _closest) { _closest = gap; _closestAt = ticks; }
-        if (!_inferredCap && _side != 0 && _approached && gap <= tolerance &&
+        // A real contact splits the colored cap with a narrow white center.
+        // Count it separately from a finish that stays there across frames.
+        bool coloredCurve = !_inferredCap && _side != 0;
+        bool contact = coloredCurve && _approached && gap <= tolerance && stripAgrees &&
+            detector.FillEdge.GapPx <= tolerance + .5 &&
+            detector.CapRows.Split >= Math.Max(1, (int)Math.Round(.10 * _bar));
+        _contact[_samples % _contact.Length] = contact;
+        if (contact) _contactSamples++;
+        // Retraction uses the cap's own change of color, even when the
+        // independent center scan has no subpixel reading.
+        if (coloredCurve && _approached && gap <= tolerance && !detector.FillEdge.Masked &&
             detector.CapRows.Split > _split)
         {
             _split = detector.CapRows.Split;
@@ -439,7 +461,9 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
         // A partially masked cap can move the apparent tip by part of its
         // width. A fill that stayed a full bar away never reached the top.
         bool distant = NbaMeterFinish.Distant(_closest, stop, _bar);
-        string position = stop <= tolerance ? "top"
+        int settledContacts = _contact.AsSpan().Count(true);
+        bool confirmedCap = !coloredCurve || settledContacts >= 3;
+        string position = stop <= tolerance ? (confirmedCap ? "top" : "unresolved")
             : stop - _closest >= retreatThreshold && _closest < .40 * _bar &&
                 (_side == 0 || retreat >= retreatThreshold || capRetreat) &&
                 (ticks - _closestAt) * 1000d / Stopwatch.Frequency >= 50 ? "reversed"
@@ -448,6 +472,8 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
             : "unresolved";
         double peakMs = Stopwatch.GetElapsedTime(_anchor, _closestAt).TotalMilliseconds;
         var fill = _fill.Measure(elapsed, _bar, _closest, peakMs, stop);
+        if (fill is { Position: "top" } && (!confirmedCap || stop > tolerance))
+            fill = fill with { Position = "unresolved", Reliable = false };
         var (startGap, endGap) = fill is { Reliable: true, PeakGapPx: { } tipPeak, SettledGapPx: { } tipStop }
             ? (tipPeak, tipStop) : (_closest, stop);
         double? fall = _stripRetraction.Measure(startGap, endGap, _bar)
@@ -464,7 +490,9 @@ internal sealed class NbaMeterEndpoint(NbaMeterEvidence evidence)
             SourceWidth = width,
             SourceHeight = height,
             AnchorFromHalfMs = _halfLandmark > 0 ? (_anchor - _halfLandmark) * 1000d / Stopwatch.Frequency : null,
-            Turn = turn
+            Turn = turn,
+            CapContactSamples = coloredCurve ? _contactSamples : null,
+            SettledCapContacts = coloredCurve ? settledContacts : null
         });
         // The gray ribbon alone cannot settle a near-tip result. Keep reading
         // through a passing marker, then retain the first supported finish.

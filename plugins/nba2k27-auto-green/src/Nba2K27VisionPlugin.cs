@@ -169,6 +169,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         _store.RepairGamertags();
         _profiles = LoadProfiles();
         if (_store.LoadSelectedId() is Guid id) _selected = _profiles.FirstOrDefault(profile => profile.Id == id);
+        if (directory is null) NbaPhysicalFillCalibration.Apply(_store, _profiles);
     }
 
     public void SelectProfile(Guid id)

@@ -254,9 +254,9 @@ internal sealed partial class NbaMeterDetector
             var reading = ReadRibbon(pixels, width, height, stride, x, y, side,
                 bar, h, verifyOutline: true, out double outline);
             if (reading is not { } m || outline < .81 ||
-                Math.Abs(m.Progress * .9 * m.Height - fillHeight) > Math.Max(2 * step, bar * .65)) continue;
+                Math.Abs(m.Progress * m.TravelPx - fillHeight) > Math.Max(2 * step, bar * .65)) continue;
             double fit = outline - .65 * Math.Abs(m.FootOffsetPx) / (.96 * _shape.RibbonHeight)
-                - .30 * Math.Abs(m.Progress * .9 * m.Height - fillHeight) / bar;
+                - .30 * Math.Abs(m.Progress * m.TravelPx - fillHeight) / bar;
             if (fit > bestFit)
             {
                 best = m with { Score = outline };

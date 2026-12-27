@@ -23,6 +23,7 @@ internal sealed record NbaAutopilotState(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ShotCreationSettings Creation { get; init; } = new();
+    public double CallForPassIntervalSeconds { get; init; } = 2;
     public string ShotSelection { get; init; } = Nba2K27.ShotSelection.Sequential;
 }
 
@@ -41,6 +42,7 @@ internal sealed class NbaAutopilotProgressStore(string directory)
             if (loaded is null || loaded.MidRangeDone < 0 || loaded.ThreePointDone < 0
                 || loaded.MidRangeTarget <= 0 || loaded.ThreePointTarget <= 0)
                 return new() { ShotSelection = ShotSelection.MidRange };
+            loaded = loaded with { CallForPassIntervalSeconds = Math.Clamp(loaded.CallForPassIntervalSeconds, .5, 10) };
             return loaded.ShotSelection is ShotSelection.MidRange or ShotSelection.ThreePoint or ShotSelection.Sequential
                 ? loaded : loaded with { ShotSelection = ShotSelection.MidRange };
         }

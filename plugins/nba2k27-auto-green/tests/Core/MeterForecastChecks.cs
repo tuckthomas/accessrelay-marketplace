@@ -22,7 +22,7 @@ internal static class MeterForecastChecks
         foreach (int end in new[] { 160, 200, 240, 280, 312 })
         {
             var history = Enumerable.Range(0, 8).Select(i => (Time: (double)(end - (7 - i) * cadence), Progress: 0d))
-                .Where(p => p.Time >= 40).Select(p => (p.Time, Progress: Math.Pow(p.Time / 380d, exponent))).ToArray();
+                .Where(p => p.Time >= 40).Select(p => (p.Time, Progress: .01 + .99 * Math.Pow(p.Time / 380d, exponent))).ToArray();
             if (history.Length < 4 || history[^1].Progress >= .92) continue;
             var forecast = NbaMeterForecast.Predict(history, history.Length, 1.0, 160, curved: true);
             if (forecast is null) { conservative++; continue; }
@@ -42,7 +42,7 @@ internal static class MeterForecastChecks
         if (qualified == 0) throw new Exception("Curved forecast fixtures did not qualify any shot.");
         // Single-frame outlier spike must be trimmed without pulling the target off by more than ~3 ms.
         var spiked = Enumerable.Range(0, 6)
-            .Select(i => (Time: 100d + i * 17, Progress: Math.Pow((100d + i * 17) / 380d, 1.0 / NbaMeterForecast.CurvedExponent)))
+            .Select(i => (Time: 100d + i * 17, Progress: .01 + .99 * Math.Pow((100d + i * 17) / 380d, 1.0 / NbaMeterForecast.CurvedExponent)))
             .ToArray();
         spiked[3] = (spiked[3].Time, spiked[3].Progress + 0.06);
         var trimmed = NbaMeterForecast.Predict(spiked, spiked.Length, 1.0, 160, curved: true)
@@ -51,7 +51,7 @@ internal static class MeterForecastChecks
         if (spikeErr > 3.5)
             throw new Exception($"Single-frame outlier was not trimmed accurately: error={spikeErr:F2} ms.");
         CheckDynamicTempoScaling();
-        CheckRimSpeedCompensation();
+        CheckPhysicalRim();
         CheckOrganicMotionSettings();
         CheckSourcePtsAndEarlyLeadThreshold();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
@@ -86,7 +86,7 @@ internal static class MeterForecastChecks
             {
                 double t = i * 17;
                 double y = Math.Pow(startP, NbaMeterForecast.CurvedExponent) + rate * t;
-                double p = Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
+                double p = .01 + .99 * Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
                 detector.Next = new(new(.1, .1, .2, .6), p, .96, 160, 40, 40, Bow: 32) { MeasuredFill = true };
                 long ts = Stopwatch.Frequency * 2 + (long)Math.Round(t * Stopwatch.Frequency / 1000d);
                 var obs = predictor.Observe(pixels, 100, 100, 400, i + 1, 1, ts,
@@ -112,26 +112,18 @@ internal static class MeterForecastChecks
         Console.WriteLine($"SUCCESS Dynamic tempo scaling: 0.75x={slowMs:F1} ms, 1.25x={fastMs:F1} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms, EMA ok.");
     }
 
-    private static void CheckRimSpeedCompensation()
+    private static void CheckPhysicalRim()
     {
         var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "RimComp", 78, 84, "Base", "A", "B", true, "Push");
         var cfg = new NbaMeterSettings { Trigger = "physicalStick", HoldMs = 0, StrokeDurationMs = 56, TargetProgress = 1.0 };
         var settings = VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12 };
-        using var compPredictor = new NbaMeterPredictor(profile, cfg, settings, new DynamicScalingDetector());
         double refRate = NbaMeterEvidence.DefaultReferenceRate;
+        var shell = new NbaMeterDetector.Shell(40, 100, 300, 24, 1, 114, null);
+        if (Math.Abs(shell.Progress - .93) > 1e-9 ||
+            (shell with { LeadingEdge = 100 }).Progress != 1 ||
+            (shell with { LeadingEdge = 300 }).Progress != 0)
+            throw new Exception("Curve progress must cover the entire foot-to-rim span.");
 
-        double atRef = compPredictor.ComputeRimSpeedCompensationMs(refRate);
-        double slow = compPredictor.ComputeRimSpeedCompensationMs(refRate * 0.80);
-        double fast = compPredictor.ComputeRimSpeedCompensationMs(refRate * 1.20);
-        double extremeSlow = compPredictor.ComputeRimSpeedCompensationMs(refRate * 0.25);
-        double extremeFast = compPredictor.ComputeRimSpeedCompensationMs(refRate * 4.00);
-        if (Math.Abs(atRef) > 1e-9) throw new Exception($"Expected 0 ms rim comp at ReferenceRate, got {atRef}.");
-        if (slow <= 4.0) throw new Exception($"Expected > +4 ms rim comp for slow shot (0.8x), got {slow}.");
-        if (fast >= -3.0) throw new Exception($"Expected < -3 ms rim comp for fast shot (1.2x), got {fast}.");
-        if (extremeSlow != 10.0 || extremeFast != -10.0)
-            throw new Exception($"Rim comp clamp mismatch: slow={extremeSlow}, fast={extremeFast}.");
-
-        // End-to-end predictor check: tau shift on curved TargetProgress=1.0 equals ComputeRimSpeedCompensationMs.
         double? RunTau(double rateScale)
         {
             var det = new DynamicScalingDetector();
@@ -142,7 +134,7 @@ internal static class MeterForecastChecks
             {
                 double t = i * 17;
                 double y = Math.Pow(0.20, NbaMeterForecast.CurvedExponent) + rate * t;
-                double prog = Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
+                double prog = .01 + .99 * Math.Pow(Math.Min(0.95, y), 1.0 / NbaMeterForecast.CurvedExponent);
                 det.Next = new(new(.1, .1, .2, .6), prog, .96, 160, 40, 40, Bow: 32) { MeasuredFill = true };
                 long ts = Stopwatch.Frequency * 2 + (long)Math.Round(t * Stopwatch.Frequency / 1000d);
                 var obs = p.Observe(pixels, 64, 64, 64 * 4, i + 1, 1, ts,
@@ -150,7 +142,7 @@ internal static class MeterForecastChecks
                     { HoldStartedTimestamp = Stopwatch.Frequency * 2 });
                 if (obs.TimeToTargetMs is { } tau)
                 {
-                    double rawTau = (1.0 - Math.Pow(prog, NbaMeterForecast.CurvedExponent)) / rate;
+                    double rawTau = (1.0 - y) / rate;
                     return tau - rawTau;
                 }
             }
@@ -159,10 +151,8 @@ internal static class MeterForecastChecks
         double refDiff = RunTau(1.0) ?? throw new Exception("Reference shot did not forecast.");
         double slowDiff = RunTau(0.80) ?? throw new Exception("Slow shot did not forecast.");
         double fastDiff = RunTau(1.20) ?? throw new Exception("Fast shot did not forecast.");
-        if (Math.Abs(refDiff) > 0.1) throw new Exception($"End-to-end ref rim comp non-zero: {refDiff}.");
-        if (slowDiff <= 4.0) throw new Exception($"End-to-end slow rim comp too small: {slowDiff}.");
-        if (fastDiff >= -3.0) throw new Exception($"End-to-end fast rim comp too small: {fastDiff}.");
-        Console.WriteLine($"SUCCESS Rim speed compensation: ref={refDiff:F2} ms, 0.8x={slowDiff:F2} ms, 1.2x={fastDiff:F2} ms, clamps=[{extremeFast:F1}, {extremeSlow:F1}] ms.");
+        if (Math.Abs(refDiff) > .1 || Math.Abs(slowDiff) > .1 || Math.Abs(fastDiff) > .1)
+            throw new Exception($"Unexpected second rim adjustment: {refDiff}, {slowDiff}, {fastDiff}.");
     }
 
     private static void CheckOrganicMotionSettings()

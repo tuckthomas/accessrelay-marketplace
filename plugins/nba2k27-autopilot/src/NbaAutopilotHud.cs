@@ -22,7 +22,8 @@ internal sealed record NbaAutopilotHudRead(
     bool OtherHasBall = false,
     bool RematchPromptVisible = false,
     bool OnlineModeDetected = false,
-    bool PostShot = false)
+    bool PostShot = false,
+    bool OwnHasBall = false)
 {
     private static readonly string[] OnlineVenueMarkers =
     [
@@ -82,7 +83,18 @@ internal sealed record NbaAutopilotHudRead(
 
         var floor = Read(Floor);
         string own = Letters(floor.Where(t => t.Bounds.Top > .9 && Middle(t.Bounds).X < .35).MaxBy(t => t.Bounds.Width)?.Text ?? "");
-        bool other = own.Length >= 4 && floor.Any(t => t.Bounds.Top is > .22 and < .84 && Letters(t.Text) is { Length: >= 4 } name && !Shares(own, name));
+        bool mine = false, other = false;
+        if (own.Length >= 4)
+        {
+            foreach (var label in floor)
+            {
+                if (label.Bounds.Top is not (> .22 and < .84)) continue;
+                var name = Letters(label.Text);
+                if (name.Length < 4) continue;
+                if (Shares(own, name)) mine = true;
+                else other = true;
+            }
+        }
 
         var (bannerKey, bannerFeet) = ParseBannerDistance(bannerLines);
 
@@ -95,7 +107,8 @@ internal sealed record NbaAutopilotHudRead(
             PointsTouchRebounds: points is not null && rebounds is not null && points.Bounds.Left + points.Bounds.Width > rebounds.Bounds.Left,
             BannerKey: bannerKey,
             BannerFeet: bannerFeet,
-            OtherHasBall: other,
+            OtherHasBall: other && !mine,
+            OwnHasBall: mine,
             RematchPromptVisible: false,
             OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor),
             PostShot: Regex.IsMatch(string.Join(" ", bannerLines.Concat(stats).Select(r => r.Text)),
@@ -144,9 +157,14 @@ internal sealed class NbaAutopilotGameTracker
     internal int? Points { get; private set; }
     internal int? Clock => _clock;
     internal bool InboundWindow(double seconds) => _ours == false && _clock == 24 && !_stopped && seconds - _clockChanged >= .5 &&
-        seconds - _clockSeen is >= 0 and <= 1.25 && seconds - _playing <= 1.25;
+        seconds - _clockSeen is >= -.2 and <= 1.25 && seconds - _playing <= 1.25;
     internal NbaAutopilotPhase Phase { get; private set; }
     internal bool Mine { get; private set; }
+
+    internal void ObserveBallInHand()
+    {
+        if (Phase == NbaAutopilotPhase.OurBall && _clock is > 0) Mine = true;
+    }
 
     internal NbaAutopilotMake[] Update(double seconds, NbaAutopilotHudRead read)
     {
@@ -172,7 +190,12 @@ internal sealed class NbaAutopilotGameTracker
         Phase = seconds - _playing > 1.2 || seconds - _clockSeen > Forget ? NbaAutopilotPhase.Unknown
             : _stopped || _scored || _clockSeen - _clockChanged >= Frozen ? NbaAutopilotPhase.Stopped
             : _ours == true ? NbaAutopilotPhase.OurBall : NbaAutopilotPhase.TheirBall;
-        Mine = Phase == NbaAutopilotPhase.OurBall && !read.OtherHasBall;
+        // A missing name is no evidence of a catch or a pass. Retain the last
+        // confirmed owner through OCR gaps until the possession or handler changes.
+        if (Phase != NbaAutopilotPhase.OurBall || _clock is not > 0 || read.OtherHasBall)
+            Mine = false;
+        else if (read.OwnHasBall)
+            Mine = true;
 
         var makes = new List<NbaAutopilotMake>();
         foreach (var rise in _rises.ToArray())

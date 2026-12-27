@@ -7,9 +7,11 @@ internal readonly record struct NbaMeterGeometry(double Span, double RailWidth)
     internal const double CurveSpan1440 = 171;
     internal const double CurveWidth1440 = 21;
     internal double Scale => Span / CurveSpan1440;
-    // The ribbon locator and saved sweep landmarks use a different origin
-    // from the physical rim. Keep their established coordinate conversion.
-    internal double RibbonHeight => Span * (.92 / .90);
+    // The template extends beyond the artwork. Only the locator uses its height.
+    private const double RibbonScale = .92 / .90;
+    internal double RibbonHeight => Span * RibbonScale;
+    internal static double SpanFromRibbon(double height) => height / RibbonScale;
+    internal static double FillFraction(double rise, double span) => Math.Clamp(rise / span, 0, 1);
     internal double Bar => RailWidth / 1.2;
     internal NbaMeterRails Rails => new(RibbonHeight, Bar);
 

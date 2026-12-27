@@ -6,6 +6,17 @@ internal sealed partial class NbaMeterDetector
     public NbaFillEdge FillEdge { get; private set; }
     public (int Split, int Solid) CapRows { get; private set; }
 
+    // Measure the rails, cap and tempo marker in the same rows as the strip.
+    // The fitted arc uses vertical distances. The fallback uses distance along the tip.
+    private static (double X, double Y, double Nx, double Ny) TipRow(
+        Arc? tracked, double x, double y, double nx, double ny, int d)
+    {
+        if (tracked is not { } arc) return (x - ny * d, y + nx * d, nx, ny);
+        double row = arc.Rim + d, slope = arc.Tangent(row);
+        double unit = 1 / Math.Sqrt(1 + slope * slope);
+        return (arc.Center(row), row, unit, -slope * unit);
+    }
+
     // The normal at the top of the same curve used by ReadRibbon. Measure the
     // distance to its outer edge in screen pixels, independently of green depth.
     internal double? ReadEndpoint(MeterPixels pixels, int width, int height, int stride,
@@ -91,23 +102,28 @@ internal sealed partial class NbaMeterDetector
         // The transverse white marker cannot satisfy the shoulder test.
         if (tipVisible && !inferredCap && side != 0)
         {
-            int split = 0, solid = 0;
+            int split = 0, solid = 0, consecutive = 0;
             for (int d = 0; d < .90 * bar; d++)
             {
-                double cx = tipX - ny * d, cy = tipY + nx * d;
+                var (cx, cy, ux, uy) = TipRow(tracked, tipX, tipY, nx, ny, d);
                 bool ColorAt(MeterPixels frame, double offset)
                 {
-                    int px = (int)Math.Round(cx + offset * bar * nx), py = (int)Math.Round(cy + offset * bar * ny);
+                    int px = (int)Math.Round(cx + offset * bar * ux), py = (int)Math.Round(cy + offset * bar * uy);
                     return (uint)px < (uint)width && (uint)py < (uint)height && MatchesCap(frame, py * stride + px * 4, hue);
                 }
-                if ((!ColorAt(pixels, -.39) && !ColorAt(pixels, -.46)) || (!ColorAt(pixels, .39) && !ColorAt(pixels, .46))) continue;
+                if ((!ColorAt(pixels, -.39) && !ColorAt(pixels, -.46)) || (!ColorAt(pixels, .39) && !ColorAt(pixels, .46)))
+                {
+                    consecutive = 0;
+                    continue;
+                }
                 int white = 0, colored = 0;
                 for (int k = -1; k <= 1; k++)
                 {
                     if (ColorAt(pixels, k * .10)) colored++;
-                    else if (White(Pixel(pixels, width, height, stride, cx + k * .10 * bar * nx, cy + k * .10 * bar * ny))) white++;
+                    else if (White(Pixel(pixels, width, height, stride, cx + k * .10 * bar * ux, cy + k * .10 * bar * uy))) white++;
                 }
-                if (white >= 2) split++;
+                consecutive = white >= 2 ? consecutive + 1 : 0;
+                split = Math.Max(split, consecutive);
                 if (colored >= 2) solid++;
             }
             CapRows = (split, solid);
@@ -116,11 +132,12 @@ internal sealed partial class NbaMeterDetector
         // Keep reading while the line obscures the tip. Never use a missing
         // reading as zero, or a wide patch of floor as a transverse line.
         int run = 0;
+        double markerRadius = 0;
         for (int d = -(int)(.6 * bar); d <= 2 * bar; d++)
         {
-            double cx = tipX - ny * d, cy = tipY + nx * d;
-            if (White(Pixel(pixels, width, height, stride, cx - .44 * bar * nx, cy - .44 * bar * ny)) &&
-                White(Pixel(pixels, width, height, stride, cx + .44 * bar * nx, cy + .44 * bar * ny)) &&
+            var (cx, cy, ux, uy) = TipRow(tracked, tipX, tipY, nx, ny, d);
+            if (White(Pixel(pixels, width, height, stride, cx - .44 * bar * ux, cy - .44 * bar * uy)) &&
+                White(Pixel(pixels, width, height, stride, cx + .44 * bar * ux, cy + .44 * bar * uy)) &&
                 White(Pixel(pixels, width, height, stride, cx, cy)))
             {
                 run++;
@@ -128,21 +145,53 @@ internal sealed partial class NbaMeterDetector
             }
             if (run >= Math.Max(2, .08 * bar) && run <= .5 * bar)
             {
-                WhiteLineGapPx = (d - (run + 1) * .5) * (fixedShape ? nx : 1);
+                WhiteLineGapPx = d - (run + 1) * .5;
+                markerRadius = (run + 1) * .5; // Include the dark border on either side.
                 break;
             }
             run = 0;
         }
         if (tipVisible && side != 0)
             FillEdge = ReadFillEdge(pixels, width, height, stride, tipX, tipY, nx, ny, bar, tracked);
+
+        // Both estimates feed downstream timing independently. Reject a covered
+        // edge in both channels before it can become a peak or a speed sample.
+        bool AcceptEdge(double? gap)
+        {
+            if (side == 0) return gap.HasValue;
+            double tolerance = NbaMeterFinish.EdgeTolerance(bar);
+            double? strip = FillEdge.GapPx;
+            bool covered = WhiteLineGapPx is { } line &&
+                (gap is { } g && Math.Abs(g - line) <= markerRadius ||
+                 strip is { } s && Math.Abs(s - line) <= markerRadius);
+            if (covered || FillEdge.Masked && gap <= 1.24 * bar)
+            {
+                if (!FillEdge.Masked) FillEdge = new(null, true);
+                return false;
+            }
+            double near = Math.Max(.15 * bar, tolerance + .5);
+            if (gap > near)
+            {
+                // A detached bright tip cannot override a lower connected edge.
+                if (strip <= tolerance + .5) FillEdge = default;
+                return true;
+            }
+            if (gap is { } outer && strip is { } inner && Math.Abs(outer - inner) <= tolerance &&
+                (outer > tolerance || inner <= tolerance + .5) &&
+                (inner > tolerance || outer <= tolerance + .5) &&
+                (outer > tolerance || inferredCap || CapRows.Split > 0 || CapRows.Solid == 0))
+                return true;
+
+            // No connected rise, or a solid band of green between the two
+            // shoulders. Neither channel may report a tip contact.
+            if (!FillEdge.Masked && strip <= near) FillEdge = default;
+            return false;
+        }
+
         if (tracked is { } fixedArc)
         {
-            // Keep the independent, near-rim scan and the full sweep in the
-            // same vertical coordinates used for rise speed. A white marker
-            // across the rails is never a confirmed peak.
-            if (connectedGap is not { } gap) return null;
-            gap = Math.Max(0, gap);
-            if (FillEdge.Masked && gap <= .15 * bar) return null;
+            double? distance = connectedGap is { } found ? Math.Max(0, found) : null;
+            if (!AcceptEdge(distance) || distance is not { } gap) return null;
             extent = fixedArc.Shape.Span - gap;
             return gap;
         }
@@ -169,9 +218,11 @@ internal sealed partial class NbaMeterDetector
         }
         if (tipVisible && count >= Math.Max(4, .34 * bar) && last >= 1.15 * bar)
         {
+            if (!AcceptEdge(start)) return null;
             extent = FillExtent(pixels, width, height, stride, tipX, tipY, side, bar, meterHeight, nx, ny, start);
             return start;
         }
+        AcceptEdge(null);
         // An early stroke can leave the entire fill below the narrow tip window.
         // Follow the curved rails to the bottom-connected strip. Never use this
         // coarser measurement to decide whether the last few pixels reached the top.

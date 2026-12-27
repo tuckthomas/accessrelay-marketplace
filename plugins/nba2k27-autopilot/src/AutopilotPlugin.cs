@@ -78,6 +78,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         defenseMode = state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
         autoRematch = state.AutoRematch,
         dontPass = state.DontPass,
+        callForPassIntervalSeconds = state.CallForPassIntervalSeconds,
         rebound = state.Rebound,
         attemptSteals = state.AttemptSteals,
     }, JsonSerializerOptions.Web);
@@ -102,6 +103,9 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             Flag("autoRematch", current.AutoRematch), Flag("dontPass", current.DontPass),
             Flag("rebound", current.Rebound), Flag("attemptSteals", current.AttemptSteals))
         {
+            CallForPassIntervalSeconds = settings.TryGetProperty("callForPassIntervalSeconds", out var interval)
+                && interval.ValueKind == JsonValueKind.Number && interval.TryGetDouble(out var seconds) && double.IsFinite(seconds)
+                ? Math.Clamp(seconds, .5, 10) : current.CallForPassIntervalSeconds,
             Creation = settings.TryGetProperty("creation", out var creation) ? current.Creation.Merge(creation) : current.Creation,
             ShotSelection = settings.TryGetProperty("shotSelection", out var selection)
                 ? ShotSelection.Validate(selection.GetString()) : current.ShotSelection

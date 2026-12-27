@@ -20,7 +20,7 @@ internal static class MeterShellChecks
             var moved = Read(detector, side, 258, 29, 171, 17, 3, 150);
             foreach (var reading in new[] { first, gray, small, moved })
                 if (Math.Abs(reading.Span - 171) > 1e-6 || reading.Width != 21 ||
-                    Math.Abs(reading.Progress - .4) > .015 || Math.Sign(reading.Curvature) != -side ||
+                    Math.Abs(reading.Progress - .378) > .015 || Math.Sign(reading.Curvature) != -side ||
                     Math.Abs(reading.Curvature - first.Curvature) > 1e-6)
                     throw new Exception($"The fixed shell changed with the cap or camera: {reading}");
             if (first.ParkedLine.HasValue || !gray.ParkedLine.HasValue)
@@ -50,7 +50,7 @@ internal static class MeterShellChecks
                 double scale = height / 1440d;
                 var scaled = Read(detector, side, 260, 50, 171 * scale, 9 * scale, 0, 300);
                 if (Math.Abs(scaled.Span - 171 * scale) > 1e-6 || scaled.Width != 21 * scale ||
-                    Math.Abs(scaled.Progress - .4) > .025)
+                    Math.Abs(scaled.Progress - .378) > .025)
                     throw new Exception($"The full capture resolution did not fix the meter scale at {height}p: {scaled}");
             }
         }
@@ -85,7 +85,7 @@ internal static class MeterShellChecks
         // Local and full-screen fits as a tiny green cap disappears.
         static NbaMeterDetector.Measurement Strip(double x, double y, double h, double width, double progress) =>
             new(default, progress, .98, h, x, y, -.19 * h, .07 * h, width)
-                { MeasuredFill = true, FillTopFromCap = h * (.96 - .90 * progress) };
+                { MeasuredFill = true, FillTopFromCap = h * .96 - NbaMeterGeometry.SpanFromRibbon(h) * progress };
         var local = Strip(723, 681.9, 189.58, 22.71, .2086);
         var wide = Strip(720.5, 700.6, 172.92, 17.53, .242);
         if (!NbaMeterDetector.SameStrip(local, wide) || !NbaMeterDetector.SameStrip(wide, local) ||

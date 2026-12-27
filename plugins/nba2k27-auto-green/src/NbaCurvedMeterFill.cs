@@ -5,7 +5,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed partial class NbaMeterDetector
 {
     private static double CurvedProgress(double height, double leadingEdge) =>
-        Math.Clamp((.96 * height - leadingEdge) / (.90 * height), 0, 1);
+        NbaMeterGeometry.FillFraction(.96 * height - leadingEdge, NbaMeterGeometry.SpanFromRibbon(height));
     // The tilted target cap locates the curved meter and fixes its orientation.
     // Measure the bottom-connected bright strip against its own gray rails.
     private Measurement? ReadCurvedFill(MeterPixels pixels, int width, int height, int stride, Cap cap, double hue,

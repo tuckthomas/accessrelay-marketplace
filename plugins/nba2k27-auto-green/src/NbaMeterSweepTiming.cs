@@ -35,15 +35,15 @@ internal sealed class NbaMeterSweepTiming(double target)
     // stay local to this session and never replace a measured-cap reference.
     private readonly Queue<NbaMeterSweep> _baseline = new();
     private bool _baselineSeeded;
-    // Four independent measured rises at the default 75% prediction target.
-    // These are elapsed times at the standard fill landmarks, never press
-    // deadlines, success labels or saved calibration for a particular player.
+    // Four measured post fades resampled at physical 15%, 24%, 34.5%, 48%,
+    // 60% and 75% fill. The final 5% extends the last observed interval
+    // in power-curve time. New sweeps replace these provisional references.
     private static readonly Queue<NbaMeterSweep> PostFadeReferences = new(new[]
     {
-        NbaMeterSweep.FromLegacy([0, 83.2, 157.4, 234.3, 299.0, 367.7]),
-        NbaMeterSweep.FromLegacy([0, 81.1, 156.4, 237.1, 292.7, 367.1]),
-        NbaMeterSweep.FromLegacy([0, 83.3, 155.4, 232.8, 296.9, 367.6]),
-        NbaMeterSweep.FromLegacy([0, 81.6, 155.4, 235.2, 296.5, 368.4])
+        NbaMeterSweep.FromLegacy([0, 88.5, 166.7, 249.2, 316.3, 389.2]),
+        NbaMeterSweep.FromLegacy([0, 86.6, 166.3, 249.7, 311.6, 390.6]),
+        NbaMeterSweep.FromLegacy([0, 88.4, 164.8, 247.6, 314.7, 389.8]),
+        NbaMeterSweep.FromLegacy([0, 86.9, 165.2, 249.3, 314.7, 391.0])
     });
     internal const double PostFadeTarget = .75;
     private bool _postFade;
@@ -285,7 +285,7 @@ internal sealed class NbaMeterSweepTiming(double target)
                     double crossing = _highTime + fraction * (time - _highTime);
                     if (_useOpeningCrossing && _crossingCount == 0)
                     {
-                        double pixel = 1 / (meter.Height * .9);
+                        double pixel = 1 / meter.TravelPx;
                         _useOpeningCrossing = previous.Score >= .65 && meter.Score >= .65 &&
                             level == standard[0] && level * target - _highProgress >= pixel
                             && meter.Progress - level * target >= pixel;
@@ -377,7 +377,7 @@ internal sealed class NbaMeterSweepTiming(double target)
                 double phase = sweep.Times[end - 1] + (_samples[i].Progress - target * sweep.Levels[end - 1]) / velocity;
                 remaining[i] = sweep.Times[^1] - phase;
                 // One pixel in either direction, expressed in milliseconds at the slowest permitted pace.
-                tolerance[i] = Math.Max(1.5, MaxPace / (meter.Height * .9 * velocity));
+                tolerance[i] = Math.Max(1.5, MaxPace / (meter.TravelPx * velocity));
             }
             if (!inRange || velocity is < .00015 or > .03) continue;
 
@@ -483,7 +483,7 @@ internal sealed class NbaMeterSweepTiming(double target)
             if ((usable < 5 && !grayPrefix) || time - firstTime < 75 || meter.Progress - firstProgress < .15 * target
                 || velocity is < .00015 or > .03) continue;
             var observed = offsets[..usable];
-            double edge = .5 / (meter.Height * .9 * velocity);
+            double edge = .5 / (meter.TravelPx * velocity);
             if (FitPace(observed, phases[..usable], sweep.Times[^1], edge) is not { } fit) continue;
             for (int i = 0; i < usable; i++) observed[i] -= fit.Pace * phases[i];
             double shift = Median(observed, scratch);
@@ -518,7 +518,7 @@ internal sealed class NbaMeterSweepTiming(double target)
         if (agreeing < 2 || agreeing * 2 <= count) return null;
         double speed = Median(velocities[..agreeing], work);
         double residual = Median(values[..agreeing], work);
-        double resolution = 1 / (meter.Height * .9 * speed);
+        double resolution = 1 / (meter.TravelPx * speed);
         double pace = Median(paceErrors[..agreeing], work);
         double uncertainty = Math.Sqrt(resolution * resolution + spread * spread + residual * residual + pace * pace);
         return new(center - time, speed, uncertainty, spread, "aligned meter sweeps");

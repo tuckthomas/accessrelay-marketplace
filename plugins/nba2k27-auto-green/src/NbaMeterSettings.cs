@@ -263,8 +263,14 @@ internal sealed record NbaMeterSettings
     internal double EffectiveStrokeMs(VisionSettings settings) => Math.Clamp(ModeStrokeMs + settings.TempoCorrectionMs, 8, 500);
     // Group tuning evidence across the two adjustable values while retaining every
     // other profile, detector, capture and latency setting in its identity.
-    internal string TuningContextKey(Nba2K27ShotProfile profile, VisionSettings settings) =>
-        (this with { StrokeDurationMs = 80 }).Key(profile, settings with { CorrectionMs = 0 });
+    internal string TuningContextKey(Nba2K27ShotProfile profile, VisionSettings settings)
+    {
+        string key = (this with { StrokeDurationMs = 80 }).Key(profile, settings with { CorrectionMs = 0 });
+        // A saved sweep's crossing times are meaningful only on the same fill scale.
+        return ShotMeterGraphic == "Curve"
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("physical-span-v1:" + key)))
+            : key;
+    }
     internal VisionControllerAction Action(Nba2K27ShotProfile profile, VisionSettings settings) => new()
     {
         Kind = InputMode == "rhythm" ? VisionActionKind.RightStickStroke : VisionActionKind.ButtonRelease,

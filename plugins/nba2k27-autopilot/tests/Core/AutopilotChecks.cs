@@ -77,7 +77,7 @@ internal static class AutopilotChecks
 
     private static void PossessionFusionAndPassCalls()
     {
-        var planner = new NbaAutopilotPlanner(dontPass: false);
+        var planner = new NbaAutopilotPlanner(dontPass: false, callForPassIntervalSeconds: 1);
         planner.Decide(0, NbaAutopilotPhase.OurBall, false, 0, 20, new(0, 35), []);
 
         // Without HUD Mine or BallHandSignal -> GetOpen with paced A pass calls.
@@ -179,14 +179,14 @@ internal static class AutopilotChecks
         var planner = new NbaAutopilotPlanner();
         NbaAutopilotDecision Attack(double t, int clock, CourtPoint? at, int hand = 0) =>
             planner.Decide(t, NbaAutopilotPhase.OurBall, false, hand, clock, at, []);
-        planner.Decide(0, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
         var inbound = planner.Decide(.5, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
-        Check(NbaLiveAutopilotSession.ToOutput("", inbound).TapButton == ControlId.A, "Mandatory inbound blocked.");
-        Check(Attack(.7, 24, new(10, 65)) is { Sprint: true, StickY: > 0, PressCallForPass: false },
-            "Waited for the clock to count down after an inbound.");
+        Check(NbaLiveAutopilotSession.ToOutput("", inbound) is { TapButton: ControlId.A, RepeatTap: true, Y: 1, Sprint: true }, "Missing the inbound and return call with sprint.");
+        Check(Attack(.7, 24, new(10, 65)) is { Sprint: true, StickY: > 0, PressCallForPass: false, RepeatTap: true },
+            "Interrupted or duplicated the queued return call.");
         Check(Attack(1.6, 23, new(6, 60)) is { Sprint: true, PressCallForPass: false }, "Backcourt pass.");
         Check(!Attack(1.7, 23, null).PressCallForPass, "Blind pass.");
-        Check(!Attack(3, 21, new(0, 19.5)).PressCallForPass, "Get-open pass.");
+        Check(!Attack(2.55, 21, new(0, 19.5)).PressCallForPass, "Repeated the call before two seconds.");
+        Check(Attack(3, 21, new(0, 19.5)).PressCallForPass, "Stopped calling at the shot spot.");
         Check(Attack(3.1, 21, new(0, 19.5), 1).TriggerAutoGreen &&
               Attack(3.3, 21, new(0, 19.5)).TriggerAutoGreen, "Brief wrist occlusion interrupted the shot.");
         Check(!Attack(3.8, 20, new(0, 19.5)).TriggerAutoGreen, "Ball ownership did not expire.");
@@ -263,20 +263,20 @@ internal static class AutopilotChecks
         Check(!tracker.InboundWindow(2), "Inbound on opponent possession.");
         var planner = new NbaAutopilotPlanner();
         NbaAutopilotDecision Step(double s) => planner.Decide(s, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
-        Check(!Step(0).PressInbound, "Premature inbound.");
-        Check(Step(.5) is { Action: NbaAutopilotAction.Inbound, PressInbound: true, TriggerAutoGreen: false, StickX: 0, StickY: 0 }, "Expected stationary A pass.");
-        Check(Step(.55) is { StickY: 0, Sprint: false, PressInbound: false }, "Moved while tapping A.");
-        Check(Step(.58) is { StickY: 1, Sprint: true, PressInbound: false, TriggerAutoGreen: false },
-            "Waited for the clock instead of running on the first post-tap frame.");
-        Check(!Step(.75).PressInbound && !Step(1.5).PressInbound && Step(1.8).PressInbound, "Inbound retry cadence.");
+        Check(Step(0) is { Action: NbaAutopilotAction.Inbound, PressInbound: true, PressCallForPass: true, RepeatTap: true, TriggerAutoGreen: false, StickX: 0, StickY: 1, Sprint: true },
+            "Expected forward, sprint and A together on the first confirmed inbound.");
+        Check(Step(.05) is { StickY: 1, Sprint: true, PressInbound: false, PressCallForPass: false },
+            "Interrupted the sprint during the first A tap.");
+        Check(Step(.15) is { StickY: 1, Sprint: true, PressCallForPass: false, TriggerAutoGreen: false },
+            "Queued another pass during the return call.");
+        Check(!Step(.75).PressInbound && !Step(1.5).PressInbound && Step(2.2).PressInbound, "Inbound retry cadence.");
         Check(!Step(2.5).PressInbound && !Step(3.2).PressInbound, "Unbounded inbound taps.");
         var resume = planner.Decide(3.3, NbaAutopilotPhase.OurBall, false, 0, 23, null, []);
         Check(resume.StickY > 0 && !resume.PressInbound, "No return from inbound.");
         Check(planner.Decide(4.2, NbaAutopilotPhase.OurBall, false, 0, 22, null, []).StickY == 0, "Blind return did not expire.");
 
         planner = new NbaAutopilotPlanner();
-        Step(5);
-        Check(Step(5.16).PressInbound, "Held a confirmed inbound too long.");
+        Check(Step(5).PressInbound, "Held a confirmed inbound too long.");
         Check(Step(5.24) is { Sprint: true, StickY: 1, PressInbound: false }, "Delayed the initial sprint.");
         Check(planner.Decide(5.3, NbaAutopilotPhase.TheirBall, false, 0, 23, null, [])
             is { Sprint: false, StickY: 0 }, "Ran upcourt after an intercepted inbound.");
@@ -310,13 +310,12 @@ internal static class AutopilotChecks
         Check(Observe(2 * f, spectator).TapButton == 0 && Observe(3 * f, spectator).TapButton == 0,
             "Crowd triggered an inbound.");
         Clock(3 * f, .83, "24");
-        Check(Observe(3 * f, inbounder).TapButton == 0, "Must wait for the inbounder to settle.");
-        var pass = Observe(3 * f + f / 2, inbounder);
-        Check(pass is { TapButton: ControlId.A, X: 0, Y: 0, TriggerVisionAction: false, Active: true },
+        var pass = Observe(3 * f, inbounder);
+        Check(pass is { TapButton: ControlId.A, RepeatTap: true, X: 0, Y: 1, Sprint: true, TriggerVisionAction: false, Active: true },
             $"Expected an A tap from a baseline pose without a floor marker, got {pass}.");
-        Check(Observe(3 * f + 58 * f / 100, inbounder) is { Y: 1, Sprint: true, TapButton: 0 },
+        Check(Observe(3 * f + 8 * f / 100, inbounder) is { Y: 1, Sprint: true, TapButton: 0 },
             "Stale right-hand 24 blocked the inbound sprint.");
-        Check(Observe(3 * f + 7 * f / 10) is { Y: 1, Sprint: true, TapButton: 0 },
+        Check(Observe(3 * f + f / 5) is { Y: 1, Sprint: true, TapButton: 0 },
             "The disappearing baseline pose stopped the sprint.");
         Clock(4 * f, .07, "23");
         Check(Observe(4 * f, inbounder) is { TapButton: 0, Y: > 0 }, "Pass continued into live play.");

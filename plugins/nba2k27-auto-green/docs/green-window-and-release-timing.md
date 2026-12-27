@@ -1,5 +1,9 @@
 # Where Auto-Green aims when a defender closes out
 
+**Historical measurements.** These clips predate the physical fill update.
+Curve now measures the full distance from the meter foot to the rim. The
+93% crossing described below applies to the earlier predictor.
+
 Research note · December 25, 2026 · NBA 2K27 · Large Curve meter · Rhythm Shooting
 
 **A wide green area can hide a short finish.** Two consecutive shots in the same Theater game make the strongest case. With the same correction and zero injected jitter, the white fill came within 10.6 pixels of the rim on a Wide Open Excellent and 11.1 pixels on a Heavy Contest Early. On the second shot the green disappeared while the fill kept rising at almost the same speed.

@@ -204,21 +204,38 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         reason = "The meter could not be measured clearly. Timing held.";
         if (finish is not { InferredCap: false, Conflicting: false, CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
             f.StoppedPx < f.ClosestPx || !double.IsFinite(f.StoppedPx + f.CapWidthPx)) return null;
-        // The meter's outer edge is within about a pixel of the top.
-        double rim = .06 * f.CapWidthPx, retreat = f.StoppedPx - f.ClosestPx, settled = Math.Max(2.5, .14 * f.CapWidthPx);
-        bool isShort = f.ClosestPx > rim && retreat <= settled && f.Position is "short" or "unresolved" && !f.CapRetreat && f.Turn is not { Reliable: true };
-        bool past = f.Position == "reversed" && f.ClosestPx <= settled && retreat > settled;
-        if (!isShort && !past)
+        if (f.VerifiedTop)
         {
-            if (f.Position == "top" || f.ClosestPx <= rim) reason = "The fill reached the top. Nothing to change.";
+            reason = "The fill settled at the top. Nothing to change.";
             return null;
         }
+
+        double rim = .06 * f.CapWidthPx, retreat = f.StoppedPx - f.ClosestPx, settled = Math.Max(2.5, .14 * f.CapWidthPx);
+        bool reversal = f.CapRetreat || f.Turn is { Reliable: true } || f.FillRetreatPx >= settled ||
+            f.Fill is { Reliable: true, Position: "reversed" };
+        bool isShort = !reversal && f.ClosestPx > rim && retreat <= settled && f.Position is "short" or "unresolved";
+        bool past = f.Position == "reversed" && f.ClosestPx <= settled && retreat > settled;
+        double gap = isShort ? f.ClosestPx : retreat;
+
+        // A passing marker can leave the peak unresolved even with a stable tail.
+        // Only a manual review with an Early grade can use that tail for direction.
+        // Both readers already require multiple settled frames. Reject contradictory
+        // turns and take the smaller gap to avoid amplifying alignment error.
+        if (!isShort && !past && !reversal && timing is ("early" or "slightlyEarly") &&
+            f.Position == "unresolved" && !f.DiscontinuousRise &&
+            f.Fill is { VisibleSamples: >= 6, SettledGapPx: { } end, Position: "short" or "unresolved" } &&
+            Math.Abs(f.StoppedPx - end) <= NbaMeterFinish.EdgeTolerance(f.CapWidthPx) &&
+            Math.Min(f.StoppedPx, end) > settled)
+        {
+            gap = Math.Min(f.StoppedPx, end);
+            isShort = true;
+        }
+        if (!isShort && !past) return null;
         if (isShort ? timing is "late" or "slightlyLate" : timing is "early" or "slightlyEarly")
         {
             reason = "The measured finish and the game’s grade disagree. Timing held.";
             return null;
         }
-        double gap = isShort ? f.ClosestPx : retreat;
         double? riseSpeed = f.FillSpeedPxPerMs ?? f.ApproachSpeedPxPerMs;
         double? retSpeed = f.RetractionSpeedPxPerMs;
         bool useRetraction = !isShort && retSpeed is > 0 && (riseSpeed is not > 0 || retSpeed.Value >= 0.6 * riseSpeed.Value);

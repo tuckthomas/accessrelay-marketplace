@@ -25,30 +25,21 @@ internal sealed partial class NbaMeterDetector
         if (bar < 5 || !double.IsFinite(bar)) return default;
         int depth = Math.Clamp((int)Math.Ceiling(1.75 * bar), 10, 96);
         Span<byte> rows = stackalloc byte[depth + 1];
-        const byte strip = 1, mask = 2, uncertain = 3;
+        const byte strip = 1, mask = 2;
         for (int d = 0; d <= depth; d++)
         {
-            double cx = x - ny * d, cy = y + nx * d;
-            if (shape is { } arc)
-            {
-                // Every row is a vertical pixel of travel, sampled across
-                // the actual tangent at that point on the curved channel.
-                cy = arc.Rim + d;
-                cx = arc.Center(cy);
-                double slope = arc.Tangent(cy);
-                nx = 1 / Math.Sqrt(1 + slope * slope);
-                ny = -slope * nx;
-            }
-            var left = Pixel(pixels, width, height, stride, cx - .40 * bar * nx, cy - .40 * bar * ny);
-            var right = Pixel(pixels, width, height, stride, cx + .40 * bar * nx, cy + .40 * bar * ny);
+            var (cx, cy, ux, uy) = TipRow(shape, x, y, nx, ny, d);
+            var left = Pixel(pixels, width, height, stride, cx - .40 * bar * ux, cy - .40 * bar * uy);
+            var right = Pixel(pixels, width, height, stride, cx + .40 * bar * ux, cy + .40 * bar * uy);
             int bright = 0;
             for (int k = -1; k <= 1; k++)
             {
-                var v = Pixel(pixels, width, height, stride, cx + k * .11 * bar * nx, cy + k * .11 * bar * ny);
+                var v = Pixel(pixels, width, height, stride, cx + k * .11 * bar * ux, cy + k * .11 * bar * uy);
                 if (White(v)) bright++;
             }
-            rows[d] = bright < 2 ? (byte)0 : White(left) && White(right) ? mask :
-                !White(left) && !White(right) ? strip : uncertain;
+            // Even one white shoulder rules out a narrow strip. At an angle the
+            // marker's leading and trailing rows often hit only one rail.
+            rows[d] = bright < 2 ? (byte)0 : White(left) || White(right) ? mask : strip;
         }
         int first = -1, support = 0, above = 0, lastMask = -1;
         for (int d = depth; d >= 0; d--)
@@ -65,11 +56,14 @@ internal sealed partial class NbaMeterDetector
                 continue;
             }
             if (rows[d] != strip) continue;
+            // Never extend the connected run to a lone bright pixel above a
+            // dark border, even when the border fits the normal gap tolerance.
+            if ((d == depth || rows[d + 1] != strip) && (d == 0 || rows[d - 1] != strip)) continue;
             if (first < 0 && d < 1.18 * bar) return default;
             if (first >= 0 && first - d > (lastMask >= d && lastMask < first ? .65 * bar : 2)) break;
+            above = first == d + 1 ? above + 1 : 1;
             first = d;
             support++;
-            above++;
         }
         if (lastMask >= 0 && (above < 2 || first >= lastMask))
         {

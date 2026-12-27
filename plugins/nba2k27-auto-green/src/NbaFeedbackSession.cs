@@ -825,6 +825,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         fillErrorPx = calculation?.GapPx,
         fillTravelMs = calculation?.TravelMs, calculatedFillDeltaMs = calculation?.CalculatedDeltaMs,
         peakSplitRows = finish?.PeakSplitRows, settledSolidRows = finish?.SettledSolidRows, capRetreat = finish?.CapRetreat,
+        capContactSamples = finish?.CapContactSamples, settledCapContacts = finish?.SettledCapContacts,
         openingProgress = opening?.OpeningProgress, strokeProgress = finish?.StrokeShell?.Progress,
         savedCorrectionBeforeMs = savedTiming, sessionOffsetMs = receipt.CorrectionMs - savedTiming,
         baseOffsetMs = savedTiming, lobbyLatencyBiasMs, lobbySyncApplied = adjustmentMethod == "lobbyLatencySync",

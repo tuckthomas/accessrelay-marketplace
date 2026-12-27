@@ -64,7 +64,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             initial.Rebound,
             initial.AttemptSteals,
             initial.ShotSelection,
-            initial.Creation);
+            initial.Creation,
+            initial.CallForPassIntervalSeconds);
         if (performance != null) _planner.Creation.Performance = performance;
     }
 
@@ -156,7 +157,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
         bool online, rematch, allDone;
         NbaAutopilotPhase phase;
         double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
-        bool hudMine, inboundWindow;
+        bool inboundWindow;
         int? clock;
         int midDone, midTarget, threeDone, threeTarget;
         double scale;
@@ -166,7 +167,6 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             rematch = _rematchVisible;
             allDone = _planner.AllGoalsFinished;
             phase = _tracker.Phase;
-            hudMine = _tracker.Mine;
             inboundWindow = _tracker.InboundWindow(seconds);
             clock = _tracker.Clock;
             midDone = _planner.MidRangeDone;
@@ -248,6 +248,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
         // The player at the baseline is behind the scoreboard. On a made opponent basket
         // the right-hand clock holds 24 until the inbound, then the left clock starts.
         var myPose = !defend && full ? _defense.ObserveSubject(scene, marker, clock == 24) : null;
+        // A catch can be visible before the camera brings the rim back into view.
+        if (myPose is not null) ballHandSignal = _ball.Detect(scene, myPose);
         static bool AtBaseline(VisionPersonPose p) => p.Confidence >= .35 && p.Bounds.Top > .58 &&
             p.Bounds.Left + p.Bounds.Width / 2 is > .26 and < .74 &&
             p.Bounds.Top + p.Bounds.Height > .84 && p.Bounds.Height >= .13;
@@ -274,7 +276,6 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                             _recentRawDists.Dequeue();
                     }
                 }
-                if (myPose is not null) ballHandSignal = _ball.Detect(scene, myPose);
             }
 
             foreach (var p in people)
@@ -298,7 +299,16 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             _lastPosition = me;
             _lastMarker = marker;
             double projectionError = !marker.HasValue ? 1.6 : _hoopSeen == seconds ? .6 : 1.2;
-            decision = _planner.Decide(seconds, phase, hudMine, ballHandSignal, clock, me, others, rematch, inbound, movement, cue,
+            // A HUD update can arrive while the pose was being processed.
+            if (_tracker.Phase != phase || _tracker.Clock != clock)
+            {
+                phase = _tracker.Phase;
+                clock = _tracker.Clock;
+                inboundWindow = _tracker.InboundWindow(seconds);
+                inbound &= inboundWindow;
+            }
+            if (_hand != 0) _tracker.ObserveBallInHand();
+            decision = _planner.Decide(seconds, phase, _tracker.Mine, ballHandSignal, clock, me, others, rematch, inbound, movement, cue,
                 moves: _tracker.Mine ? _feedback : _feedback with { DribblesAvailable = false, QuickStopAvailable = false },
                 projectionError: projectionError, inboundWindow: inboundWindow);
             bool valid = !cameraCut && !_onlineDetected && !_planner.AllGoalsFinished && !inbound &&
@@ -352,7 +362,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             TapDurationMs: decision.PressInbound ? NbaAutopilotPlanner.InboundTapMs : 70,
             TriggerVisionAction: decision.TriggerAutoGreen,
             StopRequired: false,
-            OfflineEligible: true) { Sprint = decision.Sprint };
+            OfflineEligible: true) { Sprint = decision.Sprint, RepeatTap = decision.RepeatTap };
 
     private VisionAutopilotDecision Record(string reason, string action, string goal, VisionAutopilotDecision decision)
     {
@@ -404,6 +414,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                 defenseMode = _state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
                 autoRematch = _state.AutoRematch,
                 dontPass = _state.DontPass,
+                callForPassIntervalSeconds = _state.CallForPassIntervalSeconds,
                 rebound = _state.Rebound,
                 attemptSteals = _state.AttemptSteals,
                 distanceScale = Math.Round(_distanceScale, 3),
