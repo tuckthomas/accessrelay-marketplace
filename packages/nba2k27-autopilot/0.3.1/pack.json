@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.3.1",
+  "name": "Autopilot",
+  "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green and Quick Stop. Install Dribble Moves 2.0.2 for crossovers, escapes and counters.",
+  "license": "0BSD",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 28
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 135168,
+      "sha256": "9eaba25af744ef27ce6af19130d80db93ff291cc651a543b52fb0daad3dedcfc"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 700,
+      "sha256": "9f56e1e26ff1af9082c5d82ebd787bdab9dfc860f7da841dfae1d77b65628ac3"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 113,
+      "sha256": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 2838,
+      "sha256": "30a9300703e119cccc110c262bb048846aa917b22dc03dbc6c3f68fe6bdef20c"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 13294,
+      "sha256": "b5a345e2a26c30b45914cfd3c66dda16330be6ad993fb4cd3cd6c3af2f257235"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 3350,
+      "sha256": "a836b6aeb71720e66acf78648830c6be748d9df45ea64b9f1f16e01b0c637745"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -2,13 +2,14 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>accessrelay.dribble</AssemblyName>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <HostSdkRoot Condition="'$(HostSdkRoot)' == ''">$(MSBuildProjectDirectory)/../../../AccessRelayStudio-Source</HostSdkRoot>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="dribble-moves/moves.json;dribble-moves/*.lua" LogicalName="Dribble.%(Filename)%(Extension)" />
     <Compile Include="src/*.cs" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <InternalsVisibleTo Include="AccessRelay.PluginVerification" />

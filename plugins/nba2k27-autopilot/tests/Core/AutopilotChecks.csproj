@@ -7,7 +7,11 @@
     <Nullable>enable</Nullable>
     <HostSdkRoot Condition="'$(HostSdkRoot)' == ''">$(MSBuildProjectDirectory)/../../../../../AccessRelayStudio-Source</HostSdkRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(BaselineSource)' != ''">
+    <DefineConstants>$(DefineConstants);COMPARE_BASELINE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Condition="'$(BaselineSource)' != ''" Include="$(BaselineSource)" Link="Baseline.cs" />
     <ProjectReference Include="../../accessrelay.nba2k27-autopilot.csproj" />
     <ProjectReference Include="../../../nba2k27-lockdown-defender/accessrelay.nba2k27-lockdown-defender.csproj" Aliases="defender" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />

@@ -1,45 +1,62 @@
 import {
-  React, Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText,
+  React, Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText, Toggle,
   useEffect, useState, type VisionWorkspaceProps,
 } from './host.js';
+import { ShotCreation, creationDefaults } from './ShotCreation.js';
 import { pluginStyles } from './pluginStyles.js';
 
 const id = 'nba2k27-autopilot';
 
 type AutopilotSettings = {
+  creation: typeof creationDefaults;
+  shotSelection: 'midRangeOnly' | 'threePointOnly' | 'sequential';
   midRangeDone: number;
   threePointDone: number;
   midRangeTarget: number;
   threePointTarget: number;
   defenseMode: 'sagZone' | 'ballHandler';
   autoRematch: boolean;
+  dontPass: boolean;
+  rebound: boolean;
+  attemptSteals: boolean;
 };
 
 const defaults: AutopilotSettings = {
+  creation: creationDefaults,
+  shotSelection: 'midRangeOnly',
   midRangeDone: 0,
   threePointDone: 0,
   midRangeTarget: 600,
   threePointTarget: 600,
   defenseMode: 'sagZone',
   autoRematch: true,
+  dontPass: true,
+  rebound: true,
+  attemptSteals: false,
 };
 
 function parseState(raw: any): AutopilotSettings | null {
   if (!raw || typeof raw !== 'object') return null;
   return {
+    creation: { ...creationDefaults, ...raw.creation },
+    shotSelection: raw.shotSelection === 'threePointOnly' || raw.shotSelection === 'midRangeOnly' ? raw.shotSelection : 'sequential',
     midRangeDone: Math.max(0, Number(raw.midRangeDone) || 0),
     threePointDone: Math.max(0, Number(raw.threePointDone) || 0),
     midRangeTarget: Math.max(1, Number(raw.midRangeTarget) || 600),
     threePointTarget: Math.max(1, Number(raw.threePointTarget) || 600),
     defenseMode: raw.defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone',
     autoRematch: raw.autoRematch !== false,
+    dontPass: raw.dontPass !== false,
+    rebound: raw.rebound !== false,
+    attemptSteals: raw.attemptSteals === true,
   };
 }
 
-export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspaceProps) {
+export function Nba2k27AutopilotWorkspace({ status, command, controller }: VisionWorkspaceProps) {
   const [settings, setSettings] = useState<AutopilotSettings>(defaults);
   const [offlineConfirmed, setOfflineConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const live = status?.autopilot;
@@ -48,6 +65,7 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
   const running = !!status?.session?.running;
   const connected = !!status?.controllerConnection?.connected;
   const armed = !!status?.output?.armed;
+  const locked = active || busy || loading;
 
   const midDone = details ? Math.max(0, Number(details.midRangeDone) || 0) : settings.midRangeDone;
   const threeDone = details ? Math.max(0, Number(details.threePointDone) || 0) : settings.threePointDone;
@@ -56,14 +74,16 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     command('autopilotState', { id })
       .then(result => {
         const parsed = parseState(result?.state);
         if (!cancelled && parsed) setSettings(parsed);
       })
-      .catch(() => { /* Older Studio hosts do not expose autopilotState yet. */ });
+      .catch(reason => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [command]);
+  }, [command, controller?.state?.activeProfile?.id]);
 
   useEffect(() => {
     if (!details) return;
@@ -76,15 +96,19 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
   }, [details?.midRangeDone, details?.threePointDone]);
 
   async function save(patch: Partial<AutopilotSettings>) {
-    const next = { ...settings, ...patch };
-    setSettings(next);
+    const previous = settings;
+    setSettings({ ...previous, ...patch });
+    setBusy(true);
     setError('');
     try {
-      const result = await command('autopilotConfigure', { id, settings: next });
+      const result = await command('autopilotConfigure', { id, settings: patch });
       const parsed = parseState(result?.state);
       if (parsed) setSettings(parsed);
     } catch (reason) {
+      setSettings(previous);
       setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -105,7 +129,7 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
     <style>{pluginStyles}</style>
     <Card
       title="Live Autopilot (offline only)"
-      description="Hands-free movement, pass calls, and Auto-Green shot trigger for offline Street Kings. Any manual controller input or F9 stops immediately."
+      description="Hands-free movement, defense, and Auto-Green shot timing for offline Street Kings. Any manual controller input or F9 stops immediately."
     >
       <div className="stack">
         <label className="check-row">
@@ -120,10 +144,10 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
           <Button
             variant={active ? 'danger' : 'primary'}
             active={active}
-            disabled={!active && (busy || !running || !connected || !offlineConfirmed)}
+            disabled={!active && (busy || loading || !running || !connected || !offlineConfirmed)}
             onClick={() => void run('autopilotSet', active
               ? { id, enabled: false }
-              : { id, enabled: true, offlineConfirmed, settings })}
+              : { id, enabled: true, offlineConfirmed })}
           >
             {active ? 'Stop Autopilot' : 'Start Autopilot'}
           </Button>
@@ -147,12 +171,30 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
             {details.clock != null && <Badge tone="neutral">{'SC ' + details.clock}</Badge>}
           </div>
         )}
+        {details?.actionNotice && <Notice tone="info">{String(details.actionNotice)}</Notice>}
         {!armed && (
           <Notice tone="info">
-            Auto-Green is not armed. Autopilot can still move and call for passes; arm Auto-Green in its workspace to enable automatic shot releases.
+            Auto-Green is not armed. Arm Auto-Green to enable automatic shot releases. Autopilot can still move and defend.
           </Notice>
         )}
         {error && <Notice tone="danger">{error}</Notice>}
+      </div>
+    </Card>
+
+    <ShotCreation key={controller?.state?.activeProfile?.id} value={settings.creation} locked={locked}
+      save={creation => void save({ creation })} />
+
+    <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
+      <div className="stack">
+        <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
+          description="Skip calls for the ball to avoid passing it away. Required inbound passes still run."
+          onChange={dontPass => void save({ dontPass })} />
+        <Toggle label="Rebound" checked={settings.rebound} disabled={locked}
+          description="Move toward the basket on an opponent’s shot and jump when close enough."
+          onChange={rebound => void save({ rebound })} />
+        <Toggle label="Attempt steals" checked={settings.attemptSteals} disabled={locked}
+          description="Reach for the ball when the handler is within reach. This can cause fouls."
+          onChange={attemptSteals => void save({ attemptSteals })} />
       </div>
     </Card>
 
@@ -161,25 +203,33 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
       description="Progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal."
     >
       <div className="stack">
+        <Field label="Shot selection" hint="Single goals stop at the target. Sequential goals finish mid-range first, then threes.">
+          <Select value={settings.shotSelection} disabled={locked}
+            onValueChange={shotSelection => void save({ shotSelection: shotSelection as AutopilotSettings['shotSelection'] })}>
+            <SelectOption value="midRangeOnly">Mid-range only</SelectOption>
+            <SelectOption value="threePointOnly">Three-point only</SelectOption>
+            <SelectOption value="sequential">Sequential goals</SelectOption>
+          </Select>
+        </Field>
         <MetricGrid columns={2}>
-          <MetricTile label="Goal 1 · Mid-Range" value={midDone} unit={'/ ' + midTarget} detail="Outside the key and inside the arc. Target 12–20 ft.">
+          <MetricTile label="Mid-range" value={midDone} unit={'/ ' + midTarget} detail="Outside the key and inside the arc.">
             <Meter value={midDone} max={midTarget} label="Mid-range progress" />
           </MetricTile>
-          <MetricTile label="Goal 2 · 3-Point" value={threeDone} unit={'/ ' + threeTarget} detail="Safe band: 24.5–27.5 ft">
+          <MetricTile label="Three-point" value={threeDone} unit={'/ ' + threeTarget} detail="Beyond the arc or the corner line.">
             <Meter value={threeDone} max={threeTarget} label="Three-point progress" />
           </MetricTile>
         </MetricGrid>
         <div className="row">
-          <Button disabled={busy || active} onClick={() => void run('autopilotResetProgress', { id, scope: 'midRange' })}>Reset mid-range</Button>
-          <Button disabled={busy || active} onClick={() => void run('autopilotResetProgress', { id, scope: 'threePoint' })}>Reset 3-point</Button>
-          <Button disabled={busy || active} onClick={() => void run('autopilotResetProgress', { id, scope: 'all' })}>Reset both</Button>
+          <Button disabled={locked} onClick={() => void run('autopilotResetProgress', { id, scope: 'midRange' })}>Reset mid-range</Button>
+          <Button disabled={locked} onClick={() => void run('autopilotResetProgress', { id, scope: 'threePoint' })}>Reset 3-point</Button>
+          <Button disabled={locked} onClick={() => void run('autopilotResetProgress', { id, scope: 'all' })}>Reset both</Button>
         </div>
         <Field label="Mid-range target makes">
           <Input
             type="number"
             min={1}
             max={10000}
-            disabled={active}
+            disabled={loading || active}
             value={settings.midRangeTarget}
             onChange={event => void save({ midRangeTarget: Math.max(1, Number(event.target.value) || 600) })}
           />
@@ -189,7 +239,7 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
             type="number"
             min={1}
             max={10000}
-            disabled={active}
+            disabled={loading || active}
             value={settings.threePointTarget}
             onChange={event => void save({ threePointTarget: Math.max(1, Number(event.target.value) || 600) })}
           />
@@ -200,21 +250,15 @@ export function Nba2k27AutopilotWorkspace({ status, command }: VisionWorkspacePr
         >
           <Select
             value={settings.defenseMode}
-            disabled={active}
+            disabled={locked}
             onValueChange={defenseMode => void save({ defenseMode: defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone' })}
           >
             <SelectOption value="sagZone">Sag / paint zone (fastest possessions)</SelectOption>
             <SelectOption value="ballHandler">Shade opponent ball-handler</SelectOption>
           </Select>
         </Field>
-        <label className="check-row">
-          <Checkbox
-            checked={settings.autoRematch}
-            disabled={active}
-            onChange={event => void save({ autoRematch: event.target.checked })}
-          />
-          Advance post-game rematch prompts automatically
-        </label>
+        <Toggle label="Advance post-game rematch prompts automatically" checked={settings.autoRematch}
+          disabled={locked} onChange={autoRematch => void save({ autoRematch })} />
         <StatusText>
           Required add-ons installed automatically via Marketplace prerequisites:
         </StatusText>

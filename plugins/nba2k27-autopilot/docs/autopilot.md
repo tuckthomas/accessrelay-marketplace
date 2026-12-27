@@ -1,7 +1,14 @@
 # Autopilot: Offline Shooting Goals
 
-Autopilot is a standalone NBA 2K27 add-on (`nba2k27-autopilot`) for farming sequential shooting goals
-in offline modes (default: **600 mid-range makes → 600 three-point makes** in Street Kings).
+Autopilot supports three shooting modes in offline Street Kings. New progress files start with **Mid-range only**. Existing progress files without a saved selection retain **Sequential goals**. Each counter starts with a target of 600 makes.
+
+| Shot selection | Eligible attempts | Stop condition |
+| --- | --- | --- |
+| Mid-range only | Balanced jumpers outside the key and inside the arc and corner lines | Mid-range target reached |
+| Three-point only | Balanced shots beyond the arc or corner line | Three-point target reached |
+| Sequential goals | Mid-range first, then threes | Both targets reached |
+
+Change **Shot selection** while Autopilot is stopped. Both counters survive mode changes. An expiring clock can relax the separation requirement, but the selected zone still applies. The planner reports rejected releases through `planningErrors` and `lastPlanningError`.
 
 ## Prerequisites
 
@@ -12,16 +19,16 @@ in dependency order first:
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
 
-Autopilot 0.3.0 requires Studio runtime contract 27 and Lockdown Defender 0.3.0. Update both add-ons before starting a session. If the movement provider is missing or outdated, starting the session reports the required update.
+Autopilot 0.3.1 requires Studio runtime contract 28 and Lockdown Defender 0.3.0. Update both add-ons before starting a session. If the movement provider is missing or outdated, starting the session reports the required update.
 
-Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession or a clock reset clears motion history. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
+Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 
 ## How it works
 
 | File | Job |
 | --- | --- |
 | Studio `Core/GoalEngine.cs` | Picks the best option for the highest unfinished goal (`AcrossGames = true`). Knows no game. |
-| Studio `Core/VisionAutopilot.cs` | Contract 27 hands-free Autopilot host state machine, physical-input kill-switch, staleness expiry, offline gate, and virtual trigger handoff. |
+| Studio `Core/VisionAutopilot.cs` | Contract 28 hands-free Autopilot host state machine, physical-input kill-switch, staleness expiry, offline gate, and virtual trigger handoff. |
 | Studio `Vision/VisionHudOcrWorker.cs` | Low-priority ~2 Hz HUD OCR worker that yields immediately to live shots and post-shot feedback OCR. |
 | Studio `Core/ControllerActionResolver.cs` | Exposes `IControllerPoseProvider` / `IControllerPoseSignal` for live pose observations. |
 | `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
@@ -32,16 +39,43 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
 
+## Shot creation
+
+Install **Dribble Moves 2.0.2** to enable individual dribbles. Without that optional add-on, Autopilot explains the missing actions and continues to position for legal pull-ups. Quick Stop and Auto-Green remain independent.
+
+The nine switches and seven numeric inputs under **Shot creation** are saved with the active controller profile. The two preferred distance fields guide route scoring. The shot selection and court boundaries always take precedence. Goal counters survive switching controller profiles.
+
+- Studio prepares each installed Lua action before polling begins. The active profile supplies its timing. The observed hand and requested direction apply only to that request.
+- During offense, Lockdown Defender identifies the controlled player. Shared court projection places the other visible bodies on the floor. Only the defensive phase requests steering from Lockdown Defender.
+- A fresh capture renews a running move. Losing possession or tracking, a camera cut, manual input, stale video, online detection or a stop cancels the move. Completion releases the sticks and triggers before another observation can authorize a shot.
+- The profile records observed separation changes and qualifying open landings by goal, move and starting hand. At least 12 measured landings are required before an action can receive a score bonus of up to 0.4. Only candidates that passed the zone, lane, move and clock checks receive a bonus. A landing is separate from a confirmed make.
+
+### Replay verification
+
+Run the Windows validation executable with `--actions` to check both hands against the actual installed-action definitions. `--replay-game <runtimeRoot> <modelsDir> <mp4> <fromSec> <lengthSec> <outputJson>` produces a summary and a companion `.trace.json` at 12 pose samples and two HUD reads per second. Controller output stays in memory.
+
+Run `tests/Core/Compare-Planners.ps1 -Trace <trace.json> -Output <comparison.jsonl> -BaselinePlanner <previous-NbaShootingGoals.cs>` to feed the same observations to both planners. The comparison counts planner requests before the live two-frame confirmation. A reversal requires two consecutive stick magnitudes over 0.2 with a direction change greater than 120 degrees. A repeated destination means the first goals are less than one foot apart across consecutive possessions. The nearest observed body supplies the gap. Unknown hands and missing turnover or qualifying-make labels remain unscored.
+
+## Gameplay switches
+
+Change these settings while Autopilot is stopped. Studio saves each change for the next run.
+
+| Switch | Default | Behavior |
+| --- | --- | --- |
+| Don't pass | On | Suppress calls for the ball during play. The A button can pass the ball away if the player catches it before the next possession read. Mandatory inbounds and rematch prompts remain available. |
+| Rebound | On | After a raised ball leaves a wrist, approach the basket and attempt one Y jump within eight feet. A catch, clock reset or loss of tracking cancels the attempt. |
+| Attempt steals | Off | Tap X after two nearby low-dribble observations. Allow at least 2.5 seconds between attempts to limit reaching fouls. |
+
 ## Street Kings tracking and possession
 
 Street Kings players wear street clothes, so uniform color splits are unreliable. Autopilot uses appearance only for individual identification. Team possession comes from the HUD.
 
 - **Controlled player** — The stamina bar and adjacent star identify the player. Lockdown Defender learns appearance from three unambiguous marker and pose matches. During an obstruction it compares shirt and shorts colors, size and motion. Ambiguous matches are rejected. A pose alone cannot train the appearance model or authorize a shot.
-- **Transition** — A confirmed inbound holds the stick centered for the pass. A running offensive clock allows a short return sprint. When the player is deep in the backcourt, RT and a forward stick can accompany a pass call. The planner limits calls to one per second and stops calling when possession is detected. A lost backcourt position can support up to 650 ms of forward movement. The controller freshness and manual override rules still apply.
-- **Offensive zones** — The key and its boundary are post territory. Mid-range begins outside the key and includes the three-point line. Three-point territory begins beyond the arc or corner line. Movement routes around a three-foot lane margin and accounts for approach speed. The live zone badge reports position independently of the current goal.
+- **Transition** — A confirmed inbound holds the stick centered for the pass. After the inbound pass, the first offensive clock reading allows a short return sprint, including at 24. With Don’t pass off, RT and a forward stick can accompany a pass call in the backcourt. The planner limits calls to one per second and stops calling when possession is detected. A lost backcourt position can support up to 650 ms of forward movement. The controller freshness and manual override rules still apply.
+- **Offensive zones** — The key and its boundary are post territory. Mid-range begins outside the key and includes the three-point line. Three-point territory begins beyond the arc or corner line. Approach speed and projection uncertainty determine the required clearance. The live zone badge reports position independently of the current goal.
 - **Possession:** tracked by which side the shot clock sits on (`NbaAutopilotHudRead`).
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
-- **Spacing on offense:** treats all other players as obstacles (4 ft clearance) so spacing stays clean even without team labels.
+- **Spacing on offense** - The planner checks the player’s feet and projected stop before comparing routes. It estimates who is defending from repeated observations and treats every other body as traffic. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
 - **Defense (`TheirBall`):** supports two modes — **Sag / paint zone** (default: drift to `(0, 10)` for fast possessions and zero teammate confusion) and **Guard ball-handler** (shade the opponent holding the ball).
 
 ## Tracking and shot rules in 0.2.1
@@ -49,7 +83,7 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - The floor bar locates the controlled player independently of pose detection. On defense, when the teal end of the bar disappears, the tracker can match the remaining gold strip to the star beside the name. It does not require readable text. A matching pose can bridge a brief gap. A change of possession clears the previous defensive position.
 - When the player becomes visible before the basket during a camera turn, Autopilot tracks the marker on screen and keeps the stick centered until the basket returns. The shot feedback banner is excluded from rim detection. Defensive projections more than about five feet outside the court are discarded.
 - On a camera switch the stick stays centered while the view settles. Upcourt movement depends on the projected player position. Targets remain inside the sidelines.
-- After a basket, the right clock can remain at 24 while the inbounder stands behind the scoreboard. When the floor marker disappears and a baseline pose is visible, the planner centers the stick and taps A. One retry is allowed. A running offensive clock ends the inbound sequence.
+- After a basket, the right clock can remain at 24 while the inbounder stands behind the scoreboard. When the floor marker disappears and a baseline pose is visible, the planner centers the stick and taps A. One retry is allowed. A switch to the offensive clock ends the inbound sequence.
 - The key extends eight feet on each side of the basket through the free-throw line, 13.75 feet from the rim. Midrange aims outside that rectangle with extra clearance and inside the three-point line. The planner checks the position twice before requesting a shot.
 - A post badge vetoes midrange credit. An ambiguous two needs a matching shot position. Distance alone can exclude the entire key only beyond the distance to its farthest corner.
 - Replay rows include the current floor marker in normalized screen coordinates (`markerX`, `markerY`) and the projected position in feet (`across`, `outFt`), the offensive zone and RT sprint request. Missing values are null. A visible marker can lack a court position during a camera turn. A stationary clock, an inbound and a lost marker are separate conditions.
@@ -63,7 +97,7 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - [x] **Street Kings defense without team uniform or matchup arrow requirements** (`SagZone` default + `BallHandler` option).
 - [x] **Post-game rematch prompt parser** (`PLAY AGAIN` / `REMATCH` / `CONTINUE` / `NEXT`).
 - [x] **Atomic progress persistence** (`NbaAutopilotProgressStore`).
-- [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 27).
+- [x] **Live hands-free Studio autopilot host contract** (unattended `LeftX`/`LeftY`, discrete `A` taps, virtual Auto-Green trigger handoff, physical-input kill-switch, offline-mode gate, runtime contract 28).
 - [x] **Live periodic ~2 Hz HUD OCR loop** (`VisionHudOcrWorker` + atomic multi-crop slicing, yielding immediately to live shot-meter decisions and feedback OCR).
 - [x] **End-to-end `nba2k27-autopilot` `0.2.0` live wiring & persisted UI** (`IVisionAutopilotPlugin` / `IVisionAutopilotSession`, online venue safety stop, persisted settings/counts, live Start/Stop and reset controls).
 - [x] **Floor-distance calibration & supervised Street Kings validation** (pitch-invariant `NbaCourtView` + live 1-shot banner distance self-calibration + graffiti-safe `NbaStaminaBar`; validated across Theater, MyCOURT, and Street Kings recordings).

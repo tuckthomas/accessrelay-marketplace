@@ -16,6 +16,7 @@ export let MetricTile: GameUiHost['ui']['MetricTile'];
 export let Notice: GameUiHost['ui']['Notice'];
 export let Select: GameUiHost['ui']['Select'];
 export let SelectOption: GameUiHost['ui']['SelectOption'];
+export let Toggle: GameUiHost['ui']['Toggle'];
 export let StatusText: GameUiHost['ui']['StatusText'];
 
 export function bindHost(host: GameUiHost) {
@@ -23,6 +24,6 @@ export function bindHost(host: GameUiHost) {
   React = host.React;
   ({ useState, useEffect } = host.React);
   ({
-    Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText,
+    Badge, Button, Card, Checkbox, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText, Toggle,
   } = host.ui);
 }

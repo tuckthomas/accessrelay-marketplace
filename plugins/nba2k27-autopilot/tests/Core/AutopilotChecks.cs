@@ -12,12 +12,21 @@ internal static class AutopilotChecks
 
     private static readonly IVisionMovementPlugin Lockdown = (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null));
 
-    public static void Main()
+    public static void Main(string[] args)
     {
+        if (args is ["--trace", var input, var output])
+        {
+            PossessionReplay.Run(input, output);
+            return;
+        }
+        ActionChecks.Run(Lockdown);
+        ShotCreationChecks.Run();
         GoalTransition();
         ShotZones();
         OffensiveRoutes();
         TransitionSprint();
+        GameplaySwitches();
+        DefensiveCues();
         Inbound();
         MarkerTracking();
         DefensiveNameplate();
@@ -68,7 +77,7 @@ internal static class AutopilotChecks
 
     private static void PossessionFusionAndPassCalls()
     {
-        var planner = new NbaAutopilotPlanner();
+        var planner = new NbaAutopilotPlanner(dontPass: false);
         planner.Decide(0, NbaAutopilotPhase.OurBall, false, 0, 20, new(0, 35), []);
 
         // Without HUD Mine or BallHandSignal -> GetOpen with paced A pass calls.
@@ -80,7 +89,7 @@ internal static class AutopilotChecks
         Check(call3.PressCallForPass, "Pass call did not resume after >= 1.0 s.");
 
         // BallHandSignal != 0 triggers possession immediately even while HUD Mine is still false.
-        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 19.5), []);
+        var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 15), []);
         Check(shoot is { Action: NbaAutopilotAction.SettleAndShoot, TriggerAutoGreen: true },
             $"BallHandSignal failed to fuse possession: {shoot}.");
     }
@@ -148,7 +157,7 @@ internal static class AutopilotChecks
 
     private static void TransitionSprint()
     {
-        var planner = new NbaAutopilotPlanner();
+        var planner = new NbaAutopilotPlanner(dontPass: false);
         NbaAutopilotDecision Run(double s, CourtPoint? me, bool mine = false, int clock = 22) =>
             planner.Decide(s, NbaAutopilotPhase.OurBall, mine, 0, clock, me, []);
         CourtPoint back = new(8, 60);
@@ -160,9 +169,87 @@ internal static class AutopilotChecks
         Check(!Run(2, null, clock: 24).Sprint && !Run(2.1, null).Sprint, "Sprint crossed clock reset.");
         Check(!Run(2.4, new(0, 19)).Sprint, "Sprinted into the shot.");
         Run(3, new(0, 30), true);
-        Check(Run(3.25, new(0, 24), true) is { StickY: < 0, Sprint: false, TriggerAutoGreen: false },
-            "Failed to brake before a running shot into the key.");
-        Check(!Run(4, new(0, 17), true).TriggerAutoGreen, "Insufficient stopping clearance.");
+        Check(Run(3.25, new(0, 24), true) is { StickY: 0, Sprint: false, TriggerAutoGreen: false },
+            "Reversed instead of coasting into an open pull-up.");
+        Check(Run(4, new(0, 17), true).TriggerAutoGreen, "Rejected a balanced open jumper at 17 feet.");
+    }
+
+    private static void GameplaySwitches()
+    {
+        var planner = new NbaAutopilotPlanner();
+        NbaAutopilotDecision Attack(double t, int clock, CourtPoint? at, int hand = 0) =>
+            planner.Decide(t, NbaAutopilotPhase.OurBall, false, hand, clock, at, []);
+        planner.Decide(0, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
+        var inbound = planner.Decide(.5, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
+        Check(NbaLiveAutopilotSession.ToOutput("", inbound).TapButton == ControlId.A, "Mandatory inbound blocked.");
+        Check(Attack(.7, 24, new(10, 65)) is { Sprint: true, StickY: > 0, PressCallForPass: false },
+            "Waited for the clock to count down after an inbound.");
+        Check(Attack(1.6, 23, new(6, 60)) is { Sprint: true, PressCallForPass: false }, "Backcourt pass.");
+        Check(!Attack(1.7, 23, null).PressCallForPass, "Blind pass.");
+        Check(!Attack(3, 21, new(0, 19.5)).PressCallForPass, "Get-open pass.");
+        Check(Attack(3.1, 21, new(0, 19.5), 1).TriggerAutoGreen &&
+              Attack(3.3, 21, new(0, 19.5)).TriggerAutoGreen, "Brief wrist occlusion interrupted the shot.");
+        Check(!Attack(3.8, 20, new(0, 19.5)).TriggerAutoGreen, "Ball ownership did not expire.");
+
+        var actions = new NbaAutopilotPlanner(attemptSteals: true);
+        NbaAutopilotDecision Guard(double t, DefensiveCue cue, double depth = 6, int clock = 16) =>
+            actions.Decide(t, NbaAutopilotPhase.TheirBall, false, 0, clock, new(0, depth), [],
+                movement: new("Tracking", .2, .65, true), cue: cue);
+        Check(Guard(1, DefensiveCue.None, 52, 24).Sprint, "Slow defensive transition.");
+        Check(Guard(1.2, DefensiveCue.None, 26) is { Sprint: true, StickY: > .65 }, "No defensive acceleration.");
+        Check(Guard(2, DefensiveCue.CloseDribble).Action == NbaAutopilotAction.Defend, "Reached on one frame.");
+        Check(NbaLiveAutopilotSession.ToOutput("", Guard(2.1, DefensiveCue.CloseDribble)).TapButton == ControlId.X,
+            "No steal tap on a confirmed close dribble.");
+        Check(Guard(2.2, DefensiveCue.CloseDribble).Action != NbaAutopilotAction.Steal, "Repeated reach.");
+        Guard(3, DefensiveCue.RaisedBall);
+        Check(Guard(3.15, DefensiveCue.None, 15) is { Action: NbaAutopilotAction.Rebound, StickY: > 0, Jump: false },
+            "Did not approach the basket after a release.");
+        Check(!Guard(3.8, DefensiveCue.None, 11).Jump, "Jumped out of range.");
+        Check(NbaLiveAutopilotSession.ToOutput("", Guard(4, DefensiveCue.None)).TapButton == ControlId.Y,
+            "No jump in range.");
+        Check(!Guard(4.1, DefensiveCue.None).Jump, "Repeated rebound jump.");
+        Guard(5, DefensiveCue.RaisedBall);
+        Guard(5.2, DefensiveCue.None);
+        Guard(5.3, DefensiveCue.Held);
+        Check(!Guard(5.9, DefensiveCue.None).Jump, "Jump after a catch.");
+        Guard(6, DefensiveCue.RaisedBall);
+        Guard(6.2, DefensiveCue.None);
+        Guard(6.3, DefensiveCue.None, clock: 24);
+        Check(!Guard(6.9, DefensiveCue.None).Jump, "Jump across a possession reset.");
+        var off = new NbaDefensiveActions(false, false);
+        VisionMovementDecision track = new("Tracking", 0, 0, true);
+        off.Decide(0, new(0, 5), track, DefensiveCue.CloseDribble);
+        Check(off.Decide(.1, new(0, 5), track, DefensiveCue.CloseDribble).Action == NbaAutopilotAction.Defend, "Steals off.");
+        off.Decide(.2, new(0, 5), track, DefensiveCue.RaisedBall);
+        Check(off.Decide(.4, new(0, 5), track, DefensiveCue.None).Action == NbaAutopilotAction.Defend, "Rebounds off.");
+    }
+
+    private static void DefensiveCues()
+    {
+        const int w = 640, h = 360;
+        var pixels = new byte[w * h * 4];
+        var detector = new NbaBallHandDetector();
+        DefensiveCue Read(int y, double markerX)
+        {
+            Array.Clear(pixels);
+            var joints = new VisionKeypoint[11];
+            joints[9] = new(.5, (double)y / h, .95);
+            joints[10] = new(.58, .5, .95);
+            for (int row = y - 4; row < y + 4; row++)
+            for (int col = 316; col < 324; col++)
+            {
+                int i = (row * w + col) * 4;
+                pixels[i] = 32; pixels[i + 1] = 102; pixels[i + 2] = 200;
+            }
+            var person = new VisionPersonPose(new(.45, .3, .1, .25), .95, joints);
+            var scene = new VisionSceneInput(new(0, 0, 1, [person], 0, "test"), new(0, 0, 1, 1), w, h)
+                { Pixels = pixels, Width = w, Height = h, Stride = w * 4 };
+            return NbaDefensiveActions.Observe(scene, new(markerX, .575), detector);
+        }
+        Check(Read(166, .56) == DefensiveCue.CloseDribble, "Nearby low dribble not detected.");
+        Check(Read(166, .8) == DefensiveCue.Held, "Distant dribble triggered reach.");
+        Check(Read(166, .5) == DefensiveCue.None, "Controlled pose mistaken for handler.");
+        Check(Read(115, .65) == DefensiveCue.RaisedBall, "Raised ball not detected.");
     }
 
     private static void Inbound()
@@ -421,7 +508,10 @@ internal static class AutopilotChecks
         try
         {
             var factory = new Nba2k27AutopilotFactory();
-            var plugin = (IVisionAutopilotPlugin)factory.Create(new GamePluginContext(dir.FullName, dir.FullName) { DataDirectory = dir.FullName });
+            var workspace = factory.Create(new GamePluginContext(dir.FullName, dir.FullName) { DataDirectory = dir.FullName });
+            Check(workspace.DescribePlayerMenu(VisionSettings.Default) is { Title: "Autopilot", IconGeometry.Length: > 0 },
+                "Autopilot must expose a player overlay icon.");
+            var plugin = (IVisionAutopilotPlugin)workspace;
             try
             {
                 plugin.CreateAutopilotSession(plugin.ExportAutopilotState());
@@ -440,10 +530,14 @@ internal static class AutopilotChecks
                 threePointDone = 12,
                 defenseMode = "ballHandler",
                 autoRematch = false,
+                dontPass = false, rebound = false, attemptSteals = true,
             }));
             Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && updated.GetProperty("defenseMode").GetString() == "ballHandler",
                 $"Unexpected updated plugin state: {updated}");
             var delegated = plugin.CreateAutopilotSession(updated);
+            var behavior = delegated.ExportStatus();
+            Check(!behavior.GetProperty("dontPass").GetBoolean() && !behavior.GetProperty("rebound").GetBoolean()
+                && behavior.GetProperty("attemptSteals").GetBoolean(), "Lost gameplay switches.");
             Check(delegated.ExportStatus().GetProperty("defenseMode").GetString() == "ballHandler", "Lost strategy.");
             var resetMid = plugin.ResetAutopilotProgress(System.Text.Json.JsonSerializer.SerializeToElement(new { scope = "midRange" }));
             Check(resetMid.GetProperty("midRangeDone").GetInt32() == 0 && resetMid.GetProperty("threePointDone").GetInt32() == 12,

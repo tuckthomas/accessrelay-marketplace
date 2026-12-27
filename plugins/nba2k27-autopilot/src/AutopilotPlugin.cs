@@ -9,9 +9,28 @@ public sealed class Nba2k27AutopilotFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new AutopilotWorkspace(context);
 }
 
-internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin
+internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot
 {
     private readonly NbaAutopilotProgressStore _store;
+    private readonly string _directory;
+    private Guid _controllerProfile;
+    public void SelectControllerProfile(Guid profileId) => _controllerProfile = profileId;
+    private string CreationPath => Path.Combine(_directory, $"shot-creation-{_controllerProfile:N}.json");
+
+    private NbaAutopilotState Load()
+    {
+        var state = _store.Load();
+        if (!File.Exists(CreationPath)) return state;
+        try
+        {
+            return state with { Creation = state.Creation.Merge(JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(CreationPath))) };
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException)
+        {
+            // A corrupt preference file must not erase goal progress.
+            return state;
+        }
+    }
     private readonly Func<string, IVisionMovementPlugin?> _movement;
 
     internal AutopilotWorkspace(GamePluginContext context)
@@ -20,6 +39,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         string dir = string.IsNullOrWhiteSpace(context.DataDirectory)
             ? Path.Combine(context.PackageDirectory, "data")
             : context.DataDirectory;
+        _directory = dir;
         _store = new NbaAutopilotProgressStore(dir);
     }
 
@@ -30,6 +50,12 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     public IReadOnlyList<string> CameraViews => [];
     public IReadOnlyList<IVisionCaptureProfile> Profiles => [];
     public IVisionCaptureProfile? SelectedProfile => null;
+
+    // Top view: swept wings, twin tail fins and a narrow canopy.
+    private const string Jet = "M12,1 L14,6 L14,9 L22,15 L22,17 L14,15 L14,19 L17,21 L17,23 L12,21 L7,23 L7,21 L10,19 L10,15 L2,17 L2,15 L10,9 L10,6 Z M12,7 L12,11";
+
+    public VisionPlayerMenu DescribePlayerMenu(VisionSettings settings, bool outputArmed = false) =>
+        new(Name, Jet, []);
 
     public VisionCaptureModelSet AutopilotModels => NbaCaptureModels.Models;
 
@@ -43,12 +69,17 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
 
     private static JsonElement SerializeState(NbaAutopilotState state) => JsonSerializer.SerializeToElement(new
     {
+        creation = state.Creation,
+        shotSelection = state.ShotSelection,
         midRangeDone = state.MidRangeDone,
         threePointDone = state.ThreePointDone,
         midRangeTarget = state.MidRangeTarget,
         threePointTarget = state.ThreePointTarget,
         defenseMode = state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
         autoRematch = state.AutoRematch,
+        dontPass = state.DontPass,
+        rebound = state.Rebound,
+        attemptSteals = state.AttemptSteals,
     }, JsonSerializerOptions.Web);
 
     private static NbaAutopilotState MergeSettings(NbaAutopilotState current, JsonElement settings)
@@ -65,10 +96,16 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
                 ? NbaAutopilotDefenseMode.BallHandler
                 : NbaAutopilotDefenseMode.SagZone;
         }
-        bool rematch = settings.TryGetProperty("autoRematch", out var rematchProp) && rematchProp.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? rematchProp.GetBoolean()
-            : current.AutoRematch;
-        return new(midDone, threeDone, midTarget, threeTarget, mode, rematch);
+        bool Flag(string name, bool fallback) => settings.TryGetProperty(name, out var value)
+            && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : fallback;
+        return new(midDone, threeDone, midTarget, threeTarget, mode,
+            Flag("autoRematch", current.AutoRematch), Flag("dontPass", current.DontPass),
+            Flag("rebound", current.Rebound), Flag("attemptSteals", current.AttemptSteals))
+        {
+            Creation = settings.TryGetProperty("creation", out var creation) ? current.Creation.Merge(creation) : current.Creation,
+            ShotSelection = settings.TryGetProperty("shotSelection", out var selection)
+                ? ShotSelection.Validate(selection.GetString()) : current.ShotSelection
+        };
     }
 
     private static int ReadInt(JsonElement obj, string name, int fallback, int min, int max)
@@ -78,18 +115,24 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         return Math.Clamp(value, min, max);
     }
 
-    public JsonElement ExportAutopilotState() => SerializeState(_store.Load());
+    public JsonElement ExportAutopilotState() => SerializeState(Load());
 
     public JsonElement UpdateAutopilotSettings(JsonElement settings)
     {
-        var updated = MergeSettings(_store.Load(), settings);
+        var updated = MergeSettings(Load(), settings);
+        if (settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("creation", out _))
+        {
+            Directory.CreateDirectory(_directory);
+            File.WriteAllBytes(CreationPath + ".tmp", JsonSerializer.SerializeToUtf8Bytes(updated.Creation, JsonSerializerOptions.Web));
+            File.Move(CreationPath + ".tmp", CreationPath, true);
+        }
         _store.Save(updated);
         return SerializeState(updated);
     }
 
     public JsonElement ResetAutopilotProgress(JsonElement request)
     {
-        var current = _store.Load();
+        var current = Load();
         string scope = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("scope", out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString() ?? "all"
             : "all";
@@ -105,10 +148,11 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
 
     public IVisionAutopilotSession CreateAutopilotSession(JsonElement settings)
     {
-        var state = MergeSettings(_store.Load(), settings);
+        var state = MergeSettings(Load(), settings);
         _store.Save(state);
         var provider = _movement("nba2k27-lockdown-defender")
             ?? throw new InvalidOperationException("Install Lockdown Defender before starting Autopilot.");
-        return new NbaLiveAutopilotSession(state, _store.Save, provider);
+        return new NbaLiveAutopilotSession(state, _store.Save, provider,
+            new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")));
     }
 }

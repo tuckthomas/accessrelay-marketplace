@@ -18,6 +18,11 @@ internal static class Program
 
     public static int Main(string[] args)
     {
+        if (args is ["--actions"])
+        {
+            VerifyInstalledActions();
+            return 0;
+        }
         if (args.Length >= 5 && args[0] == "--calibrate-shots")
         {
             CalibrateShots(args[1], args[2], args[3], args[4..]);
@@ -272,6 +277,75 @@ internal static class Program
             $"{name}: n={errs.Count,2}  mean={mean:+0.00;-0.00}  med={med:+0.00;-0.00}  p10={p10:+0.00;-0.00}  p90={p90:+0.00;-0.00}  maxAbs={maxAbs:0.00} ft"));
     }
 
+    private static AutopilotActions Prepare(NbaLiveAutopilotSession session)
+    {
+        var context = new GamePluginContext(".", null);
+        var moves = new AccessRelay.Dribble.DribbleFactory().Create(context);
+        var stop = new AccessRelay.QuickStop.QuickStopFactory().Create(context);
+        var cross = moves.ControllerActions.Single(a => a.Id == "crossover").Script!;
+        var profile = new StudioProfile().WithLuaScript(cross with { Tuning = cross.Tuning.SetItem("flick-ms", 96) });
+        return AutopilotActions.Prepare(session, profile, [moves, stop])!;
+    }
+
+    private static void VerifyInstalledActions()
+    {
+        var session = new NbaLiveAutopilotSession(new(), _ => { },
+            (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null)));
+        var bank = Prepare(session);
+        long seq = 0;
+        foreach (var spec in session.RequestedActions)
+        {
+            int hand = (int)spec.Parameters["ball-hand"];
+            var request = new AutopilotActionRequest(++seq, spec.Key, -hand);
+            bank.Poll(request, 0, 1000);
+            if (!bank.Running || bank.Output.Buttons != 0) throw new Exception(spec.Key + " failed to start.");
+            if (spec.ActionId is "auto-quick-stop" or "crossover" && Math.Sign(bank.Output.RightX) != -hand)
+                throw new Exception("Hand mismatch " + spec.Key);
+            int ms = 0;
+            while (bank.Running) bank.Poll(request, ms += 4, 1000);
+            if (bank.Output != default || bank.Result?.Outcome != AutopilotActionOutcome.Completed ||
+                spec.ActionId == "crossover" && ms != 96) throw new Exception(spec.Key + " timing or cleanup failure.");
+        }
+        // Drive real installed Lua through the host poller. Every interrupt must neutralize the
+        // current sample and no controller state may carry into a subsequent offline start.
+        var pilot = new VisionAutopilot();
+        var owner = (IVisionAutopilotPlugin)new Nba2k27AutopilotFactory().Create(new GamePluginContext(".", null));
+        ControllerState Poll(long time, ControllerState physical = default)
+        {
+            pilot.Poll(physical, physical, default, default, true, true, false, 0, false, 1000, time, 1000);
+            return pilot.Apply(physical, false);
+        }
+        foreach (var scenario in new[] { "manual", "F9", "online", "stale", "cut", "possession", "handoff" })
+        {
+            var active = Prepare(session);
+            pilot.Start(new("test", owner, default, "", owner.AutopilotModels, true, active), session, 1);
+            var run = pilot.Active!;
+            var escape = new AutopilotActionRequest(1, "escape/1", -1);
+            run.Latest = new(2, new("dribble") { ActionRequest = escape });
+            if (Poll(2).RightTrigger != 255 || Poll(42).RightX >= 0) throw new Exception("Missing escape output.");
+            if (scenario == "handoff")
+            {
+                if (Poll(102) != default || active.Result?.Outcome != AutopilotActionOutcome.Completed)
+                    throw new Exception("Dribble held through Quick Stop.");
+                run.Latest = new(110, new("stop") { ActionRequest = new(2, "auto-quick-stop/-1", 1) });
+                if (Poll(110).RightX <= 0 || Poll(150) != default || Poll(195) != default)
+                    throw new Exception("Stop or settle failed.");
+                run.Latest = new(196, new("shoot", TriggerVisionAction: true));
+                if (Poll(196) != default || !pilot.VirtualTriggerHeld) throw new Exception("Shot handoff failed.");
+                continue;
+            }
+            if (scenario == "F9") pilot.Stop("Stop all");
+            if (scenario == "online") run.AbortReason = "Online";
+            if (scenario == "cut") run.Latest = new(43, new("camera cut"));
+            if (scenario == "possession") run.CancelPendingAction = true;
+            var manual = scenario == "manual" ? default(ControllerState) with { LeftY = 17000 } : default;
+            if (Poll(scenario == "stale" ? 205 : 43, manual) != manual || active.Running ||
+                active.Result?.Outcome != AutopilotActionOutcome.Cancelled || pilot.VirtualTriggerHeld)
+                throw new Exception($"Failed to cancel escape on {scenario}.");
+        }
+        Console.WriteLine($"SUCCESS {seq} installed actions, profile timing, interruption and neutral handoff.");
+    }
+
     private static void ReplayGame(string runtimeRoot, string modelsDir, string gameMp4, double fromSec, double lengthSec, string outputJson)
     {
         LoadOnnxRuntime(runtimeRoot);
@@ -280,16 +354,19 @@ internal static class Program
 
         var persisted = new List<NbaAutopilotState>();
         var session = new NbaLiveAutopilotSession(
-            new NbaAutopilotState(0, 0, 600, 600, NbaAutopilotDefenseMode.SagZone, AutoRematch: true),
+            new NbaAutopilotState { ShotSelection = ShotSelection.MidRange },
             s => persisted.Add(s), (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null)));
 
-        double rate = 4.0;
+        var bank = Prepare(session);
+        var trace = new List<object>();
+        long delivered = 0;
+        const int rate = 12;
         var pixels = new byte[Width * Height * 4];
         var thumb = new byte[VisionPoseWorker.Size * VisionPoseWorker.Size * 4];
         var ticks = new List<ReplayTickRow>();
         int onlineHits = 0;
 
-        Console.WriteLine($"Replaying {Path.GetFileName(gameMp4)} [{fromSec:0.0}s .. {fromSec + lengthSec:0.0}s] at {rate:0} Hz pose / {rate / 2:0} Hz OCR...");
+        Console.WriteLine($"Replaying {Path.GetFileName(gameMp4)} [{fromSec:0.0}s .. {fromSec + lengthSec:0.0}s] at {rate:0} Hz pose / 2 Hz OCR...");
         using var decoder = Process.Start(new ProcessStartInfo("ffmpeg")
         {
             CreateNoWindow = true,
@@ -309,12 +386,12 @@ internal static class Program
         int i = 0;
         while (decoder.StandardOutput.BaseStream.ReadAtLeast(pixels, pixels.Length, false) == pixels.Length)
         {
-            double elapsed = i / rate;
+            double elapsed = i / (double)rate;
             double sec = fromSec + elapsed;
             long capTicks = (long)((1.0 + sec) * Stopwatch.Frequency);
             i++;
 
-            if ((i - 1) % 2 == 0)
+            if ((i - 1) % (rate / 2) == 0)
             {
                 var regions = new Dictionary<string, VisionTextRegion[]>(session.HudCrops.Count, StringComparer.Ordinal);
                 foreach (var item in session.HudCrops)
@@ -340,8 +417,29 @@ internal static class Program
                 Stride = tw * 4,
             };
 
+            if (bank.Result is { } result && result.Sequence > delivered && result.Ticks < capTicks)
+            {
+                session.ActionFinished(result);
+                delivered = result.Sequence;
+            }
             var decision = session.Analyze(scene, pixels, Stride);
+            if (decision.ActionRequest is { } request && decision.OfflineEligible && !decision.StopRequired && !session.CancelPendingAction)
+            {
+                for (long t = capTicks; t < capTicks + Stopwatch.Frequency / rate; t += Stopwatch.Frequency / 250)
+                    bank.Poll(request, t, Stopwatch.Frequency);
+            }
+            else bank.Cancel(capTicks);
+            if (decision.TriggerVisionAction && (bank.Running || session.ObservedPosition is not { } position ||
+                !NbaMidRangeGoal.InRange(position))) throw new Exception($"Invalid release at {sec}.");
             var statusJson = session.ExportStatus();
+            trace.Add(new
+            {
+                seconds = sec, me = session.ObservedPosition, others = session.ObservedPlayers,
+                mine = session.ObservedPossession, phase = statusJson.GetProperty("phase"),
+                clock = statusJson.GetProperty("clock"), ballHand = statusJson.GetProperty("ballHand"),
+                completedSequence = session.CompletedSequence, cancelledSequence = session.CancelledSequence,
+                details = statusJson, decision.TriggerVisionAction
+            });
             string phase = statusJson.GetProperty("phase").GetString() ?? "";
             string action = statusJson.GetProperty("action").GetString() ?? "";
             int midDone = statusJson.GetProperty("midRangeDone").GetInt32();
@@ -376,6 +474,7 @@ internal static class Program
         Console.WriteLine($"  Actions: {string.Join(", ", actionCounts.Select(kv => $"{kv.Key}={kv.Value}"))}");
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputJson))!);
+        File.WriteAllText(outputJson + ".trace.json", JsonSerializer.Serialize(trace, JsonSerializerOptions.Web));
         File.WriteAllText(outputJson, JsonSerializer.Serialize(new
         {
             gameMp4,

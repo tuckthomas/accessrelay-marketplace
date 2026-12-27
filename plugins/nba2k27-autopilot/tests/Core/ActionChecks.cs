@@ -1,0 +1,61 @@
+using System.Text.Json;
+using AccessRelay.Nba2k27Autopilot;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
+
+internal static class ActionChecks
+{
+    internal static void Run(IVisionMovementPlugin lockdown)
+    {
+        static void Check(bool pass, string message) { if (!pass) throw new Exception(message); }
+        var dir = Directory.CreateTempSubdirectory("autopilot-actions");
+        try
+        {
+            var context = new GamePluginContext(dir.FullName, null) { ResolveMovement = _ => lockdown };
+            var id = Guid.NewGuid();
+            var workspace = new AutopilotWorkspace(context);
+            workspace.SelectControllerProfile(id);
+            workspace.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new
+            {
+                shotSelection = ShotSelection.MidRange, rebound = false, midRangeDone = 7,
+                creation = new { quickStop = false, maxMoves = 2, separationFt = 5.25 }
+            }));
+            workspace.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new { creation = new { allowCounters = false } }));
+            var restarted = new AutopilotWorkspace(context);
+            restarted.SelectControllerProfile(id);
+            var saved = restarted.ExportAutopilotState();
+            var settings = saved.GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web);
+            Check(settings is { MaxMoves: 2, QuickStop: false, SeparationFt: 5.25, AllowCounters: false, CreateSpace: true } &&
+                saved.GetProperty("shotSelection").GetString() == ShotSelection.MidRange &&
+                saved.GetProperty("midRangeDone").GetInt32() == 7 && !saved.GetProperty("rebound").GetBoolean(), "Lost settings.");
+            restarted.SelectControllerProfile(Guid.NewGuid());
+            Check(restarted.ExportAutopilotState().GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web)
+                == new ShotCreationSettings(), "Controller profile settings leaked.");
+            var session = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(default);
+            session.SetAvailableActions(new HashSet<string>());
+            Check(session.ExportStatus().GetProperty("actionNotice").GetString()!.Contains("Dribble Moves"), "Missing fallback notice.");
+            var path = Path.Combine(dir.FullName, "learning.json");
+            var stats = new MovePerformance(path);
+            const string goal = NbaMidRangeGoal.Kind;
+            for (int i = 1; i < MovePerformance.MinimumSamples; i++) stats.Record(goal, "escape", -1, true, 3);
+            Check(stats.Bonus(goal, "escape", -1) == 0, "Premature move bias.");
+            stats.Record(goal, "escape", -1, true, 2);
+            stats.Snapshot()!();
+            stats = new(path);
+            Check(stats.Bonus(goal, "escape", -1) is > 0 and <= .4 && stats.Bonus(goal, "escape", 1) == 0 &&
+                stats.Bonus(NbaThreePointGoal.Kind, "escape", -1) == 0, "Preferences leaked between hands or goals.");
+            foreach (var (at, defender, speed) in new (CourtPoint, CourtPoint, CourtPoint)[]
+                { (new(21, 2), new(20, 2), default), (new(10, 15), new(9, 14), default), (new(0, 22), new(0, 20), new(0, -4)) })
+            {
+                var planner = new NbaShotCreation(new()) { Performance = stats };
+                for (int i = 0; i < 5; i++)
+                {
+                    var d = planner.Decide(i * .08, goal, at, speed, [defender + speed * (.08 * i)], true, -1, 12, new(true, true), .6);
+                    Check(!d.TriggerAutoGreen && (d.Move == null || OffensiveCourt.Eligible(goal, d.Move.Landing, .6)),
+                        $"Invalid contested finish at {at}.");
+                }
+            }
+        }
+        finally { dir.Delete(true); }
+    }
+}

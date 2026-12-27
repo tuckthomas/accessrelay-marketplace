@@ -24,6 +24,16 @@ internal static class DribbleMoveChecks
         foreach (var (file, script) in sources)
             Check(script.Id == new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"nba2k27-dribble-moves:1.0.0:scripts/{file}.lua")).AsSpan(0, 16)), file + " has a different ID.");
 
+        var plugin = new AccessRelay.Dribble.DribbleFactory().Create(new GamePluginContext(".", null));
+        Check(plugin.ControllerActions.Count == sources.Count - 1, "Every individual move must be installed.");
+        foreach (var (name, expected) in sources.Where(kv => kv.Key != "combo"))
+        {
+            var action = plugin.ControllerActions.Single(a => a.Id == name);
+            Check(action.Script is { } actual && actual.Id == expected.Id &&
+                actual.Source.ReplaceLineEndings() == expected.Source.ReplaceLineEndings() &&
+                defaults.All(pair => actual.Tuning[pair.Key] == pair.Value), "Installed action mismatch: " + name);
+        }
+
         // Directions for a ball in the right hand. X mirrors for the left. Moves that change hands go away from the ball.
         var singles = new Dictionary<string, (int X, int Y, bool Switches)[]>
         {
