@@ -297,7 +297,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 // readings never refresh its capture time or stroke deadline.
                 if (context.StrokeAnchorTimestamp == 0 && !_riseReversed &&
                     _last is { MeasuredFill: true } edge && edge.Score >= settings.MinimumConfidence &&
-                    _lastForecast == _lastDetection && _count >= 2 &&
+                    // A fresh measured rise after a valid forecast may be too uncertain
+                    // to replace it. Keep the original deadline without extending its age.
+                    _lastForecast > 0 && _lastForecast <= _lastDetection && _count >= 2 &&
                     edge.Progress - _history[_count - 2].Progress >= 1 / edge.Height &&
                     (captureTicks - _lastForecast) * 1000d / Stopwatch.Frequency <= Math.Min(IdentityGraceMs, settings.MaximumFrameAgeMs))
                     return Observation("Waiting for the rising meter. Keeping the existing stroke deadline.");

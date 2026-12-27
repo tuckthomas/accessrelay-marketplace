@@ -53,6 +53,17 @@ internal static class PoseGatherChecks
             Analyze("drive").Motion != "pullUp" || Analyze("fade").Motion != "fadeaway" ||
             Analyze("catch").Phase != "catch" || !Analyze("contest").Contest)
             throw new Exception("Gather motion, catch, camera pan or contest evidence was lost.");
+        foreach (double x in new[] { .06, .5, .94 })
+        {
+            var gather = new NbaPoseGather();
+            var side = Person(x);
+            foreach (int joint in new[] { 5, 6, 11, 12 })
+                side.Keypoints[joint] = side.Keypoints[joint] with { X = x };
+            gather.Observe(Shot(0, side), At(20), 2560, 1440, (x, .763));
+            if (gather.Area(At(20), null) is not { } box || box.Width < .33 ||
+                box.Left < 0 || box.Left + box.Width > 1 || x < box.Left || x > box.Left + box.Width)
+                throw new Exception("Side-on corner search lost its subject or left the viewport.");
+        }
         var p = Person(.5);
         var g = new NbaPoseGather();
         g.Reset();

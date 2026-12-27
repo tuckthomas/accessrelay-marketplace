@@ -123,7 +123,13 @@ internal sealed class NbaPoseGather
         var shoulders = Mid(5);
         var hips = Mid(11);
         double mid = (shoulders.X + hips.X) * .5;
-        double w = Math.Clamp(Math.Max(1.35 * scale / aspect, 2 * Math.Abs(joints[5].X - joints[6].X)), .115, .43);
+        // In profile the far shoulder and hip project onto the near ones. Keep both
+        // sides of the fixed-size HUD in reach even as the silhouette narrows.
+        double shoulderWidth = Math.Abs(joints[5].X - joints[6].X);
+        double hipWidth = Math.Abs(joints[11].X - joints[12].X);
+        double profile = Math.Clamp(1 - Math.Max(shoulderWidth, hipWidth) * aspect / (.18 * scale), 0, 1);
+        double w = Math.Clamp(Math.Max((1.35 + .65 * profile) * scale / aspect, 2 * shoulderWidth),
+            .115 + .045 * profile, .43);
         double h = Math.Clamp(scale * 1.16, .22, .5);
         _torso = new(Math.Clamp(mid - w / 2, 0, 1 - w), Math.Clamp(shoulders.Y - h * .49, 0, 1 - h), w, h);
 

@@ -34,6 +34,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
     public void Prioritize(VisionCrop? torso) => _poseArea = torso.HasValue ? ClipToViewport(torso.Value) : null;
     private VisionCrop? _acquisitionArea;
     public NbaNameTracker? Names { get; set; }
+    private readonly NbaMeterMotion _motion = new();
     private int _localMisses;
     private NbaMeterRails? _savedRails;
 
@@ -44,6 +45,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
 
     public void Reset()
     {
+        _motion.Reset();
         _poseArea = null;
         Ambiguous = false;
         HasRailIdentity = false;
@@ -148,6 +150,14 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
                 result = SearchColored(pixels, width, height, stride, viewport);
             }
         }
+        if (!Ambiguous && result is null && dt > 0 && _previous is { } tracked)
+        {
+            var pan = _motion.Pan(pixels, width, height, stride);
+            var shifted = NbaMeterDetector.ShiftPredicted(tracked.Bounds, pan?.X / width ?? dx, pan?.Y / height ?? dy);
+            var both = ClipToViewport(NbaMeterMotion.BothSides(shifted, width, height));
+            result = SearchColored(pixels, width, height, stride, both);
+            if (!Ambiguous && result is null) result = SearchNeutral(pixels, width, height, stride, both);
+        }
         if (!Ambiguous && result is null && _previous is not null)
             result = SearchColored(pixels, width, height, stride, viewport);
         if (!Ambiguous && result is null)
@@ -170,6 +180,7 @@ internal sealed class NbaArrow2MeterDetector(NbaMeterSettings settings) : INbaMe
             {
                 _velocityX = _velocityY = 0;
             }
+            if (captureTicks > 0) _motion.Capture(pixels, width, height, stride, found.Bounds);
             _previous = found;
             _lastMeasurementTicks = captureTicks;
         }

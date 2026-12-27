@@ -61,6 +61,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     private readonly record struct Cap(double X, double Y, double Width, int Area, int Left, int Top, int Right, int Bottom);
     public bool Ambiguous { get; private set; }
     public bool HasRailIdentity { get; private set; }
+    private readonly NbaMeterMotion _motion = new();
     private int _caplessFrames;
     private VisionCrop? _poseArea;
     public (double X, double Y)? PlayerIndicator => _indicator;
@@ -68,6 +69,7 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
     public void Reset()
     {
         ClearShell();
+        _motion.Reset();
         _poseArea = null;
         HasRailIdentity = _grayNeedsClear = Ambiguous = false;
         ConfirmedGrayOpening = null;
@@ -151,9 +153,14 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
             if (HasRailIdentity)
             {
                 _caplessFrames++;
-                if (recovered is null) return null;
-                result = MeasureRibbon(pixels, width, height, stride, recovered.Value, captureTicks, false);
+                result = recovered is { } strip ? MeasureRibbon(pixels, width, height, stride, strip, captureTicks, false) : null;
             }
+        }
+        if (!Ambiguous && dt > 0 && result is not { MeasuredFill: true } &&
+            _previous is { MeasuredFill: true } tracked)
+        {
+            result = Recover(pixels, width, height, stride, captureTicks, tracked, dx, dy, dt);
+            if (Ambiguous) return null;
         }
         if (!HasRailIdentity && !Ambiguous && result is null && _previous is not null)
         {
@@ -169,6 +176,9 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
         if (!HasRailIdentity && result is { MeasuredFill: true }) _caplessFrames = 0;
         if (result is { MeasuredFill: true, Geometry: null } located && !HasRailIdentity)
             result = MeasureRibbon(pixels, width, height, stride, located, captureTicks, true);
+        // Even a strong colored tip can lose its foot against a court marking.
+        if (!Ambiguous && result is null && dt > 0 && _previous is { Geometry: not null } lastShell)
+            result = Refit(pixels, width, height, stride, lastShell, dx * width, dy * height, captureTicks, dt);
         // The predictor bounds how long identity may survive a missing detection.
         if (result is { } found)
         {
@@ -196,11 +206,51 @@ internal sealed partial class NbaMeterDetector(NbaMeterSettings settings) : INba
                 {
                     _velocityX = _velocityY = 0;
                 }
+                if (found.MeasuredFill && captureTicks > 0) _motion.Capture(pixels, width, height, stride, found.Bounds);
                 _previous = found;
                 _lastMeasurementTicks = captureTicks;
             }
         }
         return result;
+    }
+
+    private Measurement? Recover(MeterPixels pixels, int width, int height, int stride,
+        long ticks, Measurement prior, double dx, double dy, double dt)
+    {
+        // Use the measured pan as an alternative to meter velocity, never add
+        // it twice. Camera motion by itself cannot establish meter identity.
+        var pan = _motion.Pan(pixels, width, height, stride);
+        double x = pan?.X ?? dx * width, y = pan?.Y ?? dy * height;
+        var area = ClipToViewport(NbaMeterMotion.BothSides(ShiftPredicted(prior.Bounds, x / width, y / height), width, height));
+        var candidate = Search(pixels, width, height, stride, area);
+        if (Ambiguous) return null;
+        if (candidate is { MeasuredFill: true } colored)
+        {
+            // Use the regular predictor's scale, reversal and jump checks.
+            HasRailIdentity = false;
+            return colored;
+        }
+        if (prior.Geometry.HasValue && pan.HasValue &&
+            Refit(pixels, width, height, stride, prior, x, y, ticks, dt) is { } moved) return moved;
+        return null;
+    }
+
+    private Measurement? Refit(MeterPixels pixels, int width, int height, int stride,
+        Measurement prior, double dx, double dy, long ticks, double dt)
+    {
+        // Refit both rail edges, the bottom and the connected fill from THIS frame.
+        // The old cap is only a seed. Never substitute the predicted fill or position.
+        double step = .22 * _shape.RailWidth;
+        foreach (double offset in (ReadOnlySpan<double>)[0, -1, 1])
+        {
+            var seed = prior with { TargetX = prior.TargetX + dx + offset * step, TargetY = prior.TargetY + dy,
+                VisibleCap = null, InferredCap = true, Score = Math.Min(prior.Score, .80) };
+            if (ReadShell(pixels, width, height, stride, seed, ticks, prior.Progress, dt) is not { } shell) continue;
+            var fit = Project(seed, shell);
+            HasRailIdentity = true;
+            return fit with { Bounds = RibbonBounds(width, height, fit.TargetX, fit.TargetY, fit.Bow) };
+        }
+        return null;
     }
 
     private Measurement? MeasureRibbon(MeterPixels pixels, int width, int height, int stride, Measurement located,
