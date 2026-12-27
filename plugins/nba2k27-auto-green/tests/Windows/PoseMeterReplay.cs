@@ -101,7 +101,7 @@ internal sealed class PoseMeterReplay(VisionAnalysisModels model) : IMeterReplay
         using var models = new VisionAnalysisModels(Nba2K27AutomaticCapture.Models, provider, assets, poseOnly: true);
         var replay = new PoseMeterReplay(models);
         models.DetectLive(replay._input, VisionPoseWorker.Size, VisionPoseWorker.Size, default);
-        MeterDiagnosticChecks.Inspect(clips, report, timing, replayShots: true, poses: replay);
+        MeterDiagnosticChecks.Inspect(clips, report, timing == "-" ? null : timing, replayShots: true, poses: replay);
         Console.WriteLine($"Pose analysis {models.ExecutionProvider}, {replay._offered} offered, {replay._delivered} on time.");
         if (replay._delivered == 0) throw new InvalidOperationException("No pose samples reached the predictor.");
     }

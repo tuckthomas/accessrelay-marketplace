@@ -200,6 +200,17 @@ internal static class MeterContinuityChecks
                 _ => result.InvalidateAttempt
             }, $"A brief tracking gap hid a {next} result.");
         }
+        // A rise that is still visible but too uncertain for a new forecast must
+        // not turn a subsequent one-frame dropout into a cancelled stroke.
+        using (var f = new Fixture())
+        {
+            Forecast(f);
+            var rise = f.At(76, .47, height: 640, measured: true);
+            Check(rise.Acquired && !rise.TimeToTargetMs.HasValue, "Expected an unforecasted rise.");
+            var gap = f.At(93, null);
+            Check(!gap.HasDecision && !gap.Acquired, "Pending stroke lost on a single missing frame.");
+            Check(f.At(131, null).ContinueCommittedAction, "An uncertain rise extended the deadline.");
+        }
         foreach (int maxAge in new[] { 30, 80 })
         {
             using var f = new Fixture(maximumFrameAgeMs: maxAge);

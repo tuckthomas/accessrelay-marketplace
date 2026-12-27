@@ -283,7 +283,7 @@ internal sealed partial class NbaMeterDetector
         }
     }
 
-    internal Shell? ReadShell(MeterPixels pixels, int width, int height, int stride, Measurement m, long ticks)
+    internal Shell? ReadShell(MeterPixels pixels, int width, int height, int stride, Measurement m, long ticks, double? previousProgress = null, double elapsedMs = 0)
     {
         if (!SelectGeometry(width, height)) return null;
         var shape = _shape;
@@ -291,6 +291,14 @@ internal sealed partial class NbaMeterDetector
         if (image.Anchor(m.TargetX, m.TargetY, Math.Sign(m.Bow), shape) is not { } arc) return null;
         double bottom = arc.Foot, rim = arc.Rim;
         if (image.Leading(arc, rim, bottom) is not { } leading) return null;
+        if (previousProgress is { } previous)
+        {
+            double rise = ((bottom - leading) / shape.Span - .01) / .92 - previous;
+            var view = settings.Viewport;
+            if (rise < 1 / shape.Span || rise > .006 * elapsedMs + 2 / shape.Span ||
+                arc.Center(rim) < view.Left * width || arc.Center(rim) >= (view.Left + view.Width) * width ||
+                rim < view.Top * height || bottom >= (view.Top + view.Height) * height) return null;
+        }
         bool continuous = _shell is { } prior && ticks > _shellTicks &&
             ticks - _shellTicks <= System.Diagnostics.Stopwatch.Frequency * .07 &&
             Math.Sign(arc.Bend) == Math.Sign(prior.Curvature) && prior.Width == shape.RailWidth;

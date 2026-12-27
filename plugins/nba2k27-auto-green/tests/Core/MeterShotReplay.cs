@@ -13,6 +13,9 @@ internal sealed class MeterShotReplay
         public long Press { get; } = press;
         public double? OriginalStartMs => original is { } a ? Ms(a.StartedTimestamp) : null;
         public bool? OriginalBackup => original?.UsedTimingBackup;
+        public int MeasuredFrames { get; set; }
+        public int MissingAfterLock { get; set; }
+        public string? LastSignal { get; set; }
         public double? FirstForecastMs { get; set; }
         public double? FirstAcquiredMs { get; set; }
         public double? OpeningProgress { get; set; }
@@ -146,9 +149,13 @@ internal sealed class MeterShotReplay
         _frames++;
         if (_shots.TryGetValue(press, out var pending))
         {
+            pending.LastSignal = signal?.Message;
+            if (pending.FirstAcquiredMs.HasValue && signal is { Acquired: false } && arbiter.StrokeAnchorTimestamp == 0)
+                pending.MissingAfterLock++;
             if (accepted && signal?.TimeToTargetMs is not null) pending.FirstForecastMs ??= pending.Ms(now);
             if (signal is { Acquired: true })
             {
+                pending.MeasuredFrames++;
                 pending.FirstAcquiredMs ??= pending.Ms(signal.CaptureTimestamp);
                 pending.OpeningProgress ??= signal.Progress;
                 pending.LastProgress = signal.Progress;

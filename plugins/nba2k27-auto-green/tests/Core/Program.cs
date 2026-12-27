@@ -20,6 +20,8 @@ if (args is ["--meter-diagnostic", var clip, var offsetReport, var refs, var cor
 
 if (args is ["--meter-controller-replay", var fullDiagnostic, var controllerReport])
 { MeterDiagnosticChecks.Inspect(fullDiagnostic, controllerReport, useLoggedSignals: true); return; }
+if (args is ["--meter-shot-replay", var inputClips, var replayOutput])
+{ MeterDiagnosticChecks.Inspect(inputClips, replayOutput, replayShots: true); return; }
 if (args is ["--meter-shot-replay", var shots, var shotReport, var timingCache])
 { MeterDiagnosticChecks.Inspect(shots, shotReport, timingCache, replayShots: true); return; }
 if (args is ["--meter-shot-replay", var session, var reportPath, var savedTiming, var previousSession])

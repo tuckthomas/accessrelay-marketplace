@@ -16,6 +16,7 @@ internal static class MeterLearningChecks
         CheckWhiteLine();
         CheckDeepWindow();
         CheckSearchAndMotion();
+        CheckBaselineTracking();
         CheckSampling();
         CheckOfflineColdStartAndBaselineSeed();
         CheckGroupSweepsPersist();
@@ -226,6 +227,63 @@ internal static class MeterLearningChecks
         muted.RestoreRails(new(139, 17));
         if (muted.Detect(pixels, Width, Height, Width * 4) is not { MeasuredFill: true, Progress: > .33 and < .43 })
             throw new Exception("A strong cap seed lost its diluted perimeter.");
+    }
+
+    private static void CheckBaselineTracking()
+    {
+        const int stride = Width * 4;
+        var pixels = new byte[stride * Height];
+        var motion = new NbaMeterMotion();
+        var bounds = new VisionCrop(.45, .32, .04, .16);
+        var random = new Random(491);
+        random.NextBytes(pixels);
+        motion.Capture(pixels, Width, Height, stride, bounds);
+        var shifted = new byte[pixels.Length];
+        foreach (int delta in new[] { -24, 24 })
+        {
+            int offset = delta * 4 + 6 * stride;
+            Array.Copy(pixels, 0, shifted, offset, pixels.Length - offset);
+            if (motion.Pan(shifted, Width, Height, stride) is not { } pan || pan.X != delta || pan.Y != 6)
+                throw new Exception("Camera translation did not follow the background.");
+        }
+        Array.Fill(shifted, (byte)107);
+        if (motion.Pan(shifted, Width, Height, stride) != null)
+            throw new Exception("A camera cut supplied an unverified shift.");
+        motion.Reset();
+        if (motion.Pan(pixels, Width, Height, stride) != null)
+            throw new Exception("Camera motion leaked into a new shot.");
+
+        foreach (int side in new[] { -1, 1 })
+        foreach (var (scenario, travel) in new (string, int[])[]
+        {
+            ("stationary corner", [0, 0, 0, 0, 0]),
+            ("baseline drive", [0, 24, 52, 82, 110]),
+            ("baseline fade", [0, 16, 22, 8, -18])
+        })
+        {
+            var detector = new NbaMeterDetector(new());
+            int start = side < 0 ? 126 : Width - 126;
+            for (int i = 0; i < travel.Length; i++)
+            {
+                int center = start - side * travel[i];
+                Render(pixels, .17 + .05 * i, shift: center - 245, mirror: side > 0);
+                var seen = detector.Detect(pixels, Width, Height, stride, Stopwatch.Frequency * (1000 + 17 * i) / 1000);
+                if (seen is not { MeasuredFill: true } meter || Math.Abs(meter.TargetX - center) > 6 ||
+                    Math.Abs(meter.Progress - (.17 + .05 * i)) > .05)
+                    throw new Exception($"{scenario}, side {side}: tracking failed on frame {i}.");
+            }
+
+            // Cross to the opposite side of the player in one frame, outside the velocity crop.
+            int target = start - side * 176;
+            Render(pixels, .42, shift: target - 245, mirror: side < 0);
+            if (detector.Detect(pixels, Width, Height, stride, Stopwatch.Frequency * 1085 / 1000)
+                is not { MeasuredFill: true } moved || Math.Abs(moved.TargetX - target) > 6)
+                throw new Exception($"{scenario}: a side switch lost the meter.");
+            Array.Clear(pixels);
+            if (detector.Detect(pixels, Width, Height, stride, Stopwatch.Frequency * 1102 / 1000) != null)
+                throw new Exception("Missing pixels generated a meter reading.");
+        }
+        Console.WriteLine("SUCCESS stationary corners, baseline drives, fades, side switches and camera pans in both directions.");
     }
 
     private static void CheckSearchAndMotion()

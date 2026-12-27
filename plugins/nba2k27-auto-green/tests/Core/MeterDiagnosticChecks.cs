@@ -98,6 +98,7 @@ internal static class MeterDiagnosticChecks
         var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress, movement) : null;
         var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0, detectedToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
+        bool previousVirtual = false;
         foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
         {
             long seq = frame.GetProperty("sequence").GetInt64(), ticks = frame.GetProperty("captureTicks").GetInt64();
@@ -122,13 +123,16 @@ internal static class MeterDiagnosticChecks
                 bool newHold = original.HoldStartedTimestamp > 0 && timeline >= original.HoldStartedTimestamp;
                 var polled = newHold ? physical : previous;
                 arbiter.Sample(polled, polled, true, true, false, timeline, newHold ? original.HoldStartedTimestamp : timeline,
-                    newHold ? original.HeldPaddles : previousPaddles);
+                    newHold ? original.HeldPaddles : previousPaddles,
+                    virtualTriggerHeld: newHold ? original.VirtualTriggerHeld : previousVirtual);
                 arbiter.RecordOutputSubmitted(arbiter.Output, timeline);
             }
             if (replayShots && arbiter.DeadlineTimestamp is { } final && final > timeline && final < now &&
                 arbiter.TryAdvanceDeadline(final)) arbiter.RecordOutputSubmitted(arbiter.Output, final);
             timeline = now; arbiter.Sample(physical, physical, true, true, false, now,
-                original.HoldStartedTimestamp > 0 ? original.HoldStartedTimestamp : original.InputTimestamp, original.HeldPaddles);
+                original.HoldStartedTimestamp > 0 ? original.HoldStartedTimestamp : original.InputTimestamp, original.HeldPaddles,
+                virtualTriggerHeld: original.VirtualTriggerHeld);
+            previousVirtual = original.VirtualTriggerHeld;
             arbiter.RecordOutputSubmitted(arbiter.Output, now);
             previous = physical; previousPaddles = original.HeldPaddles;
             var before = arbiter.Status;
