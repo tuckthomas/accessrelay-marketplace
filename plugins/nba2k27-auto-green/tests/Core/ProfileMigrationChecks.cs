@@ -59,7 +59,9 @@ internal static class ProfileMigrationChecks
                 legacy.shotSpeed, legacy.release1Percent, release2Percent = 39
             }) + "\nidentity-tag-v1:Fixture");
             var meter = new NbaMeterSettings { Enabled = true, StrokeDurationMs = 56, AnchorFraction = .85, TargetProgress = .75 };
-            string action = LegacyKey(id, 56, -4.5), sweep = LegacyKey(id, 80, 0);
+            // The action still uses the original key. Only the Curve sweep
+            // cache changed when the reference moved to the physical rim.
+            string action = LegacyKey(id, 56, -4.5), sweep = Hash("physical-span-v1:" + LegacyKey(id, 80, 0));
             var settings = (VisionSettings.Default with { CaptureSourceKey = "fixture", CorrectionMs = -4.5,
                 EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15 }).WithFeedbackCorrection(action, 6.25);
             Verify(profile, online);

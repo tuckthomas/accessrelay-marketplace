@@ -75,12 +75,9 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         threePointDone = state.ThreePointDone,
         midRangeTarget = state.MidRangeTarget,
         threePointTarget = state.ThreePointTarget,
-        defenseMode = state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
         autoRematch = state.AutoRematch,
         dontPass = state.DontPass,
         callForPassIntervalSeconds = state.CallForPassIntervalSeconds,
-        rebound = state.Rebound,
-        attemptSteals = state.AttemptSteals,
     }, JsonSerializerOptions.Web);
 
     private static NbaAutopilotState MergeSettings(NbaAutopilotState current, JsonElement settings)
@@ -90,18 +87,11 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         int threeTarget = ReadInt(settings, "threePointTarget", current.ThreePointTarget, 1, 10000);
         int midDone = ReadInt(settings, "midRangeDone", current.MidRangeDone, 0, 100000);
         int threeDone = ReadInt(settings, "threePointDone", current.ThreePointDone, 0, 100000);
-        var mode = current.DefenseMode;
-        if (settings.TryGetProperty("defenseMode", out var modeProp) && modeProp.ValueKind == JsonValueKind.String)
-        {
-            mode = string.Equals(modeProp.GetString(), "ballHandler", StringComparison.OrdinalIgnoreCase)
-                ? NbaAutopilotDefenseMode.BallHandler
-                : NbaAutopilotDefenseMode.SagZone;
-        }
         bool Flag(string name, bool fallback) => settings.TryGetProperty(name, out var value)
             && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : fallback;
-        return new(midDone, threeDone, midTarget, threeTarget, mode,
+        return new(midDone, threeDone, midTarget, threeTarget, current.DefenseMode,
             Flag("autoRematch", current.AutoRematch), Flag("dontPass", current.DontPass),
-            Flag("rebound", current.Rebound), Flag("attemptSteals", current.AttemptSteals))
+            current.Rebound, current.AttemptSteals)
         {
             CallForPassIntervalSeconds = settings.TryGetProperty("callForPassIntervalSeconds", out var interval)
                 && interval.ValueKind == JsonValueKind.Number && interval.TryGetDouble(out var seconds) && double.IsFinite(seconds)
@@ -156,6 +146,17 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         _store.Save(state);
         var provider = _movement("nba2k27-lockdown-defender")
             ?? throw new InvalidOperationException("Install Lockdown Defender before starting Autopilot.");
+        if (settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("movementSettings", out var prefs) && prefs.ValueKind == JsonValueKind.Object)
+        {
+            state = state with
+            {
+                MovementSettings = prefs.Clone(),
+                DefenseMode = prefs.TryGetProperty("defenseMode", out var mode) && mode.GetString() == "ballHandler"
+                    ? NbaAutopilotDefenseMode.BallHandler : NbaAutopilotDefenseMode.SagZone,
+                Rebound = !prefs.TryGetProperty("rebound", out var rebound) || rebound.GetBoolean(),
+                AttemptSteals = prefs.TryGetProperty("attemptSteals", out var steal) && steal.GetBoolean()
+            };
+        }
         return new NbaLiveAutopilotSession(state, _store.Save, provider,
             new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")));
     }

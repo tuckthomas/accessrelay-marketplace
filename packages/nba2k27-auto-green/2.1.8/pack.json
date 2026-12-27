@@ -236,12 +236,6 @@
       "sha256": "a7b884a3a119eb45742fa8790cbcba3ab522530be253de66ad8c993119330057"
     },
     {
-      "path": "data/cover.jpg",
-      "kind": "data",
-      "bytes": 472554,
-      "sha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
-    },
-    {
       "path": "capture-models/pose.onnx",
       "kind": "captureModel",
       "bytes": 27342008,

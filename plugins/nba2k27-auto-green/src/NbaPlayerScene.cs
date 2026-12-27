@@ -63,7 +63,18 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         if (_last != 0 && Seconds(_last, now) > 1.2) Reset();
         _last = now;
         double aspect = input.SourceWidth / (double)input.SourceHeight;
-        Follow(input, now, aspect);
+        var visible = input;
+        if (input.Region is { Width: >= .99, Height: >= .99 } && input.Width >= 320 && input.Height >= 180 &&
+            input.Stride >= input.Width * 4 && input.Pixels.Length >= (long)input.Height * input.Stride &&
+            ProjectedCourt.FindHoop(input.Pixels, input.Width, input.Height, input.Stride) is { } rim)
+        {
+            double expected = rim.Y * .155 / aspect;
+            rim = rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) };
+            if (ProjectedCourt.From(rim, aspect) is { } floor)
+                visible = CourtBoundary.Measure(floor, input.Pixels, input.Width, input.Height, input.Stride)
+                    .Filter(input, input.Subject);
+        }
+        Follow(visible, now, aspect);
         FindSubject(input.Subject, now, aspect);
         string court = "notChecked";
         if (!input.Pixels.IsEmpty)
@@ -82,7 +93,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
                 Crowds(track.Pose, subject.Pose, aspect);
         }
         bool unfiltered = subject is not null && subject.Seen == now &&
-            input.Sample.People.Any(p => !ReferenceEquals(p, subject.Pose) && Crowds(p, subject.Pose, aspect));
+            visible.Sample.People.Any(p => !ReferenceEquals(p, subject.Pose) && Crowds(p, subject.Pose, aspect));
 
         int off = 0, far = 0;
         var people = new List<VisionScenePerson>(_tracks.Count);

@@ -11,7 +11,7 @@ internal sealed record OcrFeedbackRead(long ReceiptId, string RunId, string Shot
 internal sealed record AdaptiveTimingStep(double PreviousCorrectionMs, double NextCorrectionMs, double DeltaMs, string Reason);
 
 internal sealed record AdaptiveFeedbackResult(AdaptiveTimingStep Timing, AdaptiveTimingStep Tempo, bool TimingClampedSkipped,
-    bool Changed, string Message, double? SuggestedPracticeTempoMs);
+    bool Changed, string Message, double? SuggestedPracticeTempoMs, int? PendingRequired);
 
 internal static class ShotFeedbackAnalysis
 {
@@ -176,8 +176,7 @@ internal static class ShotFeedbackAnalysis
         bool uncontested = true, bool allowApexTrim = false)
     {
         bool timingAdjusted = false;
-        bool heldAfterExcellent = false;
-        bool heldForVariation = false;
+        int? pendingRequired = null;
         bool shotUncontested = uncontested && read.Coverage is null or "Wide Open" or "Open" or "Semi Open";
         AdaptiveTimingStep timingStep;
         if (strokeClamped && read.Timing != "excellent")
@@ -193,7 +192,6 @@ internal static class ShotFeedbackAnalysis
         }
         else if (timingHoldReason is not null)
         {
-            heldForVariation = true;
             consecutiveTimingDir = 0;
             liveTiming?.SkipMiss();
             liveTiming?.SetExpectedCorrection(currentCorrectionMs);
@@ -218,9 +216,11 @@ internal static class ShotFeedbackAnalysis
             int count = Math.Abs(consecutiveTimingDir);
             if (count < required && candidateStep.DeltaMs != 0)
             {
-                heldAfterExcellent = true;
+                pendingRequired = required;
+                string evidence = liveAssistance && required > consecutiveMissesRequired && finish?.MeasuredPosition is null or "unresolved"
+                    ? NbaLiveTiming.FinishIssue(read.Timing, finish) + " " : "";
                 timingStep = new(currentCorrectionMs, currentCorrectionMs, 0,
-                    $"Holding timing at {FormatMs(currentCorrectionMs)} ms. {count} of {required} matching " +
+                    $"{evidence}Holding timing at {FormatMs(currentCorrectionMs)} ms. {count} of {required} matching " +
                     $"{(consecutiveTimingDir > 0 ? "Early" : "Late")} grades.");
             }
             else
@@ -291,23 +291,19 @@ internal static class ShotFeedbackAnalysis
             var parts = new List<string>(2);
             if (timingMoved)
                 parts.Add($"timing {FormatMs(timingStep.PreviousCorrectionMs)} → {FormatMs(timingStep.NextCorrectionMs)} ms");
-            else if (strokeClamped && read.Timing != "excellent")
-                parts.Add("timing held (stroke started late)");
-            else if (heldForVariation)
-                parts.Add("timing held (release variation)");
-            else if (heldAfterExcellent)
-                parts.Add($"timing held after {excellentStreak} Excellents");
             if (tempoMoved)
                 parts.Add($"tempo {FormatMs(tempoStep.PreviousCorrectionMs)} → {FormatMs(tempoStep.NextCorrectionMs)} ms");
             string tag = read.Tempo is not ("none" or "") && read.Tempo != read.Timing
                 ? $"{read.Tempo} {read.Timing}"
                 : read.Timing;
             summary = $"OCR {tag}: {string.Join("; ", parts)}.";
+            if (!timingMoved) summary = timingStep.Reason + " " + summary;
         }
         if (hasTempo && tempoStep.DeltaMs == 0 && read.Tempo != "excellent") summary += " " + tempoStep.Reason;
         // Applying a correction preserves the direction. The next matching
         // grade qualifies immediately. A verified top or direction change resets it.
-        return new(timingStep, tempoStep, strokeClamped && read.Timing != "excellent", timingMoved || tempoMoved, summary, suggestedPracticeTempoMs);
+        return new(timingStep, tempoStep, strokeClamped && read.Timing != "excellent", timingMoved || tempoMoved, summary,
+            suggestedPracticeTempoMs, pendingRequired);
     }
 
     internal static int NextStreak(int current, int direction) =>

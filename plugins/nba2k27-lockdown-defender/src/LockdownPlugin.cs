@@ -11,14 +11,15 @@ public sealed class Nba2k27LockdownDefenderFactory : IGamePluginFactory
 
 internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlugin
 {
+    public bool AllowManualSteering => true;
     public VisionCaptureModelSet MovementModels => NbaCaptureModels.Models;
     public IVisionMovementTracker CreateMovementTracker(JsonElement settings)
     {
         if (settings.TryGetProperty("strategy", out var strategy))
             return strategy.GetString() switch
             {
-                "sagZone" => new CoordinatedDefense(false),
-                "ballHandler" => new CoordinatedDefense(true),
+                "sagZone" => new CoordinatedDefense(false, DefenseOptions.Read(settings)),
+                "ballHandler" => new CoordinatedDefense(true, DefenseOptions.Read(settings)),
                 _ => throw new InvalidDataException("Unknown defense strategy.")
             };
         return new LiveDefense(DefenseOptions.Read(settings));
@@ -33,7 +34,8 @@ internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlug
         var defaults = new DefenseOptions();
         return JsonSerializer.SerializeToElement(new
         {
-            control = "SmallLeft", defaults.Distance, defaults.Aggression, defaults.Prediction, defaults.Smoothing
+            control = "SmallLeft", defaults.Distance, defaults.Aggression, defaults.Prediction, defaults.Smoothing,
+            defaults.SmartLt, defaults.HandsUp, defaults.Rebound, defaults.AttemptSteals, defaults.DefenseMode
         }, JsonSerializerOptions.Web);
     }
 

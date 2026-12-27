@@ -14,12 +14,9 @@ type AutopilotSettings = {
   threePointDone: number;
   midRangeTarget: number;
   threePointTarget: number;
-  defenseMode: 'sagZone' | 'ballHandler';
   autoRematch: boolean;
   dontPass: boolean;
   callForPassIntervalSeconds: number;
-  rebound: boolean;
-  attemptSteals: boolean;
 };
 
 const defaults: AutopilotSettings = {
@@ -29,12 +26,9 @@ const defaults: AutopilotSettings = {
   threePointDone: 0,
   midRangeTarget: 600,
   threePointTarget: 600,
-  defenseMode: 'sagZone',
   autoRematch: true,
   dontPass: true,
   callForPassIntervalSeconds: 2,
-  rebound: true,
-  attemptSteals: false,
 };
 
 function parseState(raw: any): AutopilotSettings | null {
@@ -46,12 +40,9 @@ function parseState(raw: any): AutopilotSettings | null {
     threePointDone: Math.max(0, Number(raw.threePointDone) || 0),
     midRangeTarget: Math.max(1, Number(raw.midRangeTarget) || 600),
     threePointTarget: Math.max(1, Number(raw.threePointTarget) || 600),
-    defenseMode: raw.defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone',
     autoRematch: raw.autoRematch !== false,
     dontPass: raw.dontPass !== false,
     callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
-    rebound: raw.rebound !== false,
-    attemptSteals: raw.attemptSteals === true,
   };
 }
 
@@ -173,7 +164,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
       <div className="stack">
         <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
-          description="Keep calling for the ball until you receive it, even while waiting at your shot spot. Inbound passes still run."
+          info="Repeat calls while a teammate has the ball and the passing lane is clear. After a catch, suppress further A presses for this possession. Inbound passes still run."
           onChange={dontPass => void save({ dontPass })} />
         <Field label="Seconds between calls for the ball"
           info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">
@@ -183,12 +174,6 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
               <SelectOption key={seconds} value={String(seconds)}>{seconds.toFixed(1)} s</SelectOption>)}
           </Select>
         </Field>
-        <Toggle label="Rebound" checked={settings.rebound} disabled={locked}
-          description="Move toward the basket on an opponent’s shot and jump when close enough."
-          onChange={rebound => void save({ rebound })} />
-        <Toggle label="Attempt steals" checked={settings.attemptSteals} disabled={locked}
-          description="Reach for the ball when the handler is within reach. This can cause fouls."
-          onChange={attemptSteals => void save({ attemptSteals })} />
       </div>
     </Card>
 
@@ -197,7 +182,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
       description="Progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal."
     >
       <div className="stack">
-        <Field label="Shot selection" hint="Single goals stop at the target. Sequential goals finish mid-range first, then threes.">
+        <Field label="Shot selection" info="Single goals stop at the target. Sequential goals finish mid-range first, then threes.">
           <Select value={settings.shotSelection} disabled={locked}
             onValueChange={shotSelection => void save({ shotSelection: shotSelection as AutopilotSettings['shotSelection'] })}>
             <SelectOption value="midRangeOnly">Mid-range only</SelectOption>
@@ -218,7 +203,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
           <Button disabled={locked} onClick={() => void run('autopilotResetProgress', { id, scope: 'threePoint' })}>Reset 3-point</Button>
           <Button disabled={locked} onClick={() => void run('autopilotResetProgress', { id, scope: 'all' })}>Reset both</Button>
         </div>
-        <Field label="Mid-range target makes">
+        <Field label="Mid-range target makes" info="Number of made two-point shots outside the key to record before completing this goal. Post shots are excluded.">
           <Input
             type="number"
             min={1}
@@ -228,7 +213,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
             onChange={event => void save({ midRangeTarget: Math.max(1, Number(event.target.value) || 600) })}
           />
         </Field>
-        <Field label="Three-point target makes">
+        <Field label="Three-point target makes" info="Number of made shots beyond the arc or corner line to record before completing this goal.">
           <Input
             type="number"
             min={1}
@@ -238,28 +223,16 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
             onChange={event => void save({ threePointTarget: Math.max(1, Number(event.target.value) || 600) })}
           />
         </Field>
-        <Field
-          label="Defense when the assignment is lost"
-          hint="Follow the blue matchup arrows and stay between the assigned opponent and the hoop. Use this fallback when tracking is lost."
-        >
-          <Select
-            value={settings.defenseMode}
-            disabled={locked}
-            onValueChange={defenseMode => void save({ defenseMode: defenseMode === 'ballHandler' ? 'ballHandler' : 'sagZone' })}
-          >
-            <SelectOption value="sagZone">Protect the paint</SelectOption>
-            <SelectOption value="ballHandler">Shade opponent ball-handler</SelectOption>
-          </Select>
-        </Field>
-        <Toggle label="Advance post-game rematch prompts automatically" checked={settings.autoRematch}
+        <Toggle label="Advance post-game rematch prompts automatically" info="Press A when a post-game rematch prompt appears and the selected goals are unfinished." checked={settings.autoRematch}
           disabled={locked} onChange={autoRematch => void save({ autoRematch })} />
         <StatusText>
-          Required add-ons installed automatically via Marketplace prerequisites:
+          Marketplace installs these required add-ons automatically.
         </StatusText>
         <div className="autopilot-prerequisites">
           <Badge tone="neutral">Auto-Green</Badge>
           <Badge tone="neutral">Lockdown Defender</Badge>
           <Badge tone="neutral">Quick Stop</Badge>
+          <Badge tone="neutral">Dribble Moves</Badge>
         </div>
       </div>
     </Card>

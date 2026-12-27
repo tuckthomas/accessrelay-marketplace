@@ -21,7 +21,7 @@ python tools/package_plugin.py my-game-assist --sdk ../AccessRelayStudio-Source
 python tools/validate.py
 ```
 
-Pass `--xbox-title-id <uint>` (repeatable) to `new_plugin.py` to populate `xbox-title-ids.json` for automatic plugin selection when that Xbox game launches.
+Pass `--xbox-title-id <uint>` (repeatable) to `new_plugin.py` for automatic selection when that Xbox game launches. The first ID also supplies the Library cover. For a companion add-on, pass only `--library-title-id <uint>` to share that cover without claiming automatic selection.
 
 ## Generated layout
 
@@ -58,6 +58,7 @@ plugins/<id>/
 | `id` | Unique lowercase ID (`[a-z0-9][a-z0-9._-]{0,59}`); **must match** `plugins/<id>` folder name. |
 | `kind` | `"plugin"` for live vision/controller add-ons, or `"training-plugin"` when supplying `trainingAdapter` + offline training workflows. |
 | `gameId` | Usually matches `id` for game plugins (omit only for non-game audio-source plugins). |
+| `xboxTitleId` | Optional positive numeric Xbox title ID shared by every add-on for the same game. Studio looks up the signed-in player's Library cover using this ID. Keep each plugin's `gameId` unique. |
 | `tags` | Shared game tag (e.g., `"nba2k27"`) groups sibling add-ons in Studio's Marketplace UI. |
 | `runtime.contractVersion` | Current SDK contract is `23`. |
 | `runtime.factory` | Fully qualified `IGamePluginFactory` class (`Namespace.TypeName`). |
@@ -65,6 +66,8 @@ plugins/<id>/
 | `assets.trainingGlob` | Python workflow files packaged under `training/`. |
 | `assets.dataFiles` | Extra static files packaged under `data/` (e.g., `xbox-title-ids.json`). |
 | `assets.captureModels` | Optional SHA-256-verified ONNX model map packaged under `capture-models/`. |
+
+The packager copies `xboxTitleId` into the listing and package manifest. Leave cover images out of game packages. Only the add-on that should open automatically when the game starts should declare its ID in `xbox-title-ids.json`. Several activation matches disable automatic selection.
 
 ## Runtime contract 23 cheat sheet
 

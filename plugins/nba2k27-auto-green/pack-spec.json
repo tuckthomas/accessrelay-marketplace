@@ -8,6 +8,7 @@
   "license": "0BSD; capture models Apache-2.0",
   "gameId": "nba2k27-auto-green",
   "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
   "tags": [
     "nba2k27",
     "nba 2k27",
@@ -40,7 +41,6 @@
     "dataFiles": [
       "xbox-title-ids.json"
     ],
-    "coverBase": "cover",
     "captureModels": {
       "legacyCache": "packages/nba2k27-auto-green/2.1.67/capture-models",
       "installHint": "Run AccessRelayMarketplace-Source/tools/Install-NbaCaptureModels.ps1.",

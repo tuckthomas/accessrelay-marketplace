@@ -27,11 +27,17 @@ internal static class ActionChecks
             var settings = saved.GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web);
             Check(settings is { MaxMoves: 2, QuickStop: false, SeparationFt: 5.25, AllowCounters: false, CreateSpace: true } &&
                 saved.GetProperty("shotSelection").GetString() == ShotSelection.MidRange &&
-                saved.GetProperty("midRangeDone").GetInt32() == 7 && !saved.GetProperty("rebound").GetBoolean(), "Lost settings.");
+                saved.GetProperty("midRangeDone").GetInt32() == 7 && !saved.TryGetProperty("rebound", out _), "Lost settings.");
             restarted.SelectControllerProfile(Guid.NewGuid());
             Check(restarted.ExportAutopilotState().GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web)
                 == new ShotCreationSettings(), "Controller profile settings leaked.");
             var session = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(default);
+            Check(session.RequestedActions.Count(x => x.PluginId == "nba2k27-dribble-moves") == 16,
+                "Expected eight Dribble Moves actions for both hands.");
+            var footwork = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(JsonSerializer.SerializeToElement(
+                new { creation = new { useDribbleMoves = false } }));
+            Check(!footwork.RequestedActions.Any(x => x.PluginId == "nba2k27-dribble-moves")
+                && footwork.RequestedActions.Any(x => x.PluginId == "nba2k27-quick-stop"), "Disabled dribbles were still requested.");
             session.SetAvailableActions(new HashSet<string>());
             Check(session.ExportStatus().GetProperty("actionNotice").GetString()!.Contains("Dribble Moves"), "Missing fallback notice.");
             var path = Path.Combine(dir.FullName, "learning.json");

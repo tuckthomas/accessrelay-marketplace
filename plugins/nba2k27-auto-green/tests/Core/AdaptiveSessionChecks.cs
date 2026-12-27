@@ -61,7 +61,7 @@ internal static class AdaptiveSessionChecks
             double? speed = null, double? approachSpeed = null, int colorSamples = 3, bool labeled = true,
             double? retraction = null, bool discontinuous = false, bool corroborated = true,
             double? anchorFromHalfMs = null, VisionActionOutcome outcome = VisionActionOutcome.Completed,
-            string? cancellationReason = null, StreamTelemetryAssessment? telemetry = null)
+            string? cancellationReason = null, StreamTelemetryAssessment? telemetry = null, double jitter = 0)
         {
             _clock += seconds * Stopwatch.Frequency;
             long tick = Stopwatch.Frequency / 1000;
@@ -89,7 +89,7 @@ internal static class AdaptiveSessionChecks
             {
                 EligibleForFeedback = true, TriggerSample = trigger,
                 ActualStartedTimestamp = _clock, ActualAnchorTimestamp = _clock + 46 * tick, AnchorLatenessMs = 0,
-                Outcome = outcome, CancellationReason = cancellationReason,
+                Outcome = outcome, CancellationReason = cancellationReason, AppliedTimingJitterMs = jitter,
                 CorrectionMs = Current, StreamDelayChanging = changing, StreamDelayAdjustmentMs = stream,
                 StreamTelemetry = telemetry ?? new("stable", "", true, 0, null, 3)
             };
@@ -239,7 +239,21 @@ internal static class AdaptiveSessionChecks
             f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4, telemetry: recovered);
             Expect("Early, 12 px short. Timing adjustment skipped. Video recovered before this attempt.", f.Notice);
             f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
-            Expect("Early, 12 px short. Timing held at +36 ms. Miss 1 of 2 before it changes.", f.Notice);
+            Expect("Early, 12 px short. Holding timing at +36 ms. 1 of 2 matching Early grades.", f.Notice);
+            f.Shot("late", "unresolved", 19.51, closest: 12.69, bar: 17.5, jitter: .5);
+            Expect("Late. The meter did not show a clear reversal at the top. Release variation could explain the grade. Timing held.", f.Notice);
+            Expect("Re-examined the last shot. The meter did not show a clear reversal at the top. Timing held.", f.Review().Message);
+            f.Shot("late", "short", 8, speed: .4);
+            Expect("Late, 8 px short. The measured finish and timing grade disagree. Timing held.", f.Notice);
+            f.Shot("late", "unresolved", changing: true);
+            Expect("Late. Stream delay is settling. Waiting for a stable shot before tuning.", f.Notice);
+            Expect("Re-examined the last shot. Stream delay was changing during the shot. Timing held.", f.Review().Message);
+            f = new Fixture(required: 1, profile: profile) { Current = 36 };
+            f.Shot("late", "unresolved", 19.51, closest: 12.69, bar: 17.5, jitter: .089);
+            Expect("Late. The meter did not show a clear reversal at the top. Holding timing at +36 ms. 1 of 2 matching Late grades.", f.Notice);
+            var pending = f.Entry.GetProperty("normalTiming");
+            if (pending.GetProperty("pendingCount").GetInt32() != 1 || pending.GetProperty("requiredCount").GetInt32() != 2)
+                throw new Exception("The effective repeat-grade requirement was missing from diagnostics.");
             f.Shot("early", null, outcome: VisionActionOutcome.Cancelled,
                 cancellationReason: "Video paused for at least 100 ms during this attempt.");
             Expect("Shot cancelled: Video paused for at least 100 ms during this attempt.", f.Notice);
@@ -247,7 +261,7 @@ internal static class AdaptiveSessionChecks
             f.Shot("excellent", "top", bar: 17.5);
             Expect("Excellent, at the top. Timing held at +36 ms.", f.Notice);
             f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
-            Expect("Early, 12 px short. Timing held at +36 ms. Miss 1 of 2 before it changes.", f.Notice);
+            Expect("Early, 12 px short. Holding timing at +36 ms. 1 of 2 matching Early grades.", f.Notice);
             f.Shot("early", "short", 12, closest: 12, bar: 17.5, speed: .4);
             Expect($"Early, 12 px short. Timing {f.Current - 36:0.###} ms later (+36 → +{f.Current:0.###} ms).", f.Notice);
 
@@ -310,6 +324,27 @@ internal static class AdaptiveSessionChecks
         f.Shot("excellent", "reversed", 6, closest: 0, bar: 17.5, retraction: .5);
         f.Review();
         Check(f.Current == 8, $"A shot past the top did not move earlier: {f.Current}.");
+        var strip = new NbaFillTrajectory(0, 144.4, 20, 20, 18, 2, "reversed", true);
+        f = new Fixture(required: 2) { Current = 20 };
+        f.Shot("late", "unresolved", 19.7, closest: 0, bar: 17.5, fill: strip, speed: .4, jitter: .089);
+        Check(f.Entry.GetProperty("meterFinish").GetString() == "reversed" && f.Current == 20,
+            "The measured strip reversal was lost or bypassed the repeat-grade guard.");
+        f.Review();
+        Check(f.Current == -29.125 && f.Review().ProposedCorrectionMs is null,
+            $"A corroborated strip reversal did not apply exactly once: {f.Current}.");
+        f = new Fixture(required: 2) { Current = 20 };
+        f.Shot("late", "unresolved", 12, closest: 0, bar: 17.5, fill: strip, speed: .4);
+        Check(f.Review().ProposedCorrectionMs is null, "Mismatched return distances changed timing.");
+        f.Shot("late", null);
+        Check(f.Review().Message.Contains("No stable meter finish"), "A missing finish had no specific review reason.");
+        var gray = new NbaMeterFinish(1, 1, 100, 0, "unresolved", 0, 6.16, 17.5, 18, InferredCap: true,
+            StrokeShell: new(836, 553, 724, 21, .7, 616, null), ClosestFromAnchorMs: 108.5,
+            Fill: new(1, 108.5, 7, 6, 14, 7, "reversed", true), FillSpeedPxPerMs: .4);
+        Check(NbaLiveTiming.MeasureReview("late", gray, out _) is { DeltaMs: -15 } &&
+            NbaLiveTiming.MeasureReview("late", gray with { ClosestFromAnchorMs = 125 }, out _) is null &&
+            NbaLiveTiming.MeasureReview("late", gray with { StrokeShell = null }, out _) is null &&
+            NbaLiveTiming.MeasureReview("late", gray with { DiscontinuousRise = true }, out _) is null,
+            "A gray reversal needs a fitted shell and a simultaneous peak on both readings.");
         foreach (var shot in new Action<Fixture>[] {
             x => x.Shot("excellent", null),
             x => x.Shot("excellent", "short", 5, bar: 17.5, speed: .4, inferred: true),

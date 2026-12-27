@@ -23,7 +23,8 @@ internal sealed record NbaAutopilotHudRead(
     bool RematchPromptVisible = false,
     bool OnlineModeDetected = false,
     bool PostShot = false,
-    bool OwnHasBall = false)
+    bool OwnHasBall = false,
+    VisionPoint? HandlerFoot = null, string? HandlerName = null)
 {
     private static readonly string[] OnlineVenueMarkers =
     [
@@ -83,16 +84,27 @@ internal sealed record NbaAutopilotHudRead(
 
         var floor = Read(Floor);
         string own = Letters(floor.Where(t => t.Bounds.Top > .9 && Middle(t.Bounds).X < .35).MaxBy(t => t.Bounds.Width)?.Text ?? "");
-        bool mine = false, other = false;
+        bool mine = false, ambiguous = false;
+        VisionPoint? handler = null;
+        string? handlerName = null;
         if (own.Length >= 4)
         {
-            foreach (var label in floor)
+            // The smaller scoreboard crop also contains the handler during
+            // the run upcourt, often several reads before the full-floor OCR.
+            foreach (var label in floor.Concat(clocks))
             {
-                if (label.Bounds.Top is not (> .22 and < .84)) continue;
+                if (label.Bounds.Top is not (> .22 and < .89)) continue;
                 var name = Letters(label.Text);
                 if (name.Length < 4) continue;
                 if (Shares(own, name)) mine = true;
-                else other = true;
+                else if (name is not ("emote" or "outofbounds"))
+                {
+                    var foot = new VisionPoint(Middle(label.Bounds).X, label.Bounds.Top - .045);
+                    if (handler is { } first && (Math.Abs(first.X - foot.X) > .05 || Math.Abs(first.Y - foot.Y) > .06))
+                        ambiguous = true;
+                    else if (handler is null || name.Length > handlerName!.Length)
+                        (handler, handlerName) = (foot, name);
+                }
             }
         }
 
@@ -107,8 +119,12 @@ internal sealed record NbaAutopilotHudRead(
             PointsTouchRebounds: points is not null && rebounds is not null && points.Bounds.Left + points.Bounds.Width > rebounds.Bounds.Left,
             BannerKey: bannerKey,
             BannerFeet: bannerFeet,
-            OtherHasBall: other && !mine,
-            OwnHasBall: mine,
+            // The controlled player's name stays visible while a teammate
+            // dribbles. A second, distinct label identifies the current handler.
+            OtherHasBall: handler.HasValue && !ambiguous,
+            OwnHasBall: mine && !handler.HasValue,
+            HandlerFoot: ambiguous ? null : handler,
+            HandlerName: ambiguous ? null : handlerName,
             RematchPromptVisible: false,
             OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor),
             PostShot: Regex.IsMatch(string.Join(" ", bannerLines.Concat(stats).Select(r => r.Text)),
@@ -151,7 +167,10 @@ internal sealed class NbaAutopilotGameTracker
     private bool? _ours;
     private int? _clock, _maybe;
     private int _votes;
-    private bool _stopped, _scored;
+    private bool _stopped, _scored, _defensiveReset;
+    // After our make the clock stays on the scoring side at 24 while the
+    // other team inbounds. Do not wait for 23 to begin getting back.
+    internal bool DefensiveReset => _defensiveReset && !_stopped && Phase != NbaAutopilotPhase.Unknown;
     private double _postSeen = double.NegativeInfinity;
 
     internal int? Points { get; private set; }
@@ -160,10 +179,34 @@ internal sealed class NbaAutopilotGameTracker
         seconds - _clockSeen is >= -.2 and <= 1.25 && seconds - _playing <= 1.25;
     internal NbaAutopilotPhase Phase { get; private set; }
     internal bool Mine { get; private set; }
+    internal bool OutOfBounds => _stopped;
+    private double _otherSeen = double.NegativeInfinity, _ownSeen = double.NegativeInfinity;
+    private bool _sawTeammate;
+    private bool _otherConfirmed;
+    private double _priorOther = double.NegativeInfinity, _conflictAt = double.NegativeInfinity;
+    // Keep A up immediately on possible contact. If the same separate handler
+    // is still dribbling on two later HUD reads, the wrist color was incidental.
+    internal bool ConflictingWrist(double seconds)
+    {
+        if (!TeammateHasBall(seconds)) return false;
+        _conflictAt = seconds;
+        return true;
+    }
+    internal bool CanCall(double seconds) => TeammateHasBall(seconds) && _priorOther > _conflictAt;
+    private VisionPoint? _handlerFoot;
+    private string? _handlerName;
+    internal VisionPoint? HandlerFoot(double seconds) => TeammateHasBall(seconds) ? _handlerFoot : null;
+    internal bool TeammateHasBall(double seconds) => !Mine && _otherConfirmed &&
+        Phase == NbaAutopilotPhase.OurBall && seconds - _otherSeen is >= -.2 and <= .55;
 
     internal void ObserveBallInHand()
     {
-        if (Phase == NbaAutopilotPhase.OurBall && _clock is > 0) Mine = true;
+        if (Phase == NbaAutopilotPhase.OurBall && _clock is > 0)
+        {
+            Mine = true;
+            _otherConfirmed = false;
+            _otherSeen = double.NegativeInfinity;
+        }
     }
 
     internal NbaAutopilotMake[] Update(double seconds, NbaAutopilotHudRead read)
@@ -174,6 +217,7 @@ internal sealed class NbaAutopilotGameTracker
         {
             if (ours != _ours || clock != _clock)
             {
+                _defensiveReset = ours && clock == 24 && _ours == true && _clock is > 0 and < 24;
                 if (ours != _ours || clock < 24) _scored = false;
                 (_ours, _clock, _clockChanged) = (ours, clock, seconds);
             }
@@ -187,15 +231,36 @@ internal sealed class NbaAutopilotGameTracker
         }
         _banners.RemoveAll(b => seconds - b.Seconds > 6);
         if (ReadPoints(seconds, read)) _scored = true;
+        if (_scored && _ours == true && _clock == 24) _defensiveReset = true;
         Phase = seconds - _playing > 1.2 || seconds - _clockSeen > Forget ? NbaAutopilotPhase.Unknown
             : _stopped || _scored || _clockSeen - _clockChanged >= Frozen ? NbaAutopilotPhase.Stopped
             : _ours == true ? NbaAutopilotPhase.OurBall : NbaAutopilotPhase.TheirBall;
         // A missing name is no evidence of a catch or a pass. Retain the last
         // confirmed owner through OCR gaps until the possession or handler changes.
-        if (Phase != NbaAutopilotPhase.OurBall || _clock is not > 0 || read.OtherHasBall)
-            Mine = false;
-        else if (read.OwnHasBall)
-            Mine = true;
+        // A single unrelated floor label must not turn a catch into a pass.
+        bool other = Phase == NbaAutopilotPhase.OurBall && seconds - _clockSeen is >= 0 and <= 1 &&
+            read.Playing && read.OtherHasBall && !read.OwnHasBall;
+        _otherConfirmed = other && seconds - _otherSeen is > 0 and <= 1.25 &&
+            (_handlerName == read.HandlerName || (_handlerName != null && read.HandlerName != null &&
+            (_handlerName.Contains(read.HandlerName) || read.HandlerName.Contains(_handlerName))));
+        _handlerFoot = other ? read.HandlerFoot : null;
+        _handlerName = other ? read.HandlerName : null;
+        _priorOther = _otherSeen;
+        _otherSeen = other ? seconds : double.NegativeInfinity;
+        if (Phase != NbaAutopilotPhase.OurBall || _clock is not > 0)
+        {
+            Mine = _sawTeammate = false;
+            _ownSeen = double.NegativeInfinity;
+        }
+        else
+        {
+            // One missing teammate label while running must not permanently
+            // latch a catch. A wrist observation still confirms immediately.
+            if (_otherConfirmed) { Mine = false; _sawTeammate = true; }
+            if (read.OwnHasBall && !other && (!_sawTeammate || seconds - _ownSeen is > 0 and <= 1.25))
+                Mine = true;
+            _ownSeen = read.OwnHasBall && !other ? seconds : double.NegativeInfinity;
+        }
 
         var makes = new List<NbaAutopilotMake>();
         foreach (var rise in _rises.ToArray())

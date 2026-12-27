@@ -4,17 +4,23 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal enum DefensiveCue { None, Held, CloseDribble, RaisedBall }
 
+internal readonly record struct HandlerRead(bool Close, int Side, double WristHeight);
+
 /// <summary>Layer short, possession-scoped actions over Lockdown Defender steering.</summary>
-internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals)
+internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool smartLt = true, bool handsUp = true)
 {
     private double _raisedAt = double.NegativeInfinity;
     private double _releasedAt = double.NegativeInfinity;
     private double _lastReach = double.NegativeInfinity;
     private double _dribbleAt = double.NegativeInfinity;
     private bool _jumped;
+    private double _lastClose = double.NegativeInfinity, _contestUntil, _wristHeight;
+    private bool _clamped;
 
-    internal static DefensiveCue Observe(in VisionSceneInput scene, VisionPoint marker, NbaBallHandDetector ball)
+    internal static DefensiveCue Observe(in VisionSceneInput scene, VisionPoint marker, NbaBallHandDetector ball,
+        out HandlerRead handler)
     {
+        handler = default;
         var cue = DefensiveCue.None;
         foreach (var p in scene.Sample.People)
         {
@@ -24,14 +30,20 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals)
             // Ignore the controlled pose and ambiguous overlaps. Scale reach with camera zoom.
             if (Math.Abs(dx) + Math.Abs(dy) < .035) continue;
             int side = ball.Detect(scene, p);
+            if (side == 0 && scene.Width > 0 && scene.Height > 0 &&
+                scene.Region is { Width: 1, Height: 1 } && scene.Stride >= scene.Width * 4 &&
+                scene.Pixels.Length >= (long)scene.Stride * scene.Height)
+                side = NbaCatchGuard.Wrist(scene.Pixels, scene.Width, scene.Height, scene.Stride, p);
             if (side == 0) continue;
-            if (cue != DefensiveCue.None) return DefensiveCue.Held;
+            if (cue != DefensiveCue.None) { handler = default; return DefensiveCue.Held; }
             var wrist = p.Keypoints[side < 0 ? 9 : 10];
             double height = p.Bounds.Height;
             double lateral = Math.Abs(dx) * scene.SourceWidth / scene.SourceHeight;
             double wristHeight = (wrist.Y - p.Bounds.Top) / height;
+            bool close = lateral <= height * .65 && Math.Abs(dy) <= height * .23;
+            handler = new(close, Math.Sign(wrist.X - p.Bounds.Left - p.Bounds.Width / 2), wristHeight);
             cue = wristHeight <= .2 ? DefensiveCue.RaisedBall
-                : wristHeight >= .42 && lateral <= height * .65 && Math.Abs(dy) <= height * .23
+                : wristHeight >= .42 && close
                     ? DefensiveCue.CloseDribble : DefensiveCue.Held;
         }
         return cue;
@@ -39,11 +51,13 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals)
 
     internal void Reset()
     {
-        _raisedAt = _releasedAt = _dribbleAt = double.NegativeInfinity;
+        _raisedAt = _releasedAt = _dribbleAt = _lastClose = double.NegativeInfinity;
+        _contestUntil = 0;
+        _clamped = false;
         _jumped = false;
     }
 
-    internal NbaAutopilotDecision Decide(double seconds, CourtPoint? me, VisionMovementDecision? movement, DefensiveCue cue)
+    internal NbaAutopilotDecision Decide(double seconds, CourtPoint? me, VisionMovementDecision? movement, DefensiveCue cue, HandlerRead handler = default)
     {
         if (movement is not { Tracked: true, ReleaseRequired: false } guard)
         {
@@ -51,16 +65,36 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals)
             return new(NbaAutopilotAction.Wait, "", movement?.Status ?? "Waiting for Lockdown Defender.");
         }
 
-        // Never amplify movement carried over from a temporarily hidden player.
-        double speed = Math.Sqrt(guard.X * guard.X + guard.Y * guard.Y);
-        double gain = me.HasValue && speed > .12 ? Math.Min(1.45, 1 / speed) : 1;
+        // Lockdown already accounts for closing speed and stopping distance.
+        // Amplifying its corrections here defeats braking at the assignment.
         var defense = new NbaAutopilotDecision(NbaAutopilotAction.Defend, "", guard.Status,
-            guard.X * gain, guard.Y * gain, Sprint: guard.Sprint || (me is { Out: > 19 } && guard.Y > .5));
+            guard.X, guard.Y, Sprint: guard.Sprint);
         if (me is not { } player)
         {
             Reset();
             return defense;
         }
+
+        // The held assignment supplies the stance. Wrist recognition only adds
+        // a directional shade or an early contest on a rising ball.
+        double speed = Math.Sqrt(guard.X * guard.X + guard.Y * guard.Y);
+        bool recovering = guard.Target is { } target && (new CourtPoint(target.X, target.Y) - player).Length > 12;
+        bool set = !guard.Sprint && speed < .8;
+        bool engaged = handler.Close && cue != DefensiveCue.None && set;
+        bool consecutive = engaged && seconds - _lastClose is > 0 and <= .22;
+        _clamped = smartLt && set && !recovering && speed <= (_clamped ? .8 : .55);
+        if (!consecutive || handler.WristHeight > .38) _contestUntil = 0;
+        else if (cue == DefensiveCue.RaisedBall && _wristHeight - handler.WristHeight >= .055)
+            _contestUntil = seconds + .24;
+        bool contest = engaged && seconds < _contestUntil;
+        _lastClose = engaged ? seconds : double.NegativeInfinity;
+        _wristHeight = handler.WristHeight;
+        defense = defense with
+        {
+            Clamp = _clamped,
+            HandsUp = handsUp && set && (_clamped || speed <= .12 || contest),
+            Shade = _clamped && engaged && !contest && cue == DefensiveCue.CloseDribble ? handler.Side : 0
+        };
 
         // A raised ball followed by separation suggests a release. Cancel on a catch
         // or pump fake. Chase the rim briefly and make at most one jump per release.
@@ -90,7 +124,7 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals)
         if (attemptSteals && confirmed && seconds - _lastReach >= 2.5)
         {
             _lastReach = seconds;
-            return defense with { Action = NbaAutopilotAction.Steal, Reason = "Reaching for a low dribble.", Sprint = false };
+            return defense with { Action = NbaAutopilotAction.Steal, Reason = "Reaching for a low dribble.", Sprint = false, Clamp = false, Shade = 0, HandsUp = false };
         }
         return defense;
     }

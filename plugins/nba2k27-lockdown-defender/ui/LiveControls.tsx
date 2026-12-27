@@ -1,4 +1,4 @@
-import { React, Button, Card, Field, Notice, Select, SelectOption, Slider, useEffect, useRef, useState, type VisionWorkspaceProps } from './host.js';
+import { React, Button, Card, Field, Notice, Select, SelectOption, Slider, Toggle, useEffect, useRef, useState, type VisionWorkspaceProps } from './host.js';
 
 const id = 'nba2k27-lockdown-defender';
 const controls = [
@@ -17,14 +17,15 @@ const sliders = [
   ['smoothing', 'Movement smoothing', 0, 85, 5, '%',
     'Sets how much of the previous stick movement carries into the next adjustment. Higher values reduce jitter but slow changes of direction.'],
 ] as const;
-const defaults = { control: 'SmallLeft', distance: 5, aggression: 85, prediction: 200, smoothing: 30 };
+const defaults = { control: 'SmallLeft', distance: 5, aggression: 85, prediction: 200, smoothing: 30,
+  defenseMode: 'sagZone', smartLt: true, handsUp: true, rebound: true, attemptSteals: false };
 const key = id + '.preferences';
 function preferences(): typeof defaults {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (controls.some(([value]) => value === saved?.control) &&
       sliders.every(([name, , min, max]) => Number.isFinite(saved[name]) && saved[name] >= min && saved[name] <= max))
-      return saved;
+      return { ...defaults, ...saved };
   } catch { /* A private webview can have storage disabled. */ }
   return defaults;
 }
@@ -49,6 +50,7 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
   useEffect(() => () => pending.current?.(), []);
   const live = status?.movement;
   const enabled = live?.id === id && live.enabled;
+  const locked = !!enabled || !!status?.autopilot?.active;
   const running = !!status?.session?.running;
   const connected = !!status?.controllerConnection?.connected;
   const selected = controls.find(([value]) => value === settings.control)?.[1];
@@ -63,7 +65,7 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
-  return <Card title="Live defense" description="Off at startup. Release the control or move the left stick to take over. After an override, release and hold again.">
+  return <Card title="Live defense" description="Hold to guard manually or start Autopilot for automatic defense. Settings apply on the next activation.">
     <div className="stack">
       <div className="row">
         <Button active={!!enabled} disabled={!enabled && (busy || !running || !connected)}
@@ -75,8 +77,8 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
       </div>
       <p role="status">{enabled ? live.message : 'Off. You have manual control.'}</p>
       {error && <Notice tone="danger">{error}</Notice>}
-      <Field label="Hold to guard" info="Choose a control you can hold while defending. Its usual game action stays active. After a manual stick override, release the control and hold it again to resume.">
-        <Select value={settings.control} disabled={!!enabled} onValueChange={control => change({ control })}>
+      <Field label="Hold to guard" info="Choose a control you can hold while defending. Its usual game action stays active. Move the left stick to steer manually while retaining stance assistance. Release the control to stop.">
+        <Select value={settings.control} disabled={locked} onValueChange={control => change({ control })}>
           {controls.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
         </Select>
       </Field>
@@ -84,10 +86,30 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
       <div className="form-grid">
         {sliders.map(([name, label, min, max, step, unit, info]) =>
           <Field key={name} label={label} info={info} valueText={settings[name] + unit}>
-            <Slider disabled={!!enabled} min={min} max={max} step={step} value={settings[name]}
+            <Slider disabled={locked} min={min} max={max} step={step} value={settings[name]}
               onChange={event => change({ [name]: Number(event.target.value) })} />
           </Field>)}
       </div>
+      <Toggle label="Smart LT feathering" checked={settings.smartLt} disabled={locked}
+        info="Pulse LT for 105 ms with a 45 ms rest while guarding. Sprinting or pushing the left stick to 80% releases automatic LT immediately."
+        onChange={smartLt => change({ smartLt })} />
+      <Toggle label="Auto hands-up contest" checked={settings.handsUp} disabled={locked}
+        info="Hold the right stick up during LT pulses or when the left stick is neutral on defense. Sprinting releases the contest. This does not press Y."
+        onChange={handsUp => change({ handsUp })} />
+      <Field label="Defense when the assignment is lost"
+        info="Autopilot holds the assigned lane through a brief obstruction. Choose the fallback after tracking expires. Protect the paint avoids chasing the ball handler."
+      >
+        <Select value={settings.defenseMode} disabled={locked} onValueChange={defenseMode => change({ defenseMode })}>
+          <SelectOption value="sagZone">Protect the paint</SelectOption>
+          <SelectOption value="ballHandler">Shade opponent ball-handler</SelectOption>
+        </Select>
+      </Field>
+      <Toggle label="Rebound" checked={settings.rebound} disabled={locked}
+        info="During Autopilot defense, move toward the rim after a detected shot release and jump once when in range."
+        onChange={rebound => change({ rebound })} />
+      <Toggle label="Attempt steals" checked={settings.attemptSteals} disabled={locked}
+        info="During Autopilot defense, tap X on a confirmed low dribble in reach. Attempts are spaced at least 2.5 seconds apart and can cause fouls."
+        onChange={attemptSteals => change({ attemptSteals })} />
       <p className="subtle">For combined use, start Auto-Green first. Defense shares its pose model and yields during shots. Disable defense to change settings.</p>
     </div>
   </Card>;

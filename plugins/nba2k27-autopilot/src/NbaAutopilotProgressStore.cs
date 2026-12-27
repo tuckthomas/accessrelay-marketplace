@@ -15,12 +15,14 @@ internal sealed record NbaAutopilotState(
     int ThreePointDone = 0,
     int MidRangeTarget = 600,
     int ThreePointTarget = 600,
-    NbaAutopilotDefenseMode DefenseMode = NbaAutopilotDefenseMode.SagZone,
+    [property: System.Text.Json.Serialization.JsonIgnore] NbaAutopilotDefenseMode DefenseMode = NbaAutopilotDefenseMode.SagZone,
     bool AutoRematch = true,
     bool DontPass = true,
-    bool Rebound = true,
-    bool AttemptSteals = false)
+    [property: System.Text.Json.Serialization.JsonIgnore] bool Rebound = true,
+    [property: System.Text.Json.Serialization.JsonIgnore] bool AttemptSteals = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public JsonElement MovementSettings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ShotCreationSettings Creation { get; init; } = new();
     public double CallForPassIntervalSeconds { get; init; } = 2;

@@ -46,6 +46,7 @@ def scaffold_plugin(
     game_tag: str | None = None,
     version: str = "0.1.0",
     xbox_title_ids: list[int] | None = None,
+    library_title_id: int | None = None,
     output_dir: Path | None = None,
     template_root: Path = TEMPLATE_ROOT,
     force: bool = False,
@@ -66,7 +67,12 @@ def scaffold_plugin(
     class_prefix = to_pascal_case(plugin_id)
     namespace = f"AccessRelay.{class_prefix}"
     assembly_name = f"accessrelay.{plugin_id}"
-    title_ids_json = json.dumps(list(dict.fromkeys(xbox_title_ids or [])), indent=2)
+    activation_ids = list(dict.fromkeys(xbox_title_ids or []))
+    if library_title_id is None and activation_ids:
+        library_title_id = activation_ids[0]
+    for title_id in [*activation_ids, library_title_id]:
+        if title_id is not None and (type(title_id) is not int or not 0 < title_id <= 0xffffffff):
+            raise ValueError("Xbox title IDs must be positive 32-bit integers.")
 
     replacements = {
         "__PLUGIN_ID__": plugin_id,
@@ -77,7 +83,7 @@ def scaffold_plugin(
         "__CLASS_PREFIX__": class_prefix,
         "__ASSEMBLY_NAME__": assembly_name,
         "__VERSION__": version,
-        "__XBOX_TITLE_IDS_JSON__": title_ids_json,
+        "__XBOX_TITLE_IDS_JSON__": json.dumps(activation_ids, indent=2),
     }
 
     target = output_dir.resolve() if output_dir is not None else (MARKETPLACE_ROOT / "plugins" / plugin_id)
@@ -98,6 +104,10 @@ def scaffold_plugin(
         content = source.read_text(encoding="utf-8")
         for token, value in replacements.items():
             content = content.replace(token, value)
+        if rel == "pack-spec.json" and library_title_id is not None:
+            spec = json.loads(content)
+            spec["xboxTitleId"] = library_title_id
+            content = json.dumps(spec, indent=2) + "\n"
         leftover = LEFTOVER_TOKEN_PATTERN.findall(rel + "\n" + content)
         if leftover:
             raise ValueError(f"Unreplaced template token(s) {sorted(set(leftover))} in {rel}.")
@@ -115,7 +125,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--description", help="Short Marketplace description")
     parser.add_argument("--game-tag", help="Shared game tag for catalog filtering (defaults to plugin_id)")
     parser.add_argument("--version", default="0.1.0", help="Initial semantic version (default: 0.1.0)")
-    parser.add_argument("--xbox-title-id", type=int, action="append", default=[], help="Optional Xbox Title ID (repeatable)")
+    parser.add_argument("--xbox-title-id", type=int, action="append", default=[], help="Xbox auto-selection ID (repeatable, first also supplies Library art)")
+    parser.add_argument("--library-title-id", type=int, help="Xbox title ID for Library art without enabling auto-selection")
     parser.add_argument("--output-dir", type=Path, help="Optional target directory override")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing target directory")
     args = parser.parse_args(argv)
@@ -127,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         game_tag=args.game_tag,
         version=args.version,
         xbox_title_ids=args.xbox_title_id,
+        library_title_id=args.library_title_id,
         output_dir=args.output_dir,
         force=args.force,
     )

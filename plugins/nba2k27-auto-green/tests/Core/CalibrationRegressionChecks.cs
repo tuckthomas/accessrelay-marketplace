@@ -349,6 +349,20 @@ internal static class CalibrationRegressionChecks
                     $"Manual review did not hold Late miss explained by +3 ms jitter: {reviewed.Message}");
             }
             finally { h3.Dispose(); }
+
+            // Studio passes the updated correction back on review. The
+            // schedule from the original forecast must retain its own shift.
+            var forecast = new Harness(meter);
+            try
+            {
+                forecast.Shot("late", position: "reversed", gapPx: 19.7, speed: .4, bar: 17.5,
+                    forecastOffsetMs: 46, anchorShiftMs: .089, coverageLabel: "Wide Open");
+                Check(forecast.Current < 0, "The recorded Late reversal did not adjust automatically.");
+                forecast.ReviewLast();
+                Check(Math.Abs(forecast.Current + 49.125) < .01 && forecast.ReviewLast().ProposedCorrectionMs is null,
+                    $"Review counted the previous correction as jitter or applied it twice: {forecast.Current}.");
+            }
+            finally { forecast.Dispose(); }
         }
         finally { h.Dispose(); }
     }

@@ -116,7 +116,7 @@ internal static class VerifiedTimingChecks
     private static void VerifyEndpointMotion()
     {
         void Check(double? peak, double? settled, double gap, string expected, bool oneFrame = false, double bow = -32,
-            bool movingEdge = false, int split = 0, int solid = 0)
+            bool movingEdge = false, int split = 0, int solid = 0, bool sustainedContact = false)
         {
             var evidence = new NbaMeterEvidence();
             var tracker = new NbaMeterEndpoint(evidence);
@@ -129,6 +129,11 @@ internal static class VerifiedTimingChecks
                 detector.Gap = i < 10 ? 25 : i < 15 ? 0 : gap;
                 detector.Extent = i < 10 ? null : i < (oneFrame ? 11 : 15) ? peak : settled;
                 detector.CapRows = (i == 10 ? split : 0, i >= 15 ? solid : 0);
+                if (sustainedContact && i >= 15)
+                {
+                    detector.CapRows = (6, 0);
+                    detector.FillEdge = new(gap);
+                }
                 if (movingEdge && i is 15 or 16) detector.Extent = 136;
                 tracker.Observe(detector, default, 100, 100, 400, At(i * 16), context);
             }
@@ -141,11 +146,12 @@ internal static class VerifiedTimingChecks
         Check(null, null, 11, "reversed", oneFrame: true, split: 6, solid: 10);
         Check(null, null, 11, "unresolved", oneFrame: true, split: 1, solid: 10);
         Check(null, null, 11, "unresolved", oneFrame: true, split: 6, solid: 1);
-        Check(null, null, 0, "top", oneFrame: true, split: 6, solid: 0);
+        Check(null, null, 0, "unresolved", oneFrame: true, split: 6, solid: 0);
+        Check(null, null, 0, "top", sustainedContact: true);
         Check(135, null, 5, "unresolved");
         Check(135, 130, 5, "reversed");
         Check(135, 130, 5, "reversed", bow: 32);
-        Check(130, 132, 1, "top");
+        Check(130, 132, 1, "top", sustainedContact: true);
         Check(null, null, 6, "reversed", bow: 0); // Arrow 2 has no curved reference.
     }
 

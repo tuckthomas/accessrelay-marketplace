@@ -118,11 +118,19 @@ def stage_plugin_package(
     build_cfg: dict[str, Any] = spec['build']
     runtime_cfg: dict[str, Any] = dict(spec['runtime'])
     assets_cfg: dict[str, Any] = spec.get('assets', {})
+    if 'xboxTitleId' in spec:
+        title_id = spec['xboxTitleId']
+        if not spec.get('gameId') or type(title_id) is not int or not 0 < title_id <= 0xffffffff:
+            raise SystemExit(f'{pack_id}: xboxTitleId requires a game plugin and a positive 32-bit Xbox title ID.')
+    if spec.get('gameId') and assets_cfg.get('coverBase'):
+        raise SystemExit(f'{pack_id}: game covers come from the player library. Set xboxTitleId instead of coverBase.')
 
     assets: list[dict[str, Any]] = []
 
     def add(source: Path, relative: str, kind: str) -> dict[str, Any]:
         destination = target / relative
+        if spec.get('gameId') and destination.stem.lower() == 'cover' and destination.suffix.lower() in BINARY_IMAGE_SUFFIXES:
+            raise SystemExit(f'{pack_id}: do not package game cover art.')
         destination.parent.mkdir(parents=True, exist_ok=True)
         raw = source.read_bytes()
         data = raw
@@ -175,7 +183,7 @@ def stage_plugin_package(
         if data_file.is_file():
             add(data_file, 'data/' + Path(str(rel)).name, 'data')
 
-    # 6. Cover image
+    # 6. Optional cover for non-game add-ons
     cover_entry: dict[str, Any] | None = None
     cover_base = assets_cfg.get('coverBase')
     if cover_base:
@@ -243,7 +251,7 @@ def stage_plugin_package(
         'description': str(spec['description']),
         'license': str(spec['license']),
     }
-    for optional_key in ('gameId', 'gameName', 'trainingAdapter', 'visionAdapter'):
+    for optional_key in ('gameId', 'gameName', 'xboxTitleId', 'trainingAdapter', 'visionAdapter'):
         if optional_key in spec:
             manifest[optional_key] = spec[optional_key]
     if spec.get('prerequisites'):
@@ -325,10 +333,9 @@ def publish_plugin_package(
             'tags': list(spec.get('tags', [])),
             'nativeCode': True,
         }
-        if 'gameId' in spec:
-            catalog_entry['gameId'] = spec['gameId']
-        if 'gameName' in spec:
-            catalog_entry['gameName'] = spec['gameName']
+        for key in ('gameId', 'gameName', 'xboxTitleId'):
+            if key in manifest:
+                catalog_entry[key] = manifest[key]
         if spec.get('prerequisites'):
             catalog_entry['prerequisites'] = list(spec['prerequisites'])
         if cover_entry is not None:

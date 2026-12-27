@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline testing.",
       "author": "AccessRelay",
-      "version": "2.2.7",
+      "version": "2.2.8",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.2.7/pack.json",
-      "manifestSha256": "f366871e80a32be57a54950d55d2df6c33e7714d5cc471b1ac87b47f87ee5135",
+      "manifestPath": "packages/nba2k27-auto-green/2.2.8/pack.json",
+      "manifestSha256": "d58150c8ef43406d9a12c0ee57dd5fc2d664dd7ac1ba54ddaeaece9ca12a40a5",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -22,8 +22,7 @@
       "nativeCode": true,
       "gameId": "nba2k27-auto-green",
       "gameName": "NBA 2K27",
-      "coverPath": "packages/nba2k27-auto-green/2.2.7/data/cover.jpg",
-      "coverSha256": "f0fc7d29e1acd004a1e15079b9470229cc2c24d521da35d39ec00d5e04f525de"
+      "xboxTitleId": 1731722945
     },
     {
       "id": "youtube-audio",
@@ -47,11 +46,11 @@
       "name": "Dribble Moves",
       "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
-      "version": "2.0.2",
+      "version": "2.0.3",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-dribble-moves/2.0.2/pack.json",
-      "manifestSha256": "36cddd194ff625661dbc051d88e8b4af2a479c0fd9a8629da35f1cd674c02c60",
+      "manifestPath": "packages/nba2k27-dribble-moves/2.0.3/pack.json",
+      "manifestSha256": "8daf4fa4f6f8434085aab63d364b2f3b546ee9cd2d4443979aa7eb818d4a9036",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -61,7 +60,8 @@
       ],
       "nativeCode": true,
       "gameId": "nba2k27-dribble-moves",
-      "gameName": "NBA 2K27"
+      "gameName": "NBA 2K27",
+      "xboxTitleId": 1731722945
     },
     {
       "id": "development-workshop",
@@ -87,11 +87,11 @@
       "name": "Lockdown Defender",
       "description": "Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking and movement to Autopilot.",
       "author": "AccessRelay",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-lockdown-defender/0.3.1/pack.json",
-      "manifestSha256": "b5dc01fd2007071d76ab0d648a2226bdf63c7e5797950427241e08c79f91f912",
+      "manifestPath": "packages/nba2k27-lockdown-defender/0.3.2/pack.json",
+      "manifestSha256": "a88772cc05e29500e1da87e4bc00f710e2be4bd18a8258bc147e400235612eb3",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -100,18 +100,19 @@
       ],
       "nativeCode": true,
       "gameId": "nba2k27-lockdown-defender",
-      "gameName": "NBA 2K27"
+      "gameName": "NBA 2K27",
+      "xboxTitleId": 1731722945
     },
     {
       "id": "nba2k27-quick-stop",
       "name": "Quick Stop",
       "description": "Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in Script Builder or Controller. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-quick-stop/1.0.1/pack.json",
-      "manifestSha256": "2b3d8bbb6baf1830ac12cdee2388d766145f76eea5e267bc1646aab2274742b6",
+      "manifestPath": "packages/nba2k27-quick-stop/1.0.2/pack.json",
+      "manifestSha256": "ceb1cd9bf461ea9ad215c21123b3808084174456295ec1871050802dc4e98804",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -123,18 +124,19 @@
       ],
       "nativeCode": true,
       "gameId": "nba2k27-quick-stop",
-      "gameName": "NBA 2K27"
+      "gameName": "NBA 2K27",
+      "xboxTitleId": 1731722945
     },
     {
       "id": "nba2k27-autopilot",
       "name": "Autopilot",
-      "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green and Quick Stop. Install Dribble Moves 2.0.2 for crossovers, escapes and counters.",
+      "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
       "author": "AccessRelay",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-autopilot/0.3.2/pack.json",
-      "manifestSha256": "b816b205b06f92c8aa659c34226acb2a0bbe2a49db1887fc247dcd3bfd7ff245",
+      "manifestPath": "packages/nba2k27-autopilot/0.3.3/pack.json",
+      "manifestSha256": "ef5d30891dcc3507a3e7e75677e11152c2745a1841f956e573e42a4e306dcf7a",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -145,10 +147,12 @@
       "nativeCode": true,
       "gameId": "nba2k27-autopilot",
       "gameName": "NBA 2K27",
+      "xboxTitleId": 1731722945,
       "prerequisites": [
         "nba2k27-auto-green",
         "nba2k27-lockdown-defender",
-        "nba2k27-quick-stop"
+        "nba2k27-quick-stop",
+        "nba2k27-dribble-moves"
       ]
     }
   ]

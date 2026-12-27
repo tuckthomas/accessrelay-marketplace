@@ -26,6 +26,15 @@ class NewPluginTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 scaffold_plugin("sample-assist", output_dir=out)
 
+    def test_library_cover_does_not_claim_automatic_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = scaffold_plugin("sample-companion", library_title_id=123456, output_dir=Path(tmp) / "companion")
+            self.assertEqual(json.loads((out / "pack-spec.json").read_bytes())["xboxTitleId"], 123456)
+            self.assertEqual(json.loads((out / "xbox-title-ids.json").read_bytes()), [])
+            for invalid in (0, -1, 2**32):
+                with self.assertRaises(ValueError):
+                    scaffold_plugin("bad-title", library_title_id=invalid, output_dir=Path(tmp) / "invalid")
+
     def test_scaffolds_valid_vision_plugin_without_leftover_tokens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "madden27-kicking"
@@ -48,6 +57,7 @@ class NewPluginTests(unittest.TestCase):
             self.assertEqual(spec["id"], "madden27-kicking")
             self.assertEqual(spec["runtime"]["factory"], "AccessRelay.Madden27Kicking.Madden27KickingFactory")
             self.assertEqual(spec["tags"], ["madden27", "vision"])
+            self.assertEqual(spec["xboxTitleId"], 123456)
 
             pkg = json.loads((out / "package.json").read_text(encoding="utf-8"))
             self.assertEqual(pkg["name"], "@accessrelay/madden27-kicking")

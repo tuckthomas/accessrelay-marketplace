@@ -17,9 +17,11 @@ it('saves each gameplay switch independently and preserves goal counts', async (
     return { state };
   });
   const page = render(<VisionWorkspace command={command} status={{}} />);
-  await waitFor(() => expect(control('Rebound').disabled).toBe(false));
-  for (const [name, key, initial] of [["Don't pass", 'dontPass', true], ['Rebound', 'rebound', true],
-    ['Attempt steals', 'attemptSteals', false]] as const) {
+  expect(screen.queryByRole('checkbox', { name: 'Rebound' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Attempt steals' })).toBeNull();
+  expect(screen.getByText('Dribble Moves')).toBeTruthy();
+  await waitFor(() => expect(control("Don't pass").disabled).toBe(false));
+  for (const [name, key, initial] of [["Don't pass", 'dontPass', true]] as const) {
     expect(control(name).checked).toBe(initial);
     fireEvent.click(control(name));
     await waitFor(() => expect(control(name).disabled).toBe(false));
@@ -28,20 +30,20 @@ it('saves each gameplay switch independently and preserves goal counts', async (
   }
   expect(state.midRangeDone).toBe(45);
   page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
-  expect(control('Rebound').disabled).toBe(true);
+  expect(control("Don't pass").disabled).toBe(true);
 });
 
 it('restores the previous setting if saving fails', async () => {
-  const command = vi.fn().mockResolvedValueOnce({ state: { rebound: false } }).mockRejectedValueOnce(new Error('Save failed'));
+  const command = vi.fn().mockResolvedValueOnce({ state: { dontPass: false } }).mockRejectedValueOnce(new Error('Save failed'));
   render(<VisionWorkspace command={command} status={{}} />);
-  await waitFor(() => expect(control('Rebound').checked).toBe(false));
-  fireEvent.click(control('Rebound'));
+  await waitFor(() => expect(control("Don't pass").checked).toBe(false));
+  fireEvent.click(control("Don't pass"));
   expect(await screen.findByText('Save failed')).toBeTruthy();
-  expect(control('Rebound').checked).toBe(false);
+  expect(control("Don't pass").checked).toBe(false);
 });
 
 it('persists shot creation separately from gameplay and locks controls during play', async () => {
-  let state = { rebound: false, creation: { maxMoves: 2 } };
+  let state = { dontPass: false, creation: { maxMoves: 2 } };
   const command = vi.fn(async (action, args) => {
     if (action === 'autopilotConfigure') state = { ...state, ...args.settings };
     return { state };
@@ -61,7 +63,7 @@ it('persists shot creation separately from gameplay and locks controls during pl
   fireEvent.blur(gap);
   await waitFor(() => expect(gap.disabled).toBe(false));
   expect(state.creation).toMatchObject({ maxMoves: 2, separationFt: 5.25, quickStop: false });
-  expect(control('Rebound').checked).toBe(false);
+  expect(control("Don't pass").checked).toBe(false);
   page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
   expect(control('Quick Stop').disabled && gap.disabled).toBe(true);
 });

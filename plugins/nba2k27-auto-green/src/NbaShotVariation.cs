@@ -61,7 +61,9 @@ internal readonly record struct NbaShotVariation(double TimingMs, double? TempoM
         if (Outlier && explainsGrade) return "Timing jitter outlier in the direction of the miss. Timing held.";
         if (measurement is not { TravelMs: > 0, GapPx: > 0 } gap || response is not { ReliableFinish: true })
         {
-            if (!explainsGrade) return null;
+            // A shift smaller than one timing step cannot justify discarding
+            // a grade. The normal repeat-grade rule still applies to noisy shots.
+            if (!explainsGrade || Math.Abs(ShiftMs) < NbaLiveTiming.Quantum) return null;
             if (timing is "early" or "late" && finish is { CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f &&
                 f.StoppedPx >= f.ClosestPx)
             {
@@ -70,7 +72,9 @@ internal readonly record struct NbaShotVariation(double TimingMs, double? TempoM
                 if (rawGapPx > 0.5 * f.CapWidthPx && estMs > Math.Abs(ShiftMs) + MotionUncertaintyMs + 4)
                     return null;
             }
-            return "The release variation could explain this grade. Timing held.";
+            string issue = response is { ReliableFinish: true }
+                ? "The fill speed was unclear." : NbaLiveTiming.FinishIssue(timing, finish);
+            return $"{issue} Release variation could explain the grade. Timing held.";
         }
         double residual = direction * (gap.CalculatedDeltaMs + ShiftMs);
         double errorMs = response.UncertaintyPx * Math.Abs(gap.CalculatedDeltaMs) / gap.GapPx;

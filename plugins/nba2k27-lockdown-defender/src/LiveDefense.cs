@@ -4,13 +4,14 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-internal sealed record DefenseOptions(double Distance = 5, double Aggression = 85, double Prediction = 200, double Smoothing = 30)
+internal sealed record DefenseOptions(double Distance = 5, double Aggression = 85, double Prediction = 200, double Smoothing = 30,
+    bool SmartLt = true, bool HandsUp = true, bool Rebound = true, bool AttemptSteals = false, string DefenseMode = "sagZone")
 {
     internal static DefenseOptions Read(JsonElement value)
     {
         var options = value.Deserialize<DefenseOptions>(JsonSerializerOptions.Web) ?? throw new InvalidDataException("Missing defense settings.");
         if (!(options.Distance is >= 2 and <= 10 && options.Aggression is >= 10 and <= 100 &&
-            options.Prediction is >= 0 and <= 350 && options.Smoothing is >= 0 and <= 85))
+            options.Prediction is >= 0 and <= 350 && options.Smoothing is >= 0 and <= 85 && options.DefenseMode is "sagZone" or "ballHandler"))
             throw new InvalidDataException("Check the defensive movement settings.");
         return options;
     }
@@ -42,7 +43,9 @@ internal sealed class LiveDefense : IVisionMovementTracker
         if (w < 640 || h < 360 || stride < w * 4 || frame.Length < (long)stride * h || scene.Region.Width < .99 || scene.Region.Height < .99)
             return Lose("Waiting for a full court view.");
         var (hoop, marker, _) = _tracking.Observe(now / (double)Stopwatch.Frequency, frame, w, h, stride);
-        var view = _defender.Analyze(scene, hoop, marker);
+        var floor = hoop is { } rim && ProjectedCourt.From(rim, w / (double)h) is { } court
+            ? CourtBoundary.Measure(court, frame, w, h, stride).Filter(scene, marker) : scene;
+        var view = _defender.Analyze(floor, hoop, marker);
         if (hoop is null || marker is null || view.MyPose is null || view.MatchupPose is null ||
             view.Me is not { } me || view.Matchup is not { } other || view.State != "guarding")
         {
@@ -67,7 +70,10 @@ internal sealed class LiveDefense : IVisionMovementTracker
         _x = previous * _x + gain * wish.StickX;
         _y = previous * _y + gain * wish.StickY;
         _tracked = true;
-        return new("Guarding. Release or move the left stick for manual control.", _x, _y, true);
+        return new VisionMovementDecision("Guarding. Release to stop. Moving the stick overrides steering.", _x, _y, true)
+        {
+            Assist = new(_options.SmartLt ? .8 : 0, 105, 45, _options.HandsUp ? short.MaxValue : (short)0, .12, true)
+        };
     }
 
     private VisionMovementDecision Lose(string message)

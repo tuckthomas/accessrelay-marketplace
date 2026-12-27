@@ -250,22 +250,29 @@ internal sealed partial class NbaMeterDetector
             int start = -1, lit = 0, pending = -1;
             int gap = Math.Max(1, (int)Math.Round(.095 * arc.Width));
             int markerGap = Math.Max(gap, (int)Math.Ceiling(.54 * arc.Width));
+            // The dark border and one lit shoulder can precede the first
+            // full marker row. Only a two-rail marker may bridge that gap.
+            int markerSearch = gap + Math.Max(1, (int)Math.Ceiling(.08 * arc.Width));
             bool marker = false;
+            int lastLeft = int.MaxValue, lastRight = int.MaxValue;
             for (int y = (int)Math.Round(foot), rim = (int)Math.Floor(top); y >= rim; y--)
             {
-                if (start == -1 ? foot - y > .32 * arc.Width : start - y > (marker ? markerGap : gap) + 1) break;
+                if (start == -1 ? foot - y > .32 * arc.Width : start - y > (marker ? markerGap : markerSearch) + 1) break;
                 var center = Pixel(pixels, width, height, stride, arc.Center(y), y);
                 if (center.Chroma > 44 || center.Luma < 130 || Strip(arc, y) < 143) continue;
                 bool left = Cross(arc, y, -.37) > 146 && !Colored(arc, y, -.37);
                 bool right = Cross(arc, y, .37) > 146 && !Colored(arc, y, .37);
                 if (left || right)
                 {
-                    // A clipped marker can light just one rail. Exclude that row
-                    // but only bridge a wide gap after seeing both rails lit.
-                    marker |= left && right && lit >= 4;
+                    // A tilted marker can cross the two rails one row apart.
+                    // A single bright shoulder cannot connect a detached tip.
+                    if (left) lastLeft = y;
+                    if (right) lastRight = y;
+                    marker |= lit >= 4 && lastLeft <= y + 1 && lastRight <= y + 1;
                     pending = -1;
                     continue;
                 }
+                if (!marker && start >= 0 && start - y > gap + 1) break;
                 if (marker)
                 {
                     if (pending != y + 1) { pending = y; continue; }

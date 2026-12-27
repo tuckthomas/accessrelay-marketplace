@@ -45,6 +45,15 @@ internal static class MeterShellChecks
                 Fit(detector, side, 110, 50, 171, cap, 2, 240, .12, 0, .622);
                 Fit(detector, side, 126, 57, 171, cap, -2, 257, .18, 0, .075);
             }
+            // The parked tick straddled the old 31-row tip scan at 1440p.
+            // A connected fill remains visible on both sides throughout the rise.
+            foreach (double tick in new[] { .18, .24 })
+            foreach (double gap in new[] { 17d, 10d, 5d, 1d, 7d, 13d, 20d })
+            {
+                Fit(detector, side, 150, 60, 171, 0, 0, 280, tick, 0, gap / 171, tintedTip: true);
+                if (detector.FillEdge is not { Masked: false, GapPx: { } observed } || Math.Abs(observed - gap) > 2)
+                    throw new Exception($"Parked marker {tick} hid the connected strip at {gap} px: {detector.FillEdge}.");
+            }
             foreach (int height in new[] { 720, 1080, 1440, 2160 })
             {
                 double scale = height / 1440d;
@@ -101,7 +110,7 @@ internal static class MeterShellChecks
 
     private static NbaMeterDetector.Shell? Fit(NbaMeterDetector detector, int side, double cx, double top,
         double h, double green, double shift, int ms, double tick, double floorHalfWidth, double? verifyGap = null,
-        bool paleFloor = false)
+        bool paleFloor = false, bool tintedTip = false)
     {
         double scale = h / 171;
         int w = (int)Math.Round(W * scale), height = (int)Math.Round(H * scale);
@@ -127,6 +136,11 @@ internal static class MeterShellChecks
                 if (Math.Abs(t - tick) < .012) shade = 186;
             }
             pixels[i] = pixels[i + 1] = pixels[i + 2] = shade;
+            if (tintedTip && shade == 183 && t * h < 7)
+            {
+                pixels[i] = pixels[i + 2] = 156;
+                pixels[i + 1] = 197;
+            }
             if (t > 1 && off < floorHalfWidth)
             {
                 pixels[i] = paleFloor ? (byte)150 : (byte)116;

@@ -191,6 +191,14 @@ internal static class DefenseChecks
 
     private static void ArrowCoverage()
     {
+        var closing = new CoordinatedDefense(false);
+        Check(closing.Move(0, new(0, 50), null, new(0, 65)) is { Y: 1, Sprint: true },
+            "Chased the assignment away from the basket in transition.");
+        closing.Move(1, new(-6, 16), null, new(0, 18));
+        var moving = closing.Move(1.1, new(-4.2, 16), null, new(0, 18));
+        var still = new CoordinatedDefense(false).Move(1.1, new(-4.2, 16), null, new(0, 18));
+        Check(moving.X >= 0 && moving.X < still.X / 2 && !moving.Sprint,
+            "Did not brake while closing across the passing lane.");
         var defense = new CoordinatedDefense(true);
         foreach (var opponent in new CourtPoint[] { new(18, 8), new(-17, 3), new(0, 30), new(1, 1), new(-12, -2) })
         foreach (var player in new CourtPoint[] { new(0, 10), new(16, 20), new(-4, 1), new(0, 0) })
@@ -210,6 +218,10 @@ internal static class DefenseChecks
         Check(defense.Move(1.4, new(0, 14.5), new(0, 16)) is { X: 0, Y: 0 },
             "Handler fallback backed off a covered opponent.");
 
+        var retention = new CoordinatedDefense(true);
+        retention.Move(5, new(0, 13), null, new(14, 18));
+        Check(retention.Move(5.1, new(0, 13), new(-16, 15)).X > 0, "Chased the dribbler through a brief occlusion.");
+        Check(retention.Move(6.5, new(0, 13), new(-16, 15)).X < 0, "Explicit fallback never resumed.");
         var arrows = new MatchupArrows();
         var frame = Blank();
         var court = ProjectedCourt.From(Hoop, Aspect)!.Value;
@@ -293,7 +305,8 @@ internal static class DefenseChecks
         Arrow(.5, -1);
         Arrow(.35, 1);
         nearer = Player(.35);
-        Check(Read(12.2) is { Across: < 0 }, "A confirmed switch kept the old matchup.");
+        Check(Read(12.2) is not { Across: < 0 }, "One stray arrow pair stole a tracked assignment.");
+        Check(Read(12.3) is { Across: < 0 }, "A confirmed switch kept the old matchup.");
         arrows.Reset();
         Array.Clear(frame);
         Shirt(.734, (200, 45, 30));

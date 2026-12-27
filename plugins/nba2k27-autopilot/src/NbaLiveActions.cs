@@ -45,12 +45,16 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
         {
             foreach (var hand in new[] { -1, 1 })
             {
-                foreach (var file in Singles)
-                    yield return new(Key(file, hand), Dribbles, file,
-                        new Dictionary<string, double> { ["ball-hand"] = hand, ["use-left-stick"] = 1 },
-                        file == "size-up" ? "flick-ms" : null);
-                yield return new(Key("auto-quick-stop", hand), Stop, "auto-quick-stop",
-                    new Dictionary<string, double> { ["ball-hand"] = hand });
+                if (_state.Creation.UseDribbleMoves)
+                {
+                    foreach (var file in Singles)
+                        yield return new(Key(file, hand), Dribbles, file,
+                            new Dictionary<string, double> { ["ball-hand"] = hand, ["use-left-stick"] = 1 },
+                            file == "size-up" ? "flick-ms" : null);
+                }
+                if (_state.Creation.QuickStop)
+                    yield return new(Key("auto-quick-stop", hand), Stop, "auto-quick-stop",
+                        new Dictionary<string, double> { ["ball-hand"] = hand });
             }
         }
     }

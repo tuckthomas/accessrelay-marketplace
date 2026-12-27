@@ -662,6 +662,9 @@ internal static class MeterLearningChecks
         {
             const int centerY = 145;
             const double bar = 17, length = 139;
+            // Progress spans the physical 136.8 px curve at 1152p. The
+            // 139 px locator includes extra space beyond the artwork.
+            double leading = .96 - progress * (171 * Height / 1440d) / length;
             for (int y = centerY - 12; y <= centerY + length + 4; y++)
             for (int x = centerX - 42; x <= centerX + 42; x++)
             {
@@ -678,13 +681,13 @@ internal static class MeterLearningChecks
                     pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = distance < .63 * bar ? (byte)139 : (byte)82;
                 if (ribbon && t is >= .04 and <= .98 && distance <= .55 * bar)
                 {
-                    byte shade = t >= .96 - .90 * progress && t <= .96 && distance <= .24 * bar ? (byte)184 : (byte)107;
+                    byte shade = t >= leading && t <= .96 && distance <= .24 * bar ? (byte)184 : (byte)107;
                     pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = shade;
                     pixels[offset + 3] = 255;
                 }
                 // A boosted window keeps its outer end and grows toward the foot.
                 if (window > 0 && t >= -.02 && t <= window && distance <= .55 * bar &&
-                    !(ribbon && t >= .96 - .90 * progress && distance <= .24 * bar))
+                    !(ribbon && t >= leading && distance <= .24 * bar))
                     BitConverter.TryWriteBytes(pixels.AsSpan(offset), windowColor);
                 if (capVisible && Math.Abs(dx * .8 - dy * .6) <= capHalfWidth && Math.Abs(dx * .6 + dy * .8) <= 2)
                 {

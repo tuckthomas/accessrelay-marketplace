@@ -20,21 +20,39 @@ const numeric = [
   ['maxDistanceFt', 'Preferred mid-range maximum (ft)', 1, 23.75, 0.25],
   ['separationFt', 'Desired separation at release (ft)', 1, 12, 0.25],
   ['maxMoves', 'Maximum consecutive moves including counters', 1, 6, 1],
-  ['predictionMs', 'Defender prediction horizon (ms)', 0, 1000, 1],
+  ['predictionMs', 'Offensive lookahead (ms)', 0, 1000, 1],
   ['urgencySeconds', 'Shot-clock urgency (seconds)', 1, 23, 1],
   ['aggressiveness', 'Offensive aggressiveness (%)', 0, 100, 1],
 ] as const;
 
 type Settings = typeof creationDefaults;
+const help: Record<keyof Settings, string> = {
+  createSpace: 'Use individual moves to create separation when the current shot is contested.',
+  useDribbleMoves: 'Run the installed Dribble Moves scripts for the detected ball hand. Turn off to create space with footwork only.',
+  allowCounters: 'Allow another move after a defender closes the opening created by the previous one.',
+  allowStepbacks: 'Include stepbacks when the predicted landing stays in the selected shooting zone.',
+  allowHesitations: 'Include hesitation moves when choosing how to attack a defender.',
+  quickStop: 'Use the Quick Stop add-on to slow down before shooting when momentum would carry you out of an opening.',
+  shootWhenOpen: 'Take an open, balanced shot in the selected zone even outside your preferred distance range.',
+  avoidContestedShots: 'Seek more separation before shooting. The final seconds of the shot clock allow an urgent attempt.',
+  varyShotLocations: 'Vary the choice between similarly open spots across possessions.',
+  minDistanceFt: 'Prefer mid-range shots at least this far from the basket. The key is always excluded.',
+  maxDistanceFt: 'Prefer mid-range shots within this distance. The three-point line still limits the zone.',
+  separationFt: 'The projected gap to the nearest defender that qualifies as an open shot.',
+  maxMoves: 'Limit individual dribble moves and counters during a single possession.',
+  predictionMs: 'On offense, project nearby defenders ahead by this much when comparing openings. Lockdown controls movement prediction on defense.',
+  urgencySeconds: 'With this many seconds remaining, prioritize a legal shot over another move.',
+  aggressiveness: 'Higher values favor openings that take less time to reach.'
+};
 export function ShotCreation({ value, locked, save }: {
   value: Settings; locked: boolean; save: (next: Settings) => void;
 }) {
   const [draft, setDraft] = useState<{ field: string; text: string } | null>(null);
   return <Card title="Shot creation" description="Saved for the active controller profile. Preferred distances guide positioning within the selected shot zone.">
     <div className="stack">
-      {switches.map(([key, label]) => <Toggle key={key} label={label} disabled={locked}
+      {switches.map(([key, label]) => <Toggle key={key} label={label} info={help[key]} disabled={locked}
         checked={value[key]} onChange={checked => save({ ...value, [key]: checked })} />)}
-      {numeric.map(([key, label, min, max, step]) => <Field key={key} label={label}>
+      {numeric.map(([key, label, min, max, step]) => <Field key={key} label={label} info={help[key]}>
         <Input type="number" min={min} max={max} step={step} disabled={locked}
           value={draft?.field === key ? draft.text : value[key]}
           onChange={event => setDraft({ field: key, text: event.target.value })}

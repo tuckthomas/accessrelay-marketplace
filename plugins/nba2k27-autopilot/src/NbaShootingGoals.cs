@@ -40,7 +40,10 @@ internal sealed record NbaAutopilotDecision(
     bool Sprint = false,
     bool Jump = false,
     NbaMoveRequest? Move = null,
-    bool RepeatTap = false);
+    bool RepeatTap = false,
+    bool Clamp = false,
+    bool HandsUp = false,
+    int Shade = 0);
 
 /// <summary>Tracks when the camera has flipped after a rebound or steal so shots never target the wrong hoop.</summary>
 internal sealed class NbaAttack
@@ -175,7 +178,11 @@ internal sealed class NbaAutopilotPlanner
     internal int PlanningErrors { get; private set; }
     private readonly NbaAttack _attack = new();
     private double _lastInboundPass = double.NegativeInfinity;
-    private int _inboundAttempts;
+    private bool _inboundSent, _retriedInbound, _received;
+    private double _lastInboundWindow = double.NegativeInfinity;
+    private double _frontcourtSince = double.NaN;
+    private double _recoverUntil;
+    private bool _onDefense, _wasOnOffense;
     private double _returnUntil;
     private double _lastPossession = double.NegativeInfinity;
     private readonly bool _dontPass;
@@ -187,6 +194,7 @@ internal sealed class NbaAutopilotPlanner
     private double _lastPassCall = double.NegativeInfinity;
 
     internal bool AutoRematch { get; set; }
+    internal bool PassCallsBlockedByCatch => _dontPass && _received;
 
     internal NbaAutopilotPlanner(
         int midRangeTarget = 600,
@@ -199,7 +207,7 @@ internal sealed class NbaAutopilotPlanner
         bool attemptSteals = false,
         string shotSelection = ShotSelection.Sequential,
         ShotCreationSettings? options = null,
-        double callForPassIntervalSeconds = 2)
+        double callForPassIntervalSeconds = 2, bool smartLt = true, bool handsUp = true)
     {
         _selection = ShotSelection.Validate(shotSelection);
         _creation = new(options ?? new());
@@ -212,7 +220,7 @@ internal sealed class NbaAutopilotPlanner
         AutoRematch = autoRematch;
         _dontPass = dontPass;
         _callForPassIntervalSeconds = Math.Clamp(callForPassIntervalSeconds, .5, 10);
-        _defense = new(rebound, attemptSteals);
+        _defense = new(rebound, attemptSteals, smartLt, handsUp);
     }
 
     internal int MidRangeDone => _goals.Progress(NbaMidRangeGoal.Kind);
@@ -266,7 +274,7 @@ internal sealed class NbaAutopilotPlanner
         DefensiveCue cue = DefensiveCue.None,
         NbaMoveFeedback moves = default,
         double projectionError = .6,
-        bool inboundWindow = false)
+        bool inboundWindow = false, bool teammateHasBall = false, bool outOfBounds = false, bool defensiveReset = false, bool ballNearHands = false, HandlerRead handler = default, CourtPoint? passer = null)
     {
         if (AllGoalsFinished) return new(NbaAutopilotAction.Wait, "", "Selected shooting goals completed.");
         if (!double.IsFinite(ballHandSignal)) ballHandSignal = 0;
@@ -284,26 +292,43 @@ internal sealed class NbaAutopilotPlanner
         else if (hudMine || ballHandSignal != 0)
             _lastPossession = seconds;
         bool hasBall = hudMine || ballHandSignal != 0 || seconds - _lastPossession is >= 0 and <= .45;
+        // A is also a pass. A lost wrist or a misread name must never authorize
+        // another call after a catch. This latch does not authorize a shot.
+        bool defense = !outOfBounds && (defensiveReset ||
+            (phase == NbaAutopilotPhase.TheirBall && clock is > 0 and < 24));
+        if (defense && !_onDefense)
+            _recoverUntil = defensiveReset || _wasOnOffense || _inboundSent ? seconds + 1.5 : 0;
+        if (defense || outOfBounds) _wasOnOffense = false;
+        else if (phase == NbaAutopilotPhase.OurBall) _wasOnOffense = true;
+        _onDefense = defense;
+        if (defense) _received = false;
+        if (phase == NbaAutopilotPhase.OurBall && clock is > 0 && (hudMine || ballHandSignal != 0 || ballNearHands))
+            _received = true;
         var choice = PlanMovement(seconds, phase, hasBall, ballHandSignal, clock, me, others,
-            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow);
+            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer);
 
-        // Queue both presses with the sprint. Studio releases A for one controller
-        // report between them, independent of how long the next pose takes.
+        // Queue both presses with the sprint. Studio releases only A between
+        // them, independent of how long the next pose takes.
         if (choice.PressInbound)
         {
+            _received = false;
             _lastPassCall = seconds + InboundTapMs / 1000.0;
             return choice with { PressCallForPass = true, RepeatTap = true };
         }
 
-        // A call is independent of the route. A stationary player can still request a pass.
-        bool live = phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24;
-        bool returning = choice.Action == NbaAutopilotAction.BringUp && seconds < _returnUntil;
-        bool request = _dontPass ? live || returning
-            : live && choice.Action is (NbaAutopilotAction.BringUp or NbaAutopilotAction.GetOpen);
-        if (hasBall || choice.PressAdvanceMenu || choice.TriggerAutoGreen || choice.Move != null)
+        if (hasBall || PassCallsBlockedByCatch || choice.PressAdvanceMenu || choice.TriggerAutoGreen || choice.Move != null)
             return choice;
-        if (!request || seconds - _lastPassCall < _callForPassIntervalSeconds)
-            return returning ? choice with { RepeatTap = true } : choice;
+
+        // Preserve only the queued inbound return tap. Subsequent A presses
+        // require a fresh teammate observation, even at a stationary shot spot.
+        if (choice.Action == NbaAutopilotAction.BringUp && seconds - _lastInboundPass is >= 0 and <= .21)
+            return choice with { RepeatTap = true };
+        bool live = phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24;
+        if (!live || outOfBounds || !teammateHasBall ||
+            (passer is { } from && (me is not { } at || !NbaPassingLane.Open(from, at, others))) ||
+            (!_dontPass && choice.Action is not (NbaAutopilotAction.BringUp or NbaAutopilotAction.GetOpen)) ||
+            seconds - _lastPassCall < _callForPassIntervalSeconds)
+            return choice;
 
         _lastPassCall = seconds;
         return choice with { PressCallForPass = true };
@@ -312,7 +337,7 @@ internal sealed class NbaAutopilotPlanner
     private NbaAutopilotDecision PlanMovement(double seconds, NbaAutopilotPhase phase, bool hasBall,
         double ballHandSignal, int? clock, CourtPoint? me, IReadOnlyList<CourtPoint> others,
         bool rematchPromptVisible, bool inbound, VisionMovementDecision? movement, DefensiveCue cue,
-        NbaMoveFeedback moves, double projectionError, bool inboundWindow)
+        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer)
     {
         if (rematchPromptVisible && AutoRematch && phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.AdvanceMenu, "", "Advancing past post-game menu.", PressAdvanceMenu: true);
@@ -324,48 +349,79 @@ internal sealed class NbaAutopilotPlanner
         _previousOffense = phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24 ? me : null;
         if (phase != NbaAutopilotPhase.OurBall || clock is null or <= 0 or 24)
             _backcourtUntil = 0;
-        // Press A, move forward and sprint in the same controller report. The clock can
-        // still show the opponent's 24 while the camera follows the inbound pass.
-        bool staleInbound = clock == 24 && (inbound || inboundWindow) && phase != NbaAutopilotPhase.Unknown;
+        // The pass animation can outlast both the baseline pose and the right
+        // clock. Keep sending forward + RT across the camera flip on fresh video.
         bool liveOffense = phase == NbaAutopilotPhase.OurBall && clock is > 0;
-        if (liveOffense && _inboundAttempts > 0)
+        bool reset = clock == 24 && (inbound || inboundWindow) && !liveOffense;
+        bool turnover = _onDefense;
+        if (outOfBounds || turnover || clock == 0 || seconds < _lastInboundPass || rematchPromptVisible)
         {
-            if (seconds - _lastInboundPass is >= 0 and <= 4)
-                _returnUntil = Math.Max(_returnUntil, seconds + .75);
-            _inboundAttempts = 0;
+            _inboundSent = false;
+            _returnUntil = _backcourtUntil = 0;
+            _lastInboundWindow = double.NegativeInfinity;
         }
-        if (clock != 24 || phase == NbaAutopilotPhase.Unknown)
-            _inboundAttempts = 0;
-        // Once A is down, the baseline cue can disappear before the clock changes.
-        // A live turnover, a stopped play or reaching the frontcourt ends the run.
-        bool awaitingClock = clock == 24 && phase == NbaAutopilotPhase.TheirBall && _inboundAttempts > 0;
-        if ((!staleInbound && !liveOffense && !awaitingClock) ||
-            (liveOffense && me is { Out: <= 30 }) || seconds < _lastInboundPass)
-            _returnUntil = 0;
+        else if (reset && phase != NbaAutopilotPhase.Unknown)
+        {
+            _lastInboundWindow = seconds;
+            // A first tap can land before the inbound animation accepts it.
+            // Retry once only with fresh baseline AND scoreboard evidence.
+            if (inbound && (!_inboundSent || (inboundWindow && !_retriedInbound &&
+                seconds - _lastInboundPass >= Math.Max(2, _callForPassIntervalSeconds))))
+            {
+                _retriedInbound = _inboundSent;
+                _inboundSent = true;
+                _lastInboundPass = seconds;
+                _returnUntil = seconds + 3.5;
+                _frontcourtSince = double.NaN;
+                return new(NbaAutopilotAction.Inbound, ActiveGoalKind(), "Inbounding, sprinting and calling for the ball.",
+                    StickY: 1, PressInbound: true, Sprint: true);
+            }
+        }
+        else if (liveOffense)
+        {
+            // Also handle an inbound taken between pose samples. Never tap A
+            // as a substitute for running when the marker is missing.
+            if (seconds - _lastInboundWindow is >= 0 and <= 2 && clock >= 22 &&
+                (_inboundSent || me is null or { Out: > 42 }))
+                _returnUntil = Math.Max(_returnUntil, seconds + 3.25);
+            _lastInboundWindow = double.NegativeInfinity;
+            _inboundSent = false;
+        }
 
-        if (inbound && staleInbound && !liveOffense && _inboundAttempts < 2 &&
-            (_inboundAttempts == 0 || (seconds >= _returnUntil &&
-                seconds - Math.Max(_lastInboundPass, _lastPassCall) >= _callForPassIntervalSeconds)))
+        // Ignore a single bad projection of the near hoop during the cut.
+        if (seconds < _returnUntil && liveOffense && clock < 24 && me is { Out: >= 0 and <= 30 })
         {
-            _lastInboundPass = seconds;
-            _inboundAttempts++;
-            _returnUntil = seconds + 1.15;
-            return new(NbaAutopilotAction.Inbound, ActiveGoalKind(), "Inbounding, sprinting and calling for the ball.",
-                StickY: 1, PressInbound: true, Sprint: true);
+            if (double.IsNaN(_frontcourtSince)) _frontcourtSince = seconds;
+            if (seconds - _frontcourtSince >= .12) _returnUntil = _backcourtUntil = 0;
         }
+        else _frontcourtSince = double.NaN;
         if (seconds < _returnUntil)
         {
-            if (me is { Out: > 42 }) _backcourtUntil = seconds + .65;
-            double x = me is { } back ? Math.Clamp(-back.Across / 30, -.55, .55) : 0;
+            if (liveOffense && me is { Out: > 42 }) _backcourtUntil = seconds + .65;
+            double x = liveOffense && me is { Out: > 30 } back ? Math.Clamp(-back.Across / 30, -.55, .55) : 0;
+            if (!hasBall && passer is { } source && me is { Out: > 30 } receiver)
+                x = NbaPassingLane.RunX(receiver, source, others);
             return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Sprinting after the inbound.",
                 StickX: x, StickY: 1, Sprint: true);
         }
 
-        if (phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
+        if (outOfBounds || phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.Wait, "", "Ball is not in play.");
 
-        if (phase == NbaAutopilotPhase.TheirBall && clock is > 0 and < 24)
-            return _defense.Decide(seconds, me, movement, cue);
+        if (_onDefense)
+        {
+            if (me is { Out: <= 30 }) _recoverUntil = 0;
+            if (me is { Out: > 30 } deepCourt)
+            {
+                _recoverUntil = Math.Max(_recoverUntil, seconds + .4);
+                return new(NbaAutopilotAction.Defend, "", "Getting between the ball and the basket.",
+                    Math.Clamp(-deepCourt.Across / 27, -.65, .65), 1, Sprint: true);
+            }
+            if (me is null && seconds < _recoverUntil && movement is not { ReleaseRequired: true })
+                return new(NbaAutopilotAction.Defend, "", "Sprinting back through the camera turn.",
+                    StickY: 1, Sprint: true);
+            return _defense.Decide(seconds, me, movement, defensiveReset ? DefensiveCue.None : cue, handler);
+        }
 
         // The first live frame can still show 24. Only run on a tracked return
         // from deep court, never shoot, call or reach during a clock reset.
@@ -395,6 +451,7 @@ internal sealed class NbaAutopilotPlanner
         if (player.Out > 30)
         {
             var (x, y) = NbaGoalSpotPicker.SteerToward(player, new(0, 24), 10);
+            if (!hasBall && passer is { } source) x = NbaPassingLane.RunX(player, source, others);
             if (player.Out > 42 && Math.Abs(player.Across) < 22) _backcourtUntil = seconds + .65;
             return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Running upcourt.", StickX: x, StickY: y,
                 Sprint: player.Out > 42);
@@ -421,7 +478,7 @@ internal sealed class NbaAutopilotPlanner
         var velocity = previous is { } from && dt is > .005 and <= .35
             ? (player - from) * (1 / dt) : default;
         return _creation.Decide(seconds, ActiveGoalKind(), player, velocity, others, hasBall,
-            Math.Sign(ballHandSignal), clock.Value, moves, projectionError);
+            Math.Sign(ballHandSignal), clock.Value, moves, projectionError, passer);
     }
 
     private string ActiveGoalKind() => _selection switch

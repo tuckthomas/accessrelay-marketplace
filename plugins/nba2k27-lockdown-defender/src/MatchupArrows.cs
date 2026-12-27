@@ -6,14 +6,15 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 /// Match their projected floor positions, then refine the target with visible feet.</summary>
 internal sealed class MatchupArrows
 {
-    private CourtPoint? _tracked, _candidate;
+    private CourtPoint? _tracked, _candidate, _switch;
+    private double _switchAt;
     private CourtPoint _velocity;
     private readonly AssignmentAppearance _appearance = new();
     private double _seen, _candidateTime;
 
     internal void Reset()
     {
-        _candidate = _tracked = null;
+        _switch = _candidate = _tracked = null;
         _appearance.Reset();
         _velocity = default;
     }
@@ -36,7 +37,10 @@ internal sealed class MatchupArrows
         {
             var ray = arrow.At - player;
             // A mark next to our own feet is the origin, never the opponent.
-            if (ray.Length < 5 || arrow.Contrast < 26 || ray.Length > 38) continue;
+            if (ray.Length < 5 || arrow.Contrast < 26 || ray.Length > 55) continue;
+            // A fragmented origin pointer at midcourt can project more than
+            // five feet from the bar. Keep it as support, never as the target.
+            if (arrow.Span < 1.05 || (ray.Length < 8 && arrow.Span < 1.55)) continue;
             var direction = ray.Unit();
             var end = arrow.At + direction * 3.5;
             if (Math.Abs(end.Across) > 27 || end.Out is < -7 or > 85) continue;
@@ -44,7 +48,7 @@ internal sealed class MatchupArrows
             foreach (var near in pointers)
             {
                 var offset = near.At - player;
-                if (offset.Length is < .8 or > 5 || offset.Length >= ray.Length * .7) continue;
+                if (offset.Length is < .8 or > 7 || offset.Length >= ray.Length * .7) continue;
                 double alignment = offset.Unit().Dot(direction);
                 if (alignment > .73) support = Math.Max(support, alignment);
             }
@@ -67,20 +71,31 @@ internal sealed class MatchupArrows
             if (predicted is { } old && (old - end).Length < 5) score *= 1.5;
             if (support == 0)
             {
-                if (score >= 36 && score > bestSingle) { bestSingle = score; single = end; }
+                if (score >= (feet.HasValue ? 36 : 52) && score > bestSingle) { bestSingle = score; single = end; }
                 continue;
             }
             if (score > bestPair) { nextPair = bestPair; bestPair = score; pair = end; }
             else nextPair = Math.Max(nextPair, score);
         }
-        // A clear pair can transfer the assignment immediately after a switch.
+        // A single marker may reacquire the same opponent, never select a different one.
         // When our pointer is covered by the stamina bar, require two opponent reads.
         var found = bestPair > nextPair * 1.2 ? pair : null;
         if (pair == null && single is { } one && _candidate is { } prior &&
-            now - _candidateTime is > 0 and <= .2 && (one - prior).Length < 4)
+            now - _candidateTime is > 0 and <= .3 && (one - prior).Length < 4 &&
+            (predicted is not { } known || (one - known).Length < 3 + 16 * Math.Min(dt, .2)))
             found = one;
         _candidate = pair == null ? single : null;
         _candidateTime = now;
+        if (found is { } next && predicted is { } held && (next - held).Length > 3 + 16 * Math.Min(dt, .2))
+        {
+            bool confirmed = _switch is { } pending && now - _switchAt is > 0 and <= .3 &&
+                (next - pending).Length < 2 + 18 * (now - _switchAt);
+            _switch = next;
+            _switchAt = now;
+            if (!confirmed) found = null;
+            else { _appearance.Reset(); _velocity = default; }
+        }
+        else _switch = null;
         if (found is { } assigned)
         {
             if (predicted is { } last && (assigned - last).Length > 6 + 22 * Math.Min(dt, .2))
@@ -107,7 +122,8 @@ internal sealed class MatchupArrows
             else if (!_appearance.Known && nearest < 2 + 18 * dt && second - nearest > .85)
                 found = follow;
         }
-        if (found is not { } point) return dt <= .4 ? predicted : null;
+        if (found is not { } point || Math.Abs(point.Across) > 26 || point.Out is < -6 or > 89)
+            return dt <= .4 && predicted is { Across: >= -26 and <= 26, Out: >= -6 and <= 89 } ? predicted : null;
 
         if (_tracked is { } previous && dt is > .01 and <= .4 && (point - previous).Length < 2 + 22 * dt)
         {
@@ -120,7 +136,7 @@ internal sealed class MatchupArrows
         return point;
     }
 
-    private readonly record struct Pointer(CourtPoint At, int Contrast);
+    private readonly record struct Pointer(CourtPoint At, int Contrast, double Span);
     private readonly List<Pointer> _pointers = [];
     private readonly Queue<int> _queue = new();
     private byte[] _blue = [];
@@ -173,7 +189,9 @@ internal sealed class MatchupArrows
             if (peak < 16 || width < 8 * scale || height < 4 * scale || width > 70 * scale || height > 42 * scale ||
                 width < height * .72 || count < 12 * scale * scale || count > width * height * .68) continue;
             var floor = court.OnFloor((left + (x0 + x1) * .5 * step) / w, (top + (y0 + y1) * .5 * step) / h);
-            if (Math.Abs(floor.Across) <= 26 && floor.Out is >= -6 and <= 90) _pointers.Add(new(floor, peak));
+            if (Math.Abs(floor.Across) > 26 || floor.Out is < -6 or > 90) continue;
+            var edge = court.OnFloor((left + (x1 + .5) * step) / w, (top + (y0 + y1) * .5 * step) / h);
+            _pointers.Add(new(floor, peak, 2 * (edge.Across - floor.Across) / court.DistanceScale));
         }
         return _pointers;
     }

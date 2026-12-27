@@ -43,6 +43,13 @@ for item in catalog['entries'] + themes['entries']:
         assert item[key] == manifest[key], key
     assert item.get('gameId', '') == manifest.get('gameId', '')
     assert item.get('gameName', '') == manifest.get('gameName', '')
+    assert item.get('xboxTitleId') == manifest.get('xboxTitleId'), 'Catalog and package Xbox title IDs differ.'
+    if 'xboxTitleId' in item or 'xboxTitleId' in manifest:
+        title_id = item.get('xboxTitleId')
+        assert item.get('gameId') and type(title_id) is int and 0 < title_id <= 0xffffffff
+    if item.get('gameId'):
+        assert 'coverPath' not in item and 'coverSha256' not in item, 'Game covers come from the player library.'
+        assert not any(re.fullmatch(r'data/cover\.(jpe?g|png|webp)', a['path'], re.I) for a in manifest['assets'])
     item_prereqs = item.get('prerequisites', [])
     manifest_prereqs = manifest.get('prerequisites', [])
     assert item_prereqs == manifest_prereqs, 'Catalog and manifest prerequisites differ.'
@@ -124,6 +131,8 @@ for item in catalog['entries'] + themes['entries']:
         plugin = (root / provenance['plugin']).resolve()
         assert plugin.parent == (root / 'plugins').resolve() and provenance['sources']
         if not args.catalog_only:
+            spec = json.loads((plugin / 'pack-spec.json').read_text(encoding='utf-8'))
+            assert spec.get('xboxTitleId') == manifest.get('xboxTitleId'), 'Repackage the changed Xbox title ID.'
             expected = {file.relative_to(root).as_posix() for file in implementation_files(plugin)}
             assert set(provenance['sources']) == expected, 'Package source inventory changed. Publish a new immutable version.'
             if (plugin / 'package.json').is_file():

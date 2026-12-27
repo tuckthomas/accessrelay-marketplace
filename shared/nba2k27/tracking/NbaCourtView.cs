@@ -136,3 +136,75 @@ internal readonly struct ProjectedCourt
         return all == 0 ? 0 : white / (double)all;
     }
 }
+
+// The far baseline and both sidelines form a trapezoid in the game camera.
+// Start from the rim projection, then align each edge with sustained image
+// contrast. Isolated shoes, jerseys and court art cannot move a whole line.
+internal readonly record struct CourtBoundary(ProjectedCourt Court, double Top, double Left, double Right)
+{
+    internal static CourtBoundary Measure(ProjectedCourt court, ReadOnlySpan<byte> pixels, int w, int h, int stride)
+    {
+        double top = court.OnScreen(new(0, -5.25)).Y;
+        if (w < 320 || h < 180 || stride < w * 4 || pixels.Length < (long)stride * h || top is < .12 or > .75)
+            return new(court, top, -25, 25);
+        double Align(ReadOnlySpan<byte> bgra, int side)
+        {
+            double best = 0, score = 22;
+            int step = Math.Max(1, h / 360);
+            for (int shift = -6; shift <= 6; shift++)
+            {
+                double sum = 0;
+                int count = 0, strong = 0;
+                for (int i = 0; i < 42; i++)
+                {
+                    // Sample uniformly over the visible edge, excluding corners.
+                    double y = top + (.88 - top) * (i + 2) / 46;
+                    double depth = court.OnFloor(.5, y).Out;
+                    VisionPoint point = side == 0
+                        ? court.OnScreen(new(i - 20.5, -5.25 + shift * .4))
+                        : court.OnScreen(new(side * 25 + shift * .4, depth));
+                    int x0 = (int)Math.Round(point.X * w), y0 = (int)Math.Round(point.Y * h);
+                    if (x0 < step || x0 >= w - step || y0 < step || y0 >= h - step) continue;
+                    int at = y0 * stride + x0 * 4, delta = step * (side == 0 ? stride : 4);
+                    int contrast = 0;
+                    for (int c = 0; c < 3; c++) contrast += Math.Abs(bgra[at - delta + c] - bgra[at + delta + c]);
+                    sum += Math.Min(65, contrast / 3);
+                    if (contrast > 60) strong++;
+                    count++;
+                }
+                if (count < 14 || strong < count * .48) continue;
+                double quality = sum / count - Math.Abs(shift);
+                if (quality > score) { score = quality; best = shift * .4; }
+            }
+            return best;
+        }
+        top = court.OnScreen(new(0, -5.25 + Align(pixels, 0))).Y;
+        return new(court, top, -25 + Align(pixels, -1), 25 + Align(pixels, 1));
+    }
+
+    internal bool Contains(VisionPersonPose person)
+    {
+        var b = person.Bounds;
+        double x = b.Left + b.Width * .5, y = b.Top + b.Height;
+        if (person.Keypoints.Length >= 17)
+        {
+            var l = person.Keypoints[15];
+            var r = person.Keypoints[16];
+            if (l.Confidence >= .45 && r.Confidence >= .45 && Math.Abs((l.X + r.X) * .5 - x) < b.Width * .45)
+                x = (l.X + r.X) * .5;
+        }
+        if (y < Top - .006) return false;
+        var at = Court.OnFloor(x, y);
+        return at.Across >= Left - .55 && at.Across <= Right + .55 && at.Out <= 89.5;
+    }
+
+    internal VisionSceneInput Filter(VisionSceneInput input, VisionPoint? marker = null)
+    {
+        var bounds = this;
+        var people = input.Sample.People.Where(p => bounds.Contains(p) ||
+            (marker is { } bar && Math.Abs(p.Bounds.Left + p.Bounds.Width * .5 - bar.X) < .025 &&
+             Math.Abs(p.Bounds.Top + p.Bounds.Height - bar.Y + .025) < .035)).ToArray();
+        return new VisionSceneInput(input.Sample with { People = people }, input.Region, input.SourceWidth, input.SourceHeight)
+            { Subject = input.Subject, Pixels = input.Pixels, Width = input.Width, Height = input.Height, Stride = input.Stride };
+    }
+}

@@ -22,4 +22,6 @@ def shared_sources(plugin: Path) -> set[Path]:
     if plugin.name in {"nba2k27-lockdown-defender", "nba2k27-autopilot"}:
         tracking = folder / "tracking"
         sources.update(p for p in tracking.glob("*.cs") if p.resolve().parent == tracking)
+    if plugin.name == "nba2k27-auto-green":
+        sources.add(folder / "tracking" / "NbaCourtView.cs")
     return sources

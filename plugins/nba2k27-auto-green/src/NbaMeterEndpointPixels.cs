@@ -133,23 +133,29 @@ internal sealed partial class NbaMeterDetector
         // reading as zero, or a wide patch of floor as a transverse line.
         int run = 0;
         double markerRadius = 0;
-        for (int d = -(int)(.6 * bar); d <= 2 * bar; d++)
+        bool leftLit = false, rightLit = false;
+        for (int d = -(int)(.6 * bar); d <= (fixedShape ? 3 : 2) * bar; d++)
         {
             var (cx, cy, ux, uy) = TipRow(tracked, tipX, tipY, nx, ny, d);
-            if (White(Pixel(pixels, width, height, stride, cx - .44 * bar * ux, cy - .44 * bar * uy)) &&
-                White(Pixel(pixels, width, height, stride, cx + .44 * bar * ux, cy + .44 * bar * uy)) &&
-                White(Pixel(pixels, width, height, stride, cx, cy)))
+            bool a = White(Pixel(pixels, width, height, stride, cx - .44 * bar * ux, cy - .44 * bar * uy));
+            bool b = White(Pixel(pixels, width, height, stride, cx + .44 * bar * ux, cy + .44 * bar * uy));
+            // A tilted tick can cross the rails on adjacent rows. Require
+            // both shoulders in the same uninterrupted bright run.
+            if ((fixedShape ? a || b : a && b) && White(Pixel(pixels, width, height, stride, cx, cy)))
             {
+                leftLit |= a;
+                rightLit |= b;
                 run++;
                 continue;
             }
-            if (run >= Math.Max(2, .08 * bar) && run <= .5 * bar)
+            if (leftLit && rightLit && run >= Math.Max(2, .08 * bar) && run <= .5 * bar)
             {
                 WhiteLineGapPx = d - (run + 1) * .5;
                 markerRadius = (run + 1) * .5; // Include the dark border on either side.
                 break;
             }
             run = 0;
+            leftLit = rightLit = false;
         }
         if (tipVisible && side != 0)
             FillEdge = ReadFillEdge(pixels, width, height, stride, tipX, tipY, nx, ny, bar, tracked);

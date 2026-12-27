@@ -82,7 +82,9 @@ internal static class MeterForecastChecks
             using var predictor = new NbaMeterPredictor(profile, cfg, settings, detector);
             byte[] pixels = new byte[100 * 100 * 4];
             double rate = NbaMeterEvidence.DefaultReferenceRate * rateScale;
-            for (int i = 0; i < 12; i++)
+            // At half speed the projected uncertainty on the physical
+            // span is still 8.61 ms at frame 12, above the 8.5 ms gate.
+            for (int i = 0; i < 16; i++)
             {
                 double t = i * 17;
                 double y = Math.Pow(startP, NbaMeterForecast.CurvedExponent) + rate * t;

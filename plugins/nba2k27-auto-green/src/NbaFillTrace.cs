@@ -23,7 +23,11 @@ internal sealed partial class NbaMeterDetector
         double x, double y, double nx, double ny, double bar, Arc? shape)
     {
         if (bar < 5 || !double.IsFinite(bar)) return default;
-        int depth = Math.Clamp((int)Math.Ceiling(1.75 * bar), 10, 96);
+        // On the fitted curve the parked tick can be 2.5 bar widths below
+        // the rim. Start below its border so both sides of the crossing
+        // have visible strip. Keep the same limit on reportable tip gaps.
+        double scanDepth = shape.HasValue ? 3.2 : 1.75;
+        int depth = Math.Clamp((int)Math.Ceiling(scanDepth * bar), 10, 96);
         Span<byte> rows = stackalloc byte[depth + 1];
         const byte strip = 1, mask = 2;
         for (int d = 0; d <= depth; d++)
@@ -35,7 +39,9 @@ internal sealed partial class NbaMeterDetector
             for (int k = -1; k <= 1; k++)
             {
                 var v = Pixel(pixels, width, height, stride, cx + k * .11 * bar * ux, cy + k * .11 * bar * uy);
-                if (White(v)) bright++;
+                // Chroma bleed from the colored cap can tint the narrow
+                // center. Match the cap reader only inside the fitted tip.
+                if (v.Luma >= 155 && v.Chroma <= (shape.HasValue && d < .65 * bar ? 45 : 40)) bright++;
             }
             // Even one white shoulder rules out a narrow strip. At an angle the
             // marker's leading and trailing rows often hit only one rail.

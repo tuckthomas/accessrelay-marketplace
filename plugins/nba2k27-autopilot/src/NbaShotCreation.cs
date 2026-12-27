@@ -31,7 +31,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     }
 
     internal NbaAutopilotDecision Decide(double now, string goal, CourtPoint at, CourtPoint velocity,
-        IReadOnlyList<CourtPoint> others, bool hasBall, int hand, int clock, NbaMoveFeedback moves, double error)
+        IReadOnlyList<CourtPoint> others, bool hasBall, int hand, int clock, NbaMoveFeedback moves, double error, CourtPoint? passer = null)
     {
         if (goal != _goal || hasBall != _hadBall)
         {
@@ -102,7 +102,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             return move;
 
         var action = hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen;
-        _route = PickRoute(goal, at, stop, margin, clock);
+        _route = PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others);
         if (_route is not { } target)
             return new(NbaAutopilotAction.Wait, goal, "No safe landing inside the selected zone.");
         if (urgent && hasBall && legal && safeStop && balanced &&
@@ -114,7 +114,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         // Shed momentum by centering. Remove a backwards component unless already past the opening.
         if (!balanced && stick.Dot(velocity) < 0 && OffensiveCourt.Eligible(goal, at, 0))
             stick -= velocity.Unit() * stick.Dot(velocity.Unit());
-        string reason = !hasBall ? "Spacing for a pass." :
+        string reason = !hasBall ? (passer.HasValue ? "Moving into a clear passing lane." : "Spacing for a pass.") :
             urgent ? "No balanced shot in the selected zone. Seeking a legal pull-up." :
             !open && options.UseDribbleMoves && !moves.DribblesAvailable ? "Dribble Moves unavailable. Finding space on foot." :
             "Moving to a clear pull-up.";
@@ -128,7 +128,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         return Math.Max(0, Math.Max(low - p.Length, p.Length - high));
     }
 
-    private CourtPoint? PickRoute(string goal, CourtPoint at, CourtPoint stop, double margin, int clock)
+    private CourtPoint? PickRoute(string goal, CourtPoint at, CourtPoint stop, double margin, int clock, CourtPoint? passer, IReadOnlyList<CourtPoint> bodies)
     {
         double best = double.NegativeInfinity;
         CourtPoint? pick = null;
@@ -147,6 +147,11 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
                 - Math.Max(0, 2.5 - clearance) - PreferenceCost(goal, p) * .38
                 - balance * .12 - travel * .14 - eta * (options.Aggressiveness / 100.0)
                 - Math.Max(0, eta - clock) * 5;
+            if (passer is { } teammate)
+            {
+                score -= NbaPassingLane.Penalty(teammate, p, bodies);
+                if (NbaPassingLane.Open(teammate, p, bodies)) score += 5;
+            }
             if (travel < 1 && gap < options.SeparationFt) score -= 2;
             if (!options.ShootWhenOpen && PreferenceCost(goal, p) > 0) score -= 2;
             if (retained && gap >= options.SeparationFt && congestion < 1) score += 1.1;
@@ -154,6 +159,18 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             if (score > best) { best = score; pick = p; }
         }
 
+        if (passer is { } handler)
+        {
+            // Sample catch locations around the actual passer, including short
+            // lateral cuts around a defender standing in the direct lane.
+            for (int i = 0; i < 16; i++)
+            {
+                double angle = i * Math.PI / 8;
+                var ray = new CourtPoint(Math.Cos(angle), Math.Sin(angle));
+                Consider(handler + ray * 10);
+                Consider(handler + ray * 16);
+            }
+        }
         if (_route is { } held) Consider(held, true);
         Consider(at);
         Consider(stop);

@@ -72,13 +72,13 @@ export function Nba2k27LockdownDefenderWorkspace(props: VisionWorkspaceProps) {
   return <><LiveControls {...props} /><Card title="Defensive replay" description="Review a recorded matchup without starting capture or sending controller input.">
     <style>{pluginStyles}</style>
     <div className="stack">
-      <Field label="Replay report">
+      <Field label="Replay report" info="Open a saved defense replay report to inspect tracking and movement decisions without controlling your player.">
         <Input type="file" accept=".json" onChange={event => void open(event.currentTarget.files?.[0])} />
       </Field>
       {error && <Notice tone="danger">{error}</Notice>}
       {!current && !error && <p>Choose the report.json file produced by --defense-replay. You can reuse saved pose scans without analyzing the video again.</p>}
       {current && <>
-        <Field label="Scan" valueText={current.seconds.toFixed(2) + ' s · ' + (index + 1) + ' / ' + rows.length}>
+        <Field label="Scan" info="Choose a recorded observation. The court diagram, matchup distance and movement recommendation update together." valueText={current.seconds.toFixed(2) + ' s · ' + (index + 1) + ' / ' + rows.length}>
           <Slider min={0} max={rows.length - 1} step={1} value={index} onChange={event => setIndex(Number(event.target.value))} />
         </Field>
         <div className="row">

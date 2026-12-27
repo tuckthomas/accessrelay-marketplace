@@ -199,11 +199,37 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
     // different meter or a misread, not one shot's timing.
     private const double MaximumReviewMs = 100;
 
+    internal static string FinishIssue(string timing, NbaMeterFinish? finish) => finish switch
+    {
+        null => "No stable meter finish was captured.",
+        { InferredCap: true } => "The top of the meter was hidden.",
+        { Conflicting: true } => "The meter and fill measurements disagree.",
+        { Samples: < 6 } f => $"Only {f.Samples} of 6 required meter samples were captured.",
+        { CapWidthPx: < 5 } => "The meter was too narrow to measure.",
+        { VerifiedTop: true } => "The fill settled at the top.",
+        { MeasuredPosition: "short" } when timing is "late" or "slightlyLate" =>
+            "The fill stopped short despite the Late grade.",
+        { MeasuredPosition: "reversed" } when timing is "early" or "slightlyEarly" =>
+            "The fill reversed despite the Early grade.",
+        { Fill: { VisibleSamples: 0, MaskedSamples: > 0 } } => "The tempo marker hid the fill.",
+        _ when timing is "late" or "slightlyLate" => "The meter did not show a clear reversal at the top.",
+        { Fill: { SettledGapPx: null } } => "The fill did not settle long enough to measure.",
+        _ => "The meter did not show a clear stopping point."
+    };
+
     internal static (double DeltaMs, string Description)? MeasureReview(string timing, NbaMeterFinish? finish, out string reason)
     {
-        reason = "The meter could not be measured clearly. Timing held.";
-        if (finish is not { InferredCap: false, Conflicting: false, CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
+        reason = FinishIssue(timing, finish) + " Timing held.";
+        if (finish is not { Conflicting: false, CapWidthPx: >= 5, Samples: >= 6, ClosestPx: >= 0 } f ||
             f.StoppedPx < f.ClosestPx || !double.IsFinite(f.StoppedPx + f.CapWidthPx)) return null;
+        // Without a colored cap, only use a fixed shell and two independent
+        // measurements of the same peak on the same frame. A gray outline
+        // or a hidden peak alone can never qualify for a manual correction.
+        if (f.InferredCap && !(timing is "late" or "slightlyLate" && f is
+            { Position: "unresolved", StrokeShell: not null, DiscontinuousRise: false, ClosestFromAnchorMs: { } at,
+              Fill: { Reliable: true, Position: "reversed", VisibleSamples: >= 6, PeakFromAnchorMs: { } peakAt,
+                  PeakGapPx: not null, SettledGapPx: not null, RetreatPx: not null } } &&
+            Math.Abs(peakAt - at) < .001)) return null;
         if (f.VerifiedTop)
         {
             reason = "The fill settled at the top. Nothing to change.";
@@ -216,6 +242,22 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         bool isShort = !reversal && f.ClosestPx > rim && retreat <= settled && f.Position is "short" or "unresolved";
         bool past = f.Position == "reversed" && f.ClosestPx <= settled && retreat > settled;
         double gap = isShort ? f.ClosestPx : retreat;
+
+        // A one-frame peak can be resolved by the strip before the cap has
+        // enough split rows. Require agreement at both ends of the return.
+        if (f.Position == "unresolved" && f.Fill is { Reliable: true, Position: "reversed",
+            PeakGapPx: { } peak, SettledGapPx: { } stop, RetreatPx: { } drop })
+        {
+            double tolerance = NbaMeterFinish.EdgeTolerance(f.CapWidthPx);
+            if (!double.IsFinite(peak + stop + drop) || peak < 0 || stop < peak ||
+                Math.Abs(f.ClosestPx - peak) > tolerance || Math.Abs(f.StoppedPx - stop) > tolerance)
+            {
+                reason = "The two meter readings disagree on the reversal. Timing held.";
+                return null;
+            }
+            gap = Math.Min(retreat, drop);
+            past = f.ClosestPx <= settled && gap > settled;
+        }
 
         // A passing marker can leave the peak unresolved even with a stable tail.
         // Only a manual review with an Early grade can use that tail for direction.

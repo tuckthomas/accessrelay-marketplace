@@ -30,7 +30,7 @@ describe('NBA workspace integration', () => {
       entries: [{
         id: 'nba2k27-auto-green', name: 'NBA 2K27', description: 'Unified NBA 2K27 add-on', author: 'AccessRelay',
         version: '2.1.0', kind: 'training-plugin', gameId: 'nba2k27-auto-green', license: '0BSD', tags: ['nba2k27'], installed: true,
-        coverUrl: 'https://media.accessrelay.test/marketplace/cover/nba-cover', trainingPluginId: 'nba2k27-auto-green'
+        coverUrl: 'https://store-images.s-microsoft.com/image/fixture?w=400&q=80', trainingPluginId: 'nba2k27-auto-green'
       }]
     };
     harness.command.mockImplementation(async (method: string, args: any) => {
@@ -66,7 +66,7 @@ describe('NBA workspace integration', () => {
       entries: [{
         id: 'nba2k27-auto-green', name: 'NBA 2K27', description: 'Unified NBA 2K27 add-on', author: 'AccessRelay',
         version: '2.1.0', kind: 'training-plugin', gameId: 'nba2k27-auto-green', license: '0BSD', tags: ['nba2k27'], installed: true,
-        coverUrl: 'https://media.accessrelay.test/marketplace/cover/nba-cover', trainingPluginId: 'nba2k27-auto-green'
+        coverUrl: 'https://store-images.s-microsoft.com/image/fixture?w=400&q=80', trainingPluginId: 'nba2k27-auto-green'
       }]
     };
     state.vision.selectedPluginId = 'nba2k27-auto-green';

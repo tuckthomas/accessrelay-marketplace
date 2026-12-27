@@ -27,11 +27,13 @@ internal static class AutopilotChecks
         TransitionSprint();
         GameplaySwitches();
         DefensiveCues();
+        PassingLanes();
         Inbound();
         MarkerTracking();
         DefensiveNameplate();
         LiveInbound();
         PossessionFusionAndPassCalls();
+        ProtectCatch();
         BringUpAndOcclusionGrace();
         DefensiveMovementHandoff();
         HudAndRematchParsing();
@@ -40,6 +42,42 @@ internal static class AutopilotChecks
         PluginPersistenceLifecycle();
         CourtCalibrationAndFloorGuard();
         Console.WriteLine("SUCCESS Autopilot goal transitions, possession fusion, Street Kings defense, rematch detection, online guard, live session, court calibration, and persistence.");
+    }
+
+    private static void PassingLanes()
+    {
+        var passer = new CourtPoint(-10, 16);
+        var player = new CourtPoint(10, 16);
+        CourtPoint[] bodies = [passer, new(0, 16)];
+        Check(!NbaPassingLane.Open(passer, player, bodies), "Called through a defender.");
+        Check(NbaPassingLane.Open(passer, player, [passer, new(14, 16)]), "A body beyond the passing segment blocked it.");
+        Check(!NbaPassingLane.Open(new(-20, 15), player, []), "Requested a cross-court pass.");
+        var planner = new NbaAutopilotPlanner();
+        NbaAutopilotDecision Run(double t, CourtPoint[] people) =>
+            planner.Decide(t, NbaAutopilotPhase.OurBall, false, 0, 18, player, people, teammateHasBall: true, passer: passer);
+        Run(1, bodies);
+        var cut = Run(1.5, bodies);
+        Check(!cut.PressCallForPass && cut.Target is { } target && NbaPassingLane.Open(passer, target, bodies),
+            $"Failed to move to an unobstructed lane: {cut}");
+        Check(Run(1.6, [passer]).PressCallForPass, "Opening a lane did not enable a call.");
+        var labels = NbaAutopilotHudRead.Parse(crop => crop == NbaAutopilotHudRead.Stats
+            ? [new("PTS", .99, new(.1, .2, .1, .1))]
+            : crop == NbaAutopilotHudRead.Floor
+                ? [new("V. TEPES III", .99, new(.12, .92, .12, .04)),
+                   new("*TepesIII", .99, new(.55, .64, .08, .04)),
+                   new("Buckets", .99, new(.35, .55, .09, .03))] : []);
+        Check(labels is { OwnHasBall: false, OtherHasBall: true, HandlerFoot: { X: < .5 } },
+            "The controlled name overrode a separate handler.");
+        var court = ProjectedCourt.From(new(.5, .2, .02), 16d / 9)!.Value;
+        var lines = CourtBoundary.Measure(court, [], 0, 0, 0);
+        VisionPersonPose Pose(double x, double y)
+        {
+            var foot = court.OnScreen(new(x, y));
+            return new(new(foot.X - .025, foot.Y - .14, .05, .14), .9, []);
+        }
+        Check(lines.Contains(Pose(-24, 3)) && lines.Contains(Pose(24, 10)) &&
+            !lines.Contains(Pose(-28, 3)) && !lines.Contains(Pose(28, 3)) && !lines.Contains(Pose(0, -10)),
+            "The floor boundary admitted spectators or clipped an in-bounds player.");
     }
 
     private static void GoalTransition()
@@ -80,10 +118,10 @@ internal static class AutopilotChecks
         var planner = new NbaAutopilotPlanner(dontPass: false, callForPassIntervalSeconds: 1);
         planner.Decide(0, NbaAutopilotPhase.OurBall, false, 0, 20, new(0, 35), []);
 
-        // Without HUD Mine or BallHandSignal -> GetOpen with paced A pass calls.
-        var call1 = planner.Decide(1.0, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), []);
-        var call2 = planner.Decide(1.5, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), []);
-        var call3 = planner.Decide(2.1, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), []);
+        // Confirmed teammate possession -> GetOpen with paced A pass calls.
+        var call1 = planner.Decide(1.0, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), [], teammateHasBall: true);
+        var call2 = planner.Decide(1.5, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), [], teammateHasBall: true);
+        var call3 = planner.Decide(2.1, NbaAutopilotPhase.OurBall, false, 0, 18, new(0, 15), [], teammateHasBall: true);
         Check(call1.Action == NbaAutopilotAction.GetOpen && call1.PressCallForPass, "First GetOpen should press A.");
         Check(!call2.PressCallForPass, "Pass call fired too soon (< 1.0 s).");
         Check(call3.PressCallForPass, "Pass call did not resume after >= 1.0 s.");
@@ -92,6 +130,40 @@ internal static class AutopilotChecks
         var shoot = planner.Decide(2.3, NbaAutopilotPhase.OurBall, false, 1, 18, new(0, 15), []);
         Check(shoot is { Action: NbaAutopilotAction.SettleAndShoot, TriggerAutoGreen: true },
             $"BallHandSignal failed to fuse possession: {shoot}.");
+    }
+
+    private static void ProtectCatch()
+    {
+        var tracker = new NbaAutopilotGameTracker();
+        var other = new NbaAutopilotHudRead(true, OurClock: true, Clock: 20, OtherHasBall: true);
+        tracker.Update(0, other);
+        Check(!tracker.TeammateHasBall(0), "One unidentified label authorized A.");
+        tracker.Update(.5, other);
+        Check(tracker.TeammateHasBall(.6) && !tracker.TeammateHasBall(1.1), "Teammate reading did not expire.");
+        Check(tracker.ConflictingWrist(.6) && !tracker.CanCall(.7), "Called on a disputed catch.");
+        tracker.Update(1, other);
+        Check(!tracker.CanCall(1.1), "Single label after a disputed catch rearmed A.");
+        tracker.Update(1.5, other);
+        Check(tracker.CanCall(1.6), "A single wrist-color hit blocked a later confirmed pass.");
+        tracker.ObserveBallInHand();
+        Check(!tracker.TeammateHasBall(1.7), "Wrist catch left a stale call active.");
+
+        foreach (bool hand in new[] { false, true })
+        {
+            var planner = new NbaAutopilotPlanner(dontPass: true);
+            NbaAutopilotDecision Step(double t, bool mine = false, bool teammate = false) =>
+                planner.Decide(t, NbaAutopilotPhase.OurBall, mine && !hand, mine && hand ? 1 : 0,
+                    22, new(1, 36), [], teammateHasBall: teammate);
+            Check(!Step(0).PressCallForPass && !Step(.5).PressCallForPass, "No evidence of another handler.");
+            Check(Step(1, teammate: true).PressCallForPass && !Step(2.9, teammate: true).PressCallForPass &&
+                Step(3, teammate: true).PressCallForPass, "Call cadence lost before catch.");
+            Step(3.1, mine: true);
+            planner.Decide(4, NbaAutopilotPhase.Unknown, false, 0, null, null, []);
+            Check(!Step(5.2, teammate: true).PressCallForPass && !Step(7.4).PressCallForPass &&
+                planner.PassCallsBlockedByCatch, "A was rearmed after a catch during a tracking gap.");
+            planner.Decide(8, NbaAutopilotPhase.TheirBall, false, 0, 23, null, []);
+            Check(Step(9, teammate: true).PressCallForPass, "Turnover did not reset calls.");
+        }
     }
 
     private static void BringUpAndOcclusionGrace()
@@ -109,7 +181,7 @@ internal static class AutopilotChecks
         Check(!planner.Decide(2.05, NbaAutopilotPhase.OurBall, true, 0, 24, new(0, 18), []).TriggerAutoGreen,
             "Shot on clock reset.");
         var defense = planner.Decide(2.1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, []);
-        Check(defense.StickX == 0 && defense.StickY == 0, "Reused an offensive position on defense.");
+        Check(defense is { StickX: 0, StickY: 1, Sprint: true }, "Waited for a player lock on the turnover.");
     }
 
     private static void ShotZones()
@@ -159,7 +231,7 @@ internal static class AutopilotChecks
     {
         var planner = new NbaAutopilotPlanner(dontPass: false);
         NbaAutopilotDecision Run(double s, CourtPoint? me, bool mine = false, int clock = 22) =>
-            planner.Decide(s, NbaAutopilotPhase.OurBall, mine, 0, clock, me, []);
+            planner.Decide(s, NbaAutopilotPhase.OurBall, mine, 0, clock, me, [], teammateHasBall: !mine);
         CourtPoint back = new(8, 60);
         Check(!Run(0, back).Sprint, "Sprinted through a camera turn.");
         Check(Run(.7, back) is { Sprint: true, StickY: > 0, PressCallForPass: true }, "Missing simultaneous sprint and call.");
@@ -178,7 +250,7 @@ internal static class AutopilotChecks
     {
         var planner = new NbaAutopilotPlanner();
         NbaAutopilotDecision Attack(double t, int clock, CourtPoint? at, int hand = 0) =>
-            planner.Decide(t, NbaAutopilotPhase.OurBall, false, hand, clock, at, []);
+            planner.Decide(t, NbaAutopilotPhase.OurBall, false, hand, clock, at, [], teammateHasBall: at.HasValue);
         var inbound = planner.Decide(.5, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
         Check(NbaLiveAutopilotSession.ToOutput("", inbound) is { TapButton: ControlId.A, RepeatTap: true, Y: 1, Sprint: true }, "Missing the inbound and return call with sprint.");
         Check(Attack(.7, 24, new(10, 65)) is { Sprint: true, StickY: > 0, PressCallForPass: false, RepeatTap: true },
@@ -196,7 +268,7 @@ internal static class AutopilotChecks
             actions.Decide(t, NbaAutopilotPhase.TheirBall, false, 0, clock, new(0, depth), [],
                 movement: new("Tracking", .2, .65, true), cue: cue);
         Check(Guard(1, DefensiveCue.None, 52, 24).Sprint, "Slow defensive transition.");
-        Check(Guard(1.2, DefensiveCue.None, 26) is { Sprint: true, StickY: > .65 }, "No defensive acceleration.");
+        Check(Guard(1.2, DefensiveCue.None, 26) is { Sprint: false, StickY: .65 }, "Overrode defensive braking.");
         Check(Guard(2, DefensiveCue.CloseDribble).Action == NbaAutopilotAction.Defend, "Reached on one frame.");
         Check(NbaLiveAutopilotSession.ToOutput("", Guard(2.1, DefensiveCue.CloseDribble)).TapButton == ControlId.X,
             "No steal tap on a confirmed close dribble.");
@@ -228,8 +300,30 @@ internal static class AutopilotChecks
     {
         const int w = 640, h = 360;
         var pixels = new byte[w * h * 4];
+        var defense = new NbaDefensiveActions(false, false);
+        VisionAutopilotDecision Guard(double seconds, double speed, bool sprint, double wrist, bool close = true) =>
+            NbaLiveAutopilotSession.ToOutput("", defense.Decide(seconds, new(0, 12),
+                new VisionMovementDecision("Guard", 0, speed, true) { Sprint = sprint },
+                wrist <= .2 ? DefensiveCue.RaisedBall : DefensiveCue.CloseDribble, new(close, -1, wrist)));
+        var neutral = new NbaDefensiveActions(false, false, smartLt: false);
+        Check(neutral.Decide(.2, new(0, 10), new("Set", Tracked: true), DefensiveCue.None)
+            is { Clamp: false, HandsUp: true, Jump: false }, "Hands-up requires automatic LT.");
+        Check(new NbaDefensiveActions(false, false, handsUp: false)
+            .Decide(.3, new(0, 10), new("Set", Tracked: true), DefensiveCue.None)
+            is { Clamp: true, HandsUp: false }, "LT requires automatic hands.");
+        Check(!defense.Decide(.4, new(0, 10),
+            new VisionMovementDecision("Recover", .4, 0, true) { Target = new(0, 45) }, DefensiveCue.None).Clamp,
+            "LT slowed a transition.");
+        Check(Guard(1, .2, false, .5) is { LeftTrigger: 255, TriggerPressMs: 105, TriggerRestMs: 45, RightY: 32767 }, "Missing defensive stance.");
+        Check(Guard(1.1, .2, false, .5) is { LeftTrigger: 255, RightX: < 0, RightY: 32767 }, "Missing ball-side shade.");
+        Check(Guard(1.2, .2, false, .15) is { LeftTrigger: 255, RightX: 0, RightY: 32767, TapButton: 0 },
+            "Rising shot should trigger hands up without a jump.");
+        Check(Guard(1.3, .2, false, .5).RightY == 32767, "Dropped hands while LT remained engaged.");
+        Check(Guard(1.4, .8, false, .5).LeftTrigger == 0 && Guard(1.5, .4, true, .15) is { LeftTrigger: 0, RightY: 0 },
+            "Slowdown during recovery.");
+        Check(Guard(1.6, .1, false, .5, false) is { LeftTrigger: 255, RightX: 0, RightY: 32767 }, "Missing hands on a neutral stick.");
         var detector = new NbaBallHandDetector();
-        DefensiveCue Read(int y, double markerX)
+        DefensiveCue Read(int y, double markerX, bool blue = false)
         {
             Array.Clear(pixels);
             var joints = new VisionKeypoint[11];
@@ -239,14 +333,17 @@ internal static class AutopilotChecks
             for (int col = 316; col < 324; col++)
             {
                 int i = (row * w + col) * 4;
-                pixels[i] = 32; pixels[i + 1] = 102; pixels[i + 2] = 200;
+                pixels[i] = (byte)(blue ? 85 : 32);
+                pixels[i + 1] = (byte)(blue ? 48 : 102);
+                pixels[i + 2] = (byte)(blue ? 38 : 200);
             }
             var person = new VisionPersonPose(new(.45, .3, .1, .25), .95, joints);
             var scene = new VisionSceneInput(new(0, 0, 1, [person], 0, "test"), new(0, 0, 1, 1), w, h)
                 { Pixels = pixels, Width = w, Height = h, Stride = w * 4 };
-            return NbaDefensiveActions.Observe(scene, new(markerX, .575), detector);
+            return NbaDefensiveActions.Observe(scene, new(markerX, .575), detector, out _);
         }
         Check(Read(166, .56) == DefensiveCue.CloseDribble, "Nearby low dribble not detected.");
+        Check(Read(166, .56, blue: true) == DefensiveCue.CloseDribble, "Missed dark ball at the wrist.");
         Check(Read(166, .8) == DefensiveCue.Held, "Distant dribble triggered reach.");
         Check(Read(166, .5) == DefensiveCue.None, "Controlled pose mistaken for handler.");
         Check(Read(115, .65) == DefensiveCue.RaisedBall, "Raised ball not detected.");
@@ -269,21 +366,33 @@ internal static class AutopilotChecks
             "Interrupted the sprint during the first A tap.");
         Check(Step(.15) is { StickY: 1, Sprint: true, PressCallForPass: false, TriggerAutoGreen: false },
             "Queued another pass during the return call.");
-        Check(!Step(.75).PressInbound && !Step(1.5).PressInbound && Step(2.2).PressInbound, "Inbound retry cadence.");
-        Check(!Step(2.5).PressInbound && !Step(3.2).PressInbound, "Unbounded inbound taps.");
+        foreach (double time in new[] { .75, 1.5, 2.2, 2.5, 3.2 })
+            Check(Step(time) is { Sprint: true, StickY: 1, PressInbound: false, PressCallForPass: false },
+                "A stale baseline restarted the inbound or interrupted the sprint.");
         var resume = planner.Decide(3.3, NbaAutopilotPhase.OurBall, false, 0, 23, null, []);
-        Check(resume.StickY > 0 && !resume.PressInbound, "No return from inbound.");
-        Check(planner.Decide(4.2, NbaAutopilotPhase.OurBall, false, 0, 22, null, []).StickY == 0, "Blind return did not expire.");
+        Check(resume.StickY == 1 && resume.Sprint && !resume.PressInbound, "No return from inbound.");
+        Check(planner.Decide(4.2, NbaAutopilotPhase.OurBall, false, 0, 22, null, []).Sprint,
+            "Lost sprint waiting for the player marker.");
+        Check(!planner.Decide(6.6, NbaAutopilotPhase.OurBall, false, 0, 21, null, []).Sprint, "Blind return did not expire.");
 
+        planner = new NbaAutopilotPlanner();
+        Step(0);
+        Check(planner.Decide(2.25, NbaAutopilotPhase.Stopped, false, 0, 24, null, [],
+            inbound: true, inboundWindow: true) is { PressInbound: true, Sprint: true, StickY: 1 },
+            "Missed a confirmed baseline retry.");
+        Check(planner.Decide(4.5, NbaAutopilotPhase.Stopped, false, 0, 24, null, [],
+            inbound: true, inboundWindow: true) is { PressInbound: false, Sprint: true },
+            "Unlimited inbound taps.");
         planner = new NbaAutopilotPlanner();
         Check(Step(5).PressInbound, "Held a confirmed inbound too long.");
         Check(Step(5.24) is { Sprint: true, StickY: 1, PressInbound: false }, "Delayed the initial sprint.");
         Check(planner.Decide(5.3, NbaAutopilotPhase.TheirBall, false, 0, 23, null, [])
-            is { Sprint: false, StickY: 0 }, "Ran upcourt after an intercepted inbound.");
+            is { Action: NbaAutopilotAction.Defend, Sprint: true, PressCallForPass: false },
+            "Failed to switch to defensive recovery on an intercepted inbound.");
         planner = new NbaAutopilotPlanner();
         Step(7);
         Step(7.2);
-        Check(planner.Decide(8.4, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inboundWindow: true)
+        Check(planner.Decide(10.6, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inboundWindow: true)
             is { Sprint: false, StickY: 0 }, "Blind sprint continued through a stalled clock.");
     }
 
@@ -319,7 +428,8 @@ internal static class AutopilotChecks
             "The disappearing baseline pose stopped the sprint.");
         Clock(4 * f, .07, "23");
         Check(Observe(4 * f, inbounder) is { TapButton: 0, Y: > 0 }, "Pass continued into live play.");
-        Check(Observe(5 * f, inbounder) is { TapButton: 0, Y: 0 }, "Inbound recovery exceeded the limit.");
+        Check(Observe(5 * f, inbounder) is { TapButton: 0, Y: 1, Sprint: true }, "Lost sprint during camera transition.");
+        Check(Observe(8 * f, inbounder) is { TapButton: 0, Y: 0 }, "Inbound recovery exceeded the limit.");
     }
 
     private static void MarkerTracking()
@@ -442,6 +552,19 @@ internal static class AutopilotChecks
 
     private static void DefensiveMovementHandoff()
     {
+        var clock = new NbaAutopilotGameTracker();
+        clock.Update(1, new(true, OurClock: true, Clock: 18));
+        clock.Update(2, new(true, OurClock: true, Clock: 24));
+        Check(clock.DefensiveReset, "Waited for the other team to inbound after a make.");
+        clock.Update(4, new(true, OurClock: true, Clock: 24));
+        Check(clock.DefensiveReset, "Stopped defensive recovery on the frozen 24.");
+        clock.Update(5, new(true, OurClock: false, Clock: 23));
+        Check(!clock.DefensiveReset, "Did not switch to live defense.");
+        var transition = new NbaAutopilotPlanner();
+        var first = transition.Decide(2, NbaAutopilotPhase.TheirBall, false, 0, 24, null, [], defensiveReset: true);
+        Check(first is { StickY: 1, Sprint: true, PressCallForPass: false }, "Waited for the matchup after a make.");
+        Check(transition.Decide(4, NbaAutopilotPhase.TheirBall, false, 0, 24, new(6, 42), [],
+            defensiveReset: true) is { StickY: 1, Sprint: true }, "Stalled at midcourt.");
         var planner = new NbaAutopilotPlanner();
         var move = planner.Decide(1, NbaAutopilotPhase.TheirBall, false, 0, 18, null, [],
             movement: new("Lockdown", .35, -.55, true));
@@ -477,7 +600,7 @@ internal static class AutopilotChecks
             var saved = new NbaAutopilotState(142, 37, 600, 600, NbaAutopilotDefenseMode.BallHandler, AutoRematch: false);
             store.Save(saved);
             var loaded = store.Load();
-            Check(loaded == saved, $"Persisted state mismatch: {loaded} vs {saved}.");
+            Check(loaded == (saved with { DefenseMode = NbaAutopilotDefenseMode.SagZone }), $"Persisted state mismatch: {loaded} vs {saved}.");
         }
         finally { dir.Delete(recursive: true); }
     }
@@ -550,9 +673,12 @@ internal static class AutopilotChecks
                 autoRematch = false,
                 dontPass = false, rebound = false, attemptSteals = true,
             }));
-            Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && updated.GetProperty("defenseMode").GetString() == "ballHandler",
+            Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && !updated.TryGetProperty("defenseMode", out _) && !updated.TryGetProperty("rebound", out _),
                 $"Unexpected updated plugin state: {updated}");
-            var delegated = plugin.CreateAutopilotSession(updated);
+            var delegated = plugin.CreateAutopilotSession(System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                movementSettings = new { defenseMode = "ballHandler", rebound = false, attemptSteals = true }
+            }));
             var behavior = delegated.ExportStatus();
             Check(!behavior.GetProperty("dontPass").GetBoolean() && !behavior.GetProperty("rebound").GetBoolean()
                 && behavior.GetProperty("attemptSteals").GetBoolean(), "Lost gameplay switches.");
