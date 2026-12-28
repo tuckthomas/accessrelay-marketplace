@@ -27,6 +27,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     private double _observeUntil;
     private bool _usedStop;
     private string? _goal;
+    private double _cornerClear;
     private double Horizon => options.PredictionMs / 1000.0;
 
     internal void Reset()
@@ -45,7 +46,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
 
     internal NbaAutopilotDecision Decide(double now, string goal, CourtPoint at, CourtPoint velocity,
         IReadOnlyList<CourtPoint> others, bool hasBall, int hand, int clock, NbaMoveFeedback moves, double error,
-        CourtPoint? passer = null, NbaOffenseFrame observation = default)
+        CourtPoint? passer = null, NbaOffenseFrame observation = default, CourtPoint? momentum = null)
     {
         if (goal != _goal || hasBall != _hadBall)
         {
@@ -75,7 +76,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         }
 
         double speed = velocity.Length;
-        var coast = velocity.Unit() * Math.Min(7, speed * .28);
+        var coast = momentum ?? velocity * NbaMomentum.Release;
         var stop = at + coast;
         double margin = error + Math.Min(1.2, speed * .055);
         bool legal = Lines.Eligible(goal, at, margin);
@@ -162,7 +163,13 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         if (three && hasBall && !runningCorner && !balanced && !urgent && inRange && legal && open && !safeStop && velocity.Dot(at) < 0)
             return new(NbaAutopilotAction.MoveToSpot, goal, "Braking behind the three-point line.", Target: at);
 
-        Corner = three && !urgent ? PickCorner(at, error, clock, hasBall ? null : passer, others) : null;
+        // One misplaced body must not send a player who is nearly there to the
+        // other side of the court, and a short clock is no reason to leave.
+        var held = three && hasBall && Corner is { } near && (near - at).Length < 12 ? Corner : null;
+        Corner = three && (!urgent || held.HasValue) ? PickCorner(at, error, clock, hasBall ? null : passer, others) : null;
+        if (held is not { } spot || (Corner is { } chosen && chosen.Across * spot.Across > 0)) _cornerClear = now;
+        else if (urgent) Corner = null;
+        else if (now - _cornerClear < .5) Corner = spot;
         if (hasBall && !open && !urgent && clock > 6 && !observation.BlockScreen &&
             options.CreateSpace && options.UseScreens && !cut)
         {
@@ -191,7 +198,11 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             (_read.Gap(target, Horizon) < gap + 1 || (target - at).Length / 14 + 1 >= clock))
             return new(NbaAutopilotAction.SettleAndShoot, goal, "Best remaining legal pull-up.", TriggerAutoGreen: true);
         var path = Lines.Waypoint(at, target) - at;
-        double remaining = path.Length - Math.Max(0, coast.Dot(path.Unit()));
+        // Steer from where the player comes to rest, so sideways drift is
+        // corrected too. Keep running through a turn on the way there.
+        if (Lines.Waypoint(at, target) == target && (target - stop).Dot(path) > 0) path = target - stop;
+        else path = path.Unit() * Math.Max(0, path.Length - Math.Max(0, coast.Dot(path.Unit())));
+        double remaining = path.Length;
         // A small correction back inside a hard limit must clear the stick
         // deadzone even when the target is only a few inches away.
         var stick = path.Unit() * Math.Clamp(remaining / (Corner.HasValue ? 3.5 : 6),
@@ -199,7 +210,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         // Shed momentum by centering. Remove a backwards component unless already past the opening.
         if (!balanced && stick.Dot(velocity) < 0 && Lines.Eligible(goal, at, 0))
             stick -= velocity.Unit() * stick.Dot(velocity.Unit());
-        string reason = Corner.HasValue ? (path.Length < 1 ? "Spacing in the open corner." : "Running to the open corner.") :
+        string reason = Corner.HasValue ? ((target - at).Length < 1 ? "Spacing in the open corner." : "Running to the open corner.") :
             !hasBall ? (passer.HasValue ? "Moving into a clear passing lane." : "Spacing for a pass.") :
             cut ? "Creating lateral space before rechecking coverage." :
             urgent ? "No balanced shot in the selected zone. Seeking a legal pull-up." :
@@ -216,10 +227,11 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         double best = double.PositiveInfinity;
         for (int side = -1; side <= 1; side += 2)
         {
-            // Aim near the basket's baseline depth, leaving room for both
-            // the measured corner line and the sideline braking buffer.
-            double x = Math.Min(23.48, Lines.Corner(side) + Math.Max(1.15, error + .3));
-            var p = options.WithinLimit(NbaThreePointGoal.Kind, new CourtPoint(side * x, 1.25));
+            // Stand between the measured corner line and the sideline, and
+            // midway between the baseline and the start of the arc.
+            double x = Math.Min(23.48, Lines.Corner(side) + Math.Max(1.35, error + .3));
+            double depth = Math.Sqrt(Math.Max(0, Math.Pow(options.MaxThreePointShotFt - .1, 2) - x * x));
+            var p = options.WithinLimit(NbaThreePointGoal.Kind, new CourtPoint(side * x, Math.Min(3.5, depth)));
             if (!Lines.Eligible(NbaThreePointGoal.Kind, p, error + .15)) continue;
             double gap = _read.Gap(p, Math.Max(.45, Horizon));
             if (gap < Math.Max(6, options.SeparationFt) || passer is { } from && (from - p).Length < 7) continue;

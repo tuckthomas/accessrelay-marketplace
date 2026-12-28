@@ -200,6 +200,8 @@ internal sealed class NbaAutopilotPlanner
     private CourtPoint? _previousOffense;
     private double _observedAt;
     private readonly Queue<(double Time, CourtPoint Point)> _motion = new();
+    private readonly NbaMomentum _momentum = new();
+    private CourtPoint _coast;
     private double _lastPassCall = double.NegativeInfinity;
     private double _possibleCatchUntil = double.NegativeInfinity;
     internal int ReturnCalls { get; private set; }
@@ -297,6 +299,7 @@ internal sealed class NbaAutopilotPlanner
         {
             _creation.Reset();
             _motion.Clear();
+            _momentum.Reset();
         }
         bool carom = phase == NbaAutopilotPhase.TheirBall && clock == 24 && cue == DefensiveCue.Carom &&
             !defensiveReset && !inbound && !inboundWindow;
@@ -330,11 +333,13 @@ internal sealed class NbaAutopilotPlanner
         }
         // Possession grace can bridge a missed wrist for movement, never for LB.
         if (!hudMine && ballHandSignal == 0) observation = observation with { BlockScreen = true };
+        _coast = default;
         var choice = PlanMovement(seconds, phase, hasBall, ballHandSignal, clock, me, others,
             rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView, observation);
         if (me is { } position && phase == NbaAutopilotPhase.OurBall && !outOfBounds &&
             choice.Action is NbaAutopilotAction.BringUp or NbaAutopilotAction.MoveToSpot or NbaAutopilotAction.GetOpen)
-            choice = StayInBounds(choice, position);
+            choice = StayInBounds(choice, position, position + _coast);
+        _momentum.Sent(seconds, choice);
 
         // Queue both presses with the sprint. Studio releases only A between
         // them, independent of how long the next pose takes.
@@ -366,21 +371,24 @@ internal sealed class NbaAutopilotPlanner
         return choice with { PressCallForPass = true, Reason = $"Calling for the ball. {choice.Reason}" };
     }
 
-    private static NbaAutopilotDecision StayInBounds(NbaAutopilotDecision choice, CourtPoint position)
+    private static NbaAutopilotDecision StayInBounds(NbaAutopilotDecision choice, CourtPoint position, CourtPoint ahead)
     {
         // Brake before a baseline or sideline, including while the return
-        // timer is running. Preserve the component parallel to the boundary.
+        // timer is running. Judge the place where the player comes to rest. By the
+        // time the feet are near the line it is too late to stop, and a push
+        // back held until they return carries the player across the corner.
+        // Preserve the component parallel to the boundary.
         double x = choice.StickX, y = choice.StickY;
-        double sideRoom = 25 - Math.Abs(position.Across);
-        if (sideRoom < 3 && x * position.Across > 0)
+        double sideRoom = 25 - Math.Abs(ahead.Across);
+        if (sideRoom < 3 && x * ahead.Across > 0)
         {
             double cap = Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
             x = choice.GoalKind == NbaThreePointGoal.Kind
                 ? Math.CopySign(Math.Min(Math.Abs(x), cap), x) : x * cap;
         }
-        if (sideRoom < .75) x = -Math.Sign(position.Across) * .45;
-        if (position.Out < 3 && y > 0) y *= Math.Clamp(position.Out / 3, 0, 1);
-        if (position.Out < -1) y = Math.Min(-.45, y);
+        if (sideRoom < .75) x = -Math.Sign(ahead.Across) * .45;
+        if (ahead.Out < 3 && y > 0) y *= Math.Clamp(ahead.Out / 3, 0, 1);
+        if (ahead.Out < -1) y = Math.Min(-.45, y);
         if (position.Out > 86 && y < 0) y = 0;
         bool cornerRun = choice.GoalKind == NbaThreePointGoal.Kind && choice.Target.HasValue &&
             position.Out > 10 && sideRoom >= 4;
@@ -552,24 +560,20 @@ internal sealed class NbaAutopilotPlanner
         {
             _creation.Reset();
             _motion.Clear();
+            _momentum.Reset();
             if (player.Out < 0)
                 return new(NbaAutopilotAction.MoveToSpot, ActiveGoalKind(), "Recovering from the baseline.",
                     StickX: -Math.Sign(player.Across) * .35, StickY: -.65);
             return new(NbaAutopilotAction.Wait, ActiveGoalKind(), "Rechecking position after a camera cut.");
         }
-        // Estimate speed over several frames so a one-pixel marker wobble at 60+ fps
-        // does not look like a drive. Keep a single prior sample at low frame rates.
-        while (_motion.TryPeek(out var frame) && seconds - frame.Time > .12) _motion.Dequeue();
-        if (_motion.TryPeek(out var oldest))
-        {
-            previous = oldest.Point;
-            dt = seconds - oldest.Time;
-        }
+        // Fit speed through every recent position. The difference between two
+        // readings swings by several ft/s when the marker wobbles by inches.
+        while (_motion.TryPeek(out var old) && seconds - old.Time > (_motion.Count > 1 ? .22 : .35)) _motion.Dequeue();
         _motion.Enqueue((seconds, player));
-        var velocity = previous is { } from && dt is > .005 and <= .35
-            ? (player - from) * (1 / dt) : default;
+        var velocity = NbaMomentum.Speed(_motion);
+        _coast = _momentum.Coast(seconds, velocity);
         return _creation.Decide(seconds, ActiveGoalKind(), player, velocity, others, hasBall,
-            Math.Sign(ballHandSignal), clock.Value, moves, projectionError, passer, observation);
+            Math.Sign(ballHandSignal), clock.Value, moves, projectionError, passer, observation, _coast);
     }
 
     private string ActiveGoalKind() => _selection switch

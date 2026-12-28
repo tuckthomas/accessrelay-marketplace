@@ -12,7 +12,9 @@ internal static class PerimeterChecks
 
     internal static void Run()
     {
+        MarkerPosition();
         Corners();
+        CornerRuns();
         Picks();
         Matchups();
         DistanceLimits();
@@ -81,6 +83,13 @@ internal static class PerimeterChecks
             Check(Frame(4.1, target, true, [occupied]).TriggerAutoGreen, "Did not take the open corner catch.");
         }
         creation.Reset();
+        CourtPoint beside = new(18, 6);
+        Check(Frame(4.2, beside, true, [new(14, 6)]).Target is { Across: > 22 } &&
+            Frame(4.3, beside, true, [new(14, 6), right]).Target is { Across: > 22 },
+            "One misplaced body turned a finished corner run around.");
+        Check(Frame(4.4, beside, true, [new(14, 6)], clock: 6).Target is { Across: > 22 },
+            "Left the corner because the clock ran low.");
+        creation.Reset();
         var route = Frame(4.5, top, true, [left, new(0, 22)]);
         var wing = Frame(4.9, new(19, 17), true, [left]);
         Check(route.Target is { Across: > 22 } && wing.Target == route.Target && !wing.TriggerAutoGreen,
@@ -107,6 +116,89 @@ internal static class PerimeterChecks
         var adjusted = Frame(9, top, false, [left]);
         Check(adjusted.Target is { Across: > 23.3 and < 23.5 } point && creation.Lines.Eligible(Three, point, .6),
             "Ignored the measured corner boundary.");
+    }
+
+    // The game draws the gauge on the floor about 2 ft in front of the shoes.
+    // Two corner twos were read as threes because the lift moved them outward.
+    private static void MarkerPosition()
+    {
+        var court = ProjectedCourt.From(new(.5, .2, .02), 16d / 9)!.Value;
+        foreach (int side in new[] { -1, 1 })
+        foreach (double across in new[] { 21.8, 23.3 })
+        foreach (double depth in new[] { 0.0, 4, 8 })
+        {
+            var gauge = court.OnScreen(new(side * across, depth + 2));
+            var feet = NbaLiveAutopilotSession.MarkerFeet(court, gauge);
+            Check(Math.Abs(feet.Across - side * across) < .05, $"Corner feet at {across} were read at {feet.Across}.");
+            Check(OffensiveCourt.Eligible(Three, feet, .6) == across > 23, $"Wrong side of the corner line at {feet}.");
+        }
+    }
+
+    // Close the loop around a player who answers the stick late and keeps
+    // moving for about .3 s after it is released, as measured in Street Kings.
+    private static void CornerRuns()
+    {
+        CourtPoint[] starts = [new(0, 26), new(7, 24), new(12, 18), new(17, 9), new(21, 14), new(19, 1), new(24.6, -3.5), new(26, 1)];
+        int runs = 0, shots = 0;
+        double clocks = 0;
+        var problems = new List<string>();
+        foreach (int hz in new[] { 12, 30 })
+        foreach (int side in new[] { -1, 1 })
+        for (int n = 0; n < starts.Length; n++)
+        for (int seed = 0; seed < 4; seed++)
+        {
+            string name = $"{hz} Hz, side {side}, start {starts[n]}, seed {seed}";
+            var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.ThreePoint);
+            var random = new Random(seed * 100 + n);
+            double Noise() => (random.NextDouble() - .5) * .7;
+            CourtPoint at = new(starts[n].Across * side, starts[n].Out), v = default;
+            var guard = at - at.Unit() * 3;
+            var sent = new Queue<CourtPoint>(Enumerable.Repeat(default(CourtPoint), 18));
+            bool entered = Math.Abs(at.Across) < 25;
+            CourtPoint? candidate = null;
+            bool shot = false;
+            runs++;
+            for (int frame = 0; frame < 15 * hz && !shot; frame++)
+            {
+                double t = 1 + frame / (double)hz;
+                var seen = new CourtPoint(at.Across + Noise(), at.Out + Noise());
+                var d = planner.Decide(t, NbaAutopilotPhase.OurBall, true, 1, 16 - frame / hz, seen, [guard]);
+                if (d.TriggerAutoGreen)
+                {
+                    if (candidate is { } prior && (prior - seen).Length <= .8)
+                    {
+                        shot = true;
+                        shots++;
+                        clocks += 16 - frame / (double)hz;
+                        if (OffensiveCourt.Clearance(Three, at) < .1)
+                            problems.Add($"Shot on or inside a line at {at}: {name}");
+                    }
+                    candidate = seen;
+                }
+                else candidate = null;
+                var stick = d.TriggerAutoGreen ? default : new CourtPoint(d.StickX, -d.StickY);
+                if (stick.Length < .2) stick = default;
+                for (int i = 0; i < 60 / hz; i++)
+                {
+                    sent.Enqueue(stick);
+                    var want = sent.Dequeue() * 13;
+                    v += (want - v) * (want.Length < v.Length ? .11 : .045);
+                    at += v * (1 / 60.0);
+                    var spot = at - at.Unit() * 5;
+                    if ((spot - guard).Length > .15) guard += (spot - guard).Unit() * .14;
+                    bool inside = Math.Abs(at.Across) < 25 && at.Out > -5.25;
+                    if (entered && !inside)
+                    {
+                        problems.Add($"Ran out of bounds at {at}: {name}");
+                        entered = false;
+                    }
+                    else entered |= inside && frame > 2 * hz;
+                }
+            }
+            if (!shot) problems.Add($"Never found a three: {name}");
+        }
+        Console.WriteLine($"Corner runs: {shots} of {runs} shot, {clocks / Math.Max(1, shots):0.0} s left on average, {problems.Count} problems.");
+        Check(problems.Count == 0, string.Join('\n', problems.Take(12)));
     }
 
     private static void Picks()

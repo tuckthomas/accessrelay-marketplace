@@ -366,7 +366,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         }
         if (offenseCourt is { } court)
         {
-            if (feet is { } tracked) me = court.OnFloor(tracked.X, tracked.Y);
+            if (marker is { } gauge) me = MarkerFeet(court, gauge);
+            else if (feet is { } tracked) me = court.OnFloor(tracked.X, tracked.Y);
             if (me is { } estimate && (Math.Abs(estimate.Across) > 30 || estimate.Out is < -11 or > 94)) me = null;
             if (me is { } position)
             {
@@ -509,6 +510,12 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, ToOutput(status, decision) with { ActionRequest = action });
     }
+
+    // The gauge is drawn on the floor in front of the player. Lifting its screen
+    // position straight up slides it outward along a receding sideline, by more
+    // than a foot in the corner. Keep the sideways reading at the gauge's own depth.
+    internal static CourtPoint MarkerFeet(ProjectedCourt court, VisionPoint gauge) =>
+        new(court.OnFloor(gauge.X, gauge.Y).Across, court.OnFloor(gauge.X, gauge.Y - .025).Out);
 
     internal static VisionAutopilotDecision ToOutput(string status, NbaAutopilotDecision decision) => new(
             Status: status,
