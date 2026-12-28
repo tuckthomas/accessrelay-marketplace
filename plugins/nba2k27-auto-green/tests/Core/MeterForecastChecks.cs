@@ -54,6 +54,7 @@ internal static class MeterForecastChecks
         CheckPhysicalRim();
         CheckOrganicMotionSettings();
         CheckSourcePtsAndEarlyLeadThreshold();
+        CheckBackupDeadlines();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
         var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
         var far = NbaMeterForecast.Predict(linear, 8, .9, 160, curved: false)!;
@@ -440,13 +441,75 @@ internal static class MeterForecastChecks
             throw new Exception("A new source inherited previous meter timing.");
     }
 
+    private static void CheckBackupDeadlines()
+    {
+        if (NbaMeterForecast.UncertaintyLimit(12, 90) != 8.5 ||
+            NbaMeterForecast.UncertaintyLimit(12, 40) is <= 8.5 or >= 12 ||
+            NbaMeterForecast.UncertaintyLimit(12, 20) != 12 || NbaMeterForecast.UncertaintyLimit(7, 0) != 7)
+            throw new Exception("The deadline ramp ignored the configured or early uncertainty limit.");
+
+        // Recorded moving-shot prefixes, ending before the backup stroke. The
+        // second includes a bad edge and a missing sample between 84 and 117 ms.
+        (int Ms, double Fill)[] slow = [(0,.146099),(17,.160525),(33,.176675),(50,.194197),
+            (67,.212703),(84,.23186),(100,.251533),(118,.273315),(134,.293101),(150,.31513),
+            (167,.341393),(184,.364884),(200,.3903),(217,.417537)];
+        (int Ms, double Fill)[] fast = [(0,.055569),(17,.074024),(34,.09677),(50,.110404),
+            (67,.032164),(84,.164392),(117,.2163),(134,.236734),(150,.26657),(167,.295201),
+            (184,.337864),(201,.374335),(217,.408114)];
+        var aligned = Run(slow, 67, 12, 210);
+        if (aligned.Live is not { UncertaintyMs: > 8.5 and <= 12 } || Run(slow, 0, 12, 210).Live is not null)
+            throw new Exception("The near backup deadline did not control the slow moving shot.");
+        var noisy = Run(fast, 109, 12, 219);
+        if (noisy.Live?.TimeToTargetMs is not { } tau || noisy.Live.UncertaintyMs > 12 ||
+            Math.Abs(noisy.TargetMs - 465) > 12 || tau < 219)
+            throw new Exception($"No accurate early forecast for the noisy moving shot: {noisy}.");
+        var strict = Run(fast, 109, 7, 219);
+        if (strict.Live is not null || strict.Reason is not { UncertaintyMs: > 7, LimitMs: 7 } ||
+            !strict.Reason.Description.Contains("7 ms limit"))
+            throw new Exception($"Strict backup lost its uncertainty or limit: {strict}.");
+        var shortLead = Run(slow, 67, 12, 350);
+        if (shortLead.Live is not null || shortLead.Reason is not { LimitMs: 12 } ||
+            !shortLead.Reason.Description.Contains("stroke requiring"))
+            throw new Exception("A qualified but infeasible forecast was treated as an uncertainty failure.");
+
+        static (VisionSignalObservation? Live, double TargetMs, NbaBackupReason? Reason) Run(
+            (int Ms, double Fill)[] samples, int fromLandmark, double limit, double lead)
+        {
+            var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Deadline", 83, 91, "Base", "A", "B", true, "Push");
+            var config = new NbaMeterSettings { Activation = "tap", Trigger = "largeRight", TargetProgress = 1,
+                StrokeDurationMs = 48, AnchorFraction = .85, DynamicTempoScaling = false };
+            var settings = VisionSettings.Default with { MaximumUncertaintyMs = limit, TempoCorrectionMs = 6 };
+            var detector = new SequenceDetector { Height = 170 };
+            using var predictor = new NbaMeterPredictor(profile, config, settings, detector);
+            long At(int ms) => Stopwatch.Frequency * 2 + ms * Stopwatch.Frequency / 1000;
+            var prior = new VisionActionReceipt(1, 1, 1, At(-538), At(-500), At(-484), 54, .85, predictor.Action.ConfigurationKey)
+                { EligibleForFeedback = true, TriggerSample = new(At(-1200), 0, 0, 0, 0) };
+            if (fromLandmark > 0) profile.MeterEvidence.Remember(prior,
+                new(1, 1, prior.AnchorTimestamp, At(-500 - fromLandmark), "top", 0, 0, 18, 12));
+            byte[] pixels = new byte[64 * 64 * 4];
+            long anchor = 0;
+            foreach (var (ms, fill) in samples)
+            {
+                detector.Progress = fill;
+                var obs = predictor.Observe(pixels, 64, 64, 256, ms + 1, 1, At(ms),
+                    new(default(ControllerState), At(ms), 1, 2, At(-400), true)
+                    { HeldPaddles = PaddleButtons.LargeRight, MinimumStrokeLeadMs = lead, SourcePtsNs = ms * 1_000_000L });
+                if (obs.TimeToTargetMs is { } tau) return (obs, ms + tau, null);
+                anchor = obs.BackupAnchorTimestamp ?? anchor;
+            }
+            var receipt = prior with { ShotToken = 2, AnchorTimestamp = anchor, UsedTimingBackup = true };
+            return (null, 0, profile.MeterEvidence.BackupReason(receipt));
+        }
+    }
+
     private sealed class SequenceDetector : INbaMeterDetector
     {
         public double Progress;
+        public double Height = 200;
         public bool Ambiguous { get; set; }
         public void Reset() { }
         public NbaMeterDetector.Measurement? Detect(MeterPixels pixels, int w, int h, int stride) =>
-            Ambiguous ? null : new(new(.4, .4, .04, .15), Progress, .95, 200, 50, 50, Bow: 18, Thickness: 18) { MeasuredFill = true };
+            Ambiguous ? null : new(new(.4, .4, .04, .15), Progress, .95, Height, 50, 50, Bow: 18, Thickness: 18) { MeasuredFill = true };
     }
 
     private static void CheckSourcePtsAndEarlyLeadThreshold()

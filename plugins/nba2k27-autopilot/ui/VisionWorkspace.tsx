@@ -164,7 +164,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
       <div className="stack">
         <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
-          info="Repeat calls while a teammate has the ball and the passing lane is clear. After a catch, suppress further A presses for this possession. Inbound passes still run."
+          info="Keep calling for the ball while moving into an open lane, even if the passer is hidden. A confirmed catch stops calls for this possession. Inbound passes still run."
           onChange={dontPass => void save({ dontPass })} />
         <Field label="Seconds between calls for the ball"
           info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">

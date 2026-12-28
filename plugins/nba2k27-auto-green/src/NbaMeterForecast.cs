@@ -4,6 +4,9 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal static class NbaMeterForecast
 {
     internal const double CurvedExponent = 0.65;
+    internal const int RecentSamples = 8;
+    internal const int HistoryCapacity = 2 * RecentSamples;
+    internal const double EarlyLimitMs = 8.5;
     internal sealed record Estimate(double Tau, double Velocity, double Uncertainty, double ModelSpread, string Model, double NormalizedRate = 0);
     private readonly record struct Fit(double A, double B, double Span, double LastTime, double Rms, int Used);
 
@@ -15,14 +18,39 @@ internal static class NbaMeterForecast
     private static double Derivative(double p, bool curved) => curved
         ? CurvedExponent * Math.Pow(Phase(p), CurvedExponent - 1.0) / (1 - Onset) : 1.0;
 
-    internal static Estimate? Predict((double Time, double Progress)[] history, int count, double target, double height, bool curved)
+    // With ample time left, wait for a precise fit. Near the last chance to
+    // start the stroke, use the full configured limit. With 50 ms available
+    // there is time for three more 60 Hz samples. At 25 ms only one is likely.
+    internal static double UncertaintyLimit(double configured, double remainingMs)
+    {
+        double early = Math.Min(configured, EarlyLimitMs);
+        return early + (configured - early) * Math.Clamp((50 - remainingMs) / 25, 0, 1);
+    }
+
+    // A short noisy window can amplify a few pixels of error over a long
+    // projection. Give both ends of the longer baseline equal weight. Only
+    // use it when its uncertainty interval also contains the recent estimate.
+    internal static Estimate ExtendRise(ReadOnlySpan<(double Time, double Progress)> history, Estimate recent,
+        double target, double height)
+    {
+        while (history.Length >= 12 && history[^1].Time - history[0].Time > 250) history = history[1..];
+        if (history.Length < 12 || history[^1].Time - history[0].Time <
+            1.5 * (history[^1].Time - history[^RecentSamples].Time)) return recent;
+        var longer = Predict(history, history.Length, target, height, curved: true, decay: 1);
+        if (longer is not { Tau: > 0 } || longer.Uncertainty >= recent.Uncertainty) return recent;
+        double spread = Math.Abs(longer.Tau - recent.Tau);
+        return spread <= longer.Uncertainty ? longer with { ModelSpread = spread } : recent;
+    }
+
+    internal static Estimate? Predict(ReadOnlySpan<(double Time, double Progress)> history, int count, double target,
+        double height, bool curved, double decay = .88)
     {
         if (count < 4 || count > history.Length || !double.IsFinite(target) || !double.IsFinite(height) || height <= 0) return null;
         for (int i = 0; i < count; i++)
             if (!double.IsFinite(history[i].Time) || !double.IsFinite(history[i].Progress)
                 || i > 0 && history[i].Time <= history[i - 1].Time) return null;
 
-        if (FitLine(history, count, curved, skipIndex: -1) is not { } fit) return null;
+        if (FitLine(history, count, curved, decay, skipIndex: -1) is not { } fit) return null;
 
         if (count >= 5)
         {
@@ -40,7 +68,7 @@ internal static class NbaMeterForecast
             sorted.Sort();
             double med = sorted[count / 2];
             if (absRes[worst] > Math.Max(0.015, 3.0 * med) &&
-                FitLine(history, count, curved, skipIndex: worst) is { } trimmed)
+                FitLine(history, count, curved, decay, skipIndex: worst) is { } trimmed)
                 fit = trimmed;
         }
 
@@ -60,7 +88,7 @@ internal static class NbaMeterForecast
         return new Estimate(tau, velocity, uncertainty, 0, curved ? "power-0.65" : "linear", dyDt);
     }
 
-    private static Fit? FitLine((double Time, double Progress)[] history, int count, bool curved, int skipIndex)
+    private static Fit? FitLine(ReadOnlySpan<(double Time, double Progress)> history, int count, bool curved, double decay, int skipIndex)
     {
         double lastTime = history[count - 1].Time;
         double span = lastTime - history[0].Time;
@@ -72,7 +100,7 @@ internal static class NbaMeterForecast
             if (i == skipIndex) continue;
             double x = (history[i].Time - lastTime) / span;
             double y = Transform(history[i].Progress, curved);
-            double w = Math.Pow(0.88, count - 1 - i);
+            double w = Math.Pow(decay, count - 1 - i);
             sw += w;
             sx += w * x;
             sxx += w * x * x;
@@ -92,7 +120,7 @@ internal static class NbaMeterForecast
             if (i == skipIndex) continue;
             double x = (history[i].Time - lastTime) / span;
             double e = Transform(history[i].Progress, curved) - (a + b * x);
-            errSq += Math.Pow(0.88, count - 1 - i) * e * e;
+            errSq += Math.Pow(decay, count - 1 - i) * e * e;
             used++;
         }
         double rms = Math.Sqrt(errSq / Math.Max(1.0, sw - 2.0));

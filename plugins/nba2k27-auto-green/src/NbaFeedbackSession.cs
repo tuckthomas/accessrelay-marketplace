@@ -42,7 +42,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     }
     // The timing the last graded shot actually used, with its own finish. A
     // later move must not change what a review of that shot starts from.
-    private (long Id, string RunId, double Timing, NbaMeterFinish? Finish, NbaShotVariation Variation)? _lastShot;
+    private (long Id, string RunId, double Timing, NbaMeterFinish? Finish, NbaShotVariation Variation, NbaBackupReason? Backup)? _lastShot;
     private sealed record TimingStatus(double CorrectionMs, string? PendingDirection, int PendingCount, int RequiredCount,
         int ConsecutiveMisses, string? MissDirection);
     private sealed class History(bool minimalGreen = false)
@@ -248,6 +248,10 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var finish = evidence?.Match(latestReceipt);
         var reviewed = _lastShot is { } prior && prior.Id == latestReceipt.Id && prior.RunId == latestReceipt.RunId ? _lastShot : null;
         if (review) finish = reviewed?.Finish;
+        NbaBackupReason? backupReason = latestReceipt.UsedTimingBackup && latestReceipt.Outcome == VisionActionOutcome.Completed
+            ? latestReceipt.UsedCaptureGapTiming ? NbaBackupReason.CaptureGap
+                : reviewed?.Backup ?? evidence?.BackupReason(latestReceipt) ?? NbaBackupReason.Unavailable
+            : null;
         NbaLiveTiming.FillAdjustment? calculation = null;
         NbaLiveTiming.Evidence observations = default;
         string? adjustmentMethod = null;
@@ -264,7 +268,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         var variation = review && reviewed is { } original ? original.Variation :
             NbaShotVariation.From(context, meterSettings, evidence);
         if (!review && latestReceipt.Outcome == VisionActionOutcome.Completed)
-            _lastShot = (latestReceipt.Id, latestReceipt.RunId, latestReceipt.CorrectionMs + offset, finish, variation);
+            _lastShot = (latestReceipt.Id, latestReceipt.RunId, latestReceipt.CorrectionMs + offset, finish, variation, backupReason);
         string? activeModeId = Nba2K27GameModes.Normalize(meterSettings.GameMode);
         bool isOnlineMode = online == true || (activeModeId is not null && Nba2K27GameModes.Find(activeModeId)?.IsOnline == true);
         bool hasSavedBaseline = active.FeedbackTimingCorrections?.ContainsKey(latestReceipt.ConfigurationKey) == true;
@@ -352,7 +356,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             evidence?.Timing.Confirm(latestReceipt);
         if (latestReceipt.UsedTimingBackup)
         {
-            if (policy.Limits) return Plan(null, "Backup timing held while correction limits are active.");
+            if (latestReceipt.UsedCaptureGapTiming) return Plan(null, "Live timing unchanged.");
+            if (policy.Limits) return Plan(null, "Timing held while correction limits are active.");
             if (learningBlocked is null && assignedTrigger && !strokeClamped && read.ShotType == "rhythm" &&
                 evidence is not null)
                 backupDelta = evidence.RefineBackup(latestReceipt, finish, read.Timing, required,
@@ -364,8 +369,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 _ => observations.SmallestWidthMs
             };
             return Plan(null, learningBlocked ?? (backupDelta != 0
-                ? $"Backup timing adjusted by {backupDelta:+0.###;-0.###;0} ms. Live timing unchanged."
-                : "Backup timing was used. Live timing unchanged."));
+                ? $"Backup adjusted by {backupDelta:+0.###;-0.###;0} ms. Live timing unchanged."
+                : "Live timing unchanged."));
         }
         if (learningBlocked is null && assignedTrigger)
         {
@@ -634,7 +639,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (!autoAdjust) return Plan(null, lead + "Auto-tuning is off, so timing was held.");
             if (reviewed is not { } shot || result is null || !current || !assignedTrigger)
                 return Plan(null, lead + "It has no result to correct from. Timing held.");
-            if (latestReceipt.UsedTimingBackup) return Plan(null, lead + "The shot used backup timing. Live timing held.");
+            if (latestReceipt.UsedTimingBackup) return Plan(null, lead + "Live timing held.");
             if (strokeClamped) return Plan(null, lead + "The stroke started behind schedule. Timing held.");
             if (rhythmMode && read.ShotType == "timing")
                 return Plan(null, lead + "Button timing cannot tune a rhythm shot. Timing held.");
@@ -688,6 +693,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
 
         FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null, double? proposedTempo = null, bool lobbySessionOnly = false)
         {
+            if (backupReason is not null)
+                message = $"Backup timing used. {backupReason.Description} {message}";
             if (opening?.PostFade == true && !message.StartsWith("Post fade", StringComparison.Ordinal))
                 message = "Post fade. " + message;
             if (policy.Limits)
@@ -773,7 +780,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
-                    history.BaselineFinishes, bracketDecision, review, variation, _lobbyLatencyBiasMs, activeModeId, opening?.Gather?.Contest == true);
+                    history.BaselineFinishes, bracketDecision, review, variation, _lobbyLatencyBiasMs, activeModeId, opening?.Gather?.Contest == true,
+                    backupReason);
             }) { SessionOnly = lobbySessionOnly || !saveTiming, ProposedTempoCorrectionMs = proposedTempo, AcceptTimingSettings = lobbySessionOnly || projection is null ? null : Accepted, Notify = review ? null : Notice };
 
             // Contract 20. Studio calls this after Describe, with the timing now in use.
@@ -812,7 +820,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming, TimingStatus minimalGreenTiming,
         NbaReleaseEstimate? releaseResponse, double? confirmedMagnitude, int baselineFinishes, string? bracketDecision, bool manualReview,
-        NbaShotVariation variation, double lobbyLatencyBiasMs, string? gameMode, bool contested) => new
+        NbaShotVariation variation, double lobbyLatencyBiasMs, string? gameMode, bool contested, NbaBackupReason? backupReason) => new
     {
         timestampUtc = DateTimeOffset.UtcNow, gameMode, contested,
         venue = Nba2K27GameModes.Find(gameMode)?.Venue ?? gameMode,
@@ -866,6 +874,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         strokeRailWidthPx = finish?.StrokeShell?.Width, strokeCurvature = finish?.StrokeShell?.Curvature,
         strokeFillY = finish?.StrokeShell?.LeadingEdge, strokeParkedLineY = finish?.StrokeShell?.ParkedLine,
         receipt.UsedCaptureGapTiming, receipt.UsedTimingBackup,
+        backupReason = backupReason?.Description, backupUncertaintyMs = backupReason?.UncertaintyMs, backupUncertaintyLimitMs = backupReason?.LimitMs,
         backupOutputValidated = receipt.UsedTimingBackup
             ? ShotFeedbackLearningGate.ValidBackupOutput(receipt, read.CaptureTicks, context.Settings.MaximumLatenessMs) : (bool?)null,
         receipt.Outcome, receipt.CancellationReason, receipt.ActualStartedTimestamp, receipt.ActualAnchorTimestamp,

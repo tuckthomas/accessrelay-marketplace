@@ -175,20 +175,23 @@ internal sealed class NbaAutopilotGameTracker
 
     internal int? Points { get; private set; }
     internal int? Clock => _clock;
+    internal bool LiveScoreboard(double seconds) => seconds - _playing <= 1.2 && seconds - _clockSeen <= Forget;
     internal bool InboundWindow(double seconds) => _ours == false && _clock == 24 && !_stopped && seconds - _clockChanged >= .5 &&
         seconds - _clockSeen is >= -.2 and <= 1.25 && seconds - _playing <= 1.25;
     internal NbaAutopilotPhase Phase { get; private set; }
     internal bool Mine { get; private set; }
     internal bool OutOfBounds => _stopped;
     private double _otherSeen = double.NegativeInfinity, _ownSeen = double.NegativeInfinity;
-    private bool _sawTeammate;
+    internal bool PossibleCatch(double seconds) => !Mine && seconds - _ownSeen is >= -.2 and < .55;
     private bool _otherConfirmed;
     private double _priorOther = double.NegativeInfinity, _conflictAt = double.NegativeInfinity;
     // Keep A up immediately on possible contact. If the same separate handler
     // is still dribbling on two later HUD reads, the wrist color was incidental.
     internal bool ConflictingWrist(double seconds)
     {
-        if (!TeammateHasBall(seconds)) return false;
+        // One *different* label is already enough to dispute an orange
+        // wrist patch. Two are required before steering toward that passer.
+        if (Mine || Phase != NbaAutopilotPhase.OurBall || seconds - _otherSeen is < -.2 or > .55) return false;
         _conflictAt = seconds;
         return true;
     }
@@ -249,17 +252,17 @@ internal sealed class NbaAutopilotGameTracker
         _otherSeen = other ? seconds : double.NegativeInfinity;
         if (Phase != NbaAutopilotPhase.OurBall || _clock is not > 0)
         {
-            Mine = _sawTeammate = false;
+            Mine = false;
             _ownSeen = double.NegativeInfinity;
         }
         else
         {
             // One missing teammate label while running must not permanently
             // latch a catch. A wrist observation still confirms immediately.
-            if (_otherConfirmed) { Mine = false; _sawTeammate = true; }
-            if (read.OwnHasBall && !other && (!_sawTeammate || seconds - _ownSeen is > 0 and <= 1.25))
-                Mine = true;
-            _ownSeen = read.OwnHasBall && !other ? seconds : double.NegativeInfinity;
+            if (_otherConfirmed) Mine = false;
+            bool alone = read.Playing && read.OwnHasBall && !other;
+            if (alone && seconds - _ownSeen is > 0 and <= 1.25) Mine = true;
+            _ownSeen = alone ? seconds : double.NegativeInfinity;
         }
 
         var makes = new List<NbaAutopilotMake>();

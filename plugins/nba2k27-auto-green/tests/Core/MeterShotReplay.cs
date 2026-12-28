@@ -49,7 +49,7 @@ internal sealed class MeterShotReplay
     }
 
     private readonly Dictionary<long, Shot> _shots = [];
-    private readonly Queue<(long Time, VisionActionReceipt Receipt, double Correction, long? Landmark)> _history = new();
+    private readonly Queue<(long Time, VisionActionReceipt Receipt, double Correction, NbaMeterFinish? Finish)> _history = new();
     private readonly NbaMeterEvidence _evidence;
     private int _frames;
 
@@ -73,6 +73,8 @@ internal sealed class MeterShotReplay
         _evidence = evidence;
         if (manifest.GetProperty("stopwatchFrequency").GetInt64() != Stopwatch.Frequency)
             throw new InvalidDataException("Recorded and replay clocks must use the same frequency.");
+        var settings = manifest.GetProperty("context").GetProperty("settings").Deserialize<VisionSettings>(NbaMeterSettings.Json)!;
+        var meter = NbaMeterSettings.Read(settings);
         foreach (var clip in manifest.GetProperty("clips").EnumerateArray().OrderBy(c => c.GetProperty("pressTicks").GetInt64()))
         {
             int n = clip.GetProperty("number").GetInt32();
@@ -83,10 +85,13 @@ internal sealed class MeterShotReplay
             var receipt = report.GetProperty("attempt").Deserialize<VisionActionReceipt>(NbaMeterSettings.Json);
             _shots.Add(press, new(n, press, receipt));
             if (receipt is null || report.GetProperty("feedback") is not { ValueKind: JsonValueKind.Object } feedback) continue;
-            long? landmark = null;
+            NbaMeterFinish? finish = null;
             if (feedback.GetProperty("meterFinish").GetString() == "top" && receipt.EligibleForFeedback &&
                 feedback.GetProperty("timing").GetString() == "excellent" && feedback.GetProperty("shotType").GetString() == "rhythm" &&
                 feedback.GetProperty("feedbackEligible").GetBoolean() && !feedback.GetProperty("strokeClamped").GetBoolean() &&
+                feedback.TryGetProperty("lobbyLatencyBiasMs", out var bias) && bias.GetDouble() == 0 &&
+                NbaShotVariation.From(new(receipt, null, 0, 0, null, settings, receipt.CorrectionMs, true, true, null, null),
+                    meter, evidence).CleanReference &&
                 (!feedback.TryGetProperty("inferredMeterCap", out var gray) || gray.ValueKind == JsonValueKind.False))
             {
                 double marker = target * .40, last = 0;
@@ -100,7 +105,18 @@ internal sealed class MeterShotReplay
                     long ticks = frame.GetProperty("captureTicks").GetInt64();
                     if (prior > 0 && last < marker && fill >= marker)
                     {
-                        landmark = prior + (long)Math.Round((ticks - prior) * (marker - last) / (fill - last));
+                        long crossing = prior + (long)Math.Round((ticks - prior) * (marker - last) / (fill - last));
+                        // Zero-width, zero-sample placeholders fail VerifiedTop, silently
+                        // removing the competing backup deadline from every subsequent shot.
+                        finish = new(receipt.SessionGeneration, receipt.ShotToken, receipt.AnchorTimestamp, crossing,
+                            feedback.GetProperty("ribbonFinish").GetString()!, feedback.GetProperty("closestToTopPx").GetDouble(),
+                            feedback.GetProperty("stoppedFromTopPx").GetDouble(), feedback.GetProperty("meterCapWidthPx").GetDouble(),
+                            feedback.GetProperty("meterSamples").GetInt32(), CapRetreat: feedback.GetProperty("capRetreat").GetBoolean(),
+                            Fill: feedback.GetProperty("fillTrajectory").Deserialize<NbaFillTrajectory>(NbaMeterSettings.Json))
+                        {
+                            Turn = feedback.GetProperty("fillTurn").Deserialize<NbaFillTurn>(NbaMeterSettings.Json),
+                            SettledCapContacts = feedback.GetProperty("settledCapContacts").Deserialize<int?>()
+                        };
                         break;
                     }
                     prior = ticks;
@@ -108,7 +124,7 @@ internal sealed class MeterShotReplay
                 }
             }
             _history.Enqueue((feedback.GetProperty("captureTicks").GetInt64(), receipt,
-                feedback.GetProperty("nextCorrectionMs").GetDouble(), landmark));
+                feedback.GetProperty("nextCorrectionMs").GetDouble(), finish));
         }
     }
 
@@ -137,10 +153,15 @@ internal sealed class MeterShotReplay
                 !arbiter.TryAdjustTiming(s => s with { CorrectionMs = grade.Correction })) return;
             _history.Dequeue();
             _evidence.Timing.Confirm(simulated);
-            if (grade.Landmark is not { } crossing) continue;
-            var reference = grade.Receipt with { SessionGeneration = simulated.SessionGeneration, ShotToken = simulated.ShotToken };
-            _evidence.Remember(reference, new(reference.SessionGeneration, reference.ShotToken,
-                reference.AnchorTimestamp, crossing, "top", 0, 0, 0, 0));
+            if (grade.Finish is not { } finish) continue;
+            // The simulated session has its own configuration key (including
+            // the initial correction), just as it has its own generation.
+            var reference = grade.Receipt with
+            {
+                SessionGeneration = simulated.SessionGeneration, ShotToken = simulated.ShotToken,
+                ConfigurationKey = simulated.ConfigurationKey
+            };
+            _evidence.Remember(reference, finish with { Generation = simulated.SessionGeneration, Token = simulated.ShotToken });
         }
     }
 

@@ -420,7 +420,7 @@ internal static class VerifiedTimingChecks
             double distance = 10, double? speed = .5, double width = 18)
         {
             int start = id * 2000;
-            Open(id, start);
+            var press = Open(id, start);
             double adjust = Adjustment();
             var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap,
                 EligibleForFeedback = false, TriggerSample = new(At(start), 0, 0, 0, 0),
@@ -432,7 +432,28 @@ internal static class VerifiedTimingChecks
                 FillRetreatPx: position == "reversed" ? distance : null,
                 FillSpeedPxPerMs: position == "short" ? speed : .7, RetractionSpeedPxPerMs: position == "reversed" ? speed : null));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null);
-            var decision = session.Evaluate(new(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null));
+            const string reason = "Live uncertainty 15.6 ms exceeded the 12 ms limit.";
+            evidence.NoteBackup(press, shot.AnchorTimestamp, new(reason, 15.6, 12));
+            if (evidence.BackupReason(shot with { SessionGeneration = 2 }) is not null ||
+                evidence.BackupReason(shot with { AnchorTimestamp = At(start) }) is not null ||
+                evidence.BackupReason(shot with { UsedTimingBackup = false }) is not null)
+                throw new Exception("Backup evidence leaked across receipts.");
+            var context = new FeedbackContext(shot, banner, At(start + 1600), 1, null, settings, 0, true, true, null, null);
+            var decision = session.Evaluate(context);
+            if (gap && (!decision.Message.Contains("Video paused") || decision.Message.Contains("uncertainty")))
+                throw new Exception("Capture gap incorrectly reported a live uncertainty failure.");
+            if (id == 7)
+            {
+                var notice = decision.Notify?.Invoke(0, decision.Message);
+                var entry = System.Text.Json.JsonSerializer.SerializeToElement(decision.Describe(0, decision.Message));
+                evidence.NoteBackup(press with { ShotToken = id + 8 }, shot.AnchorTimestamp, new("Next shot."));
+                var review = session.ReviewLast(context);
+                if (notice is null || !notice.Contains(reason) || !notice.Contains("+15.75 ms") ||
+                    !notice.Contains("Live timing unchanged") || entry.GetProperty("backupUncertaintyMs").GetDouble() != 15.6 ||
+                    entry.GetProperty("backupUncertaintyLimitMs").GetDouble() != 12 ||
+                    review is null || !review.Message.Contains(reason) || review.ProposedCorrectionMs.HasValue)
+                    throw new Exception($"Missing backup explanation in notification or review: {notice} / {review?.Message}.");
+            }
             if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
             if (evidence.Adjustment(false, !minimalGreen) != 0) throw new Exception("Backup timing crossed groups.");
         }

@@ -28,7 +28,7 @@ internal sealed class ShotFeedbackLearningGate
         {
             if (backupToleranceMs is null) return "Backup timing was used. Live timing unchanged.";
             if (!ValidBackupOutput(receipt, read.CaptureTicks, backupToleranceMs.Value))
-                return "Backup timing was used but local output timing was not validated. Timing unchanged.";
+                return "Local output timing was not validated. Timing unchanged.";
         }
         else if (!receipt.EligibleForFeedback) return "Local output timing was not validated. Timing unchanged.";
         if (read.ShotType == "unrecognized") return "Feedback was not recognized reliably; timing unchanged.";

@@ -64,11 +64,33 @@ internal sealed record NbaMeterFinish(long Generation, long Token, long Anchor, 
         closest >= width && stop >= closest && stop - closest <= .65 * width;
 }
 
+internal sealed record NbaBackupReason(string Description, double? UncertaintyMs = null, double? LimitMs = null)
+{
+    internal static readonly NbaBackupReason CaptureGap = new("Video paused before the live release.");
+    internal static readonly NbaBackupReason Unavailable = new("No live forecast was accepted before stroke start.");
+}
+
 // Shared by the capture and feedback workers for just the selected shot profile.
 // A banner can arrive more than a second after the stick returned to neutral.
 internal sealed class NbaMeterEvidence
 {
     private volatile NbaMeterFinish? _finish;
+    // Feedback can arrive after the next press. Keep the last observation
+    // for each reservation and match only the anchor actually used by Studio.
+    private sealed record Reservation(long Generation, long Token, long Anchor, NbaBackupReason Reason);
+    private readonly Reservation?[] _reservations = new Reservation?[8];
+    internal void NoteBackup(VisionSignalContext context, long anchor, NbaBackupReason reason)
+        => Volatile.Write(ref _reservations[context.ShotToken % _reservations.Length],
+            new(context.SessionGeneration, context.ShotToken, anchor, reason));
+
+    internal NbaBackupReason? BackupReason(VisionActionReceipt receipt)
+    {
+        if (!receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming) return null;
+        if (receipt.ShotToken > 0 && Volatile.Read(ref _reservations[receipt.ShotToken % _reservations.Length]) is { } item &&
+            item.Generation == receipt.SessionGeneration && item.Token == receipt.ShotToken && item.Anchor == receipt.AnchorTimestamp)
+            return item.Reason;
+        return null;
+    }
     private volatile Reference? _reference, _movingReference, _minimalGreenReference;
     private volatile Dictionary<string, Reference> _variants = [];
     internal NbaShotTiming Timing { get; } = new();

@@ -34,6 +34,7 @@ internal static class AutopilotChecks
         LiveInbound();
         PossessionFusionAndPassCalls();
         ProtectCatch();
+        ContinuousReturn();
         BringUpAndOcclusionGrace();
         DefensiveMovementHandoff();
         HudAndRematchParsing();
@@ -55,11 +56,11 @@ internal static class AutopilotChecks
         var planner = new NbaAutopilotPlanner();
         NbaAutopilotDecision Run(double t, CourtPoint[] people) =>
             planner.Decide(t, NbaAutopilotPhase.OurBall, false, 0, 18, player, people, teammateHasBall: true, passer: passer);
-        Run(1, bodies);
+        Check(Run(1, bodies).PressCallForPass, "Blocked lane suppressed an off-ball call.");
         var cut = Run(1.5, bodies);
         Check(!cut.PressCallForPass && cut.Target is { } target && NbaPassingLane.Open(passer, target, bodies),
             $"Failed to move to an unobstructed lane: {cut}");
-        Check(Run(1.6, [passer]).PressCallForPass, "Opening a lane did not enable a call.");
+        Check(!Run(1.6, [passer]).PressCallForPass && Run(3, bodies).PressCallForPass, "Lane changed call cadence.");
         var labels = NbaAutopilotHudRead.Parse(crop => crop == NbaAutopilotHudRead.Stats
             ? [new("PTS", .99, new(.1, .2, .1, .1))]
             : crop == NbaAutopilotHudRead.Floor
@@ -132,12 +133,56 @@ internal static class AutopilotChecks
             $"BallHandSignal failed to fuse possession: {shoot}.");
     }
 
+    private static void ContinuousReturn()
+    {
+        foreach (int interval in new[] { 1, 2 })
+        {
+            var planner = new NbaAutopilotPlanner(dontPass: true, callForPassIntervalSeconds: interval);
+            var inbound = planner.Decide(0, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
+            Check(NbaLiveAutopilotSession.ToOutput("", inbound) is { Y: 1, Sprint: true, TapButton: ControlId.A, RepeatTap: true },
+                "Inbound must combine A, RT and forward.");
+            var calls = new List<int>();
+            for (int tick = 1; tick <= 100; tick++)
+            {
+                double t = tick / 10.0;
+                var decision = planner.Decide(t, NbaAutopilotPhase.OurBall, tick == 69, 0, 24 - (int)t,
+                    tick < 20 || tick == 41 ? null : new(0, tick < 40 ? 45 : 18), []);
+                var output = NbaLiveAutopilotSession.ToOutput("", decision);
+                if (tick < 40) Check(output is { Y: > .25, Sprint: true }, "Button edges interrupted the return sprint.");
+                if (output.TapButton == ControlId.A) calls.Add(tick);
+            }
+            Check(calls.SequenceEqual(Enumerable.Range(1, 6 / interval).Select(n => n * interval * 10 + 1)),
+                $"Wrong {interval}s cadence before or after catch: {string.Join(",", calls)}");
+        }
+        var fastBreak = new NbaAutopilotPlanner();
+        fastBreak.Decide(0, NbaAutopilotPhase.TheirBall, false, 0, 17, new(2, 16), []);
+        for (int tick = 1; tick <= 17; tick++)
+        {
+            double t = tick * .25;
+            var run = fastBreak.Decide(t, NbaAutopilotPhase.OurBall, false, 0, 23 - (int)t, null, []);
+            Check(run is { StickY: 1, Sprint: true } && run.PressCallForPass == (tick % 8 == 1),
+                $"Lost the sprint or the return call during the camera flip at {t}.");
+        }
+        Check(!fastBreak.Decide(4.75, NbaAutopilotPhase.OurBall, false, 0, 19, null, []).Sprint,
+            "Sprint continued after the bounded camera transition.");
+        var tracker = new NbaAutopilotGameTracker();
+        var solo = new NbaAutopilotHudRead(true, OurClock: true, Clock: 18, OwnHasBall: true);
+        tracker.Update(0, solo);
+        Check(!tracker.Mine && tracker.PossibleCatch(.2), "A single missing label confirmed a catch.");
+        tracker.Update(.5, solo with { OwnHasBall = false, OtherHasBall = true });
+        Check(!tracker.Mine && !tracker.PossibleCatch(.6), "A false catch blocked the next call.");
+        tracker.Update(1, solo);
+        tracker.Update(1.5, solo);
+        Check(tracker.Mine, "Repeated owner evidence did not confirm receipt.");
+    }
+
     private static void ProtectCatch()
     {
         var tracker = new NbaAutopilotGameTracker();
         var other = new NbaAutopilotHudRead(true, OurClock: true, Clock: 20, OtherHasBall: true);
         tracker.Update(0, other);
         Check(!tracker.TeammateHasBall(0), "One unidentified label authorized A.");
+        Check(tracker.ConflictingWrist(.25), "A partial handler label allowed an incidental wrist hit to claim possession.");
         tracker.Update(.5, other);
         Check(tracker.TeammateHasBall(.6) && !tracker.TeammateHasBall(1.1), "Teammate reading did not expire.");
         Check(tracker.ConflictingWrist(.6) && !tracker.CanCall(.7), "Called on a disputed catch.");
@@ -154,9 +199,9 @@ internal static class AutopilotChecks
             NbaAutopilotDecision Step(double t, bool mine = false, bool teammate = false) =>
                 planner.Decide(t, NbaAutopilotPhase.OurBall, mine && !hand, mine && hand ? 1 : 0,
                     22, new(1, 36), [], teammateHasBall: teammate);
-            Check(!Step(0).PressCallForPass && !Step(.5).PressCallForPass, "No evidence of another handler.");
-            Check(Step(1, teammate: true).PressCallForPass && !Step(2.9, teammate: true).PressCallForPass &&
-                Step(3, teammate: true).PressCallForPass, "Call cadence lost before catch.");
+            Check(Step(0).PressCallForPass && !Step(.5).PressCallForPass, "Missing initial off-ball call.");
+            Check(!Step(1, teammate: true).PressCallForPass && Step(2, teammate: true).PressCallForPass &&
+                !Step(3, teammate: true).PressCallForPass, "Call cadence lost before catch.");
             Step(3.1, mine: true);
             planner.Decide(4, NbaAutopilotPhase.Unknown, false, 0, null, null, []);
             Check(!Step(5.2, teammate: true).PressCallForPass && !Step(7.4).PressCallForPass &&
@@ -309,19 +354,21 @@ internal static class AutopilotChecks
         Check(neutral.Decide(.2, new(0, 10), new("Set", Tracked: true), DefensiveCue.None)
             is { Clamp: false, HandsUp: true, Jump: false }, "Hands-up requires automatic LT.");
         Check(new NbaDefensiveActions(false, false, handsUp: false)
-            .Decide(.3, new(0, 10), new("Set", Tracked: true), DefensiveCue.None)
+            .Decide(.3, new(0, 10), new VisionMovementDecision("Set", Tracked: true) { Target = new(1, 12) }, DefensiveCue.None)
             is { Clamp: true, HandsUp: false }, "LT requires automatic hands.");
         Check(!defense.Decide(.4, new(0, 10),
             new VisionMovementDecision("Recover", .4, 0, true) { Target = new(0, 45) }, DefensiveCue.None).Clamp,
             "LT slowed a transition.");
-        Check(Guard(1, .2, false, .5) is { LeftTrigger: 255, TriggerPressMs: 105, TriggerRestMs: 45, RightY: 32767 }, "Missing defensive stance.");
+        Check(Guard(1, .2, false, .5) is { LeftTrigger: 255, TriggerPressMs: 0, TriggerRestMs: 0, RightY: 32767 }, "Missing defensive stance.");
         Check(Guard(1.1, .2, false, .5) is { LeftTrigger: 255, RightX: < 0, RightY: 32767 }, "Missing ball-side shade.");
         Check(Guard(1.2, .2, false, .15) is { LeftTrigger: 255, RightX: 0, RightY: 32767, TapButton: 0 },
             "Rising shot should trigger hands up without a jump.");
         Check(Guard(1.3, .2, false, .5).RightY == 32767, "Dropped hands while LT remained engaged.");
         Check(Guard(1.4, .8, false, .5).LeftTrigger == 0 && Guard(1.5, .4, true, .15) is { LeftTrigger: 0, RightY: 0 },
             "Slowdown during recovery.");
-        Check(Guard(1.6, .1, false, .5, false) is { LeftTrigger: 255, RightX: 0, RightY: 32767 }, "Missing hands on a neutral stick.");
+        Check(Guard(1.6, .1, false, .5, false) is { LeftTrigger: 0, RightX: 0, RightY: 32767 }, "Missing hands on a neutral stick.");
+        Check(Guard(1.7, .1, false, .5).LeftTrigger == 0 && Guard(2, .1, false, .5).LeftTrigger == 255,
+            "Missing LT re-engagement delay.");
         var detector = new NbaBallHandDetector();
         DefensiveCue Read(int y, double markerX, bool blue = false)
         {

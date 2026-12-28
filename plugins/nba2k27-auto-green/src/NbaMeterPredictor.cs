@@ -52,13 +52,15 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         ? new(directory, profile.Id, configuration.TuningContextKey(profile, settings),
             configuration.ShotMeterGraphic, configuration.ShotMeterSize, configuration.ShotMeterPlacement, profile.CameraView)
         : null;
-    private readonly (double Time, double Progress)[] _history = new (double, double)[8];
-    private readonly double[] _clockOffsets = new double[8];
+    private readonly (double Time, double Progress)[] _history = new (double, double)[NbaMeterForecast.HistoryCapacity];
+    private readonly double[] _clockOffsets = new double[NbaMeterForecast.HistoryCapacity];
+    private int RecentCount => Math.Min(_count, NbaMeterForecast.RecentSamples);
+    private ReadOnlySpan<(double Time, double Progress)> Recent => _history.AsSpan(_count - RecentCount, RecentCount);
     private bool _usingSourcePts;
     private double _lastPtsMs, _lastCaptureSampleMs;
     private int _count, _width, _height;
     private long _holdStart, _hostHoldStart, _lastCapture, _lastDetection, _hostShotToken, _generation = -1;
-    private double _bestUncertainty = double.PositiveInfinity, _bestConfidence;
+    private double _bestUncertainty = double.PositiveInfinity, _bestLimit, _bestConfidence;
     private string? _attemptFailure, _timingLimit, _firstShortForecast;
     private const double RailOnlyGraceMs = 40;
     private const double IdentityGraceMs = 70;
@@ -153,7 +155,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (!freshInput) return Fail("Physical input timing is stale or unavailable. Return to neutral.");
         if (!_endpoint.Active && _last is { } tracked && context.StrokeAnchorTimestamp > 0 &&
             context.ShotToken == _hostShotToken)
-            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark, _history.AsSpan(0, _count), _halfLandmark);
+            _endpoint.Begin(context, tracked, _landmark, _earlyLandmark, Recent, _halfLandmark);
         if (context.StrokeAnchorTimestamp > 0 && context.ShotToken == _hostShotToken)
             _strokeAnchored = true;
         _endpoint.Observe(_detector, bgra, width, height, stride, captureTicks, context);
@@ -471,6 +473,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         if (Math.Abs(meter.Bow) > 1e-6) _curvedMeter = true;
         _last = meter; _lastDetection = captureTicks;
         if (meter.Progress <= .03) return Observation("Meter acquired; waiting for the interior fill to advance.", meter);
+        if (_backupOffered && !_forecasted && context.StrokeAnchorTimestamp > 0)
+            return Observation("Backup stroke started. Tracking the finish.", meter);
         // The host exposes the anchor only after motion starts. The visible
         // fill can cross the prediction target before that corrected anchor.
         // Keep measuring the rise without replacing or completing the stroke.
@@ -515,10 +519,15 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _count++;
         if (_checkingPostFade) return Observation("Measuring the opening rise for a possible post fade.", meter);
         if (!UseSweepTemplates) sweep = null;
-        double span = _history[_count - 1].Time - _history[0].Time;
+        double span = Recent[^1].Time - Recent[0].Time;
         bool canFitVelocity = _count >= 4 && span >= MinimumVelocityWindowMs;
         if (_count < 4 || (!canFitVelocity && sweep is null)) return Observation("Measuring the meter's fill velocity.", meter);
-        var forecast = canFitVelocity ? NbaMeterForecast.Predict(_history, _count, configuration.TargetProgress, _curvedMeter ? meter.TravelPx : meter.Height, _curvedMeter) : null;
+        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
+        var forecast = canFitVelocity ? NbaMeterForecast.Predict(Recent, RecentCount, configuration.TargetProgress,
+            _curvedMeter ? meter.TravelPx : meter.Height, _curvedMeter) : null;
+        if (unscheduled && !UseSweepTemplates && _curvedMeter && meter.MeasuredFill && measuredRise &&
+            forecast is { Tau: > 0 and <= MaximumForecastTauMs } && forecast.Uncertainty > settings.MaximumUncertaintyMs)
+            forecast = NbaMeterForecast.ExtendRise(_history.AsSpan(0, _count), forecast, configuration.TargetProgress, meter.TravelPx);
         if (UseSweepTemplates && sweep is { Tau: >=0 } && (forecast is null || sweep.Uncertainty < forecast.Uncertainty)) forecast=sweep;
         double velocity = forecast?.Velocity ?? 0;
         if (forecast is null)
@@ -530,10 +539,11 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         double tau = forecast.Tau, uncertainty = forecast.Uncertainty;
         if (_usingSourcePts && _count >= 3)
         {
-            Span<double> sortedOffsets = stackalloc double[_count];
-            _clockOffsets.AsSpan(0, _count).CopyTo(sortedOffsets);
+            int samples = RecentCount;
+            Span<double> sortedOffsets = stackalloc double[samples];
+            _clockOffsets.AsSpan(_count - samples, samples).CopyTo(sortedOffsets);
             sortedOffsets.Sort();
-            double medianOffset = 0.5 * (sortedOffsets[(_count - 1) / 2] + sortedOffsets[_count / 2]);
+            double medianOffset = 0.5 * (sortedOffsets[(samples - 1) / 2] + sortedOffsets[samples / 2]);
             tau -= Math.Clamp(_clockOffsets[_count - 1] - medianOffset, -12, 12);
         }
         double confidence = Math.Clamp(meter.Score, 0, 1);
@@ -549,7 +559,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             if (meter.Progress >= configuration.TargetProgress && double.IsFinite(_bestUncertainty)) return UnforecastedCompletion(meter, velocity);
             return Observation("The observed target has passed. Return to neutral.", meter, velocity, confidence, uncertainty, invalidate: _forecasted);
         }
-        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
         double? scaledStrokeMs = configuration.DynamicTempoScaling && _curvedMeter &&
             Action.Kind == VisionActionKind.RightStickStroke && forecast.NormalizedRate > 0
             ? ComputeScaledStrokeMs(forecast.NormalizedRate)
@@ -563,11 +572,24 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     + Action.AnchorTimeFraction * Math.Clamp((scaledStrokeMs ?? configuration.StrokeDurationMs) + settings.TempoCorrectionMs, 8, 500)
                     - settings.MaximumLatenessMs);
         }
-        double earlyCapThreshold = unscheduled ? Math.Max(175, minimumLead + 45) : 175;
-        double effectiveMaxUncertainty = tau > earlyCapThreshold ? Math.Min(settings.MaximumUncertaintyMs, 8.5) : settings.MaximumUncertaintyMs;
+        double effectiveMaxUncertainty = settings.MaximumUncertaintyMs;
+        if (tau > 175)
+        {
+            // The stroke must start before either the corrected live deadline
+            // or a reserved backup. The latter already includes its correction.
+            double remaining = tau + groupOffset - minimumLead;
+            if (unscheduled && _landmark > 0 && Backup(context, out bool aligned) is { } anchor && aligned)
+            {
+                double toStart = ToStrokeStart(anchor);
+                if (CanReserve(meter, toStart)) remaining = Math.Min(remaining, toStart);
+            }
+            effectiveMaxUncertainty = unscheduled
+                ? NbaMeterForecast.UncertaintyLimit(settings.MaximumUncertaintyMs, remaining - Stopwatch.GetElapsedTime(began).TotalMilliseconds)
+                : Math.Min(settings.MaximumUncertaintyMs, NbaMeterForecast.EarlyLimitMs);
+        }
         if (tau <= MaximumForecastTauMs && double.IsFinite(uncertainty))
         {
-            _bestUncertainty = Math.Min(_bestUncertainty, uncertainty);
+            if (uncertainty < _bestUncertainty) (_bestUncertainty, _bestLimit) = (uncertainty, effectiveMaxUncertainty);
             _bestConfidence = Math.Max(_bestConfidence, confidence);
         }
         if (tau > MaximumForecastTauMs || !double.IsFinite(uncertainty) || uncertainty > effectiveMaxUncertainty || confidence < settings.MinimumConfidence)
@@ -576,10 +598,14 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 return UnforecastedCompletion(meter, velocity);
             // Withhold updates during fit noise. The host requires a recent valid forecast
             // at stroke start; noisy frames do not refresh that deadline's freshness.
-            string message=UseSweepTemplates && meter.MeasuredFill && _sweepTiming.CompletedSweeps<2
+            string reason = !double.IsFinite(uncertainty) ? "Live uncertainty could not be measured."
+                : uncertainty > effectiveMaxUncertainty ? $"Live uncertainty {uncertainty:0.##} ms exceeded the {effectiveMaxUncertainty:0.##} ms limit."
+                : tau > MaximumForecastTauMs ? "The live forecast was too far ahead."
+                : $"Meter confidence was {confidence:P0} (minimum {settings.MinimumConfidence:P0}).";
+            string message = UseSweepTemplates && meter.MeasuredFill && _sweepTiming.CompletedSweeps < 2
                 ? $"Learning this meter's timing ({_sweepTiming.CompletedSweeps} of 2 completed sweeps). Keep the trial running."
-                : "Waiting for a stable forecast inside the configured uncertainty limit.";
-            return Observation(message, meter, velocity, confidence, uncertainty);
+                : reason;
+            return Observation(message, meter, velocity, confidence, uncertainty, limit: effectiveMaxUncertainty, backupReason: reason);
         }
         // The host adds the shared saved correction once. Apply only the learned
         // difference for the group selected before the first forecast. A
@@ -603,7 +629,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 if (meter.Progress >= Math.Min(configuration.TargetProgress * .8, .68))
                     _timingLimit ??= _firstShortForecast;
                 return Observation(_timingLimit ?? "The meter is still filling. Waiting for a prediction with time for the full upstroke.",
-                    meter, velocity, confidence, uncertainty);
+                    meter, velocity, confidence, uncertainty, limit: effectiveMaxUncertainty,
+                    backupReason: $"Only {tau:F1} ms remained for a stroke requiring {minimumLead:F1} ms.");
             }
         }
         _forecasted = true;
@@ -641,11 +668,21 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         }
 
         VisionSignalObservation UnforecastedCompletion(NbaMeterDetector.Measurement current, double currentVelocity)
-            => Observation(_timingLimit ??= $"Meter reached its cap without a usable forecast. Best observed uncertainty: {_bestUncertainty:F1} ms (limit {settings.MaximumUncertaintyMs:F1} ms); highest geometry score: {_bestConfidence:F2}.",
+            => Observation(_timingLimit ??= $"Meter reached its cap without a usable forecast. Best uncertainty was {_bestUncertainty:F1} ms (limit {_bestLimit:F1} ms). Highest geometry score was {_bestConfidence:F2}.",
                 current, currentVelocity, _bestConfidence, _bestUncertainty);
 
+        double ToStrokeStart(long anchor) => (anchor - captureTicks) * 1000d / Stopwatch.Frequency
+            - Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings);
+
+        bool CanReserve(NbaMeterDetector.Measurement? found, double toStart) =>
+            _opening?.AwaitingGreen != true && toStart is > 0 and <= IdentityGraceMs && _acquired && _count >= 2 &&
+            found is { MeasuredFill: true } rising && rising.Score >= settings.MinimumConfidence &&
+            rising.Progress < MissedTargetProgress &&
+            rising.Progress - _history[_count - 2].Progress >= 1 / rising.TravelPx;
+
         VisionSignalObservation Observation(string message, NbaMeterDetector.Measurement? found = null, double velocity = 0,
-            double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false, double? strokeDurationMs = null)
+            double? confidence = null, double uncertainty = 0, double? tau = null, bool invalidate = false, double? strokeDurationMs = null,
+            double? limit = null, string? backupReason = null)
         {
             MaximumGapMs = IdentityGraceMs;
             long? backup = null;
@@ -654,20 +691,20 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             {
                 // Wait for a missed frame even at 30 Hz. When the last good
                 // start is near, leave the host time to wake its stroke timer.
-                double toStart = (anchor - captureTicks) * 1000d / Stopwatch.Frequency
-                    - Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings);
+                double toStart = ToStrokeStart(anchor);
                 if (toStart > 0) MaximumGapMs = Math.Clamp(toStart - 8, 35, IdentityGraceMs);
                 // A delayed gather shifts the entire rise. With fresh video never let
                 // the old button-to-stroke time commit ahead of this shot's rise.
-                if (_opening?.AwaitingGreen != true && aligned && toStart is > 0 and <= IdentityGraceMs &&
-                    _acquired && _count >= 2 &&
-                    found is { MeasuredFill: true } rising && rising.Score >= settings.MinimumConfidence &&
-                    rising.Progress < MissedTargetProgress &&
-                    rising.Progress - _history[_count - 2].Progress >= 1 / rising.TravelPx)
+                if (aligned && CanReserve(found, toStart))
                 {
                     backup = anchor;
                     _backupOffered = true;
-                    message = "Meter rising. Backup timing aligned to the current fill. " + message;
+                    if (limit is { } max && uncertainty <= max)
+                        backupReason += $" Uncertainty {uncertainty:0.##} ms (limit {max:0.##} ms).";
+                    var detail = new NbaBackupReason(backupReason ?? "Too few reliable fill readings before stroke start.",
+                        limit.HasValue && double.IsFinite(uncertainty) ? uncertainty : null, limit);
+                    profile.MeterEvidence.NoteBackup(context, anchor, detail);
+                    message = "Backup timing aligned to the current fill. " + detail.Description;
                 }
             }
             double contextLoad = 0;

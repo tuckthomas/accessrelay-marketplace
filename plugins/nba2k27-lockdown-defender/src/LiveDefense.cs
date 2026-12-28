@@ -22,6 +22,7 @@ internal sealed class LiveDefense : IVisionMovementTracker
     private readonly DefenseOptions _options;
     private readonly NbaLockdownDefender _defender = new();
     private readonly DefensiveTracking _tracking = new();
+    private readonly DefensiveStance _stance = new();
     private long _last, _lastGuard;
     private double _x, _y;
     private bool _tracked, _lost;
@@ -70,9 +71,11 @@ internal sealed class LiveDefense : IVisionMovementTracker
         _x = previous * _x + gain * wish.StickX;
         _y = previous * _y + gain * wish.StickY;
         _tracked = true;
+        bool hold = _options.SmartLt && _stance.Update(now / (double)Stopwatch.Frequency,
+            (me.At - other.At).Length, Math.Sqrt(_x * _x + _y * _y), false);
         return new VisionMovementDecision("Guarding. Release to stop. Moving the stick overrides steering.", _x, _y, true)
         {
-            Assist = new(_options.SmartLt ? .8 : 0, 105, 45, _options.HandsUp ? short.MaxValue : (short)0, .12, true)
+            Assist = new(hold ? .8 : 0, 0, 0, _options.HandsUp ? short.MaxValue : (short)0, .12, true)
         };
     }
 

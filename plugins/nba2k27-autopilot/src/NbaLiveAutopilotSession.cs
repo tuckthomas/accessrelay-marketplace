@@ -29,6 +29,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
     private NbaAutopilotState _state;
     private readonly ICoordinatedMovementTracker _defense;
     private bool _defending;
+    private double _wristFirst = double.NegativeInfinity, _wristLast = double.NegativeInfinity;
     private NbaHoop? _hoop;
     private VisionPoint? _bar, _lastMarker;
     private bool _rematchVisible;
@@ -270,8 +271,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
         var myPose = !defend && full ? _defense.ObserveSubject(visible, marker, clock == 24) : null;
         // A catch can be visible before the camera brings the rim back into view.
         if (myPose is not null) ballHandSignal = _ball.Detect(scene, myPose);
-        // An orange patch beside someone else's hand cannot tell us whether
-        // they are a teammate. Only confirmed handler readings authorize a call.
+        // A possible dark-ball catch pauses A without granting shot ownership.
         bool ballNearHands = full && myPose != null && phase == NbaAutopilotPhase.OurBall &&
             NbaCatchGuard.Wrist(frame, w, h, stride, myPose) != 0;
         static bool AtBaseline(VisionPersonPose p) => p.Confidence >= .35 && p.Bounds.Top > .58 &&
@@ -335,13 +335,32 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                 inboundWindow = _tracker.InboundWindow(seconds);
                 inbound &= inboundWindow;
             }
+            // A pose can arrive while OCR has stalled. Do not spend a call
+            // deadline against a scoreboard from a previous possession.
+            if (phase == NbaAutopilotPhase.OurBall && !_tracker.LiveScoreboard(seconds))
+                phase = NbaAutopilotPhase.Unknown;
             if ((_hand != 0 || ballNearHands) && _tracker.ConflictingWrist(seconds))
             {
                 _hand = 0;
                 ballHandSignal = 0;
                 ballNearHands = false;
             }
-            else if (_hand != 0) _tracker.ObserveBallInHand();
+            if (_hand != 0 && phase == NbaAutopilotPhase.OurBall)
+            {
+                // Orange shoes and clothing can pass under a wrist during a
+                // cut. Suppress A immediately, confirm only sustained contact.
+                if (seconds - _wristLast is <= 0 or > .3) _wristFirst = seconds;
+                _wristLast = seconds;
+                if (_tracker.Mine || seconds - _wristFirst >= .06)
+                    _tracker.ObserveBallInHand();
+                else
+                {
+                    ballNearHands = true;
+                    _hand = 0;
+                    ballHandSignal = 0;
+                }
+            }
+            else _wristLast = double.NegativeInfinity;
             _passer = phase == NbaAutopilotPhase.OurBall && _tracker.HandlerFoot(seconds) is { } label &&
                 me is { } player && offenseCourt is { } floor && _hoopSeen == seconds
                 ? NbaPassingLane.Locate(floor, label, player, others) : null;
@@ -350,7 +369,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                 moves: _tracker.Mine ? _feedback : _feedback with { DribblesAvailable = false, QuickStopAvailable = false },
                 projectionError: projectionError, inboundWindow: inboundWindow,
                 teammateHasBall: _passer.HasValue && _tracker.CanCall(seconds), outOfBounds: _tracker.OutOfBounds,
-                defensiveReset: _tracker.DefensiveReset, ballNearHands: ballNearHands, handler: handler, passer: _passer);
+                defensiveReset: _tracker.DefensiveReset, ballNearHands: ballNearHands || _tracker.PossibleCatch(seconds), handler: handler, passer: _passer);
             bool valid = !cameraCut && !_onlineDetected && !_planner.AllGoalsFinished && !inbound &&
                 _tracker.Phase == NbaAutopilotPhase.OurBall && _tracker.Clock is > 0 and < 24 &&
                 (_tracker.Mine || _hand != 0) && me.HasValue && marker.HasValue && _hoopSeen == seconds;
@@ -407,8 +426,6 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
             Sprint = decision.Sprint,
             RepeatTap = decision.RepeatTap,
             LeftTrigger = decision.Clamp ? byte.MaxValue : (byte)0,
-            TriggerPressMs = decision.Clamp ? 105 : 0,
-            TriggerRestMs = decision.Clamp ? 45 : 0,
             RightY = decision.HandsUp ? short.MaxValue : (short)0,
             RightX = (short)(decision.Shade * 12000)
         };
@@ -445,6 +462,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession
                 ballHand = _hand,
                 mine = _tracker.Mine,
                 passCallsBlockedByCatch = _planner.PassCallsBlockedByCatch,
+                returnCalls = _planner.ReturnCalls,
                 defender = _planner.Creation.Defender,
                 releaseGap = _releaseGap,
                 separationGain = _gain,

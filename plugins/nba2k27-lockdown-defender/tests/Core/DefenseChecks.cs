@@ -191,6 +191,21 @@ internal static class DefenseChecks
 
     private static void ArrowCoverage()
     {
+        var tracking = new CoordinatedDefense(false);
+        var defender = new CourtPoint(0, 12);
+        for (int i = 0; i <= 20; i++)
+            tracking.Move(i / 60.0, defender, null, new(i * .2, 18));
+        Check(tracking.PredictedOpponent is { Across: > 6 and < 7 }, "Lost the lead at 60 Hz.");
+        tracking.Move(.4, defender, null, new(3, 18));
+        Check(tracking.PredictedOpponent is { Across: <= 3 }, "Projected through a direction change.");
+        tracking.Move(.5, defender, null, new(2, 18), coasting: true);
+        Check(tracking.PredictedOpponent == new CourtPoint(2, 18), "Applied a second lead to a hidden opponent.");
+        tracking.Move(.6, defender, null, new(-20, 12));
+        Check(tracking.PredictedOpponent == new CourtPoint(-20, 12), "A switch inherited the old velocity.");
+        for (int i = 0; i < 10; i++)
+            tracking.Move(1 + i * .05, defender, null, new(21 + i * .4, 12));
+        Check(tracking.PredictedOpponent is { Across: 25 }, "Led the matchup into the stands.");
+
         var closing = new CoordinatedDefense(false);
         Check(closing.Move(0, new(0, 50), null, new(0, 65)) is { Y: 1, Sprint: true },
             "Chased the assignment away from the basket in transition.");

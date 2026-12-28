@@ -144,8 +144,10 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const source = s.selectedSourceId ?? state.selectedSourceId;
   const ocr = tracking || (receipt && s.ocrFeedback?.receiptId != null &&
     (s.ocrFeedback.receiptId !== receipt.id || s.ocrFeedback.runId !== receipt.runId)) ? undefined : s.ocrFeedback;
-  const backupValidated = receipt && ocr?.receiptId === receipt.id && ocr?.runId === receipt.runId
-    ? ocr?.backupOutputValidated : undefined;
+  const backupFeedback = receipt?.usedTimingBackup && ocr?.receiptId === receipt.id && ocr?.runId === receipt.runId
+    ? ocr : undefined;
+  const backupMessage = backupFeedback?.backupReason && backupFeedback.message;
+  const shotContext = [ocr?.distance, ocr?.coverage].filter(Boolean).join(' · ');
 
   useEffect(() => () => { profileEpoch.current++; cancelStart(); }, [profile?.id, source]);
 
@@ -434,10 +436,11 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
                 </div>
               </div>
               {receipt?.eligibleForFeedback === false && lastAttempt?.outcome !== 'cancelled' && (
-                <Notice>{receipt.usedCaptureGapTiming ? 'Video paused during this shot. Timing unchanged.'
-                  : receipt.usedTimingBackup && backupValidated === true ? 'Backup timing was used. Live timing unchanged.'
-                  : receipt.usedTimingBackup && backupValidated == null ? 'Backup timing was used.'
-                  : 'Local output timing was not validated. This shot won’t change your timing.'}</Notice>
+                <Notice>{backupMessage || (receipt.usedCaptureGapTiming ? 'Video paused during this shot. Timing unchanged.'
+                  : receipt.usedTimingBackup && backupFeedback?.backupOutputValidated === true ? 'Backup timing was used. Live timing unchanged.'
+                  : receipt.usedTimingBackup && backupFeedback?.backupOutputValidated == null ? 'Backup timing was used. Waiting for shot feedback.'
+                  : 'Local output timing was not validated. This shot will not change your timing.')}
+                  {backupMessage && shotContext ? ` [${shotContext}]` : ''}</Notice>
               )}
               {lastAttempt?.outcome === 'cancelled' && (
                 <Notice>{cancellationMessage(lastAttempt.cancellationReason)} {output.holdingCancelledTriggerShot ? 'Release the shot control to return the stick to neutral.' : 'No successful release was recorded.'}</Notice>
@@ -451,9 +454,9 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
                   normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
                   tuning={tuningActive} savedMinimalMs={preset?.minimalGreen} />
               )}
-              {ocr?.message && <div className="meter-ocr-box">
+              {ocr?.message && !backupMessage && <div className="meter-ocr-box">
                 {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (
-                  <StatusText>{ocr.message}{ocr.distance || ocr.coverage ? ` [${[ocr.distance, ocr.coverage].filter(Boolean).join(' · ')}]` : ''}</StatusText>
+                  <StatusText>{ocr.message}{shotContext ? ` [${shotContext}]` : ''}</StatusText>
                 )}
               </div>}
             </div>

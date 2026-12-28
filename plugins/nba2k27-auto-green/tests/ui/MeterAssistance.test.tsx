@@ -682,6 +682,15 @@ describe('live meter assistance', () => {
     const view = renderMeter(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(screen.getByText('Backup timing was used. Live timing unchanged.')).toBeTruthy();
     expect(screen.queryByText(/not validated/)).toBeNull();
+    const backupReason = 'Live uncertainty 15.6 ms exceeded the 12 ms limit.';
+    const message = `Backup timing used. ${backupReason} Live timing unchanged.`;
+    const graded = { ...status, ocrFeedback: { ...status.ocrFeedback, backupReason, message } };
+    view.rerender(<Workspace mode="live" state={state} status={graded} command={command} />);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText('Backup timing was used. Live timing unchanged.')).toBeNull();
+    view.rerender(<Workspace mode="live" state={state} status={{ ...graded,
+      lastAttempt: { ...lastAction, runId: 'different-run' } }} command={command} />);
+    expect(screen.queryByText(/Live uncertainty/)).toBeNull();
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       output: { armed: true, shotToken: 9 } }} command={command} />);
     expect(screen.queryByText(/Backup timing was used|Previous timing held/)).toBeNull();
@@ -691,7 +700,7 @@ describe('live meter assistance', () => {
     expect(screen.queryByText(/Backup timing was used|Previous timing held/)).toBeNull();
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       lastAttempt: { ...lastAction, id: 10 } }} command={command} />);
-    expect(screen.getByText('Backup timing was used.')).toBeTruthy();
+    expect(screen.getByText('Backup timing was used. Waiting for shot feedback.')).toBeTruthy();
     expect(screen.queryByText(/not validated/)).toBeNull();
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       lastAttempt: { ...lastAction, id: 10, actualStartedTimestamp: 9100 },

@@ -34,8 +34,11 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
 
     private readonly NbaBallHandDetector _ball = new();
     private DefensiveTracking _tracking = new();
-    private CourtPoint? _last, _lastOpponent;
-    private CourtPoint _velocity, _opponentVelocity;
+    private CourtPoint? _last;
+    private readonly CourtMotion _selfMotion = new(), _opponentMotion = new();
+    private CourtPoint _velocity;
+    private bool _trackingAssignment;
+    internal CourtPoint? PredictedOpponent { get; private set; }
     private double _seen;
 
     public VisionPoint? ScreenMarker { get; private set; }
@@ -52,8 +55,10 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         _assignedAt = double.NegativeInfinity;
         _correction = default;
         _tracking = new();
-        _last = _lastOpponent = null;
-        _velocity = _opponentVelocity = default;
+        _last = PredictedOpponent = null;
+        _selfMotion.Reset();
+        _opponentMotion.Reset();
+        _velocity = default;
         WorldPosition = ScreenMarker = null;
     }
 
@@ -104,6 +109,8 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
                 {
                     _arrows.Reset();
                     _lastAssignment = null;
+                    _selfMotion.Reset();
+                    _opponentMotion.Reset();
                     _correction = default;
                 }
                 foot = marker is { } barPoint
@@ -133,7 +140,7 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         if (me.HasValue || rim is not { Y: < .19, X: > .4 and < .6 }) _returnUntil = 0;
         if (seconds < _returnUntil)
             return new VisionMovementDecision("Returning from the baseline.", 0, 1, true) { Sprint = true };
-        var movement = Move(seconds, me, handler, _assigned);
+        var movement = Move(seconds, me, handler, _assigned, _arrows.Coasting);
         return movement with
         {
             Sprint = movement.Sprint || (me is { Out: > 42 } && movement.Y > .5),
@@ -143,9 +150,10 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
     }
 
     internal VisionMovementDecision Move(double seconds, CourtPoint? position, CourtPoint? handler,
-        CourtPoint? assignment = null)
+        CourtPoint? assignment = null, bool coasting = false)
     {
-        if (assignment.HasValue)
+        PredictedOpponent = null;
+        if (assignment.HasValue && !coasting)
         {
             _lastAssignment = assignment;
             _assignedAt = seconds;
@@ -154,36 +162,36 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         // stale opponent or switch to a visible dribbler through a screen.
         bool retaining = !assignment.HasValue && _lastAssignment.HasValue && seconds - _assignedAt is >= 0 and <= 1.25;
         var matchup = assignment ?? (onBall && !retaining ? handler : null);
+        if (_trackingAssignment != assignment.HasValue || matchup == null)
+        {
+            _opponentMotion.Reset();
+            _correction = default;
+        }
+        _trackingAssignment = assignment.HasValue;
         if (position is { } current)
         {
-            double dt = seconds - _seen;
-            CourtPoint Speed(CourtPoint? from, CourtPoint? to, CourtPoint prior)
-            {
-                if (from is not { } a || to is not { } b || dt is < .02 or > .3) return default;
-                var delta = b - a;
-                if (delta.Length > 1.25 + 24 * dt) return default; // camera cut or assignment switch
-                var instant = delta.Unit() * Math.Min(NbaDefensePlan.TopSpeed, delta.Length / dt);
-                return prior + (instant - prior) * (1 - Math.Exp(-dt / .09));
-            }
-            _velocity = Speed(_last, current, _velocity);
-            _opponentVelocity = Speed(_lastOpponent, matchup, _opponentVelocity);
-            _lastOpponent = matchup;
+            _velocity = _selfMotion.Observe(seconds, current).Velocity;
             _last = current;
             _seen = seconds;
         }
-        if (_last is not { } player || seconds - _seen is < 0 or > .4)
-            return new("Defense: player temporarily hidden.");
+        double lead = _options.Prediction / 1000;
         if (matchup is { } opponent)
         {
-            // Project both players through the input delay. Ease off before
-            // crossing the matchup-to-basket line, including on lateral cuts.
-            double lead = _options.Prediction / 1000;
-            var expected = opponent + _opponentVelocity * lead;
+            // The arrow tracker already advances a hidden matchup. Feeding its
+            // guesses back as measurements invents speed through screens.
+            var track = coasting ? new NbaBody(opponent, default, 0) : _opponentMotion.Observe(seconds, opponent);
+            var next = opponent + track.Velocity * (lead * track.Certainty);
+            PredictedOpponent = new(Math.Clamp(next.Across, -25, 25), Math.Clamp(next.Out, -5.25, 89));
+        }
+        if (_last is not { } player || seconds - _seen is < 0 or > .4)
+            return new("Defense: player temporarily hidden.");
+        if (PredictedOpponent is { } expected)
+        {
             var target = GuardPoint(player, expected, _options.Distance);
             var error = target - player;
             double closing = Math.Max(0, _velocity.Dot(error.Unit()));
             double remaining = error.Length - closing * lead - closing * closing / 64;
-            double strength = Math.Clamp((remaining - .45) / 5.5, 0, position.HasValue ? 1 : .4);
+            double strength = Math.Clamp((remaining - .45) / 5.5, 0, !position.HasValue ? .4 : coasting ? .55 : 1);
             var correction = error.Unit() * (strength * (remaining > 9 ? 1 : _options.Aggression / 100));
             // Never smooth a reversal or carry speed through a braking frame.
             if (remaining < 9 && _correction.Dot(correction) > 0 && correction.Length >= _correction.Length)
@@ -192,7 +200,7 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             string status = assignment.HasValue ? "Guarding the arrow assignment between the opponent and the hoop."
                 : "Assignment unavailable. Guarding the ball handler.";
             return new VisionMovementDecision(status, correction.Across, -correction.Out, true)
-                { Sprint = position.HasValue && remaining > 9 && correction.Out < -.25 };
+                { Sprint = !coasting && position.HasValue && remaining > 9 && correction.Out < -.25 };
         }
         _correction = default;
         if (retaining && player.Out <= 30)

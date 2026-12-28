@@ -11,6 +11,7 @@ internal sealed class MatchupArrows
     private CourtPoint _velocity;
     private readonly AssignmentAppearance _appearance = new();
     private double _seen, _candidateTime;
+    internal bool Coasting { get; private set; }
 
     internal void Reset()
     {
@@ -22,6 +23,7 @@ internal sealed class MatchupArrows
     internal CourtPoint? Observe(double now, in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride,
         ProjectedCourt court, VisionPoint? foot, VisionPersonPose? own)
     {
+        Coasting = false;
         int w = scene.SourceWidth, h = scene.SourceHeight;
         double dt = now - _seen;
         // A fresh visual observation renews the track regardless of arrow age.
@@ -123,7 +125,10 @@ internal sealed class MatchupArrows
                 found = follow;
         }
         if (found is not { } point || Math.Abs(point.Across) > 26 || point.Out is < -6 or > 89)
-            return dt <= .4 && predicted is { Across: >= -26 and <= 26, Out: >= -6 and <= 89 } ? predicted : null;
+        {
+            Coasting = dt <= .4 && predicted is { Across: >= -26 and <= 26, Out: >= -6 and <= 89 };
+            return Coasting ? predicted : null;
+        }
 
         if (_tracked is { } previous && dt is > .01 and <= .4 && (point - previous).Length < 2 + 22 * dt)
         {

@@ -15,7 +15,7 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
     private double _dribbleAt = double.NegativeInfinity;
     private bool _jumped;
     private double _lastClose = double.NegativeInfinity, _contestUntil, _wristHeight;
-    private bool _clamped;
+    private readonly DefensiveStance _stance = new();
 
     internal static DefensiveCue Observe(in VisionSceneInput scene, VisionPoint marker, NbaBallHandDetector ball,
         out HandlerRead handler)
@@ -53,7 +53,7 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
     {
         _raisedAt = _releasedAt = _dribbleAt = _lastClose = double.NegativeInfinity;
         _contestUntil = 0;
-        _clamped = false;
+        _stance.Reset();
         _jumped = false;
     }
 
@@ -78,11 +78,12 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         // The held assignment supplies the stance. Wrist recognition only adds
         // a directional shade or an early contest on a rising ball.
         double speed = Math.Sqrt(guard.X * guard.X + guard.Y * guard.Y);
-        bool recovering = guard.Target is { } target && (new CourtPoint(target.X, target.Y) - player).Length > 12;
+        double gap = guard.Target is { } target ? (new CourtPoint(target.X, target.Y) - player).Length
+            : handler.Close && cue != DefensiveCue.None ? 0 : double.PositiveInfinity;
         bool set = !guard.Sprint && speed < .8;
         bool engaged = handler.Close && cue != DefensiveCue.None && set;
         bool consecutive = engaged && seconds - _lastClose is > 0 and <= .22;
-        _clamped = smartLt && set && !recovering && speed <= (_clamped ? .8 : .55);
+        bool clamped = smartLt && _stance.Update(seconds, gap, speed, guard.Sprint);
         if (!consecutive || handler.WristHeight > .38) _contestUntil = 0;
         else if (cue == DefensiveCue.RaisedBall && _wristHeight - handler.WristHeight >= .055)
             _contestUntil = seconds + .24;
@@ -91,9 +92,9 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         _wristHeight = handler.WristHeight;
         defense = defense with
         {
-            Clamp = _clamped,
-            HandsUp = handsUp && set && (_clamped || speed <= .12 || contest),
-            Shade = _clamped && engaged && !contest && cue == DefensiveCue.CloseDribble ? handler.Side : 0
+            Clamp = clamped,
+            HandsUp = handsUp && set && (clamped || speed <= .12 || contest),
+            Shade = clamped && engaged && !contest && cue == DefensiveCue.CloseDribble ? handler.Side : 0
         };
 
         // A raised ball followed by separation suggests a release. Cancel on a catch

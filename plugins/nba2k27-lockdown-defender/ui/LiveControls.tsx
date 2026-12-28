@@ -91,10 +91,10 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
           </Field>)}
       </div>
       <Toggle label="Smart LT feathering" checked={settings.smartLt} disabled={locked}
-        info="Pulse LT for 105 ms with a 45 ms rest while guarding. Sprinting or pushing the left stick to 80% releases automatic LT immediately."
+        info="Hold LT for small corrections within 5.5 feet. Release beyond 7 feet, on sprint, or at 80% stick movement. Wait half a second before re-engaging."
         onChange={smartLt => change({ smartLt })} />
       <Toggle label="Auto hands-up contest" checked={settings.handsUp} disabled={locked}
-        info="Hold the right stick up during LT pulses or when the left stick is neutral on defense. Sprinting releases the contest. This does not press Y."
+        info="Hold the right stick up while LT is held or when the left stick is neutral on defense. Sprinting releases the contest. This does not press Y."
         onChange={handsUp => change({ handsUp })} />
       <Field label="Defense when the assignment is lost"
         info="Autopilot holds the assigned lane through a brief obstruction. Choose the fallback after tracking expires. Protect the paint avoids chasing the ball handler."
