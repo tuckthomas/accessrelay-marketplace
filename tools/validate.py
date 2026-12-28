@@ -3,15 +3,24 @@ import argparse
 import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 from package_sources import implementation_files, shared_sources
+from plugin_structure import check_structure, export_index
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
 parser.add_argument('--package', help='Validate only this package id.')
+parser.add_argument('--staged', action='store_true', help='Validate the Git index, ignoring unstaged changes.')
 args = parser.parse_args()
 
 root = Path(__file__).resolve().parents[1]
+if not __debug__:
+    raise SystemExit('Run validation without Python optimization so all checks execute.')
+if args.staged:
+    snapshot = tempfile.TemporaryDirectory(prefix='accessrelay-index-')
+    export_index(root, Path(snapshot.name))
+    root = Path(snapshot.name)
 catalog = json.loads((root / 'catalog.json').read_text(encoding='utf-8'))
 # Studio 1.9.0-beta.64 and earlier reject a whole catalog that names an unknown kind, so themes have their own list.
 themes = json.loads((root / 'themes.json').read_text(encoding='utf-8'))
@@ -19,6 +28,8 @@ assert catalog['schemaVersion'] == themes['schemaVersion'] == 1
 assert all(item['kind'] != 'theme' for item in catalog['entries']) and all(item['kind'] == 'theme' for item in themes['entries'])
 assert not {item['id'] for item in catalog['entries']} & {item['id'] for item in themes['entries']}
 catalog_ids = {item['id'] for item in catalog['entries']}
+if not args.catalog_only:
+    check_structure(root, catalog['entries'], args.package)
 seen = set()
 for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version'):
@@ -100,7 +111,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 31)
+        assert runtime['contractVersion'] in range(1, 32)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -134,7 +145,7 @@ for item in catalog['entries'] + themes['entries']:
             spec = json.loads((plugin / 'pack-spec.json').read_text(encoding='utf-8'))
             assert spec.get('xboxTitleId') == manifest.get('xboxTitleId'), 'Repackage the changed Xbox title ID.'
             expected = {file.relative_to(root).as_posix() for file in implementation_files(plugin)}
-            assert set(provenance['sources']) == expected, 'Package source inventory changed. Publish a new immutable version.'
+            assert set(provenance['sources']) == expected, f"{item['id']}: package source inventory changed. Publish a new immutable version."
             if (plugin / 'package.json').is_file():
                 source_version = json.loads((plugin / 'package.json').read_text(encoding='utf-8'))['version']
             else:

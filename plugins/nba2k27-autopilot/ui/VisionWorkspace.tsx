@@ -3,11 +3,12 @@ import {
   useEffect, useState, type VisionWorkspaceProps,
 } from './host.js';
 import { ShotCreation, creationDefaults } from './ShotCreation.js';
+import { CourtOverlay, type CourtOptions } from './CourtOverlay.js';
 import { pluginStyles } from './pluginStyles.js';
 
 const id = 'nba2k27-autopilot';
 
-type AutopilotSettings = {
+type AutopilotSettings = CourtOptions & {
   creation: typeof creationDefaults;
   shotSelection: 'midRangeOnly' | 'threePointOnly' | 'sequential';
   midRangeDone: number;
@@ -21,6 +22,9 @@ type AutopilotSettings = {
 };
 
 const defaults: AutopilotSettings = {
+  showPaint: false,
+  showThreePoint: false,
+  showMidRange: false,
   creation: creationDefaults,
   shotSelection: 'midRangeOnly',
   midRangeDone: 0,
@@ -36,6 +40,9 @@ const defaults: AutopilotSettings = {
 function parseState(raw: any): AutopilotSettings | null {
   if (!raw || typeof raw !== 'object') return null;
   return {
+    showPaint: raw.showPaint === true,
+    showThreePoint: raw.showThreePoint === true,
+    showMidRange: raw.showMidRange === true,
     creation: { ...creationDefaults, ...raw.creation },
     shotSelection: raw.shotSelection === 'threePointOnly' || raw.shotSelection === 'midRangeOnly' ? raw.shotSelection : 'sequential',
     midRangeDone: Math.max(0, Number(raw.midRangeDone) || 0),
@@ -89,6 +96,15 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
       return { ...prev, midRangeDone: nextMid, threePointDone: nextThree };
     });
   }, [details?.midRangeDone, details?.threePointDone]);
+
+  // Native player switches share the same preferences, even during manual play.
+  const controls = status?.guideControls;
+  const readGuide = (key: keyof CourtOptions) => controls?.find((c: { id: string }) => c.id === key)?.boolValue;
+  const paint = readGuide('showPaint'), three = readGuide('showThreePoint'), mid = readGuide('showMidRange');
+  useEffect(() => {
+    if (typeof paint !== 'boolean' || typeof three !== 'boolean' || typeof mid !== 'boolean') return;
+    setSettings(prev => ({ ...prev, showPaint: paint, showThreePoint: three, showMidRange: mid }));
+  }, [paint, three, mid]);
 
   async function save(patch: Partial<AutopilotSettings>) {
     const previous = settings;
@@ -160,6 +176,9 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
         {error && <Notice tone="danger">{error}</Notice>}
       </div>
     </Card>
+
+    <CourtOverlay value={settings} disabled={loading || busy} save={patch => void save(patch)}
+      running={running} guides={status?.guides} preview={status?.preview?.url} />
 
     <ShotCreation key={controller?.state?.activeProfile?.id} value={settings.creation} locked={locked}
       save={creation => void save({ creation })} />

@@ -32,6 +32,14 @@ Each listing in [the catalog](catalog.json) points to a specific package so deve
 - **Package verification.** The [validator](tools/validate.py) checks the catalog, manifest hashes, declared resources, and source inventory without executing the add-on.
 - **Plugin template & agent skill.** Scaffold a new vision plugin with `python tools/new_plugin.py <id>` from [templates/vision-plugin](templates/vision-plugin). See the [vision plugin guide](docs/creating-a-vision-plugin.md) and [agent skill](skills/create-vision-plugin/SKILL.md).
 
+## Check plugins before committing
+
+From a Marketplace checkout, run `python tools/install_plugin_hook.py` once to enable the local pre-commit check. Existing custom hooks are preserved. Run `python tools/validate.py --staged` to check exactly what Git would commit, or `python tools/validate.py` to check the working tree.
+
+Every plugin directory needs a spec, matching project and package versions, a catalog listing, and the runtime files required for its type. Game add-ons also need a display name for the game. Use `--game-name "Example Game"` with `tools/new_plugin.py` or set `gameName` in the spec. Rebuild with `python tools/package_plugin.py <id> --sdk ../AccessRelayStudio-Source` and stage the source, package directory and catalog together. Increment the version before changing a committed package.
+
+The **Validate catalog** workflow runs on pushes, pull requests and merge queues. Require its **catalog** check in branch rules to block merging on failure.
+
 ## Install an add-on
 
 1. In Studio, open **Marketplace**. Filter by game or category and review the publisher, source, and package details.

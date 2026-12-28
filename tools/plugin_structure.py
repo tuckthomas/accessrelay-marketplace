@@ -1,0 +1,110 @@
+"""Check every source directory, including plugins omitted from the catalog."""
+from __future__ import annotations
+
+import json
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def export_index(repo: Path, dest: Path) -> None:
+    """Export only staged sources and current releases. Skip historical binary packages."""
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(['git', *args], cwd=repo, input=data, stdout=subprocess.PIPE, check=True).stdout
+
+    catalogs = ('catalog.json', 'themes.json')
+    releases = set()
+    for name in catalogs:
+        for item in json.loads(git('show', ':' + name))['entries']:
+            releases.add(f"packages/{item['id']}/{item['version']}")
+    paths = []
+    for record in git('ls-files', '--stage', '-z', '--', *catalogs, 'plugins', 'shared', 'themes', 'packages').split(b'\0'):
+        if not record:
+            continue
+        header, path = record.split(b'\t', 1)
+        name = path.decode('utf-8')
+        if name.startswith('packages/') and '/'.join(name.split('/')[:3]) not in releases:
+            continue
+        mode, _, stage = header.split()
+        if mode not in (b'100644', b'100755') or stage != b'0':
+            raise SystemExit(f'Expected an ordinary staged file: {name}')
+        paths.append(path)
+    git('checkout-index', '--prefix=' + dest.as_posix() + '/', '-z', '--stdin', data=b'\0'.join(paths) + b'\0')
+
+
+def check_plugin(folder: Path, entry: dict | None) -> None:
+    def require(condition, message: str) -> None:
+        if not condition:
+            raise ValueError(message)
+
+    def source(name: str) -> Path:
+        path = folder / name
+        require(path.resolve().is_relative_to(folder.resolve()) and path.is_file() and path.stat().st_size,
+                f'missing or empty {name}')
+        return path
+
+    spec = json.loads(source('pack-spec.json').read_bytes())
+    require(spec['schemaVersion'] == 1 and spec['id'] == folder.name, 'spec ID must match the plugin folder')
+    build, runtime, assets = spec['build'], spec['runtime'], spec['assets']
+    project = ET.parse(source(build['csproj']))
+    version = project.findtext('PropertyGroup/Version')
+    assembly = project.findtext('PropertyGroup/AssemblyName')
+    require(assembly and Path(build['assembly']).name == f'{assembly}.dll'
+            and runtime['assembly'] == f'runtime/{assembly}.dll', 'inconsistent project and runtime assemblies')
+    require(runtime['factory'] and any((folder / 'src').rglob('*.cs')), 'missing factory or C# source')
+    require(any((folder / 'tests').rglob('*.csproj')) and any((folder / 'tests').rglob('*.cs')),
+            'missing verification project or tests')
+    game = spec.get('gameId')
+    sidebar = runtime.get('sidebarPage')
+    if game or sidebar:
+        for name in (build['uiBuildScript'], 'tsconfig.json', 'vitest.config.ts', 'ui/host.ts', 'ui/index.ts',
+                     'ui/pluginStyles.ts', 'tests/ui/ui-guardrails.test.tsx'):
+            source(name)
+        require(json.loads(source('package.json').read_bytes())['version'] == version, 'package.json and project versions differ')
+        require(assets['uiDir'] and runtime['uiEntry'] == 'ui/index.js', 'missing UI bundle or entry point')
+    if game:
+        require(game == folder.name and spec.get('gameName', '').strip(), 'game plugins need a matching gameId and gameName')
+        source('ui/VisionWorkspace.tsx')
+        require(assets['trainingGlob'] and runtime['modelDirectory'] == 'capture-models', 'missing game workflow configuration')
+        source(runtime['trainingEntry'])
+        for key in ('auditEntry', 'experimentsEntry'):
+            if runtime.get(key):
+                source(runtime[key])
+    models = assets.get('captureModels', {}).get('files', {})
+    if models:
+        require(game and spec.get('visionAdapter') == 'temporal-release-v1', 'capture models require a supported vision adapter')
+    for name in assets.get('dataFiles', []):
+        source(name)
+    if spec.get('controllerTrainerFile'):
+        source(spec['controllerTrainerFile'])
+
+    require(entry is not None, 'missing catalog.json listing. Run tools/package_plugin.py for this plugin')
+    require(entry['version'] == version and entry['kind'] == spec['kind'], 'catalog version or kind differs from source')
+    require(entry['manifestPath'] == f'packages/{folder.name}/{version}/pack.json', 'incorrect package path')
+    manifest = json.loads((folder.parents[1] / entry['manifestPath']).read_bytes())
+    for key in ('id', 'name', 'gameId', 'gameName', 'xboxTitleId', 'visionAdapter', 'trainingAdapter', 'runtime'):
+        require(manifest.get(key) == spec.get(key), f'packaged {key} differs from pack-spec.json')
+    packaged = {item['path']: item for item in manifest['assets']}
+    for name in assets.get('dataFiles', []):
+        require('data/' + Path(name).name in packaged, f'missing packaged data file {name}')
+    for name, digest in models.items():
+        item = packaged.get('capture-models/' + name, {})
+        require(item.get('kind') == 'captureModel' and item.get('sha256') == digest, f'missing or mismatched model {name}')
+
+
+def check_structure(root: Path, entries: list[dict], selected: str | None = None) -> None:
+    plugins = {folder.name: folder for folder in (root / 'plugins').iterdir() if folder.is_dir()}
+    listed = {item['id']: item for item in entries if item['kind'] in ('plugin', 'training-plugin')}
+    errors = []
+    for name in sorted(plugins.keys() | listed.keys()):
+        if selected and name != selected:
+            continue
+        if name not in plugins:
+            errors.append(f'{name}: missing plugin directory')
+            continue
+        try:
+            check_plugin(plugins[name], listed.get(name))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, ET.ParseError) as error:
+            errors.append(f'plugins/{name}: {error}')
+    if errors:
+        raise SystemExit('Plugin structure check failed:\n  ' + '\n  '.join(errors))

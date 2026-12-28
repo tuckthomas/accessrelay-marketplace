@@ -3,7 +3,14 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 // Body tracks are short-lived. No jersey or identity assumption is needed for collision checks.
 internal sealed class NbaCourtRead
 {
-    internal readonly record struct Body(CourtPoint Position, CourtPoint Velocity, int Samples, double SeenAt);
+    internal readonly record struct Body(CourtPoint Position, CourtPoint Velocity, int Samples, double SeenAt,
+        int Id, double? HeightFt, int HeightSamples);
+    private int _nextId;
+    internal IReadOnlyList<Body> Bodies => _tracks;
+    internal double? PlayerHeightFt { get; private set; }
+    private int _heightSamples;
+    internal bool TallerDefender => _heightSamples >= 3 && PlayerHeightFt is { } own &&
+        Defender is { HeightSamples: >= 3, HeightFt: { } height } && height - own >= .25;
     private List<Body> _tracks = [];
     private double _lastTime;
     internal Body? Defender { get; private set; }
@@ -12,13 +19,21 @@ internal sealed class NbaCourtRead
     {
         _tracks.Clear();
         Defender = null;
+        PlayerHeightFt = null;
+        _heightSamples = 0;
     }
 
-    internal void Observe(double now, CourtPoint at, CourtPoint velocity, IReadOnlyList<CourtPoint> players)
+    internal void Observe(double now, CourtPoint at, CourtPoint velocity, IReadOnlyList<CourtPoint> players,
+        double? ownHeight = null, IReadOnlyDictionary<CourtPoint, double>? heights = null)
     {
         double dt = now - _lastTime;
         _lastTime = now;
         if (dt is <= 0 or > .35) Reset();
+        if (ownHeight is { } own)
+        {
+            PlayerHeightFt = Blend(PlayerHeightFt, own, _heightSamples);
+            _heightSamples++;
+        }
         var next = new List<Body>(players.Count);
         Defender = null;
         double best = 0;
@@ -26,7 +41,8 @@ internal sealed class NbaCourtRead
         {
             if (!double.IsFinite(p.Length)) continue;
             // Require a unique match in both directions. Crossing tracks remain obstacles.
-            Body body = new(p, default, 1, now);
+            double? height = heights != null && heights.TryGetValue(p, out double feet) ? feet : null;
+            Body body = new(p, default, 1, now, 0, height, height.HasValue ? 1 : 0);
             double nearest = 1 + 20 * dt, runnerUp = double.PositiveInfinity;
             Body? match = null;
             foreach (var old in _tracks)
@@ -47,8 +63,11 @@ internal sealed class NbaCourtRead
                 var delta = p - prior.Position;
                 var measured = delta.Unit() * Math.Min(22, delta.Length / dt);
                 body = new(p, prior.Samples == 1 ? measured : prior.Velocity * .55 + measured * .45,
-                    (p - at).Length < 10 ? prior.Samples + 1 : 1, now);
+                    (p - at).Length < 10 ? prior.Samples + 1 : 1, now, prior.Id,
+                    height is { } ft ? Blend(prior.HeightFt, ft, prior.HeightSamples) : prior.HeightFt,
+                    prior.HeightSamples + body.HeightSamples);
             }
+            else body = body with { Id = ++_nextId };
             next.Add(body);
             var offset = p - at;
             if (body.Samples < 3 || offset.Length > 9) continue;
@@ -64,19 +83,27 @@ internal sealed class NbaCourtRead
         // An overlap can hide a defender for a few frames. Retain the
         // obstruction briefly without deriving motion from a stale point.
         foreach (var old in _tracks)
-            if (now - old.SeenAt <= .32 && (old.Position - at).Length < 9 &&
+            if (now - old.SeenAt <= .32 && ((old.Position - at).Length < 9 ||
+                Math.Abs(old.Position.Across) >= 17 && old.Position.Out <= 9) &&
+                !next.Any(q => q.Id == old.Id) &&
                 !next.Any(q => (q.Position - old.Position).Length <= 1 + 22 * dt))
                 next.Add(old with { Velocity = default });
         _tracks = next;
     }
+
+    private static double Blend(double? previous, double sample, int count) =>
+        previous is { } value ? value + (sample - value) / Math.Min(6, count + 1) : sample;
 
     internal double Gap(CourtPoint at, double horizon)
     {
         double gap = 20;
         foreach (var body in _tracks)
         {
-            double predicted = (body.Position + body.Velocity * horizon - at).Length;
-            predicted = Math.Min(predicted, (body.Position - at).Length);
+            // Check the whole segment. A fast closeout can cross the
+            // shooting spot and already be moving away at the horizon.
+            double speed2 = body.Velocity.Dot(body.Velocity);
+            double closest = speed2 < .001 ? 0 : Math.Clamp((at - body.Position).Dot(body.Velocity) / speed2, 0, horizon);
+            double predicted = (body.Position + body.Velocity * closest - at).Length;
             gap = Math.Min(gap, predicted);
         }
         return gap;

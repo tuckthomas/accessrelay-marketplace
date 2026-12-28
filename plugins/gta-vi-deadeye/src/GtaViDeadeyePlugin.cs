@@ -7,7 +7,7 @@ internal sealed class GtaViDeadeyePlugin : IVisionGamePlugin, IVisionMovementPlu
 {
     public string Id => "gta-vi-deadeye";
     public string Name => "Deadeye";
-    public string OutputContract => "none";
+    public string OutputContract => "temporal-release-v1";
     public bool UsesRightStick => true;
     public VisionCrop? MovementRegion => new(.20, .15, .60, .70);
     public VisionCaptureModelSet MovementModels { get; } = new("shared-pose",

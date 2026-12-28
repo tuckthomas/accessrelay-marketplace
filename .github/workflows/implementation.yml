@@ -59,6 +59,20 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - run: dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --installed-plugin packages/nba2k27-auto-green/2.1.1/pack.json artifacts/loader
+      - name: Load every listed plugin with Studio
+        run: |
+          $verify = '../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/bin/Release/net10.0/Verification.dll'
+          $entries = (Get-Content -LiteralPath catalog.json -Raw | ConvertFrom-Json).entries
+          foreach ($entry in $entries | Where-Object { $_.kind -in 'plugin','training-plugin' }) {
+              Write-Output "Checking $($entry.id) $($entry.version)"
+              $manifest = Get-Content -LiteralPath $entry.manifestPath -Raw | ConvertFrom-Json
+              if (!$manifest.gameId -and !$manifest.runtime.sidebarPage) {
+                  dotnet $verify --installed-audio-source $entry.manifestPath
+              } else {
+                  dotnet $verify --installed-plugin $entry.manifestPath "artifacts/check-plugins/$($entry.id)"
+              }
+              if ($LASTEXITCODE) { throw "Studio could not load $($entry.id)." }
+          }
       - name: Build and import this checkout's add-on
         id: package
         run: |

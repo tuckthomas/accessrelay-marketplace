@@ -11,10 +11,70 @@ internal static class ShotCreationChecks
     {
         Selection();
         Geometry();
+        MeasuredCourt();
         Pressure();
         LiveSpacing();
         RingCoverage();
         MoveLifecycle();
+        PerimeterChecks.Run();
+    }
+
+    private static void MeasuredCourt()
+    {
+        const int w = 1280, h = 720, stride = w * 4;
+        var court = ProjectedCourt.From(new(.535, .245, .0215), w / (double)h)!.Value;
+        byte[] frame = new byte[h * stride];
+        // Deliberately asymmetric lane, shorter arc and different corner offsets.
+        // Render the white pixels independently of the code under test.
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            var p = court.OnFloor((double)x / w, (double)y / h);
+            double side = p.Across < 0 ? 8.8 : 7.4;
+            double corner = p.Across < 0 ? 21.2 : 21.5;
+            double key = Math.Max(Math.Abs(p.Across) - side, p.Out - 14.45);
+            double perimeter = Math.Max(Math.Abs(p.Across) - corner, p.Length - 22.9);
+            if (p.Out >= -5.25 && (Math.Abs(key) < .14 || Math.Abs(perimeter) < .14))
+                frame.AsSpan(y * stride + x * 4, 4).Fill(235);
+        }
+        var tracker = new NbaLineTracker();
+        var lines = tracker.Observe(1, court, frame, w, h, stride);
+        Check(lines.Visible == 1023 && lines.Held == 0, $"Missed court sections {lines.Visible}.");
+        Check(Math.Abs(lines.Lane(-1) - 8.8) < .15 && Math.Abs(lines.Lane(1) - 7.4) < .15 &&
+            Math.Abs(lines.Top - 14.45) < .15 && Math.Abs(lines.Corner(-1) - 21.2) < .15 &&
+            Math.Abs(lines.Corner(1) - 21.5) < .15 && Math.Abs(lines.Radius(0) - 22.9) < .15, "Lost measured boundaries.");
+        Check(lines.Zone(new(-8.45, 3)) == ShotZone.Post && lines.Zone(new(7.75, 3)) == ShotZone.MidRange &&
+            lines.Zone(new(0, 14.2)) == ShotZone.Post && lines.Zone(new(0, 23.4)) == ShotZone.ThreePoint &&
+            lines.Zone(new(-21.75, 0)) == ShotZone.ThreePoint, "Zone labels ignored visual evidence.");
+        Check(!lines.Eligible(NbaMidRangeGoal.Kind, new(0, 23.4), .1) &&
+            lines.Eligible(NbaThreePointGoal.Kind, new(0, 23.4), .1), "Release guard disagrees with observed line.");
+        var spot = lines.ShootingSpot(new(0, 1), true);
+        Check(Math.Abs(spot.Out - (14.45 + 22.9) / 2) < .15 &&
+            Math.Abs(lines.ShootingSpot(new(-1, 0), true).Across + 15) < .15, "Lost midpoints.");
+        for (int i = -90; i <= 90; i++)
+        {
+            var ray = NbaCourtLines.Direction(i * Math.PI / 180);
+            Check(lines.Eligible(NbaMidRangeGoal.Kind, lines.ShootingSpot(ray, true), .6) &&
+                lines.Eligible(NbaThreePointGoal.Kind, lines.ShootingSpot(ray, false), .6), "Invalid shooting spot.");
+        }
+
+        var layers = new CourtLayers(true, true, true);
+        var guides = layers.Draw(court, lines, w, h, 42)!;
+        Check(guides.CaptureTicks == 42 && guides.Paths.Length == 12 && guides.Paths.Count(path => path.Fill) == 1,
+            "Expected lane, perimeter and a single mid-range polygon.");
+        foreach (var path in guides.Paths.Where(p => p.Ink == AccessRelayStudio.Core.VisionGuideInk.Primary))
+        foreach (var p in path.Points)
+            Check(Math.Abs(lines.ThreeGap(court.OnFloor(p.X, p.Y))) < .01, "Overlay diverged from the shot boundary.");
+        Check(new CourtLayers().Draw(court, lines, w, h, 42) == null &&
+            new CourtLayers(ShowMidRange: true).Draw(court, lines, w, h, 42)!.Paths.Single().Fill,
+            "Overlay layers aren't independent.");
+        Array.Clear(frame);
+        var masked = tracker.Observe(1.1, court, frame, w, h, stride);
+        Check(masked.Visible == 0 && masked.Held == 1023 && masked.Radius(0) == lines.Radius(0) &&
+            layers.Draw(court, masked, w, h, 43)!.Paths.All(p => p.Estimated), "Occlusion presented as current measurement.");
+        var expired = tracker.Observe(1.26, court, frame, w, h, stride);
+        Check(expired.Held == 0 && expired.Visible == 0 && expired.Radius(0) == 23.75 &&
+            expired.Top == 13.75 && expired.Lane(-1) == 8 && expired.Corner(1) == 22, "Fallback retained stale evidence.");
     }
 
     private static void Selection()

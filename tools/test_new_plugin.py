@@ -42,6 +42,7 @@ class NewPluginTests(unittest.TestCase):
                 "madden27-kicking",
                 name="Madden 27 Kicking",
                 game_tag="madden27",
+                game_name="Madden 27",
                 version="0.2.0",
                 xbox_title_ids=[123456, 789012, 123456],
                 output_dir=out,
@@ -57,6 +58,7 @@ class NewPluginTests(unittest.TestCase):
             self.assertEqual(spec["id"], "madden27-kicking")
             self.assertEqual(spec["runtime"]["factory"], "AccessRelay.Madden27Kicking.Madden27KickingFactory")
             self.assertEqual(spec["tags"], ["madden27", "vision"])
+            self.assertEqual(spec["gameName"], "Madden 27")
             self.assertEqual(spec["xboxTitleId"], 123456)
 
             pkg = json.loads((out / "package.json").read_text(encoding="utf-8"))

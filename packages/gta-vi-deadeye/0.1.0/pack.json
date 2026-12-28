@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "gta-vi-deadeye",
+  "version": "0.1.0",
+  "name": "Deadeye",
+  "description": "Hold LT to track a visible head and flick the right stick left or right to change targets.",
+  "license": "0BSD",
+  "gameId": "gta-vi-deadeye",
+  "gameName": "Grand Theft Auto VI",
+  "xboxTitleId": 2035456122,
+  "trainingAdapter": "none",
+  "visionAdapter": "temporal-release-v1",
+  "runtime": {
+    "assembly": "runtime/accessrelay.gta-vi-deadeye.dll",
+    "factory": "AccessRelay.GtaViDeadeye.GtaViDeadeyeFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 29
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.gta-vi-deadeye.dll",
+      "kind": "runtime",
+      "bytes": 19968,
+      "sha256": "33f6e3f8ce755e01b620ab7b47e95ae1c035dfef04ac98f9db010340cd4be839"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1700,
+      "sha256": "3b74a893eed0e08d8f04013406573e18880386c6dcebd6c327df21766734e626"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 214,
+      "sha256": "c6da2f2dc0a8943e78dad16d63a17ad9f29ab940165fc3cddddf430289c60105"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 249,
+      "sha256": "e2b7db86fea4f81567097aa05375117ec9de464b3b5d27de2549c30081daeb3c"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 4390,
+      "sha256": "2ae1659e1f85c3b56b4e789057d14b452e0b2a3b2b7cb40ab1616e0afb828cb6"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 198,
+      "sha256": "83951a22309bc07b923a87989d7c9d621fca848677defe36d1edb9e3ef7b927a"
+    },
+    {
+      "path": "data/xbox-title-ids.json",
+      "kind": "data",
+      "bytes": 17,
+      "sha256": "f0be77b6959325ec98e8c79dfefe8975b0f5694e8c096934109e92673d6f7187"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 1623,
+      "sha256": "a9024d02b499afda596237bd3d4619273ce076d135d60f1ad139f2d13a33eb1f"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

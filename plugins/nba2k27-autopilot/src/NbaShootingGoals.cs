@@ -43,7 +43,8 @@ internal sealed record NbaAutopilotDecision(
     bool RepeatTap = false,
     bool Clamp = false,
     bool HandsUp = false,
-    int Shade = 0);
+    int Shade = 0,
+    bool HoldScreen = false);
 
 /// <summary>Tracks when the camera has flipped after a rebound or steal so shots never target the wrong hoop.</summary>
 internal sealed class NbaAttack
@@ -67,37 +68,44 @@ internal enum ShotZone { OutsideCourt, Post, MidRange, ThreePoint }
 
 internal static class OffensiveCourt
 {
-    internal static ShotZone Zone(CourtPoint point)
+    internal static ShotZone Zone(CourtPoint point) => default(NbaCourtLines).Zone(point);
+    internal static bool Eligible(string goal, CourtPoint at, double margin) => default(NbaCourtLines).Eligible(goal, at, margin);
+    internal static double Clearance(string goal, CourtPoint at) => default(NbaCourtLines).Clearance(goal, at);
+    internal static CourtPoint Waypoint(CourtPoint at, CourtPoint target) => default(NbaCourtLines).Waypoint(at, target);
+}
+
+internal readonly partial struct NbaCourtLines
+{
+    internal ShotZone Zone(CourtPoint point)
     {
         if (!double.IsFinite(point.Length) || Math.Abs(point.Across) > 25 || point.Out is < -5.25 or > 88.75) return ShotZone.OutsideCourt;
-        if (NbaMidRangeGoal.InKey(point)) return ShotZone.Post;
-        return NbaMidRangeGoal.BeyondLine(point) ? ShotZone.ThreePoint : ShotZone.MidRange;
+        if (InPaint(point)) return ShotZone.Post;
+        return ThreeGap(point) > 0 ? ShotZone.ThreePoint : ShotZone.MidRange;
     }
 
     // Signed clearance from the nearest disqualifying line, in feet.
-    internal static double Clearance(string goal, CourtPoint at)
+    internal double Clearance(string goal, CourtPoint at)
     {
         double x = Math.Abs(at.Across);
         double edges = Math.Min(25 - x, 5.25 + at.Out);
-        double three = Math.Max(at.Length - 23.75, x - 22);
-        double lane = Math.Max(x - NbaMidRangeGoal.HalfLane, at.Out - NbaMidRangeGoal.FreeThrow);
+        double three = ThreeGap(at);
+        double lane = PaintGap(at);
         return goal == NbaMidRangeGoal.Kind
             ? Math.Min(edges, Math.Min(-three, lane))
             : Math.Min(edges, Math.Min(three, 41.75 - at.Out));
     }
 
-    internal static bool Eligible(string goal, CourtPoint at, double margin) =>
+    internal bool Eligible(string goal, CourtPoint at, double margin) =>
         Clearance(goal, at) > margin && (goal == NbaMidRangeGoal.Kind
-            ? NbaMidRangeGoal.InRange(at)
-            : goal == NbaThreePointGoal.Kind && NbaThreePointGoal.InRange(at));
+            ? Zone(at) == ShotZone.MidRange
+            : goal == NbaThreePointGoal.Kind && Zone(at) == ShotZone.ThreePoint);
 
     // Route around the expanded lane. Checking only the destination allows a cut
     // through the paint on the way from one wing to another.
-    internal static CourtPoint Waypoint(CourtPoint at, CourtPoint target)
+    internal CourtPoint Waypoint(CourtPoint at, CourtPoint target)
     {
-        double buffer = Math.Clamp(Math.Max(Math.Abs(target.Across) - NbaMidRangeGoal.HalfLane,
-            target.Out - NbaMidRangeGoal.FreeThrow) - .05, .25, 3);
-        double side = NbaMidRangeGoal.HalfLane + buffer, top = NbaMidRangeGoal.FreeThrow + buffer;
+        double buffer = Math.Clamp(PaintGap(target) - .05, .25, 3);
+        double side = Math.Max(Lane(-1), Lane(1)) + buffer, top = Top + buffer;
         double sign = at.Across < 0 ? -1 : 1;
         if (Math.Abs(at.Across) < side && at.Out < top)
         {
@@ -134,7 +142,7 @@ internal static class NbaMidRangeGoal
         {
             // Reconcile the projected direction with the actual banner distance.
             var reported = at.Unit() * make.Feet.Value;
-            return InRange(at) && InRange(reported);
+            return make.Lines.Zone(at) == ShotZone.MidRange && InRange(reported);
         }
         // Distance alone can rule out the entire key only beyond its farthest corner.
         return make.Feet * make.Feet > HalfLane * HalfLane + FreeThrow * FreeThrow;
@@ -150,7 +158,7 @@ internal static class NbaThreePointGoal
     internal const string Kind = "nba.threePoint";
     internal static bool Counts(NbaAutopilotMake make) =>
         make.Points == 3 && !make.PostShot && make.Feet is not <= 22 &&
-        (make.Release is not { } at || InRange(at) && (make.Feet is not { } ft || InRange(at.Unit() * ft)));
+        (make.Release is not { } at || make.Lines.Zone(at) == ShotZone.ThreePoint && (make.Feet is not { } ft || InRange(at.Unit() * ft)));
     internal static bool InRange(CourtPoint at) => OffensiveCourt.Zone(at) == ShotZone.ThreePoint;
 }
 
@@ -237,13 +245,13 @@ internal sealed class NbaAutopilotPlanner
     };
 
     // The feedback banner can arrive before a score change, or on a miss.
-    internal bool CheckRelease(CourtPoint release, double feet, bool post)
+    internal bool CheckRelease(CourtPoint release, double feet, bool post, NbaCourtLines lines = default)
     {
         var reported = release.Unit() * feet;
         var goal = ActiveGoalKind();
         if (!post && (goal == NbaMidRangeGoal.Kind
-            ? NbaMidRangeGoal.InRange(release) && NbaMidRangeGoal.InRange(reported)
-            : NbaThreePointGoal.InRange(release) && NbaThreePointGoal.InRange(reported))) return true;
+            ? lines.Zone(release) == ShotZone.MidRange && NbaMidRangeGoal.InRange(reported)
+            : lines.Zone(release) == ShotZone.ThreePoint && NbaThreePointGoal.InRange(reported))) return true;
         PlanningErrors++;
         LastPlanningError = $"Out-of-zone release for {goal} at {release}, reported {feet} ft, post shot {post}.";
         return false;
@@ -279,7 +287,7 @@ internal sealed class NbaAutopilotPlanner
         NbaMoveFeedback moves = default,
         double projectionError = .6,
         bool inboundWindow = false, bool teammateHasBall = false, bool outOfBounds = false, bool defensiveReset = false, bool ballNearHands = false, HandlerRead handler = default, CourtPoint? passer = null,
-        bool deepView = false, bool frontView = false)
+        bool deepView = false, bool frontView = false, NbaOffenseFrame observation = default)
     {
         if (AllGoalsFinished) return new(NbaAutopilotAction.Wait, "", "Selected shooting goals completed.");
         if (!double.IsFinite(ballHandSignal)) ballHandSignal = 0;
@@ -320,8 +328,10 @@ internal sealed class NbaAutopilotPlanner
             // Keep the deadline so it fires when the observation clears.
             if (ballNearHands) _possibleCatchUntil = seconds + .25;
         }
+        // Possession grace can bridge a missed wrist for movement, never for LB.
+        if (!hudMine && ballHandSignal == 0) observation = observation with { BlockScreen = true };
         var choice = PlanMovement(seconds, phase, hasBall, ballHandSignal, clock, me, others,
-            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView);
+            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView, observation);
         if (me is { } position && phase == NbaAutopilotPhase.OurBall && !outOfBounds &&
             choice.Action is NbaAutopilotAction.BringUp or NbaAutopilotAction.MoveToSpot or NbaAutopilotAction.GetOpen)
             choice = StayInBounds(choice, position);
@@ -363,18 +373,24 @@ internal sealed class NbaAutopilotPlanner
         double x = choice.StickX, y = choice.StickY;
         double sideRoom = 25 - Math.Abs(position.Across);
         if (sideRoom < 3 && x * position.Across > 0)
-            x *= Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
+        {
+            double cap = Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
+            x = choice.GoalKind == NbaThreePointGoal.Kind
+                ? Math.CopySign(Math.Min(Math.Abs(x), cap), x) : x * cap;
+        }
         if (sideRoom < .75) x = -Math.Sign(position.Across) * .45;
         if (position.Out < 3 && y > 0) y *= Math.Clamp(position.Out / 3, 0, 1);
         if (position.Out < -1) y = Math.Min(-.45, y);
         if (position.Out > 86 && y < 0) y = 0;
-        return choice with { StickX = x, StickY = y, Sprint = choice.Sprint && position.Out > 25 && sideRoom >= 1.5 };
+        bool cornerRun = choice.GoalKind == NbaThreePointGoal.Kind && choice.Target.HasValue &&
+            position.Out > 10 && sideRoom >= 4;
+        return choice with { StickX = x, StickY = y, Sprint = choice.Sprint && (position.Out > 25 || cornerRun) && sideRoom >= 1.5 };
     }
 
     private NbaAutopilotDecision PlanMovement(double seconds, NbaAutopilotPhase phase, bool hasBall,
         double ballHandSignal, int? clock, CourtPoint? me, IReadOnlyList<CourtPoint> others,
         bool rematchPromptVisible, bool inbound, VisionMovementDecision? movement, DefensiveCue cue,
-        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer, bool deepView, bool frontView)
+        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer, bool deepView, bool frontView, NbaOffenseFrame observation)
     {
         if (rematchPromptVisible && AutoRematch && phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.AdvanceMenu, "", "Advancing past post-game menu.", PressAdvanceMenu: true);
@@ -439,7 +455,8 @@ internal sealed class NbaAutopilotPlanner
         if (seconds < _returnUntil && liveOffense && clock < 24 && me is { Out: >= 0 and <= 30 })
         {
             if (double.IsNaN(_frontcourtSince)) _frontcourtSince = seconds;
-            if (seconds - _frontcourtSince >= .12) _returnUntil = _backcourtUntil = 0;
+            if (ActiveGoalKind() == NbaThreePointGoal.Kind || seconds - _frontcourtSince >= .12)
+                _returnUntil = _backcourtUntil = 0;
         }
         else _frontcourtSince = double.NaN;
         // The wide camera can hide the marker longer than the inbound
@@ -507,16 +524,16 @@ internal sealed class NbaAutopilotPlanner
         _backcourtUntil = 0;
         // Clear the lane before settling, coasting, calling a move or shooting.
         // Do this even on the first frame after reacquiring the controlled player.
-        if (NbaMidRangeGoal.InKey(player, Math.Max(1, projectionError)))
+        if (_creation.Lines.InPaint(player, Math.Max(1, projectionError)))
         {
             _creation.Reset();
             _motion.Clear();
-            bool side = NbaMidRangeGoal.HalfLane - Math.Abs(player.Across) < NbaMidRangeGoal.FreeThrow - player.Out;
+            bool side = _creation.Lines.SideExit(player);
             int direction = player.Across < 0 ? -1 : 1;
             bool mid = ActiveGoalKind() == NbaMidRangeGoal.Kind;
-            CourtPoint exit = side
-                ? new(direction * (mid ? 12 : 23.5), Math.Max(0, player.Out))
-                : new(player.Across, mid ? 18 : 26);
+            CourtPoint exit = _creation.Lines.ShootingSpot(side
+                ? new(direction * _creation.Lines.Lane(direction), Math.Max(0, player.Out))
+                : new(player.Across, _creation.Lines.Top), mid);
             return new(hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen,
                 ActiveGoalKind(), "Clearing the paint.", side ? direction : 0, side ? 0 : -1, Target: exit);
         }
@@ -552,7 +569,7 @@ internal sealed class NbaAutopilotPlanner
         var velocity = previous is { } from && dt is > .005 and <= .35
             ? (player - from) * (1 / dt) : default;
         return _creation.Decide(seconds, ActiveGoalKind(), player, velocity, others, hasBall,
-            Math.Sign(ballHandSignal), clock.Value, moves, projectionError, passer);
+            Math.Sign(ballHandSignal), clock.Value, moves, projectionError, passer, observation);
     }
 
     private string ActiveGoalKind() => _selection switch

@@ -28,17 +28,17 @@ internal static class Program
             CalibrateShots(args[1], args[2], args[3], args[4..]);
             return 0;
         }
-        if (args.Length == 7 && args[0] == "--replay-game")
+        if (args.Length == 7 && args[0] is "--replay-game" or "--replay-threes")
         {
             ReplayGame(args[1], args[2], args[3],
                 double.Parse(args[4], CultureInfo.InvariantCulture),
                 double.Parse(args[5], CultureInfo.InvariantCulture),
-                args[6]);
+                args[6], args[0] == "--replay-threes");
             return 0;
         }
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  --calibrate-shots <runtimeRoot> <modelsDir> <outputJson> <diagDir1> [diagDir2 ...]");
-        Console.Error.WriteLine("  --replay-game <runtimeRoot> <modelsDir> <gameMp4> <fromSec> <lengthSec> <outputJson>");
+        Console.Error.WriteLine("  --replay-game | --replay-threes <runtimeRoot> <modelsDir> <gameMp4> <fromSec> <lengthSec> <outputJson>");
         return 1;
     }
 
@@ -318,7 +318,7 @@ internal static class Program
         foreach (var scenario in new[] { "manual", "F9", "online", "stale", "cut", "possession", "handoff" })
         {
             var active = Prepare(session);
-            pilot.Start(new("test", owner, default, "", owner.AutopilotModels, true, active), session, 1);
+            pilot.Start(new("test", owner, default, "", owner.AutopilotModels, Actions: active), session, 1);
             var run = pilot.Active!;
             var escape = new AutopilotActionRequest(1, "escape/1", -1);
             run.Latest = new(2, new("dribble") { ActionRequest = escape });
@@ -343,10 +343,20 @@ internal static class Program
                 active.Result?.Outcome != AutopilotActionOutcome.Cancelled || pilot.VirtualTriggerHeld)
                 throw new Exception($"Failed to cancel escape on {scenario}.");
         }
-        Console.WriteLine($"SUCCESS {seq} installed actions, profile timing, interruption and neutral handoff.");
+        pilot.Start(new("test", owner, default, "", owner.AutopilotModels), session, 1);
+        var hold = NbaLiveAutopilotSession.ToOutput("pick",
+            new(NbaAutopilotAction.MoveToSpot, NbaThreePointGoal.Kind, "pick", HoldScreen: true));
+        for (int t = 2; t < 1002; t++)
+        {
+            if ((t - 2) % 83 == 0) pilot.Active!.Latest = new(t, hold);
+            if (Poll(t).Buttons != (ushort)ControlId.LeftBumper)
+                throw new Exception($"LB dropped during an active pick at {t}.");
+        }
+        if (Poll(1200) != default) throw new Exception("Stale screen held LB.");
+        Console.WriteLine($"SUCCESS {seq} installed actions, profile timing, screen hold, interruption and neutral handoff.");
     }
 
-    private static void ReplayGame(string runtimeRoot, string modelsDir, string gameMp4, double fromSec, double lengthSec, string outputJson)
+    private static void ReplayGame(string runtimeRoot, string modelsDir, string gameMp4, double fromSec, double lengthSec, string outputJson, bool threes)
     {
         LoadOnnxRuntime(runtimeRoot);
         using var poseModel = new VisionAnalysisModels(NbaCaptureModels.Models, VisionExecutionProvider.Cpu, modelsDir, poseOnly: true);
@@ -354,7 +364,7 @@ internal static class Program
 
         var persisted = new List<NbaAutopilotState>();
         var session = new NbaLiveAutopilotSession(
-            new NbaAutopilotState { ShotSelection = ShotSelection.MidRange },
+            new NbaAutopilotState { ShotSelection = threes ? ShotSelection.ThreePoint : ShotSelection.MidRange },
             s => persisted.Add(s), (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null)));
 
         var bank = Prepare(session);
@@ -429,16 +439,19 @@ internal static class Program
                     bank.Poll(request, t, Stopwatch.Frequency);
             }
             else bank.Cancel(capTicks);
-            if (decision.TriggerVisionAction && (bank.Running || session.ObservedPosition is not { } position ||
-                !NbaMidRangeGoal.InRange(position))) throw new Exception($"Invalid release at {sec}.");
             var statusJson = session.ExportStatus();
+            if (decision.TriggerVisionAction && (bank.Running || !session.ObservedPossession ||
+                statusJson.GetProperty("zone").GetString() != (threes ? "ThreePoint" : "MidRange")))
+                throw new Exception($"Invalid release at {sec}.");
+            if (decision.TapButton == ControlId.LeftBumper && (!session.ObservedPossession ||
+                decision.TriggerVisionAction || bank.Running)) throw new Exception($"Invalid screen at {sec}.");
             trace.Add(new
             {
                 seconds = sec, me = session.ObservedPosition, others = session.ObservedPlayers,
                 mine = session.ObservedPossession, phase = statusJson.GetProperty("phase"),
                 clock = statusJson.GetProperty("clock"), ballHand = statusJson.GetProperty("ballHand"),
                 completedSequence = session.CompletedSequence, cancelledSequence = session.CancelledSequence,
-                details = statusJson, decision.TriggerVisionAction
+                details = statusJson, decision.TriggerVisionAction, button = decision.TapButton.ToString()
             });
             string phase = statusJson.GetProperty("phase").GetString() ?? "";
             string action = statusJson.GetProperty("action").GetString() ?? "";

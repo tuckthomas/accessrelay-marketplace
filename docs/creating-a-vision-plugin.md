@@ -7,7 +7,7 @@ This guide explains how to add a new live-vision game add-on to AccessRelay Mark
 From the `AccessRelayMarketplace-Source` root (with `AccessRelayStudio-Source` checked out beside it):
 
 ```powershell
-python tools/new_plugin.py my-game-assist --name "My Game Assist" --game-tag my-game
+python tools/new_plugin.py my-game-assist --name "Assist" --game-name "My Game" --game-tag my-game
 pnpm install
 python tools/package_plugin.py my-game-assist --sdk ../AccessRelayStudio-Source --artifacts-only
 dotnet run --project plugins/my-game-assist/tests/Core/PluginVerification.csproj -c Release
@@ -58,6 +58,7 @@ plugins/<id>/
 | `id` | Unique lowercase ID (`[a-z0-9][a-z0-9._-]{0,59}`); **must match** `plugins/<id>` folder name. |
 | `kind` | `"plugin"` for live vision/controller add-ons, or `"training-plugin"` when supplying `trainingAdapter` + offline training workflows. |
 | `gameId` | Usually matches `id` for game plugins (omit only for non-game audio-source plugins). |
+| `gameName` | Display name of the game. Studio uses it in Marketplace and Add-ons titles, including for local installs. |
 | `xboxTitleId` | Optional positive numeric Xbox title ID shared by every add-on for the same game. Studio looks up the signed-in player's Library cover using this ID. Keep each plugin's `gameId` unique. |
 | `tags` | Shared game tag (e.g., `"nba2k27"`) groups sibling add-ons in Studio's Marketplace UI. |
 | `runtime.contractVersion` | Current SDK contract is `23`. |

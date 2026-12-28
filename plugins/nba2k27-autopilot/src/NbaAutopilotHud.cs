@@ -6,7 +6,10 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal enum NbaAutopilotPhase { Unknown, Stopped, OurBall, TheirBall }
 
-internal sealed record NbaAutopilotMake(double Seconds, int Points, double? Feet, CourtPoint? Release = null, bool PostShot = false);
+internal sealed record NbaAutopilotMake(double Seconds, int Points, double? Feet, CourtPoint? Release = null, bool PostShot = false)
+{
+    internal NbaCourtLines Lines { get; init; }
+}
 
 /// <summary>Street Kings HUD snapshot parsed from OCR text. Uses shot-clock side, player name labels,
 /// and PTS counters — never jersey colors or the defensive matchup arrow.</summary>

@@ -18,20 +18,37 @@ internal static class ActionChecks
             workspace.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new
             {
                 shotSelection = ShotSelection.MidRange, rebound = false, midRangeDone = 7,
-                creation = new { quickStop = false, maxMoves = 2, separationFt = 5.25 }
+                creation = new { quickStop = false, maxMoves = 2, separationFt = 5.25,
+                    useScreens = false, maxThreePointShotFt = 24.75, maxMidRangeShotFt = 18.25 }
             }));
             workspace.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new { creation = new { allowCounters = false } }));
             var restarted = new AutopilotWorkspace(context);
             restarted.SelectControllerProfile(id);
             var saved = restarted.ExportAutopilotState();
             var settings = saved.GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web);
-            Check(settings is { MaxMoves: 2, QuickStop: false, SeparationFt: 5.25, AllowCounters: false, CreateSpace: true } &&
+            Check(settings is { MaxMoves: 2, QuickStop: false, SeparationFt: 5.25, AllowCounters: false, CreateSpace: true,
+                    UseScreens: false, MaxThreePointShotFt: 24.75, MaxMidRangeShotFt: 18.25 } &&
                 saved.GetProperty("shotSelection").GetString() == ShotSelection.MidRange &&
                 saved.GetProperty("midRangeDone").GetInt32() == 7 && !saved.TryGetProperty("rebound", out _), "Lost settings.");
             restarted.SelectControllerProfile(Guid.NewGuid());
             Check(restarted.ExportAutopilotState().GetProperty("creation").Deserialize<ShotCreationSettings>(JsonSerializerOptions.Web)
                 == new ShotCreationSettings(), "Controller profile settings leaked.");
             var session = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(default);
+            var menu = restarted.DescribePlayerMenu(VisionSettings.Default);
+            Check(menu.Controls.Count == 3 && menu.Controls.All(c => !c.BoolValue && c.Kind == VisionPlayerControlKind.Toggle),
+                "Court guides must be independent opt-in player switches.");
+            var progressFile = Path.Combine(dir.FullName, "data", "autopilot-progress.json");
+            var progress = File.ReadAllBytes(progressFile);
+            restarted.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new { showThreePoint = true, showPaint = true }));
+            restarted.UpdateAutopilotSettings(JsonSerializer.SerializeToElement(new { showMidRange = true, showPaint = false }));
+            Check(session.Overlay?.Current is { ShowThreePoint: true, ShowPaint: false, ShowMidRange: true },
+                "Player switches did not reach the active session.");
+            var restored = new AutopilotWorkspace(context);
+            Check(restored.GuideControls.Select(c => c.BoolValue).SequenceEqual([false, true, true]) &&
+                restored.ExportAutopilotState().GetProperty("showMidRange").GetBoolean() &&
+                File.ReadAllBytes(progressFile).SequenceEqual(progress), "Overlay switches lost settings or rewrote goal progress.");
+            Check(restored.MeasureGuides(new byte[640 * 360 * 4], 640, 360, 2560, 1) == null,
+                "A missing basket produced a manual overlay.");
             Check(session.RequestedActions.Count(x => x.PluginId == "nba2k27-dribble-moves") == 16,
                 "Expected eight Dribble Moves actions for both hands.");
             var footwork = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(JsonSerializer.SerializeToElement(

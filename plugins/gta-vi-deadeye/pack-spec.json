@@ -12,7 +12,7 @@
     "vision"
   ],
   "trainingAdapter": "none",
-  "visionAdapter": "none",
+  "visionAdapter": "temporal-release-v1",
   "build": {
     "csproj": "accessrelay.gta-vi-deadeye.csproj",
     "assembly": "bin/Release/net10.0/accessrelay.gta-vi-deadeye.dll",

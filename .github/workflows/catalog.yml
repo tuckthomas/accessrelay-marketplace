@@ -1,5 +1,7 @@
 name: Validate catalog
-on: [push, pull_request]
+on: [push, pull_request, merge_group, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   catalog:
     runs-on: ubuntu-latest
@@ -8,4 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - run: python tools/validate.py --catalog-only
+      - name: Test plugin structure checks
+        run: python -m unittest discover -s tools -p 'test_*.py'
+      - name: Validate all plugin sources, catalog entries and packages
+        run: python tools/validate.py

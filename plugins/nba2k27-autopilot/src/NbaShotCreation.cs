@@ -3,7 +3,14 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 internal sealed class NbaShotCreation(ShotCreationSettings options)
 {
     private readonly NbaCourtRead _read = new();
+    private readonly NbaBallScreen _screen = new(options);
+    internal CourtPoint? Corner { get; private set; }
+    internal bool ScreenActive => _screen.Active;
+    internal bool TallerDefender => _read.TallerDefender;
+    internal double? PlayerHeightFt => _read.PlayerHeightFt;
+    internal bool WithinRange(string goal, CourtPoint point) => point.Length <= options.Limit(goal);
     internal MovePerformance Performance { get; set; } = new();
+    internal NbaCourtLines Lines { get; set; }
     internal bool VerifyCoverage { get; set; }
     internal NbaCourtRead.Body? Defender => _read.Defender;
     internal double Gap(CourtPoint at) => _read.Gap(at, 0);
@@ -25,6 +32,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     internal void Reset()
     {
         _read.Reset();
+        _screen.Reset();
+        Corner = null;
         _route = null;
         _cutFrom = null;
         _pending = null;
@@ -35,7 +44,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     }
 
     internal NbaAutopilotDecision Decide(double now, string goal, CourtPoint at, CourtPoint velocity,
-        IReadOnlyList<CourtPoint> others, bool hasBall, int hand, int clock, NbaMoveFeedback moves, double error, CourtPoint? passer = null)
+        IReadOnlyList<CourtPoint> others, bool hasBall, int hand, int clock, NbaMoveFeedback moves, double error,
+        CourtPoint? passer = null, NbaOffenseFrame observation = default)
     {
         if (goal != _goal || hasBall != _hadBall)
         {
@@ -44,7 +54,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             _hadBall = hasBall;
             if (hasBall) _possession++;
         }
-        _read.Observe(now, at, velocity, others);
+        _read.Observe(now, at, velocity, others, observation.OwnHeightFt, observation.Heights);
         if (_pending is { } pending)
         {
             if (moves.CancelledSequence == pending.Sequence || now - _issuedAt > 2)
@@ -60,7 +70,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             // A finished script can precede the end of the on-court animation.
             _observeUntil = now + (pending.QuickStop ? 0 : .18);
             // Discard the predicted landing. Only a fresh observation can authorize the next input.
-            return new(NbaAutopilotAction.Wait, goal, OffensiveCourt.Eligible(goal, at, error)
+            return new(NbaAutopilotAction.Wait, goal, WithinRange(goal, at) && Lines.Eligible(goal, at, error)
                 ? "Move complete. Checking balance and separation." : "Landing outside the selected zone.");
         }
 
@@ -68,12 +78,22 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         var coast = velocity.Unit() * Math.Min(7, speed * .28);
         var stop = at + coast;
         double margin = error + Math.Min(1.2, speed * .055);
-        bool legal = OffensiveCourt.Eligible(goal, at, margin);
-        bool safeStop = OffensiveCourt.Eligible(goal, stop, margin);
-        double gap = _read.Gap(stop, Horizon);
+        bool legal = Lines.Eligible(goal, at, margin);
+        bool safeStop = WithinRange(goal, stop) && Lines.Eligible(goal, stop, margin);
+        bool three = goal == NbaThreePointGoal.Kind;
+        // A taller closing defender can reach the release after the initial
+        // stop. Check the extra travel only for a confirmed size disadvantage.
+        double lookahead = TallerDefender ? Math.Min(1, Horizon + .2) : Horizon;
+        double gap = _read.Gap(stop, lookahead);
         bool open = gap >= options.SeparationFt;
         bool urgent = clock <= options.UrgencySeconds;
         bool balanced = speed <= 3;
+        bool inRange = WithinRange(goal, at);
+        // Keep an established corner run through a momentary opening on the
+        // wing. A catch, a blocked corner or a short clock can change the plan.
+        bool runningCorner = !urgent && Corner is { } prior && (at - prior).Length > 2 &&
+            (stop - prior).Length > 1.5 && _read.Gap(prior, Horizon) >= Math.Max(6, options.SeparationFt);
+        if (clock <= 6 || urgent || !hasBall || observation.BlockScreen || open) _screen.Cancel();
         // The pose model can merge a defender with the shooter. A clear view
         // of distant players alone does not prove the release is open.
         bool blind = VerifyCoverage && hasBall && goal == NbaMidRangeGoal.Kind && options.CreateSpace &&
@@ -92,66 +112,134 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         bool preferred = PreferenceCost(goal, at) == 0;
         bool take = clock <= Math.Min(2, options.UrgencySeconds) || ((options.ShootWhenOpen || preferred || urgent) &&
             (open || (!options.AvoidContestedShots && gap >= 1.5)));
-        if (hasBall && legal && safeStop && balanced && take && (now >= _observeUntil || others.Count > 0 || urgent))
+        if (hasBall && !runningCorner && inRange && legal && safeStop && balanced && take && (now >= _observeUntil || others.Count > 0 || urgent))
+        {
+            Corner = null;
             return new(NbaAutopilotAction.SettleAndShoot, goal,
                 urgent ? "Taking a legal pull-up before the buzzer." : "Balanced pull-up at the current opening.",
                 TriggerAutoGreen: true);
+        }
 
         if (now < _observeUntil && !urgent)
             return new(NbaAutopilotAction.Wait, goal, "Reading the defender after the move.");
 
-        if (hasBall && !balanced && legal && !_usedStop && options.QuickStop && moves.QuickStopAvailable &&
-            hand != 0 && clock > 1 && _read.Gap(at, Horizon) >= options.SeparationFt &&
+        if (hasBall && !runningCorner && !balanced && legal && !_usedStop && options.QuickStop && moves.QuickStopAvailable &&
+            hand != 0 && clock > 1 && _read.Gap(at, lookahead) >= options.SeparationFt &&
             (!safeStop || !open || coast.Length > 2))
         {
             var landing = at + velocity * .065;
-            if (OffensiveCourt.Eligible(goal, landing, margin) && _read.Gap(landing, Horizon) >= options.SeparationFt)
+            if (WithinRange(goal, landing) && Lines.Eligible(goal, landing, margin) &&
+                _read.Gap(landing, lookahead) >= options.SeparationFt)
             {
+                _screen.Cancel();
                 _usedStop = true;
                 return Request(now, goal, "auto-quick-stop", hand, -hand, landing);
             }
         }
-        if (!balanced && NbaMidRangeGoal.InKey(stop, margin + .75))
+        if (!balanced && Lines.InPaint(stop, margin + .75))
         {
             // Brake before momentum carries a drive across a lane line.
-            bool side = Math.Abs(at.Across) - NbaMidRangeGoal.HalfLane > at.Out - NbaMidRangeGoal.FreeThrow;
+            bool side = Lines.SideExit(at);
             return new(hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen,
                 goal, "Braking outside the paint.", side ? Math.Sign(at.Across) * .7 : 0, side ? 0 : -.7);
         }
-        if (hasBall && !balanced && safeStop && (open || urgent))
+        if (hasBall && !runningCorner && !balanced && safeStop && (open || urgent))
             return new(NbaAutopilotAction.MoveToSpot, goal, "Coasting into the opening.", Target: stop);
 
-        if (hasBall && !open && hand != 0 && !urgent && options.CreateSpace && options.UseDribbleMoves &&
+        // Do not launch a deep three just because we entered the frontcourt.
+        // Approach the arc while it is clear, braking before crossing the line.
+        if (three && hasBall && !runningCorner && legal && open && !inRange)
+        {
+            var arc = options.WithinLimit(goal, Lines.ShootingSpot(at, false));
+            if (Lines.Eligible(goal, arc, error) && _read.Gap(arc, lookahead) >= options.SeparationFt)
+            {
+                var stickToArc = (arc - at).Unit() * Math.Clamp(
+                    ((arc - at).Length + velocity.Dot(at.Unit()) * .28) / 4, balanced ? .3 : 0, 1);
+                return new(NbaAutopilotAction.MoveToSpot, goal, "Approaching the open three-point line.",
+                    stickToArc.Across, -stickToArc.Out, Target: arc);
+            }
+        }
+        if (three && hasBall && !runningCorner && !balanced && !urgent && inRange && legal && open && !safeStop && velocity.Dot(at) < 0)
+            return new(NbaAutopilotAction.MoveToSpot, goal, "Braking behind the three-point line.", Target: at);
+
+        Corner = three && !urgent ? PickCorner(at, error, clock, hasBall ? null : passer, others) : null;
+        if (hasBall && !open && !urgent && clock > 6 && !observation.BlockScreen &&
+            options.CreateSpace && options.UseScreens && !cut)
+        {
+            bool callPick = _moves == 0 && speed <= 7 && Lines.Clearance(goal, at) >= -2 && _read.Defender is { } guard &&
+                (guard.Position + guard.Velocity * lookahead - at).Length <= options.SeparationFt + 1.5 &&
+                (TallerDefender || others.Count >= 2 || guard.Samples >= 6) &&
+                (Corner is not { } corner || TallerDefender || _read.Congestion(at, Lines.Waypoint(at, corner)) > 1);
+            if (_screen.Plan(now, goal, at, _read, Lines, error + .15, callPick, observation.RingOnly) is { } pick)
+                return pick;
+        }
+        else _screen.Cancel();
+
+        if (!Corner.HasValue && hasBall && !open && hand != 0 && !urgent && options.CreateSpace && options.UseDribbleMoves &&
             moves.DribblesAvailable && _moves < options.MaxMoves && (_moves == 0 || options.AllowCounters) &&
             _read.Defender is { } defender &&
             CreateSpace(now, goal, at, velocity, defender, hand, margin) is { } move)
             return move;
 
         var action = hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen;
-        _route = PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
+        _route = Corner ?? PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
+        if (!_route.HasValue && margin > error)
+            _route = PickRoute(goal, at, stop, error, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
         if (_route is not { } target)
             return new(NbaAutopilotAction.Wait, goal, "No safe landing inside the selected zone.");
-        if (urgent && hasBall && legal && safeStop && balanced &&
+        if (urgent && hasBall && inRange && legal && safeStop && balanced &&
             (_read.Gap(target, Horizon) < gap + 1 || (target - at).Length / 14 + 1 >= clock))
             return new(NbaAutopilotAction.SettleAndShoot, goal, "Best remaining legal pull-up.", TriggerAutoGreen: true);
-        var path = OffensiveCourt.Waypoint(at, target) - at;
+        var path = Lines.Waypoint(at, target) - at;
         double remaining = path.Length - Math.Max(0, coast.Dot(path.Unit()));
-        var stick = path.Unit() * Math.Clamp(remaining / 6, 0, 1);
+        // A small correction back inside a hard limit must clear the stick
+        // deadzone even when the target is only a few inches away.
+        var stick = path.Unit() * Math.Clamp(remaining / (Corner.HasValue ? 3.5 : 6),
+            balanced && !inRange ? .3 : 0, 1);
         // Shed momentum by centering. Remove a backwards component unless already past the opening.
-        if (!balanced && stick.Dot(velocity) < 0 && OffensiveCourt.Eligible(goal, at, 0))
+        if (!balanced && stick.Dot(velocity) < 0 && Lines.Eligible(goal, at, 0))
             stick -= velocity.Unit() * stick.Dot(velocity.Unit());
-        string reason = !hasBall ? (passer.HasValue ? "Moving into a clear passing lane." : "Spacing for a pass.") :
+        string reason = Corner.HasValue ? (path.Length < 1 ? "Spacing in the open corner." : "Running to the open corner.") :
+            !hasBall ? (passer.HasValue ? "Moving into a clear passing lane." : "Spacing for a pass.") :
             cut ? "Creating lateral space before rechecking coverage." :
             urgent ? "No balanced shot in the selected zone. Seeking a legal pull-up." :
             !open && options.UseDribbleMoves && !moves.DribblesAvailable ? "Dribble Moves unavailable. Finding space on foot." :
             "Moving to a clear pull-up.";
-        return new(action, goal, reason, stick.Across, -stick.Out, Target: target);
+        return new(action, goal, reason, stick.Across, -stick.Out, Target: target,
+            Sprint: Corner.HasValue && remaining > 12 && stick.Out < -.25);
+    }
+
+    private CourtPoint? PickCorner(CourtPoint at, double error, int clock, CourtPoint? passer,
+        IReadOnlyList<CourtPoint> bodies)
+    {
+        CourtPoint? pick = null;
+        double best = double.PositiveInfinity;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            // Aim near the basket's baseline depth, leaving room for both
+            // the measured corner line and the sideline braking buffer.
+            double x = Math.Min(23.48, Lines.Corner(side) + Math.Max(1.15, error + .3));
+            var p = options.WithinLimit(NbaThreePointGoal.Kind, new CourtPoint(side * x, 1.25));
+            if (!Lines.Eligible(NbaThreePointGoal.Kind, p, error + .15)) continue;
+            double gap = _read.Gap(p, Math.Max(.45, Horizon));
+            if (gap < Math.Max(6, options.SeparationFt) || passer is { } from && (from - p).Length < 7) continue;
+            var waypoint = Lines.Waypoint(at, p);
+            double travel = (waypoint - at).Length + (p - waypoint).Length;
+            if (travel / 12 + 1.2 >= clock) continue;
+            double cost = travel * .25 + _read.Congestion(at, waypoint) + _read.Congestion(waypoint, p)
+                - Math.Min(10, gap) * .25;
+            if (passer is { } handler)
+                cost += NbaPassingLane.Penalty(handler, p, bodies);
+            if (Corner is { } last && last.Across * side > 0) cost -= 3;
+            if (cost < best) (best, pick) = (cost, p);
+        }
+        return pick;
     }
 
     private double PreferenceCost(string goal, CourtPoint p)
     {
         double low = goal == NbaMidRangeGoal.Kind ? options.MinDistanceFt : 23;
-        double high = goal == NbaMidRangeGoal.Kind ? options.MaxDistanceFt : 27.5;
+        double high = goal == NbaMidRangeGoal.Kind ? options.MaxDistanceFt : options.MaxThreePointShotFt;
         return Math.Max(0, Math.Max(low - p.Length, p.Length - high));
     }
 
@@ -165,19 +253,22 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         CourtPoint? pick = null;
         void Consider(CourtPoint p, bool retained = false)
         {
-            if (!OffensiveCourt.Eligible(goal, p, margin)) return;
-            var waypoint = OffensiveCourt.Waypoint(at, p);
+            p = options.WithinLimit(goal, p);
+            if (!Lines.Eligible(goal, p, margin)) return;
+            var waypoint = Lines.Waypoint(at, p);
             var path = waypoint - at;
             double travel = path.Length + (waypoint - p).Length;
             double eta = travel / 14 + .3;
             double gap = _read.Gap(p, Math.Min(Horizon, eta));
             double congestion = _read.Congestion(at, waypoint) + _read.Congestion(waypoint, p);
-            double clearance = OffensiveCourt.Clearance(goal, p);
+            double clearance = Lines.Clearance(goal, p);
             double balance = (stop - p).Length;
             double score = Math.Min(gap, options.SeparationFt + 2) - congestion * 1.4
                 - Math.Max(0, 2.5 - clearance) - PreferenceCost(goal, p) * .38
                 - balance * .12 - travel * .14 - eta * (options.Aggressiveness / 100.0)
                 - Math.Max(0, eta - clock) * 5;
+            if (goal == NbaMidRangeGoal.Kind)
+                score -= Math.Abs(p.Length - Lines.ShootingSpot(p, true).Length) * .22;
             if (passer is { } teammate)
             {
                 score -= NbaPassingLane.Penalty(teammate, p, bodies);
@@ -220,21 +311,10 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             Consider(stop + new CourtPoint(side * 4, 0));
             Consider(stop + new CourtPoint(side * 5, -3));
             Consider(stop + new CourtPoint(side * 4, 3));
-            if (goal == NbaMidRangeGoal.Kind)
-            {
-                Consider(new(side * 10, 15.5));
-                Consider(new(side * 16, 8));
-                Consider(new(side * 14, 3));
-                Consider(new(side * 6, 19));
-            }
-            else
-            {
-                Consider(new(side * 23.5, 3));
-                Consider(new(side * 19, 17));
-                Consider(new(side * 10, 24));
-            }
+            for (int i = 1; i <= 5; i++)
+                Consider(Lines.ShootingSpot(NbaCourtLines.Direction(side * i * Math.PI / 10), goal == NbaMidRangeGoal.Kind));
         }
-        Consider(new(0, goal == NbaMidRangeGoal.Kind ? 18 : 26));
+        Consider(Lines.ShootingSpot(new(0, 1), goal == NbaMidRangeGoal.Kind));
         return pick;
     }
 
@@ -261,8 +341,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         void Try(string file, int side, double across, double forward, double priority)
         {
             var end = start + new CourtPoint(side * across, -forward);
-            if (!OffensiveCourt.Eligible(goal, end, margin + .35) ||
-                NbaMidRangeGoal.InKey((at + end) * .5, margin) || _read.Congestion(at, end) > 1) return;
+            if (!WithinRange(goal, end) || !Lines.Eligible(goal, end, margin + .35) ||
+                Lines.InPaint((at + end) * .5, margin) || _read.Congestion(at, end) > 1) return;
             double gap = _read.Gap(end, Horizon);
             if (gap < before + (_moves > 0 ? 1 : .4)) return;
             double score = gap + priority - PreferenceCost(goal, end) * .35 + Performance.Bonus(goal, file, hand);

@@ -44,6 +44,7 @@ def scaffold_plugin(
     name: str | None = None,
     description: str | None = None,
     game_tag: str | None = None,
+    game_name: str | None = None,
     version: str = "0.1.0",
     xbox_title_ids: list[int] | None = None,
     library_title_id: int | None = None,
@@ -104,9 +105,12 @@ def scaffold_plugin(
         content = source.read_text(encoding="utf-8")
         for token, value in replacements.items():
             content = content.replace(token, value)
-        if rel == "pack-spec.json" and library_title_id is not None:
+        if rel == "pack-spec.json":
             spec = json.loads(content)
-            spec["xboxTitleId"] = library_title_id
+            if game_name:
+                spec["gameName"] = game_name.strip()
+            if library_title_id is not None:
+                spec["xboxTitleId"] = library_title_id
             content = json.dumps(spec, indent=2) + "\n"
         leftover = LEFTOVER_TOKEN_PATTERN.findall(rel + "\n" + content)
         if leftover:
@@ -124,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", help="Display name (defaults to Title Case of plugin_id)")
     parser.add_argument("--description", help="Short Marketplace description")
     parser.add_argument("--game-tag", help="Shared game tag for catalog filtering (defaults to plugin_id)")
+    parser.add_argument("--game-name", help="Game title displayed on Marketplace and Add-ons cards")
     parser.add_argument("--version", default="0.1.0", help="Initial semantic version (default: 0.1.0)")
     parser.add_argument("--xbox-title-id", type=int, action="append", default=[], help="Xbox auto-selection ID (repeatable, first also supplies Library art)")
     parser.add_argument("--library-title-id", type=int, help="Xbox title ID for Library art without enabling auto-selection")
@@ -136,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         name=args.name,
         description=args.description,
         game_tag=args.game_tag,
+        game_name=args.game_name,
         version=args.version,
         xbox_title_ids=args.xbox_title_id,
         library_title_id=args.library_title_id,
@@ -144,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     rel = target.relative_to(MARKETPLACE_ROOT).as_posix() if target.is_relative_to(MARKETPLACE_ROOT) else str(target)
     print(f"SUCCESS Scaffolded vision plugin '{args.plugin_id}' at {rel}")
+    if not args.game_name:
+        print(f"Set gameName in {rel}/pack-spec.json before packaging.")
     print("\nNext steps:")
     print("  1. pnpm install")
     print(f"  2. python tools/package_plugin.py {args.plugin_id} --sdk ../AccessRelayStudio-Source --artifacts-only")

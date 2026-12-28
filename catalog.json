@@ -132,11 +132,11 @@
       "name": "Autopilot",
       "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
       "author": "AccessRelay",
-      "version": "0.3.11",
+      "version": "0.3.13",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-autopilot/0.3.11/pack.json",
-      "manifestSha256": "81c514861e33a6609a40c08fdb5e9c60179ef0fb8e645ffeb59bde395edffc27",
+      "manifestPath": "packages/nba2k27-autopilot/0.3.13/pack.json",
+      "manifestSha256": "aaf03d621db9fd2f3a85b889c058aba9f83aaa3a92fa258a4c1e76c23bf9a9c7",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -171,6 +171,25 @@
       ],
       "nativeCode": true,
       "gameId": "gta-vi-legwork",
+      "gameName": "Grand Theft Auto VI",
+      "xboxTitleId": 2035456122
+    },
+    {
+      "id": "gta-vi-deadeye",
+      "name": "Deadeye",
+      "description": "Hold LT to track a visible head and flick the right stick left or right to change targets.",
+      "author": "AccessRelay",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/gta-vi-deadeye/0.1.0/pack.json",
+      "manifestSha256": "003dd747995f52e40567c7459f1c800b1137b70f5c8d4c8a5c72b485a1a7c2af",
+      "tags": [
+        "gta-vi",
+        "vision"
+      ],
+      "nativeCode": true,
+      "gameId": "gta-vi-deadeye",
       "gameName": "Grand Theft Auto VI",
       "xboxTitleId": 2035456122
     }

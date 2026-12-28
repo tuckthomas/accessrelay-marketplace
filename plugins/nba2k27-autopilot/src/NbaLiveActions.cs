@@ -121,7 +121,7 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
                     double gap = _planner.Creation.Gap(position);
                     _gain = gap - _before;
                     _planner.Creation.Performance.Record(_moveGoal, last.File, last.BallHand,
-                        OffensiveCourt.Eligible(_moveGoal, position, .6) && gap >= _state.Creation.SeparationFt, _gain.Value);
+                        _planner.Creation.Lines.Eligible(_moveGoal, position, .6) && gap >= _state.Creation.SeparationFt, _gain.Value);
                 }
             }
         }

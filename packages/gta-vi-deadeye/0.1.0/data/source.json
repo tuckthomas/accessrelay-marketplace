@@ -1,0 +1,19 @@
+{
+  "plugin": "plugins/gta-vi-deadeye",
+  "contractVersion": 29,
+  "sources": {
+    "plugins/gta-vi-deadeye/accessrelay.gta-vi-deadeye.csproj": "a58f6f70fb2217baf493d3f7ec8c15c9b4e94246054260ea1f4f00750c29864f",
+    "plugins/gta-vi-deadeye/build-ui.mjs": "e2da08aaef973301859c23b5717b29d21b8e027c3efe0ba1d4a68a9eaf3cdc54",
+    "plugins/gta-vi-deadeye/package.json": "ba4a035ac9e18bb22173449580c9c8eadfe6bd9f0ba6d5c3d2d1ac4a31b6f615",
+    "plugins/gta-vi-deadeye/src/AimHud.cs": "6f886264ad816cdcac04aaa559bde5655e5b2de774e1dc4355e43bc1d02fb3e6",
+    "plugins/gta-vi-deadeye/src/GtaViDeadeyeFactory.cs": "1ce60f416ea6e07b3a463b58902581cc70b5d083a8e9f0ad8ac1071ad7a3739b",
+    "plugins/gta-vi-deadeye/src/GtaViDeadeyePlugin.cs": "dfe889ddb4db3ac7b2188e4639ef52c17abd05a10f8c6bf0a688ea9edccf88f7",
+    "plugins/gta-vi-deadeye/src/GtaViDeadeyeSettings.cs": "b65a2dd352854efe5be5dc83ceef64cb4dcda9d5803ed9855480f2a4cd06f5fe",
+    "plugins/gta-vi-deadeye/src/HeadTracker.cs": "07c17f894e56bd5864095e56d46af49744a0fc03adcc2cd2cdd0a214d73ce316",
+    "plugins/gta-vi-deadeye/training/Check-Plugin.py": "83951a22309bc07b923a87989d7c9d621fca848677defe36d1edb9e3ef7b927a",
+    "plugins/gta-vi-deadeye/ui/host.ts": "f485539558949bfc2766c8b88f7fc5b20655f5925f7a4961a1a083ea6f4b211b",
+    "plugins/gta-vi-deadeye/ui/index.ts": "b54899686d1f916e39b32f2f4c6b8e096ba080d3ff60d3542f59e36a3da75de0",
+    "plugins/gta-vi-deadeye/ui/pluginStyles.ts": "e2b7db86fea4f81567097aa05375117ec9de464b3b5d27de2549c30081daeb3c",
+    "plugins/gta-vi-deadeye/ui/VisionWorkspace.tsx": "739dbb18eee31ef56a0ceb0ed029de4062f1359d1516c2690f4eabfe8da44154"
+  }
+}

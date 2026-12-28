@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.3.12",
+  "name": "Autopilot",
+  "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+  "license": "0BSD",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop",
+    "nba2k27-dribble-moves"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 31
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 230400,
+      "sha256": "1c8bcb9a9e4fef1e2a03068f399baa0f25213c28b1053ab93b1558a49924e011"
+    },
+    {
+      "path": "ui/CourtOverlay.js",
+      "kind": "ui",
+      "bytes": 3840,
+      "sha256": "3bcba45d5fe18985eebc0d585bd853fb50b53aeb63cc2cd4b2683c183baf8b31"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 700,
+      "sha256": "9f56e1e26ff1af9082c5d82ebd787bdab9dfc860f7da841dfae1d77b65628ac3"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 978,
+      "sha256": "11580012b31d89ad4117e5c6ba01f775605ca3d2ebbc7abb7960b416224dc2fe"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 4609,
+      "sha256": "621023cd5bf946dd1b9356edc7296559950d5b63cff763fa053c4d167ac8f764"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 14032,
+      "sha256": "d3e1226f80e040aefe50d8e74d25bc6d9302c0677e653dd5453f722244c020ec"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 5407,
+      "sha256": "ddd3c87ec267e29f94dae3b82087c2ec1dc981799b46513bf19054619c3d327b"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -9,8 +9,10 @@ public sealed class Nba2k27AutopilotFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new AutopilotWorkspace(context);
 }
 
-internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot
+internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot, IVisionGuideProvider
 {
+    private readonly NbaCourtOverlay _overlay;
+    private readonly NbaLineTracker _manual = new();
     private readonly NbaAutopilotProgressStore _store;
     private readonly string _directory;
     private Guid _controllerProfile;
@@ -40,6 +42,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             ? Path.Combine(context.PackageDirectory, "data")
             : context.DataDirectory;
         _directory = dir;
+        _overlay = new(dir);
         _store = new NbaAutopilotProgressStore(dir);
     }
 
@@ -55,7 +58,11 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     private const string Jet = "M12,1 L14,6 L14,9 L22,15 L22,17 L14,15 L14,19 L17,21 L17,23 L12,21 L7,23 L7,21 L10,19 L10,15 L2,17 L2,15 L10,9 L10,6 Z M12,7 L12,11";
 
     public VisionPlayerMenu DescribePlayerMenu(VisionSettings settings, bool outputArmed = false) =>
-        new(Name, Jet, []);
+        new(Name, Jet, GuideControls);
+
+    public IReadOnlyList<VisionPlayerControl> GuideControls => _overlay.Current.Controls;
+    public VisionGuideFrame? MeasureGuides(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks) =>
+        _overlay.Measure(_manual, pixels, width, height, stride, captureTicks);
 
     public VisionCaptureModelSet AutopilotModels => NbaCaptureModels.Models;
 
@@ -67,8 +74,9 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     public IVisionCaptureProfile DuplicateProfile(Guid id, string name) => throw AutopilotOnly();
     public void DeleteProfile(Guid id) => throw AutopilotOnly();
 
-    private static JsonElement SerializeState(NbaAutopilotState state) => JsonSerializer.SerializeToElement(new
+    private JsonElement SerializeState(NbaAutopilotState state) => JsonSerializer.SerializeToElement(new
     {
+        _overlay.Current.ShowPaint, _overlay.Current.ShowThreePoint, _overlay.Current.ShowMidRange,
         creation = state.Creation,
         shotSelection = state.ShotSelection,
         midRangeDone = state.MidRangeDone,
@@ -115,6 +123,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
 
     public JsonElement UpdateAutopilotSettings(JsonElement settings)
     {
+        if (_overlay.Configure(settings)) return SerializeState(Load());
         var updated = MergeSettings(Load(), settings);
         if (settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("creation", out _))
         {
@@ -160,6 +169,6 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             };
         }
         return new NbaLiveAutopilotSession(state, _store.Save, provider,
-            new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")));
+            new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json"))) { Overlay = _overlay };
     }
 }
