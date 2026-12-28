@@ -18,28 +18,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
     private NbaMeterSettings _preferences = NbaMeterSettings.Read(settings);
     private long _tuningChangedAt;
     private int _misses;
-    private const double LobbyShiftMinTravelMs = 25;
-    private const double LobbyShiftDamping = 0.70;
-    private const double LobbyShiftMaxStepMs = 60;
-    private const double InterMatchGapSeconds = 90;
-    private double _lobbyLatencyBiasMs;
-    private long _lastLobbyShotTicks;
-    private long _lobbySessionGeneration;
-    private string? _lobbyConfigurationKey;
-    private Guid? _lobbyProfileId;
-    private int _lobbyLargeMissDir, _lobbyLargeMissCount;
-    private bool _lobbyVerifiedInterMatch;
     private int _sessionMissDirection;
     private long _sessionMissGeneration;
     private string? _sessionMissKey;
-    private void ResetLobbyBias()
-    {
-        _lobbyLatencyBiasMs = 0;
-        _lobbyVerifiedInterMatch = false;
-        _lastLobbyShotTicks = 0;
-        _lobbyLargeMissDir = 0;
-        _lobbyLargeMissCount = 0;
-    }
     // The timing the last graded shot actually used, with its own finish. A
     // later move must not change what a review of that shot starts from.
     private (long Id, string RunId, double Timing, NbaMeterFinish? Finish, NbaShotVariation Variation, NbaBackupReason? Backup)? _lastShot;
@@ -154,7 +135,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         }
         _groupHistories.Clear();
         _sessionMissDirection = 0;
-        ResetLobbyBias();
         evidence?.ClearPendingGrades();
     }
     public TimeSpan ReadWindow => TimeSpan.FromSeconds(3);
@@ -232,7 +212,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 _standing.Reset(null); _moving.Reset(null); _minimalGreen.Reset(null);
                 foreach (var saved in _groupHistories.Values) saved.Reset(null);
                 _sessionMissDirection = 0;
-                ResetLobbyBias();
             }
             _coverageLayout = coverage;
         }
@@ -270,22 +249,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (!review && latestReceipt.Outcome == VisionActionOutcome.Completed)
             _lastShot = (latestReceipt.Id, latestReceipt.RunId, latestReceipt.CorrectionMs + offset, finish, variation, backupReason);
         string? activeModeId = Nba2K27GameModes.Normalize(meterSettings.GameMode);
-        bool isOnlineMode = online == true || (activeModeId is not null && Nba2K27GameModes.Find(activeModeId)?.IsOnline == true);
-        bool hasSavedBaseline = active.FeedbackTimingCorrections?.ContainsKey(latestReceipt.ConfigurationKey) == true;
-        if (_lobbySessionGeneration != latestReceipt.SessionGeneration ||
-            _lobbyConfigurationKey != latestReceipt.ConfigurationKey ||
-            _lobbyProfileId != context.ProfileId)
-        {
-            ResetLobbyBias();
-            _lobbySessionGeneration = latestReceipt.SessionGeneration;
-            _lobbyConfigurationKey = latestReceipt.ConfigurationKey;
-            _lobbyProfileId = context.ProfileId;
-        }
-        bool interMatchGap = _lastLobbyShotTicks > 0 && context.CaptureTicks > _lastLobbyShotTicks &&
-            Stopwatch.GetElapsedTime(_lastLobbyShotTicks, context.CaptureTicks).TotalSeconds >= InterMatchGapSeconds;
-        if (isOnlineMode && hasSavedBaseline && _lobbyLatencyBiasMs != 0 &&
-            Math.Abs((currentTiming - savedTiming) - _lobbyLatencyBiasMs) > 0.001)
-            _lobbyLatencyBiasMs = 0;
         var policy = meterSettings.Policy;
         _guard.Start(latestReceipt.SessionGeneration, latestReceipt.ConfigurationKey);
         bool autoAdjust = active.PluginAssistance.HasValue && meterSettings.AutoOcrTiming && !policy.Locked;
@@ -345,7 +308,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             // Keep the last verified release available for a capture gap,
             // without modifying its adjustment or accepting tuning evidence.
             if (learningBlocked is null && assignedTrigger && !strokeClamped && !latestReceipt.UsedTimingBackup &&
-                variation.CleanReference && _lobbyLatencyBiasMs == 0 && read is { ShotType: "rhythm", Timing: "excellent" } && finish is { VerifiedTop: true })
+                variation.CleanReference && read is { ShotType: "rhythm", Timing: "excellent" } && finish is { VerifiedTop: true })
                 evidence?.Remember(latestReceipt, finish);
             string grade = NbaShotNotices.Grade(read.Timing) ?? "Feedback unavailable";
             return Plan(null, read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
@@ -407,15 +370,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 return Plan(null, finish?.Conflicting == true ? "The meter and fill measurements disagree. Timing held."
                     : "The measured finish and timing grade disagree. Timing held.");
             }
-            bool cleanPersistent = variation.CleanReference && _lobbyLatencyBiasMs == 0;
-            if (interMatchGap && isOnlineMode && hasSavedBaseline)
-            {
-                if (_lobbyLatencyBiasMs != 0) _lobbyVerifiedInterMatch = true;
-                history.Excellent = 0;
-                history.Direction = 0;
-                _lobbyLargeMissDir = 0;
-                _lobbyLargeMissCount = 0;
-            }
             if (track is not null && !strokeClamped && context.CanAdjust(shotTiming) &&
                 finish is { CapWidthPx: >= 5 } measured &&
                 double.IsFinite(measured.CapWidthPx + measured.ClosestPx + measured.StoppedPx))
@@ -425,16 +379,16 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 if (track.Response.Bind(profile, _fingerprint, context, group, layout, measured)) history.Reset(track);
                 response = track.Response.Observe(shotTiming, latestReceipt.AnchorLatenessMs,
                     read.Timing, measured.MeasuredPosition, measured,
-                    eligibleForStart: cleanPersistent && !isolated && opening?.VisibleGreen == true &&
+                    eligibleForStart: variation.CleanReference && !isolated && opening?.VisibleGreen == true &&
                         latestReceipt.StreamDelayAdjustmentMs == 0,
-                    learn: cleanPersistent);
+                    learn: variation.CleanReference);
             }
             settledNearRim = settledNearRim && response is not null && finish!.SettledWithin(response.UncertaintyPx);
             if (read is { ShotType: "rhythm", Timing: "excellent" } && evidence is not null)
             {
                 if (finish is { VerifiedTop: true } && !strokeClamped)
                 {
-                    if (cleanPersistent) evidence.Remember(latestReceipt, finish);
+                    if (variation.CleanReference) evidence.Remember(latestReceipt, finish);
                 }
                 else if (settledNearRim) adjustmentMethod = "settled";
                 else if (response is { WithinUncertainty: true })
@@ -462,7 +416,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             int fullDir = strokeClamped ? 0 : effectiveTiming switch { "early" => 1, "late" => -1, _ => 0 };
             int sessionMissStreak = fullDir != 0 && Math.Sign(_sessionMissDirection) == fullDir
                 ? Math.Abs(_sessionMissDirection) + 1 : 0;
-            if (learningBlocked is null && cleanPersistent && !moving && !postFade && opening?.Gather?.Contest != true &&
+            if (learningBlocked is null && variation.CleanReference && !moving && !postFade && opening?.Gather?.Contest != true &&
                 evidence?.MatchForecastRate(latestReceipt.SessionGeneration, latestReceipt.ShotToken) is { } shotRate)
                 evidence.ObserveReferenceRate(shotRate);
             NbaLiveTiming.FillAdjustment? preMeasure = effectiveTiming is "early" or "slightlyEarly" or "late" or "slightlyLate"
@@ -470,68 +424,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             if (preMeasure is { } rawPre && response is not null) preMeasure = response.Scale(rawPre);
             string? timingHoldReason = strokeClamped ? null : variation.HoldTiming(effectiveTiming, preMeasure, response, finish);
             bool tempoHeld = !strokeClamped && variation.HoldTempo(read.Tempo);
-            bool freshLobby = _lastLobbyShotTicks == 0 || interMatchGap;
             bool uncontested = opening?.Gather?.Contest != true && read.Coverage is null or "Wide Open" or "Open" or "Semi Open";
-            bool largeCleanTravel = isOnlineMode && hasSavedBaseline && !isolated && !strokeClamped &&
-                variation.CleanReference && uncontested &&
-                effectiveTiming is "early" or "slightlyEarly" or "late" or "slightlyLate" &&
-                timingHoldReason is null && response is { ReliableFinish: true } &&
-                preMeasure is { TravelMs: >= LobbyShiftMinTravelMs };
-            if (largeCleanTravel)
-            {
-                int dir = Math.Sign(preMeasure!.Value.CalculatedDeltaMs);
-                if (_lobbyLargeMissDir == dir) _lobbyLargeMissCount++;
-                else { _lobbyLargeMissDir = dir; _lobbyLargeMissCount = 1; }
-            }
-            else if (effectiveTiming == "excellent")
-            {
-                _lobbyLargeMissDir = 0;
-                _lobbyLargeMissCount = 0;
-            }
-            if (largeCleanTravel && freshLobby)
-            {
-                double rawTravel = preMeasure!.Value.CalculatedDeltaMs;
-                double damped = Math.CopySign(Math.Min(LobbyShiftMaxStepMs, Math.Abs(rawTravel) * LobbyShiftDamping), rawTravel);
-                double stepMs = Math.CopySign(NbaLiveTiming.RoundedMagnitude(Math.Abs(damped)), rawTravel);
-                double nextTarget = currentTiming + stepMs;
-                if (context.CanAdjust(nextTarget))
-                {
-                    bool hasTempo = read.ShotType == "rhythm" && read.Tempo is not ("none" or "");
-                    double? lobbySuggestedTempo = null;
-                    double? lobbyProposedTempo = null;
-                    if (!hasTempo || tempoHeld)
-                    {
-                        history.TempoDirection = 0;
-                    }
-                    else
-                    {
-                        var tempoOnly = ShotFeedbackAnalysis.ComputeAdaptiveTempoStep(active.TempoCorrectionMs, read.Tempo, ref history.TempoDirection);
-                        if (tempoOnly.DeltaMs != 0 && Math.Abs(history.TempoDirection) >= 2)
-                        {
-                            lobbySuggestedTempo = tempoOnly.NextCorrectionMs;
-                            history.TempoDirection = 0;
-                            if (!strokeClamped && context.CanAdjustTempo(tempoOnly.NextCorrectionMs))
-                                lobbyProposedTempo = tempoOnly.NextCorrectionMs;
-                        }
-                    }
-                    _lobbyLatencyBiasMs = Math.Abs(nextTarget - savedTiming) < NbaLiveTiming.Quantum ? 0 : nextTarget - savedTiming;
-                    _lobbyVerifiedInterMatch = false;
-                    history.Direction = 0;
-                    history.Excellent = 0;
-                    _lobbyLargeMissDir = 0;
-                    _lobbyLargeMissCount = 0;
-                    _sessionMissDirection = 0;
-                    track?.SkipMiss();
-                    track?.SetExpectedCorrection(nextTarget);
-                    calculation = preMeasure;
-                    adjustmentMethod = "lobbyLatencySync";
-                    confirmedMagnitude = Math.Abs(rawTravel);
-                    _lastLobbyShotTicks = context.CaptureTicks;
-                    return Plan(nextTarget,
-                        $"Lobby latency shifted ({rawTravel:+0.#;-0.#;0} ms measured). Session timing {currentTiming:+0.###;-0.###;0} → {nextTarget:+0.###;-0.###;0} ms (base {savedTiming:+0.###;-0.###;0} ms preserved).",
-                        lobbySuggestedTempo, lobbyProposedTempo, lobbySessionOnly: true);
-                }
-            }
             var readForStep = read with { Timing = effectiveTiming };
             bool allowApexTrim = variation.CleanReference && !isolated && !strokeClamped &&
                 opening?.VisibleGreen == true && latestReceipt.StreamDelayAdjustmentMs == 0 &&
@@ -554,11 +447,10 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 : adjustmentMethod ?? (timingHoldReason is not null ? "variationHeld" : track?.Method);
             confirmedMagnitude = track?.ConfirmedMagnitudeMs;
             bracketDecision = track?.BracketDecision;
-            bool baselineEligible = cleanPersistent && track is not null && !isolated && !strokeClamped && !step.Changed &&
+            bool baselineEligible = variation.CleanReference && track is not null && !isolated && !strokeClamped && !step.Changed &&
                 read.Timing == "excellent" && effectiveTiming == "excellent" && finish is { Samples: >= 6 } &&
                 latestReceipt.StreamDelayAdjustmentMs == 0 && context.CanAdjust(shotTiming);
             history.Confirm(read.CaptureTicks, baselineEligible && finish!.VerifiedTop, baselineEligible && settledNearRim);
-            if (!strokeClamped && read.ShotType == "rhythm") _lastLobbyShotTicks = context.CaptureTicks;
             string note = adjustmentMethod == "settled" ? "The fill settled near the top. " :
                 adjustmentMethod == "uncertainty" ? "The gap is within the meter’s measurement uncertainty. " :
                 adjustmentMethod == "recovery" ? "Returning to a previously successful release. " : "";
@@ -595,25 +487,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             // Ask Studio to save each accepted shared adjustment and carry any
             // bounded minimal-green or post-fade trim along with it.
             bool timingChangedStep = step.Changed && step.Timing.DeltaMs != 0;
-            if (isOnlineMode && hasSavedBaseline && _lobbyLatencyBiasMs != 0)
-            {
-                if (_lobbyVerifiedInterMatch && !timingChangedStep && read.Timing == "excellent" &&
-                    effectiveTiming == "excellent" && history.Excellent >= 2 && context.CanAdjust(currentTiming))
-                {
-                    _lobbyLatencyBiasMs = 0;
-                    _lobbyVerifiedInterMatch = false;
-                    shareMatch = !strokeClamped;
-                    return Plan(currentTiming, note + $"Proven across matches; saved base timing {currentTiming:+0.###;-0.###;0} ms.",
-                        step.SuggestedPracticeTempoMs, proposedTempo, lobbySessionOnly: false);
-                }
-                if (timingChangedStep)
-                {
-                    double nextLobbyBias = step.Timing.NextCorrectionMs - savedTiming;
-                    _lobbyLatencyBiasMs = Math.Abs(nextLobbyBias) < NbaLiveTiming.Quantum ? 0 : nextLobbyBias;
-                    return Plan(step.Timing.NextCorrectionMs, note + step.Message, step.SuggestedPracticeTempoMs, proposedTempo, lobbySessionOnly: true);
-                }
-                return Plan(null, note + step.Message, step.SuggestedPracticeTempoMs, proposedTempo, lobbySessionOnly: true);
-            }
             shareMatch = timingChangedStep && !strokeClamped;
             bool saveCurrent = !strokeClamped && shotTiming != savedTiming && context.CanAdjust(shotTiming);
             return Plan(timingChangedStep ? step.Timing.NextCorrectionMs : saveCurrent ? shotTiming : null,
@@ -676,12 +549,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             string moved = lead + $"The fill {gap.Description}. Timing {inUse:+0.###;-0.###;0} → {target:+0.###;-0.###;0} ms.";
             if (!isolated)
             {
-                if (isOnlineMode && hasSavedBaseline && _lobbyLatencyBiasMs != 0)
-                {
-                    double nextLobbyBias = target - savedTiming;
-                    _lobbyLatencyBiasMs = Math.Abs(nextLobbyBias) < NbaLiveTiming.Quantum ? 0 : nextLobbyBias;
-                    return Plan(target, moved, lobbySessionOnly: true);
-                }
                 shareMatch = true;
                 return Plan(target, moved);
             }
@@ -691,7 +558,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
             return Plan(null, moved);
         }
 
-        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null, double? proposedTempo = null, bool lobbySessionOnly = false)
+        FeedbackDecision Plan(double? proposed, string message, double? suggestedTempo = null, double? proposedTempo = null)
         {
             if (backupReason is not null)
                 message = $"Backup timing used. {backupReason.Description} {message}";
@@ -708,12 +575,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 {
                     message = "Auto-Tune adjustment limited by the shot profile.";
                     heldNotice = message;
-                    if (lobbySessionOnly) _lobbyLatencyBiasMs = (proposed ?? currentTiming) - savedTiming;
                 }
             }
-            bool saveTiming = !lobbySessionOnly && (proposed.HasValue || proposedTempo.HasValue || saveGroup);
+            bool saveTiming = proposed.HasValue || proposedTempo.HasValue || saveGroup;
             NbaTimingPreset? projection = null;
-            if (!lobbySessionOnly && proposed is { } next && evidence is not null)
+            if (proposed is { } next && evidence is not null)
             {
                 projection = evidence.Timing.Project(latestReceipt, next, movingNext, minimalGreenNext, shareMatch);
                 if (!projection.Valid || !context.CanAdjust(next))
@@ -725,7 +591,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     heldNotice = message;
                 }
             }
-            else if (!lobbySessionOnly && (movingNext.HasValue || minimalGreenNext.HasValue))
+            else if (movingNext.HasValue || minimalGreenNext.HasValue)
                 evidence!.Timing.Applied(latestReceipt, currentTiming, movingNext, minimalGreenNext);
             bool published = false;
             JsonElement? Accepted()
@@ -780,9 +646,9 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                     learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
                     _standing.Snapshot(latestReceipt.SessionGeneration, applied, required),
                     minimalHistory.Snapshot(latestReceipt.SessionGeneration, minimal, required), response, confirmedMagnitude,
-                    history.BaselineFinishes, bracketDecision, review, variation, _lobbyLatencyBiasMs, activeModeId, opening?.Gather?.Contest == true,
+                    history.BaselineFinishes, bracketDecision, review, variation, activeModeId, opening?.Gather?.Contest == true,
                     backupReason);
-            }) { SessionOnly = lobbySessionOnly || !saveTiming, ProposedTempoCorrectionMs = proposedTempo, AcceptTimingSettings = lobbySessionOnly || projection is null ? null : Accepted, Notify = review ? null : Notice };
+            }) { SessionOnly = !saveTiming, ProposedTempoCorrectionMs = proposedTempo, AcceptTimingSettings = projection is null ? null : Accepted, Notify = review ? null : Notice };
 
             // Contract 20. Studio calls this after Describe, with the timing now in use.
             string? Notice(double applied, string status)
@@ -820,7 +686,7 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming, TimingStatus minimalGreenTiming,
         NbaReleaseEstimate? releaseResponse, double? confirmedMagnitude, int baselineFinishes, string? bracketDecision, bool manualReview,
-        NbaShotVariation variation, double lobbyLatencyBiasMs, string? gameMode, bool contested, NbaBackupReason? backupReason) => new
+        NbaShotVariation variation, string? gameMode, bool contested, NbaBackupReason? backupReason) => new
     {
         timestampUtc = DateTimeOffset.UtcNow, gameMode, contested,
         venue = Nba2K27GameModes.Find(gameMode)?.Venue ?? gameMode,
@@ -858,7 +724,6 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         capContactSamples = finish?.CapContactSamples, settledCapContacts = finish?.SettledCapContacts,
         openingProgress = opening?.OpeningProgress, strokeProgress = finish?.StrokeShell?.Progress,
         savedCorrectionBeforeMs = savedTiming, sessionOffsetMs = receipt.CorrectionMs - savedTiming,
-        baseOffsetMs = savedTiming, lobbyLatencyBiasMs, lobbySyncApplied = adjustmentMethod == "lobbyLatencySync",
         verifiedTops, baselineFinishes, settledNearRim = finish?.SettledNearRim,
         startingCorrectionMs = opening?.StartingCorrectionMs, bracketDecision, timingSaveRequested,
         receipt.DecoderRecoveryMs, receipt.StreamDelayAdjustmentMs, receipt.StreamDelayChanging,

@@ -84,7 +84,7 @@ export function download(name:string, content:string, type='application/json') {
 export function csv(shots:Shot[]) {
   const keys=['timestampUtc','profileName','profileId','gameMode','venue','teamSize','configurationKey','runId','sessionGeneration','receiptId',
     'timing','tempo','coverage','distance','pingMs','pingSource','streamJitterMs','streamDecodeMs','streamDelayAdjustmentMs',
-    'lobbyLatencyBiasMs','sessionOffsetMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs',
+    'sessionOffsetMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs',
     'nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message'];
   const cell=(v:any)=> {
     const raw=String(v??'');

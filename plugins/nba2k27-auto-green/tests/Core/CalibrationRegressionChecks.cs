@@ -150,11 +150,11 @@ internal static class CalibrationRegressionChecks
         ManualReviewRespectsJitterAndOutliers();
         DynamicTempoScalingFullRange();
         ProvenTimingProtection();
-        LobbyLatencyBiasDecoupledFromBaseline();
+        TimeBetweenShotsNeverChangesTiming();
         MeasuredTravelAndStaleEpochIsolation();
         RecLargeLateAndJitterHold();
         OptionC_LargeLateJumpGuardedAfterSuccesses();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 12 audit & lobby-latency scenarios).");
+        Console.WriteLine("SUCCESS calibration regression checks passed (all 12 scenarios).");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -429,93 +429,61 @@ internal static class CalibrationRegressionChecks
         finally { h.Dispose(); }
     }
 
-    // 9. Online lobby latency jumps adjust transient LobbyLatencyBiasMs without poisoning BaseOffsetMs.
-    private static void LobbyLatencyBiasDecoupledFromBaseline()
+    // 9. Saved timing belongs to the game mode the player picks. Time between shots, or the first
+    // shot after opening Studio, must never change how a miss is handled or whether it is saved.
+    private static void TimeBetweenShotsNeverChangesTiming()
     {
-        var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
-        var h = new Harness(meter) { Current = -26.6875 };
-        try
+        const double saved = -26.6875;
+        var misses = new[]
         {
-            string key = h.Key;
-            h.Settings = h.Settings.WithFeedbackCorrection(key, -26.6875);
-
-            // Shot 1 in a high-ping lobby: Wide Open, clean, 50.4 ms Late (18.0 px @ 0.357 px/ms).
-            // 70% damped step = -35.25 ms -> -61.9375 ms, SessionOnly = true, base stays -26.6875 ms.
-            var d1 = h.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Wide Open");
-            Check(d1.SessionOnly, "Lobby latency sync must be SessionOnly.");
-            Check(d1.AcceptTimingSettings is null, "Lobby latency sync must not persist AcceptTimingSettings.");
-            Check(h.Entry.GetProperty("adjustmentMethod").GetString() == "lobbyLatencySync",
-                $"Expected lobbyLatencySync, got {h.Entry.GetProperty("adjustmentMethod")}.");
-            Check(h.Entry.GetProperty("lobbySyncApplied").GetBoolean(), "Expected lobbySyncApplied=true.");
-            Check(Math.Abs(h.Current - -61.9375) < 0.01,
-                $"Expected damped step -26.6875 -> -61.9375 ms, got {h.Current}.");
-            Check(Math.Abs(h.Entry.GetProperty("lobbyLatencyBiasMs").GetDouble() - -35.25) < 0.01,
-                $"Expected lobbyLatencyBiasMs=-35.25, got {h.Entry.GetProperty("lobbyLatencyBiasMs")}.");
-            Check(Math.Abs(h.Entry.GetProperty("baseOffsetMs").GetDouble() - -26.6875) < 0.01,
-                $"Expected baseOffsetMs=-26.6875, got {h.Entry.GetProperty("baseOffsetMs")}.");
-            Check(h.Settings.FeedbackCorrection(key, true) == -26.6875,
-                $"Saved BaseOffsetMs was poisoned: {h.Settings.FeedbackCorrection(key, true)}.");
-            var savedModes = new Nba2K27ShotProfileStore(h.Dir).TryLoadGameSettings();
-            Check(savedModes?.ModeTimingOffsets is null && savedModes?.ModeShotTimings is null,
-                "Lobby latency sync polluted shared mode timing averages.");
-
-            // Subsequent Excellent and small fine-tune stay SessionOnly while bias != 0.
-            var dExc = h.Shot("excellent", position: "top", coverageLabel: "Wide Open");
-            Check(dExc.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
-                "Excellent in shifted lobby must stay SessionOnly and preserve BaseOffsetMs.");
-            var dFine = h.Shot("late", position: "reversed", gapPx: 3.57, retraction: 0.357, coverageLabel: "Wide Open");
-            Check(dFine.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
-                "Fine-tune in shifted lobby must stay SessionOnly and preserve BaseOffsetMs.");
-
-            // Simulate >= 90 s inter-match gap returning to a low-ping server: 60 ms Early (24 px @ 0.4)
-            // jumps +42 ms (70%) straight back toward BaseOffsetMs while staying SessionOnly.
-            double beforeReturn = h.Current;
-            var dReturn = h.Shot("early", position: "short", gapPx: 24.0, speed: 0.4,
-                coverageLabel: "Wide Open", advanceSeconds: 120);
-            Check(dReturn.SessionOnly && h.Entry.GetProperty("lobbySyncApplied").GetBoolean(),
-                $"Post-gap Early miss did not trigger lobbyLatencySync: {dReturn.Message}");
-            Check(Math.Abs((h.Current - beforeReturn) - 42.0) < 0.01,
-                $"Expected +42 ms return jump, got {h.Current - beforeReturn}.");
-            Check(h.Settings.FeedbackCorrection(key, true) == -26.6875,
-                "Return lobby sync poisoned BaseOffsetMs.");
-
-            // After another inter-match gap (>= 90 s), 2 consecutive Wide Open Excellents at the shifted
-            // timing prove it across matches and promote it to BaseOffsetMs.
-            double shifted = h.Current;
-            var dExc1 = h.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 120);
-            Check(dExc1.SessionOnly && h.Settings.FeedbackCorrection(key, true) == -26.6875,
-                "First Excellent after inter-match gap promoted too early.");
-            var dExc2 = h.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 6);
-            Check(!dExc2.SessionOnly && Math.Abs(h.Settings.FeedbackCorrection(key, true) - shifted) < 0.01,
-                $"Two Excellents across matches did not promote base timing (sessionOnly={dExc2.SessionOnly}, base={h.Settings.FeedbackCorrection(key, true)}, expected={shifted}, dExc1={dExc1.Message}, dExc2={dExc2.Message}).");
-        }
-        finally { h.Dispose(); }
-
-        // Contested shot must NOT trigger 1-shot lobbyLatencySync.
-        var hc = new Harness(meter) { Current = -26.6875 };
-        try
+            (Grade: "late", Position: "reversed", GapPx: 18.0, Speed: .357),
+            (Grade: "early", Position: "short", GapPx: 24.0, Speed: .4),
+        };
+        foreach (var miss in misses)
         {
-            hc.Settings = hc.Settings.WithFeedbackCorrection(hc.Key, -26.6875);
-            hc.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Heavy Contest");
-            Check(hc.Entry.GetProperty("adjustmentMethod").GetString() != "lobbyLatencySync",
-                "Contested shot must not trigger lobbyLatencySync.");
-            Check(hc.Current == -34.6875, $"Expected bounded -8 ms step on contested shot, got {hc.Current}.");
-        }
-        finally { hc.Dispose(); }
+            foreach (int required in new[] { 1, 2 })
+            {
+                var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = required, GameMode = "theater" };
 
-        // Mid-match freak miss after 2 Excellents must NOT trigger 1-shot lobbyLatencySync on miss #1.
-        var hm = new Harness(meter) { Current = -26.6875 };
-        try
-        {
-            hm.Settings = hm.Settings.WithFeedbackCorrection(hm.Key, -26.6875);
-            hm.Shot("excellent", position: "top", coverageLabel: "Wide Open");
-            hm.Shot("excellent", position: "top", coverageLabel: "Wide Open", advanceSeconds: 4);
-            hm.Shot("late", position: "reversed", gapPx: 18.0, retraction: 0.357, coverageLabel: "Wide Open", advanceSeconds: 4);
-            Check(hm.Entry.GetProperty("adjustmentMethod").GetString() != "lobbyLatencySync",
-                "Single mid-match miss after 2 Excellents must not trigger lobbyLatencySync.");
-            Check(hm.Current == -34.6875, $"Expected bounded -8 ms step on single mid-match miss, got {hm.Current}.");
+                (double Current, double Saved, string? Method) AfterGap(double seconds)
+                {
+                    var h = new Harness(meter) { Current = saved };
+                    try
+                    {
+                        h.Settings = h.Settings.WithFeedbackCorrection(h.Key, saved);
+                        for (int i = 0; i < 4; i++) h.Shot("excellent", coverageLabel: "Wide Open");
+                        var decision = h.Shot(miss.Grade, position: miss.Position, gapPx: miss.GapPx, speed: miss.Speed,
+                            retraction: miss.Position == "reversed" ? miss.Speed : null, coverageLabel: "Wide Open", advanceSeconds: seconds);
+                        Check(decision.ProposedCorrectionMs is null || !decision.SessionOnly,
+                            $"An accepted {miss.Grade} change after {seconds} s was not saved to the game mode.");
+                        return (h.Current, h.Settings.FeedbackCorrection(h.Key, true), h.Entry.GetProperty("adjustmentMethod").GetString());
+                    }
+                    finally { h.Dispose(); }
+                }
+
+                var expected = AfterGap(4);
+                foreach (double seconds in new[] { 60d, 89, 91, 120, 3600 })
+                {
+                    var actual = AfterGap(seconds);
+                    Check(actual == expected, $"A {seconds} s break changed a {miss.Grade} miss (required={required}): {actual} instead of {expected}.");
+                }
+            }
+
+            // Two matching misses are the normal requirement. The first shot online is no exception.
+            var first = new Harness(new() { Enabled = true, ConsecutiveMissesRequired = 2, GameMode = "theater" }) { Current = saved };
+            try
+            {
+                first.Settings = first.Settings.WithFeedbackCorrection(first.Key, saved);
+                first.Shot(miss.Grade, position: miss.Position, gapPx: miss.GapPx, speed: miss.Speed,
+                    retraction: miss.Position == "reversed" ? miss.Speed : null, coverageLabel: "Wide Open");
+                Check(first.Current == saved, $"One {miss.Grade} miss on the first shot moved the saved timing to {first.Current}.");
+                first.Shot(miss.Grade, position: miss.Position, gapPx: miss.GapPx, speed: miss.Speed,
+                    retraction: miss.Position == "reversed" ? miss.Speed : null, coverageLabel: "Wide Open");
+                Check(first.Current != saved && first.Settings.FeedbackCorrection(first.Key, true) == first.Current,
+                    $"Two matching {miss.Grade} misses did not adjust and save: in use {first.Current}, saved {first.Settings.FeedbackCorrection(first.Key, true)}.");
+            }
+            finally { first.Dispose(); }
         }
-        finally { hm.Dispose(); }
     }
 
     // 10. Proportional measured-travel scaling on unproven shots and isolation from stale epoch successes (045013).

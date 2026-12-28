@@ -400,7 +400,7 @@ internal static class ShotTuningChecks
                 throw new Exception("Saved jump-shot timings were not limited.");
             Expect("theater", "shot199", 199, "The newest jump shot was dropped");
 
-            // Online lobby ping differences must never poison offline modes or exceed MaxCrossModeShotDeltaMs.
+            // One mode's timing must never poison another mode's start or exceed MaxCrossModeShotDeltaMs.
             var guarded = new Nba2K27ShotProfileStore(Directory.CreateTempSubdirectory("AccessRelay.ModeGuard.").FullName);
             try
             {

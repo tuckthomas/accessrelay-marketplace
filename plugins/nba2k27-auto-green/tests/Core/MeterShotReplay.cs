@@ -89,7 +89,6 @@ internal sealed class MeterShotReplay
             if (feedback.GetProperty("meterFinish").GetString() == "top" && receipt.EligibleForFeedback &&
                 feedback.GetProperty("timing").GetString() == "excellent" && feedback.GetProperty("shotType").GetString() == "rhythm" &&
                 feedback.GetProperty("feedbackEligible").GetBoolean() && !feedback.GetProperty("strokeClamped").GetBoolean() &&
-                feedback.TryGetProperty("lobbyLatencyBiasMs", out var bias) && bias.GetDouble() == 0 &&
                 NbaShotVariation.From(new(receipt, null, 0, 0, null, settings, receipt.CorrectionMs, true, true, null, null),
                     meter, evidence).CleanReference &&
                 (!feedback.TryGetProperty("inferredMeterCap", out var gray) || gray.ValueKind == JsonValueKind.False))
