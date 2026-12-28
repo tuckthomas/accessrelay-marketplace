@@ -12,6 +12,8 @@ internal static class ShotCreationChecks
         Selection();
         Geometry();
         Pressure();
+        LiveSpacing();
+        RingCoverage();
         MoveLifecycle();
     }
 
@@ -88,6 +90,58 @@ internal static class ShotCreationChecks
         var drift = creation.Decide(2, NbaMidRangeGoal.Kind, new(0, 18), new(0, -14),
             [], true, 1, 12, default, .6);
         Check(drift.Move == null && !drift.TriggerAutoGreen, "Assumed a missing Quick Stop ran.");
+    }
+
+    private static void LiveSpacing()
+    {
+        var creation = new NbaShotCreation(new()) { VerifyCoverage = true };
+        NbaAutopilotDecision Read(double time, CourtPoint at, int clock = 15, params CourtPoint[] bodies) =>
+            creation.Decide(time, NbaMidRangeGoal.Kind, at, default, bodies, true, 0, clock, default, .6);
+        foreach (var origin in new CourtPoint[] { new(-5.6, 21.8), new(-3.9, 16.6), new(8.4, 18.8),
+            new(4.8, 19.1), new(-17, 1.2), new(-18.5, 9.1) })
+        {
+            creation.Reset();
+            var move = Read(1, origin);
+            Check(move is { Action: NbaAutopilotAction.MoveToSpot, TriggerAutoGreen: false, Target: not null } &&
+                Math.Abs(move.StickX) + Math.Abs(move.StickY) > .3, "Missing coverage counted as a clear shot.");
+            var target = move.Target!.Value;
+            Check(OffensiveCourt.Eligible(move.GoalKind, target, .6) &&
+                !NbaMidRangeGoal.InKey((origin + target) * .5, .6), "Cut through the paint or outside the arc.");
+            Check(!Read(1.25, origin).TriggerAutoGreen, "Issued movement counted as separation.");
+            Check(Read(1.5, target).TriggerAutoGreen, "Did not shoot on the observed open landing.");
+        }
+        creation.Reset();
+        CourtPoint spot = new(0, 18);
+        Read(2, spot);
+        Check(Read(3.7, spot).TriggerAutoGreen, "Missing coverage stalled a legal shot.");
+        creation.Reset();
+        Check(Read(4, spot, 3).TriggerAutoGreen, "Took a blind cut on a short clock.");
+        creation.Reset();
+        Check(!Read(5, spot, 14, new CourtPoint(0, 16)).TriggerAutoGreen &&
+            !Read(5.2, spot).TriggerAutoGreen, "Lost a defender through a brief overlap.");
+        Check(!Read(6, new(0, 7), 1).TriggerAutoGreen, "Shot in the paint on a short clock.");
+        creation.Reset();
+        Check(Read(7, spot, 15, new CourtPoint(6, 16)).TriggerAutoGreen, "Ignored a visible opening.");
+    }
+
+    private static void RingCoverage()
+    {
+        const int w = 1280, h = 720;
+        var court = ProjectedCourt.From(new(.5, .25, .024), w / (double)h)!.Value;
+        CourtPoint at = new(2, 18), defender = new(2, 15);
+        var center = court.OnScreen(defender);
+        var radius = (court.OnScreen(defender + new CourtPoint(2.4, 0)).X - center.X) * w;
+        var pixels = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            double dx = (x - center.X * w) / radius, dy = (y - center.Y * h) / (radius * .48);
+            if (Math.Abs(dx * dx + dy * dy - 1) < .26) pixels[(y * w + x) * 4 + 2] = 230;
+        }
+        Check(NbaPressureRing.Find(pixels, w, h, w * 4, court, at) is { } location &&
+            (location - defender).Length < 1, "Did not locate a defender behind the shooter.");
+        Array.Clear(pixels);
+        Check(NbaPressureRing.Find(pixels, w, h, w * 4, court, at) == null, "Invented a nearby ring.");
     }
 
     private static void MoveLifecycle()

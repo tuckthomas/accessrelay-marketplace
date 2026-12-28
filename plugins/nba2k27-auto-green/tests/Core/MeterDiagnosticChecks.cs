@@ -204,6 +204,7 @@ internal static class MeterDiagnosticChecks
                 accepted = arbiter.Submit(new(before.SessionGeneration, before.ShotToken, seq, ticks, now, signal.TimeToTargetMs ?? 0,
                     signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)
                     { BackupAnchorTimestamp = signal.BackupAnchorTimestamp, WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
+                        StrokeDurationMs = signal.StrokeDurationMs,
                         TrackingFailure = signal.InvalidateAttempt ? signal.Message : null }, now);
             if (accepted && arbiter.StrokeStartDue(now) && arbiter.TryAdvanceDeadline(now)) arbiter.RecordOutputSubmitted(arbiter.Output, now);
             if (shots is not null)

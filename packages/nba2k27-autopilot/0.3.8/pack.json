@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.3.8",
+  "name": "Autopilot",
+  "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+  "license": "0BSD",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop",
+    "nba2k27-dribble-moves"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 28
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 192000,
+      "sha256": "2a09e0fa2043c8d5d7136ba0ee6e6c43025b3d7a5e0b3af46daecc3322cdf222"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 700,
+      "sha256": "9f56e1e26ff1af9082c5d82ebd787bdab9dfc860f7da841dfae1d77b65628ac3"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 113,
+      "sha256": "e3c00a607b2d249dd1fee01ca8d58cdb3a50990bc1e7ed3dbb395cf715706198"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 4609,
+      "sha256": "621023cd5bf946dd1b9356edc7296559950d5b63cff763fa053c4d167ac8f764"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 12408,
+      "sha256": "582d2f412dc06ef7d82b5ffc497a89c051caf769a5331210c4bea8d8a3bce79d"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 4315,
+      "sha256": "01fe3078ef7d338f401f6137db8ed31b02b228fa045d8ef7856298b39083b7a5"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

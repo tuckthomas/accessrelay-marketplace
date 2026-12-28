@@ -1,0 +1,20 @@
+{
+  "plugin": "plugins/gta-vi-legwork",
+  "contractVersion": 30,
+  "sources": {
+    "plugins/gta-vi-legwork/accessrelay.gta-vi-legwork.csproj": "543d79ce0efbe1fbcc38871480412efc04a71e2cb14f22c8b8adfb9665b29077",
+    "plugins/gta-vi-legwork/build-ui.mjs": "ab95c547903f3b2b5f9d2ba21b71d3c639ca3be48d4267813754737ef501352f",
+    "plugins/gta-vi-legwork/package.json": "5a0c414cf5b837bbbeeb0369ddd0fd31cb78602919e2417189a4040e2c85ba70",
+    "plugins/gta-vi-legwork/src/GtaViLegworkFactory.cs": "53285e490cdcd37ae5aff9c34f21bdc6fc7c174b27f5a051751ec06b3271f642",
+    "plugins/gta-vi-legwork/src/GtaViLegworkPlugin.cs": "9c3ec037cdcffcbd52719728301b5b0cb2211511b7b1c12905468c98f497d177",
+    "plugins/gta-vi-legwork/src/GtaViLegworkSettings.cs": "5c624a03d579d233384a1581fd89994394eb5ebcad3e2599e64774c71e859bb9",
+    "plugins/gta-vi-legwork/src/LegPose.cs": "1c837f420d2e99ae4c2af1f4af938f9e973a9181c4bbb88ed2f590b6053ccbb2",
+    "plugins/gta-vi-legwork/src/LegTracker.cs": "8889e939fd341cfab6c3b9191aff97b09982ad2626e6617e9cbb4e90291d4311",
+    "plugins/gta-vi-legwork/src/Magazine.cs": "500ad3194d3fbdef1d7d9e7c6a0e17d7214389d33ccdf469505ceb2eda1317af",
+    "plugins/gta-vi-legwork/training/Check-Plugin.py": "33ceaaff853e0a9fa3d9d0545dc5252ece2edcc5459bded0c0486881f2af066c",
+    "plugins/gta-vi-legwork/ui/host.ts": "f485539558949bfc2766c8b88f7fc5b20655f5925f7a4961a1a083ea6f4b211b",
+    "plugins/gta-vi-legwork/ui/index.ts": "613a5dd516b8051604a36a58b09115738787a310dffbcdfc49da165a89e23888",
+    "plugins/gta-vi-legwork/ui/pluginStyles.ts": "9735466c1ea67592b68321a2fe1189604bbd75bf9d584af24b914a2ca2b61e0e",
+    "plugins/gta-vi-legwork/ui/VisionWorkspace.tsx": "1f1d66366484821136f9d381851f82cbc4736969602b73f6044a5ba11c710e92"
+  }
+}

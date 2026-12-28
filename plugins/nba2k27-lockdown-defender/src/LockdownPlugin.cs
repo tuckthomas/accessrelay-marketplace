@@ -35,7 +35,7 @@ internal sealed class LockdownWorkspace : IVisionGamePlugin, IVisionMovementPlug
         return JsonSerializer.SerializeToElement(new
         {
             control = "SmallLeft", defaults.Distance, defaults.Aggression, defaults.Prediction, defaults.Smoothing,
-            defaults.SmartLt, defaults.HandsUp, defaults.Rebound, defaults.AttemptSteals, defaults.DefenseMode
+            defaults.SmartLt, defaults.HandsUp, defaults.Rebound, defaults.AttemptSteals, defaults.DefenseMode, defaults.SitPaint
         }, JsonSerializerOptions.Web);
     }
 

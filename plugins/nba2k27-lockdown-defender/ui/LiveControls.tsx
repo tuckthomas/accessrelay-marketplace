@@ -18,7 +18,7 @@ const sliders = [
     'Sets how much of the previous stick movement carries into the next adjustment. Higher values reduce jitter but slow changes of direction.'],
 ] as const;
 const defaults = { control: 'SmallLeft', distance: 5, aggression: 85, prediction: 200, smoothing: 30,
-  defenseMode: 'sagZone', smartLt: true, handsUp: true, rebound: true, attemptSteals: false };
+  defenseMode: 'sagZone', sitPaint: false, smartLt: true, handsUp: true, rebound: true, attemptSteals: false };
 const key = id + '.preferences';
 function preferences(): typeof defaults {
   try {
@@ -82,11 +82,16 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
           {controls.map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
         </Select>
       </Field>
-      <p>Hold {selected} near your matchup. The closest player can be a teammate in street clothes.</p>
+      <p>{settings.sitPaint ? `Hold ${selected} to protect the rim.` :
+        `Hold ${selected} near your matchup. The closest player can be a teammate in street clothes.`}</p>
+      <Toggle label="Sit Paint" checked={settings.sitPaint} disabled={locked}
+        description="Stay near the rim to contest drives and rebound. Use in modes without defensive three seconds, such as Street Kings."
+        info="Overrides assignment and fallback defense while guarding manually or running Autopilot. Enable Rebound for automatic rebound attempts in Autopilot."
+        onChange={sitPaint => change({ sitPaint })} />
       <div className="form-grid">
         {sliders.map(([name, label, min, max, step, unit, info]) =>
           <Field key={name} label={label} info={info} valueText={settings[name] + unit}>
-            <Slider disabled={locked} min={min} max={max} step={step} value={settings[name]}
+            <Slider disabled={locked || (settings.sitPaint && name === 'distance')} min={min} max={max} step={step} value={settings[name]}
               onChange={event => change({ [name]: Number(event.target.value) })} />
           </Field>)}
       </div>
@@ -99,7 +104,7 @@ export function LiveControls({ status, command }: VisionWorkspaceProps) {
       <Field label="Defense when the assignment is lost"
         info="Autopilot holds the assigned lane through a brief obstruction. Choose the fallback after tracking expires. Protect the paint avoids chasing the ball handler."
       >
-        <Select value={settings.defenseMode} disabled={locked} onValueChange={defenseMode => change({ defenseMode })}>
+        <Select value={settings.defenseMode} disabled={locked || settings.sitPaint} onValueChange={defenseMode => change({ defenseMode })}>
           <SelectOption value="sagZone">Protect the paint</SelectOption>
           <SelectOption value="ballHandler">Shade opponent ball-handler</SelectOption>
         </Select>

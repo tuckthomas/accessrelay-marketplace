@@ -25,6 +25,7 @@ internal sealed record NbaAutopilotState(
     public JsonElement MovementSettings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ShotCreationSettings Creation { get; init; } = new();
+    public bool AutoStartKingOfCourt { get; init; }
     public double CallForPassIntervalSeconds { get; init; } = 2;
     public string ShotSelection { get; init; } = Nba2K27.ShotSelection.Sequential;
 }

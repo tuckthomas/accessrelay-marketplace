@@ -2,18 +2,22 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-internal enum DefensiveCue { None, Held, CloseDribble, RaisedBall }
+internal enum DefensiveCue { None, Held, CloseDribble, RaisedBall, Flight, AtRim, Carom }
 
 internal readonly record struct HandlerRead(bool Close, int Side, double WristHeight);
 
 /// <summary>Layer short, possession-scoped actions over Lockdown Defender steering.</summary>
-internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool smartLt = true, bool handsUp = true)
+internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool smartLt = true, bool handsUp = true,
+    bool sitPaint = false)
 {
     private double _raisedAt = double.NegativeInfinity;
     private double _releasedAt = double.NegativeInfinity;
     private double _lastReach = double.NegativeInfinity;
     private double _dribbleAt = double.NegativeInfinity;
     private bool _jumped;
+    private double _lastJump = double.NegativeInfinity;
+    private bool _confirmedRaise;
+    private double _flightAt = double.NegativeInfinity;
     private double _lastClose = double.NegativeInfinity, _contestUntil, _wristHeight;
     private readonly DefensiveStance _stance = new();
 
@@ -54,7 +58,8 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         _raisedAt = _releasedAt = _dribbleAt = _lastClose = double.NegativeInfinity;
         _contestUntil = 0;
         _stance.Reset();
-        _jumped = false;
+        _flightAt = double.NegativeInfinity;
+        _jumped = _confirmedRaise = false;
     }
 
     internal NbaAutopilotDecision Decide(double seconds, CourtPoint? me, VisionMovementDecision? movement, DefensiveCue cue, HandlerRead handler = default)
@@ -80,7 +85,9 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         double speed = Math.Sqrt(guard.X * guard.X + guard.Y * guard.Y);
         double gap = guard.Target is { } target ? (new CourtPoint(target.X, target.Y) - player).Length
             : handler.Close && cue != DefensiveCue.None ? 0 : double.PositiveInfinity;
+        if (sitPaint) gap = Math.Min(gap, player.Length);
         bool set = !guard.Sprint && speed < .8;
+        bool inside = player.Length <= 8 && gap <= 7;
         bool engaged = handler.Close && cue != DefensiveCue.None && set;
         bool consecutive = engaged && seconds - _lastClose is > 0 and <= .22;
         bool clamped = smartLt && _stance.Update(seconds, gap, speed, guard.Sprint);
@@ -93,30 +100,45 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         defense = defense with
         {
             Clamp = clamped,
-            HandsUp = handsUp && set && (clamped || speed <= .12 || contest),
+            HandsUp = handsUp && !guard.Sprint && (inside || (set && (clamped || speed <= .12 || contest))),
             Shade = clamped && engaged && !contest && cue == DefensiveCue.CloseDribble ? handler.Side : 0
         };
 
-        // A raised ball followed by separation suggests a release. Cancel on a catch
-        // or pump fake. Chase the rim briefly and make at most one jump per release.
+        // The same flight can be visible for several frames before and after
+        // rim contact. Do not spend the jump on the way up or repeat it at 24.
+        if (rebound && cue is DefensiveCue.Flight or DefensiveCue.AtRim or DefensiveCue.Carom)
+        {
+            if (seconds - _flightAt > .65 && seconds - _releasedAt > 1.45) _jumped = false;
+            _flightAt = seconds;
+            _raisedAt = double.NegativeInfinity;
+            _confirmedRaise = false;
+            bool jump = !_jumped && cue == DefensiveCue.AtRim && player.Length <= 8 && seconds - _lastJump > .95;
+            if (jump) _lastJump = seconds;
+            _jumped |= jump;
+            return Board(player, jump);
+        }
+        if (cue == DefensiveCue.None && seconds - _flightAt is >= 0 and <= .26)
+            return Board(player, false);
+        // Require a sustained raise. A single noisy wrist followed by missing
+        // keypoints otherwise abandons a live assignment on a dribble.
         if (cue != DefensiveCue.None)
         {
+            _flightAt = double.NegativeInfinity;
             _releasedAt = double.NegativeInfinity;
+            _confirmedRaise = cue == DefensiveCue.RaisedBall && seconds - _raisedAt is > 0 and <= .3;
             _raisedAt = cue == DefensiveCue.RaisedBall ? seconds : double.NegativeInfinity;
-            _jumped = false;
+            if (seconds - _flightAt > .65) _jumped = false;
         }
-        else if (rebound && seconds - _raisedAt is >= .09 and <= .35)
+        else if (rebound && _confirmedRaise && seconds - _raisedAt is >= .09 and <= .35)
         {
             _releasedAt = _raisedAt;
             _raisedAt = double.NegativeInfinity;
         }
         if (rebound && seconds - _releasedAt is >= 0 and <= 1.45 && !_jumped)
         {
-            var delta = new CourtPoint(0, 3) - player;
-            var stick = delta.Unit() * Math.Min(1, delta.Length / 3);
-            _jumped = player.Length <= 8 && seconds - _releasedAt >= .72;
-            return new(NbaAutopilotAction.Rebound, "", _jumped ? "Jumping for the rebound." : "Moving to the rim.",
-                stick.Across, -stick.Out, Sprint: delta.Length > 9, Jump: _jumped);
+            _jumped = player.Length <= 8 && seconds - _releasedAt >= .72 && seconds - _lastJump > .95;
+            if (_jumped) _lastJump = seconds;
+            return Board(player, _jumped);
         }
 
         bool close = cue == DefensiveCue.CloseDribble;
@@ -128,5 +150,15 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
             return defense with { Action = NbaAutopilotAction.Steal, Reason = "Reaching for a low dribble.", Sprint = false, Clamp = false, Shade = 0, HandsUp = false };
         }
         return defense;
+    }
+
+    private NbaAutopilotDecision Board(CourtPoint player, bool jump)
+    {
+        var delta = new CourtPoint(0, 3) - player;
+        bool box = !jump && delta.Length <= 4.5;
+        var stick = delta.Unit() * Math.Clamp((delta.Length - 1) / 4, 0, box ? .4 : 1);
+        return new(NbaAutopilotAction.Rebound, "", jump ? "Jumping for the rebound." :
+            box ? "Boxing out under the basket." : "Moving to the rim.",
+            stick.Across, -stick.Out, Sprint: delta.Length > 9, Jump: jump, Clamp: box && smartLt);
     }
 }

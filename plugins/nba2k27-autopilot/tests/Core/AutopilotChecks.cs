@@ -14,6 +14,11 @@ internal static class AutopilotChecks
 
     public static void Main(string[] args)
     {
+        if (args is ["--king-replay", var game, var start, var rate, var width])
+        {
+            KingOfCourtChecks.Replay(Lockdown, game, int.Parse(start), int.Parse(rate), int.Parse(width));
+            return;
+        }
         if (args is ["--trace", var input, var output])
         {
             PossessionReplay.Run(input, output);
@@ -23,6 +28,7 @@ internal static class AutopilotChecks
         ShotCreationChecks.Run();
         GoalTransition();
         ShotZones();
+        PaintedLane();
         OffensiveRoutes();
         TransitionSprint();
         GameplaySwitches();
@@ -34,10 +40,15 @@ internal static class AutopilotChecks
         LiveInbound();
         PossessionFusionAndPassCalls();
         ProtectCatch();
+        DetectReboundAndDrive();
+        VisualTracking();
+        PlayerGaugeAndPossession();
         ContinuousReturn();
+        LivePossession();
         BringUpAndOcclusionGrace();
         DefensiveMovementHandoff();
         HudAndRematchParsing();
+        KingOfCourtChecks.Run();
         ProgressPersistence();
         LiveSessionAndOnlineGuard();
         PluginPersistenceLifecycle();
@@ -133,6 +144,39 @@ internal static class AutopilotChecks
             $"BallHandSignal failed to fuse possession: {shoot}.");
     }
 
+    private static void LivePossession()
+    {
+        var tracker = new NbaAutopilotGameTracker();
+        tracker.ObserveClock(1, new(false, 24));
+        tracker.ObserveClock(2, new(true, 23));
+        tracker.Update(.9, new(true, OurClock: false, Clock: 24, OwnHasBall: true));
+        Check(tracker.Phase == NbaAutopilotPhase.OurBall && tracker.Clock == 23 && !tracker.Mine,
+            "Delayed scoreboard changed the live side.");
+        tracker.ObserveClock(3, new(true, 22));
+        tracker.ObserveClock(4, new(true, 21));
+        Check(tracker.LiveScoreboard(4) && tracker.Phase == NbaAutopilotPhase.OurBall,
+            "Running shot clock froze while waiting for OCR.");
+        var planner = new NbaAutopilotPlanner();
+        var recovery = planner.Decide(10, NbaAutopilotPhase.OurBall, false, 0, 16, null, [], deepView: true);
+        Check(recovery is { Sprint: true, StickY: 1, PressCallForPass: false },
+            "Did not leave the baseline with the marker behind the scoreboard.");
+        Check(!planner.Decide(10.1, NbaAutopilotPhase.OurBall, false, 0, 16, null, [], frontView: true).Sprint,
+            "Continued a blind sprint under the basket.");
+        planner.Decide(11, NbaAutopilotPhase.Stopped, false, 0, 24, null, [], inbound: true);
+        var edge = planner.Decide(11.2, NbaAutopilotPhase.OurBall, true, 0, 23, new(24.5, -2), []);
+        Check(!edge.Sprint && edge.StickY <= 0 && edge.StickX <= 0 && !edge.PressCallForPass,
+            "An inbound timer overrode the court boundary or a confirmed catch.");
+        var catchGuard = new NbaAutopilotPlanner();
+        Check(catchGuard.Decide(1, NbaAutopilotPhase.OurBall, false, 0, 22, new(1,46), [], teammateHasBall:true)
+            .PressCallForPass, "Did not request the live return.");
+        Check(!catchGuard.Decide(3, NbaAutopilotPhase.OurBall, false, 0, 20, new(1,26), [], ballNearHands:true,
+            teammateHasBall:true).PressCallForPass, "A fired through contact before the delayed owner update.");
+        Check(!catchGuard.Decide(3.4, NbaAutopilotPhase.OurBall, false, 0, 20, new(1,20), []).PressCallForPass,
+            "Repeated A after the other handler disappeared.");
+        Check(catchGuard.Decide(3.5, NbaAutopilotPhase.OurBall, false, 0, 20, new(1,20), [], teammateHasBall:true)
+            .PressCallForPass, "An uncertain frame consumed the call deadline.");
+    }
+
     private static void ContinuousReturn()
     {
         foreach (int interval in new[] { 1, 2 })
@@ -146,7 +190,7 @@ internal static class AutopilotChecks
             {
                 double t = tick / 10.0;
                 var decision = planner.Decide(t, NbaAutopilotPhase.OurBall, tick == 69, 0, 24 - (int)t,
-                    tick < 20 || tick == 41 ? null : new(0, tick < 40 ? 45 : 18), []);
+                    tick < 20 || tick == 41 ? null : new(0, tick < 40 ? 45 : 18), [], teammateHasBall: true);
                 var output = NbaLiveAutopilotSession.ToOutput("", decision);
                 if (tick < 40) Check(output is { Y: > .25, Sprint: true }, "Button edges interrupted the return sprint.");
                 if (output.TapButton == ControlId.A) calls.Add(tick);
@@ -159,7 +203,7 @@ internal static class AutopilotChecks
         for (int tick = 1; tick <= 17; tick++)
         {
             double t = tick * .25;
-            var run = fastBreak.Decide(t, NbaAutopilotPhase.OurBall, false, 0, 23 - (int)t, null, []);
+            var run = fastBreak.Decide(t, NbaAutopilotPhase.OurBall, false, 0, 23 - (int)t, null, [], teammateHasBall: true);
             Check(run is { StickY: 1, Sprint: true } && run.PressCallForPass == (tick % 8 == 1),
                 $"Lost the sprint or the return call during the camera flip at {t}.");
         }
@@ -174,6 +218,157 @@ internal static class AutopilotChecks
         tracker.Update(1, solo);
         tracker.Update(1.5, solo);
         Check(tracker.Mine, "Repeated owner evidence did not confirm receipt.");
+    }
+
+    private static readonly BallRead Held = new(new(.5,.5),true,false,false,false,true,false);
+    private static readonly BallRead Passed = new(new(.2,.3),false,true,false,false,false,true);
+
+    private static void VisualTracking()
+    {
+        const int w = 800, h = 450, stride = w*4;
+        var pixels = new byte[stride*h];
+        void Paint(int x0, int y0, int width, int height, byte r, byte g, byte b)
+        {
+            for (int y = y0; y < y0+height; y++)
+            for (int x = x0; x < x0+width; x++)
+            {
+                int offset = y*stride + x*4;
+                pixels[offset] = b;
+                pixels[offset+1] = g;
+                pixels[offset+2] = r;
+            }
+        }
+        void Player(int x)
+        {
+            Paint(x-15,180,30,102,195,149,28);
+            Paint(x-12,281,24,34,195,74,27);
+        }
+        Paint(0,0,w,h,149,149,149);
+        Player(400);
+        var pose = new VisionPersonPose(new(.48,.40,.04,.30),.91,[]);
+        var identity = new NbaPlayerTrack();
+        var floor = new CourtBoundary(ProjectedCourt.From(new(.5,.20,.02),16d/9)!.Value,.18,-25,25);
+        for (int i = 0; i < 4; i++)
+            identity.Observe(1+i*.1,pixels,w,h,stride,new(.5,.725),pose,[pose],floor);
+        Check(identity.Learned,"Clear marker and pose failed to learn the outfit.");
+        Paint(0,0,w,h,149,149,149);
+        Player(412);
+        var located = identity.Observe(1.4,pixels,w,h,stride,null,null,[],floor);
+        Check(located.Source == "pixels" && Math.Abs(located.Foot.X-.515) < .02,
+            "Lost the player across simultaneous marker and pose loss.");
+        var ball = new NbaBallTrack();
+        var empty = ball.Observe(1.4,pixels,w,h,stride,located,[],default,false);
+        Check(!empty.PlayerContact, "Clothing or shoes reported as a ball.");
+        Paint(432,310,13,13,25,38,88);
+        Check(!ball.Observe(1.42,pixels,w,h,stride,located,[],default,false).PlayerContact,
+            "The selection ring below the feet was mistaken for a ball.");
+        Paint(432,248,13,13,168,29,51);
+        Check(!ball.Observe(1.44,pixels,w,h,stride,located,[],default,false).PlayerContact,
+            "A red accessory was mistaken for a ball.");
+        Paint(432,248,13,6,203,69,76);
+        Paint(432,254,13,7,112,53,29);
+        Check(ball.Observe(1.46,pixels,w,h,stride,located,[],default,false).PlayerContact,
+            "Missed a red and brown ball without a wrist pose.");
+        ball.Reset();
+        Paint(432,248,13,13,25,38,88);
+        var held = ball.Observe(1.5,pixels,w,h,stride,located,[],default,false);
+        Check(held.PlayerContact && held.Center.HasValue,"Failed to locate a ball with no HUD or pose.");
+        Paint(0,0,w,h,149,149,149);
+        Player(412);
+        Paint(200,244,13,13,25,38,88);
+        var other = ball.Observe(1.6,pixels,w,h,stride,located,[],new(true,true,false,new(.26,.7)),false);
+        Check(other.AtHandler && !other.NearPlayer,"Ball at the other player was credited to the receiver.");
+        var left = new VisionPersonPose(new(.46,.40,.04,.30),.91,[]);
+        var right = new VisionPersonPose(new(.53,.40,.04,.30),.91,[]);
+        Player(384); Player(440);
+        Check(!identity.Observe(1.5,pixels,w,h,stride,null,null,[left,right],floor).Valid,
+            "Two matching uniforms without an identity cue picked a player.");
+        Check(!identity.Observe(4,pixels,w,h,stride,null,null,[],floor).Valid,
+            "Outfit extrapolated across a long camera gap.");
+    }
+
+    private static void PlayerGaugeAndPossession()
+    {
+        const int w = 1280, h = 720, stride = w*4;
+        var frame = new byte[stride*h];
+        NameplateStar[] stars = [new(296,390,5), new(603,550,7)];
+        Check(NbaCatchGuard.FindGauge(frame,w,h,stride,stars) == null, "Stars alone located the player.");
+        // A depleted gray gauge under a blue selection ring, with the far
+        // right cap still visible. The teammate's star comes first in scan order.
+        for (int y = 488; y < 504; y++)
+        for (int x = 585; x < 694; x++)
+        {
+            int k = y*stride+x*4;
+            bool glow = x is >= 629 and < 651;
+            bool cap = x >= 672;
+            if (y < 500 && !glow) continue;
+            frame[k] = (byte)(glow ? 246 : cap ? 185 : 149);
+            frame[k+1] = (byte)(glow ? 136 : 178);
+            frame[k+2] = (byte)(glow ? 35 : cap ? 96 : 171);
+        }
+        var bar = NbaCatchGuard.FindGauge(frame,w,h,stride,stars);
+        Check(bar is { X: > .49 and < .51, Y: > .69 and < .71 }, "Low stamina lost the player's position.");
+        var single = NbaCatchGuard.Classify(stars.AsSpan(1),w,h,bar);
+        var pair = NbaCatchGuard.Classify(stars,w,h,bar);
+        Check(single is { Own:true, Other:false } && pair is { Own:true, Other:true, Overlapping:false },
+            "Failed to separate the controlled player's badge from a teammate.");
+        Check(NbaCatchGuard.Classify(stars.AsSpan(1),w,h,null).OtherFoot == null,
+            "A lost gauge assigned the player's name to a teammate.");
+        Check(!NbaCatchGuard.HoldNotice(frame,w,h,stride), "Empty grade panel reported a hold.");
+        var tracker = new NbaAutopilotGameTracker();
+        tracker.ObserveClock(1,new(true,19));
+        Check(!tracker.ObserveControl(1,pair,Held) && !tracker.ObserveControl(1.1,single,Held) &&
+              !tracker.ObserveControl(1.25,single,default), "Disputed wrist color survived a teammate's release.");
+        Check(tracker.ObserveControl(1.4,single,Held), "Confirmed catch remained blocked after the handoff.");
+        Check(!tracker.ObserveControl(2,pair,Passed,true), "The teammate's ball was credited to the player.");
+        Check(!tracker.ObserveControl(2.1,single,default,true) && tracker.ObserveControl(2.25,single,default,true),
+            "Personal hold notice did not require repeated frames on the controlled player.");
+        tracker.ObserveClock(2.3,new(false,23));
+        Check(!tracker.ObserveControl(2.3,single,default,true), "Hold notice carried across a turnover.");
+        tracker.ObserveClock(2.4,new(true,21));
+        Check(!tracker.ObserveControl(2.4,single,default,true), "Old hold notice immediately claimed a new catch.");
+        tracker.ObserveControl(3,pair,Held);
+        Check(!tracker.ObserveControl(3.7,single,Held) && !tracker.ObserveControl(3.825,single,Held),
+            "Two isolated hits during a teammate's shot claimed possession.");
+        Check(tracker.ObserveControl(3.95,single,Held), "Clean possession never confirmed after contested contact.");
+        Check(!tracker.ObserveControl(6,single,default), "Stale control lasted without fresh evidence.");
+    }
+
+    private static void DetectReboundAndDrive()
+    {
+        var tracker = new NbaAutopilotGameTracker();
+        var before = new ReboundGlyph(0x03ffffff, 0x01ff);
+        var after = new ReboundGlyph(0x03003003, 0x030003);
+        tracker.ObserveClock(1, new(false, 16));
+        tracker.ObserveRebounds(1, before);
+        tracker.ObserveRebounds(1.2, before);
+        tracker.ObserveRebounds(1.3, after);
+        Check(!tracker.RecentRebound(1.3), "Single-frame rebound flash credited possession.");
+        tracker.ObserveRebounds(1.4, before);
+        tracker.ObserveClock(1.5, new(true, 23));
+        tracker.ObserveRebounds(1.5, after);
+        tracker.ObserveRebounds(1.7, after);
+        Check(tracker.RecentRebound(1.7) && tracker.ObserveControl(1.7, new(false,true), default),
+            "Rebound was lost behind the scoreboard on the camera turn.");
+        tracker.ObserveClock(2, new(false, 21));
+        Check(!tracker.RecentRebound(2) && !tracker.Mine, "Rebound carried across turnover.");
+        tracker.ObserveClock(3, new(true, 21));
+        for (int i = 0; i <= 10; i++)
+            tracker.ObserveControl(3 + i * .05, new(true,false), default);
+        Check(!tracker.ConfirmedControl, "A nameplate alone claimed possession.");
+        tracker.ObserveControl(3.6, default, Held);
+        tracker.ObserveControl(3.8, default, Held);
+        Check(tracker.ConfirmedControl, "Physical control needed a visible nameplate.");
+        tracker.ObserveControl(4, new(true,true), default);
+        Check(!tracker.OtherConfirmedNow(4), "Badges alone enabled A.");
+        tracker.ObserveControl(4.15, new(true,true), default);
+        Check(!tracker.OtherConfirmedNow(4.15), "Single-frame handler authorized A.");
+        tracker.ObserveControl(4.3, new(true,true), Passed);
+        Check(tracker.OtherConfirmedNow(4.3), "Repeated second handler did not register.");
+        tracker.ObserveControl(4.4, new(true,true,true), Passed);
+        Check(!tracker.OtherConfirmedNow(4.4), "Overlapping nameplates authorized A.");
+        tracker.ObserveControl(4.5, new(false,true), Passed);
+        Check(!tracker.OtherConfirmedNow(4.5), "A single unassigned badge authorized A.");
     }
 
     private static void ProtectCatch()
@@ -192,6 +387,12 @@ internal static class AutopilotChecks
         Check(tracker.CanCall(1.6), "A single wrist-color hit blocked a later confirmed pass.");
         tracker.ObserveBallInHand();
         Check(!tracker.TeammateHasBall(1.7), "Wrist catch left a stale call active.");
+        Check(!tracker.ObserveControl(1.7, default, Held) && !tracker.ObserveControl(1.95, new(true,true), Passed) &&
+            !tracker.ObserveControl(2.2, new(true,true), Passed) && !tracker.Mine,
+            "Brief wrist contact followed by a visible teammate latched a false catch.");
+        tracker.ObserveBallInHand();
+        Check(!tracker.ObserveControl(2.3, default, Held) && tracker.ObserveControl(2.6, default, Held),
+            "Sustained control did not confirm receipt.");
 
         foreach (bool hand in new[] { false, true })
         {
@@ -199,9 +400,9 @@ internal static class AutopilotChecks
             NbaAutopilotDecision Step(double t, bool mine = false, bool teammate = false) =>
                 planner.Decide(t, NbaAutopilotPhase.OurBall, mine && !hand, mine && hand ? 1 : 0,
                     22, new(1, 36), [], teammateHasBall: teammate);
-            Check(Step(0).PressCallForPass && !Step(.5).PressCallForPass, "Missing initial off-ball call.");
-            Check(!Step(1, teammate: true).PressCallForPass && Step(2, teammate: true).PressCallForPass &&
-                !Step(3, teammate: true).PressCallForPass, "Call cadence lost before catch.");
+            Check(!Step(0).PressCallForPass && !Step(.5).PressCallForPass, "Blind A while ownership was unknown.");
+            Check(Step(1, teammate: true).PressCallForPass && !Step(2, teammate: true).PressCallForPass &&
+                !Step(3).PressCallForPass, "A fired during a catch before OCR confirmed it.");
             Step(3.1, mine: true);
             planner.Decide(4, NbaAutopilotPhase.Unknown, false, 0, null, null, []);
             Check(!Step(5.2, teammate: true).PressCallForPass && !Step(7.4).PressCallForPass &&
@@ -250,6 +451,52 @@ internal static class AutopilotChecks
             crop == NbaAutopilotHudRead.Stats ? [new("PTS", .98, new(.2, .1, .1, .1))]
             : crop == NbaAutopilotHudRead.Banners ? [new("Post Fade Phenom", .95, new(.4, .1, .3, .1))] : []);
         Check(read.PostShot, "Post fade badge missing.");
+    }
+
+    private static void PaintedLane()
+    {
+        const int w = 1280, h = 720, stride = w * 4;
+        const double aspect = w / (double)h;
+        var frame = new byte[stride * h];
+        // Coordinates measured in the 11:20 Street Kings recording.
+        var rim = new NbaHoop(.486, .246, .018);
+        var foot = new VisionPoint(.544, .569);
+        var old = ProjectedCourt.From(rim, aspect)!.Value.OnFloor(foot.X, foot.Y);
+        Check(NbaMidRangeGoal.InRange(old), "Fixture no longer demonstrates the bias from a clipped rim.");
+        Check(NbaLaneLines.Measure(rim, frame, w, h, stride) == null, "Invented a free throw line.");
+        var hidden = NbaLaneLines.Occluded(rim, aspect, 1, foot)!.Value.OnFloor(foot.X, foot.Y);
+        Check(NbaMidRangeGoal.InKey(hidden), "Hidden stripe allowed an in-paint release.");
+        for (int y = 464; y < 467; y++)
+        for (int x = 448; x <= 795; x++)
+        {
+            if (x is > 600 and < 715) continue;
+            frame.AsSpan(y * stride + x * 4, 3).Fill(205);
+        }
+        var court = NbaLaneLines.Measure(rim, frame, w, h, stride);
+        Check(court != null, "Missed the line around a defender.");
+        var at = court!.Value.OnFloor(foot.X, foot.Y);
+        Check(NbaMidRangeGoal.InKey(at) && at.Out is > 8 and < 10, "Feet inside the key were projected above the line.");
+        var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.MidRange);
+        foreach (bool ball in new[] { false, true })
+        {
+            var exit = planner.Decide(ball ? 1.1 : 1, NbaAutopilotPhase.OurBall, ball, 0, 1, at, []);
+            Check(exit is { TriggerAutoGreen: false, Sprint: false, Move: null, StickX: > .8, StickY: 0 },
+                "Did not immediately clear the paint.");
+        }
+        var creation = new NbaShotCreation(new());
+        var brake = creation.Decide(2, NbaMidRangeGoal.Kind, new(3, 17), new(0, -14),
+            [], true, 1, 18, default, .6);
+        Check(brake.StickY < 0 && !brake.TriggerAutoGreen, "Coasted through the free throw line.");
+        Check(creation.Decide(3, NbaMidRangeGoal.Kind, new(3, 17), default,
+            [], true, 1, 18, default, .6).TriggerAutoGreen, "Blocked a settled open mid-range shot.");
+
+        var tracker = new NbaAutopilotGameTracker();
+        tracker.ObserveClock(5, new(true, 11));
+        tracker.ObserveClock(5.1, new(true, 11), violation: true);
+        tracker.ObserveClock(5.2, new(true, 11));
+        Check(tracker.Phase == NbaAutopilotPhase.Stopped, "Frozen offensive clock outlived the whistle.");
+        tracker.ObserveClock(6, new(true, 24));
+        Check(tracker.DefensiveReset, "Violation prevented defensive recovery on the inbound.");
     }
 
     private static void OffensiveRoutes()
@@ -318,6 +565,9 @@ internal static class AutopilotChecks
         Check(NbaLiveAutopilotSession.ToOutput("", Guard(2.1, DefensiveCue.CloseDribble)).TapButton == ControlId.X,
             "No steal tap on a confirmed close dribble.");
         Check(Guard(2.2, DefensiveCue.CloseDribble).Action != NbaAutopilotAction.Steal, "Repeated reach.");
+        Guard(2.5, DefensiveCue.RaisedBall);
+        Check(Guard(2.65, DefensiveCue.None).Action == NbaAutopilotAction.Defend, "Chased a single wrist flash.");
+        Guard(2.9, DefensiveCue.RaisedBall);
         Guard(3, DefensiveCue.RaisedBall);
         Check(Guard(3.15, DefensiveCue.None, 15) is { Action: NbaAutopilotAction.Rebound, StickY: > 0, Jump: false },
             "Did not approach the basket after a release.");
@@ -325,16 +575,31 @@ internal static class AutopilotChecks
         Check(NbaLiveAutopilotSession.ToOutput("", Guard(4, DefensiveCue.None)).TapButton == ControlId.Y,
             "No jump in range.");
         Check(!Guard(4.1, DefensiveCue.None).Jump, "Repeated rebound jump.");
+        Guard(4.9, DefensiveCue.RaisedBall);
         Guard(5, DefensiveCue.RaisedBall);
         Guard(5.2, DefensiveCue.None);
         Guard(5.3, DefensiveCue.Held);
         Check(!Guard(5.9, DefensiveCue.None).Jump, "Jump after a catch.");
+        Guard(5.95, DefensiveCue.RaisedBall);
         Guard(6, DefensiveCue.RaisedBall);
         Guard(6.2, DefensiveCue.None);
         Guard(6.3, DefensiveCue.None, clock: 24);
         Check(!Guard(6.9, DefensiveCue.None).Jump, "Jump across a possession reset.");
+        Check(Guard(8, DefensiveCue.Flight, 16) is { Action: NbaAutopilotAction.Rebound, Sprint: true, Jump: false },
+            "Failed to close on an airborne shot.");
+        Check(Guard(8.2, DefensiveCue.None, 5) is { Clamp: true, Jump: false }, "Lost box out behind the backboard.");
+        Check(Guard(8.3, DefensiveCue.AtRim).Jump && !Guard(8.4, DefensiveCue.AtRim).Jump &&
+            Guard(8.5, DefensiveCue.Carom, 5, 24) is { Action: NbaAutopilotAction.Rebound, Jump: false },
+            "Expected one jump through the clock reset.");
+        Check(Guard(10, DefensiveCue.AtRim, 15) is { Jump: false, Sprint: true } &&
+            !Guard(10.3, DefensiveCue.Carom, 6, 24).Jump, "Jumped late after a distant shot.");
+        Check(new NbaDefensiveActions(true, false, sitPaint: true)
+            .Decide(1, new(0, 3), new("Paint", Tracked: true), DefensiveCue.None) is { Clamp: true, HandsUp: true },
+            "Missing paint stance with no assignment.");
         var off = new NbaDefensiveActions(false, false);
         VisionMovementDecision track = new("Tracking", 0, 0, true);
+        Check(off.Decide(0, new(0, 5), track, DefensiveCue.AtRim).Action == NbaAutopilotAction.Defend,
+            "Rebounded with the setting disabled.");
         off.Decide(0, new(0, 5), track, DefensiveCue.CloseDribble);
         Check(off.Decide(.1, new(0, 5), track, DefensiveCue.CloseDribble).Action == NbaAutopilotAction.Defend, "Steals off.");
         off.Decide(.2, new(0, 5), track, DefensiveCue.RaisedBall);
@@ -710,6 +975,7 @@ internal static class AutopilotChecks
             {
                 ResolveMovement = id => id == "nba2k27-lockdown-defender" ? Lockdown : null
             });
+            Check(!plugin.ExportAutopilotState().GetProperty("autoStartKingOfCourt").GetBoolean(), "King of Court must be opt-in.");
             var updated = plugin.UpdateAutopilotSettings(System.Text.Json.JsonSerializer.SerializeToElement(new
             {
                 midRangeTarget = 300,
@@ -718,6 +984,7 @@ internal static class AutopilotChecks
                 threePointDone = 12,
                 defenseMode = "ballHandler",
                 autoRematch = false,
+                autoStartKingOfCourt = true,
                 dontPass = false, rebound = false, attemptSteals = true,
             }));
             Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && !updated.TryGetProperty("defenseMode", out _) && !updated.TryGetProperty("rebound", out _),
@@ -727,6 +994,7 @@ internal static class AutopilotChecks
                 movementSettings = new { defenseMode = "ballHandler", rebound = false, attemptSteals = true }
             }));
             var behavior = delegated.ExportStatus();
+            Check(behavior.GetProperty("autoStartKingOfCourt").GetBoolean(), "Session lost King of Court preference.");
             Check(!behavior.GetProperty("dontPass").GetBoolean() && !behavior.GetProperty("rebound").GetBoolean()
                 && behavior.GetProperty("attemptSteals").GetBoolean(), "Lost gameplay switches.");
             Check(delegated.ExportStatus().GetProperty("defenseMode").GetString() == "ballHandler", "Lost strategy.");
@@ -734,6 +1002,7 @@ internal static class AutopilotChecks
             Check(resetMid.GetProperty("midRangeDone").GetInt32() == 0 && resetMid.GetProperty("threePointDone").GetInt32() == 12,
                 $"Reset midRange failed: {resetMid}");
             var exported = plugin.ExportAutopilotState();
+            Check(exported.GetProperty("autoStartKingOfCourt").GetBoolean(), "Reset erased King of Court preference.");
             Check(exported.GetProperty("threePointTarget").GetInt32() == 400 && !exported.GetProperty("autoRematch").GetBoolean(),
                 $"Exported plugin state mismatch: {exported}");
         }

@@ -195,6 +195,7 @@ internal sealed class NbaAutopilotPlanner
     private double _lastPassCall = double.NegativeInfinity;
     private double _possibleCatchUntil = double.NegativeInfinity;
     internal int ReturnCalls { get; private set; }
+    internal bool CallDue(double seconds) => seconds - _lastPassCall + 1e-6 >= _callForPassIntervalSeconds;
 
     internal bool AutoRematch { get; set; }
     internal bool PassCallsBlockedByCatch => _dontPass && _received;
@@ -210,7 +211,7 @@ internal sealed class NbaAutopilotPlanner
         bool attemptSteals = false,
         string shotSelection = ShotSelection.Sequential,
         ShotCreationSettings? options = null,
-        double callForPassIntervalSeconds = 2, bool smartLt = true, bool handsUp = true)
+        double callForPassIntervalSeconds = 2, bool smartLt = true, bool handsUp = true, bool sitPaint = false)
     {
         _selection = ShotSelection.Validate(shotSelection);
         _creation = new(options ?? new());
@@ -223,7 +224,7 @@ internal sealed class NbaAutopilotPlanner
         AutoRematch = autoRematch;
         _dontPass = dontPass;
         _callForPassIntervalSeconds = Math.Clamp(callForPassIntervalSeconds, .5, 10);
-        _defense = new(rebound, attemptSteals, smartLt, handsUp);
+        _defense = new(rebound, attemptSteals, smartLt, handsUp, sitPaint);
     }
 
     internal int MidRangeDone => _goals.Progress(NbaMidRangeGoal.Kind);
@@ -277,7 +278,8 @@ internal sealed class NbaAutopilotPlanner
         DefensiveCue cue = DefensiveCue.None,
         NbaMoveFeedback moves = default,
         double projectionError = .6,
-        bool inboundWindow = false, bool teammateHasBall = false, bool outOfBounds = false, bool defensiveReset = false, bool ballNearHands = false, HandlerRead handler = default, CourtPoint? passer = null)
+        bool inboundWindow = false, bool teammateHasBall = false, bool outOfBounds = false, bool defensiveReset = false, bool ballNearHands = false, HandlerRead handler = default, CourtPoint? passer = null,
+        bool deepView = false, bool frontView = false)
     {
         if (AllGoalsFinished) return new(NbaAutopilotAction.Wait, "", "Selected shooting goals completed.");
         if (!double.IsFinite(ballHandSignal)) ballHandSignal = 0;
@@ -288,7 +290,9 @@ internal sealed class NbaAutopilotPlanner
             _creation.Reset();
             _motion.Clear();
         }
-        if (phase != NbaAutopilotPhase.TheirBall || clock is not (> 0 and < 24) || inbound)
+        bool carom = phase == NbaAutopilotPhase.TheirBall && clock == 24 && cue == DefensiveCue.Carom &&
+            !defensiveReset && !inbound && !inboundWindow;
+        if (phase != NbaAutopilotPhase.TheirBall || (!carom && clock is not (> 0 and < 24)) || inbound)
             _defense.Reset();
         if (phase != NbaAutopilotPhase.OurBall || clock is null or <= 0 or 24)
             _lastPossession = double.NegativeInfinity;
@@ -297,7 +301,7 @@ internal sealed class NbaAutopilotPlanner
         bool hasBall = hudMine || ballHandSignal != 0 || seconds - _lastPossession is >= 0 and <= .45;
         // A is also a pass. A lost wrist or a misread name must never authorize
         // another call after a catch. This latch does not authorize a shot.
-        bool defense = !outOfBounds && (defensiveReset ||
+        bool defense = !outOfBounds && (defensiveReset || carom ||
             (phase == NbaAutopilotPhase.TheirBall && clock is > 0 and < 24));
         if (defense && !_onDefense)
             _recoverUntil = defensiveReset || _wasOnOffense || _inboundSent ? seconds + 1.5 : 0;
@@ -317,7 +321,10 @@ internal sealed class NbaAutopilotPlanner
             if (ballNearHands) _possibleCatchUntil = seconds + .25;
         }
         var choice = PlanMovement(seconds, phase, hasBall, ballHandSignal, clock, me, others,
-            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer);
+            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView);
+        if (me is { } position && phase == NbaAutopilotPhase.OurBall && !outOfBounds &&
+            choice.Action is NbaAutopilotAction.BringUp or NbaAutopilotAction.MoveToSpot or NbaAutopilotAction.GetOpen)
+            choice = StayInBounds(choice, position);
 
         // Queue both presses with the sprint. Studio releases only A between
         // them, independent of how long the next pose takes.
@@ -333,17 +340,14 @@ internal sealed class NbaAutopilotPlanner
             return choice;
 
         // Keep the second edge queued across fresh poses during the A-up gap.
+        if (seconds < _possibleCatchUntil) return choice;
         if (choice.Action == NbaAutopilotAction.BringUp && seconds - _lastInboundPass is >= 0 and <= .21)
             return choice with { RepeatTap = true };
-        // A runs alongside steering. An occluded marker or a blocked lane can
-        // change the route, but cannot consume the off-ball call deadline.
-        bool live = phase == NbaAutopilotPhase.OurBall && (clock is > 0 and < 24 ||
-            (clock == 24 && seconds < _returnUntil && _dontPass));
-        if (!live || outOfBounds || seconds < _possibleCatchUntil ||
-            seconds - _lastPassCall + 1e-6 < _callForPassIntervalSeconds)
-            return choice;
-        if (!_dontPass && (!teammateHasBall ||
-            choice.Action is not (NbaAutopilotAction.BringUp or NbaAutopilotAction.GetOpen) ||
+        // A also passes the ball. Unknown ownership never authorizes a tap.
+        // Keep the deadline pending through a blocked lane or missing label.
+        bool live = phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24;
+        if (!live || outOfBounds || !teammateHasBall || !CallDue(seconds)) return choice;
+        if (!_dontPass && (choice.Action is not (NbaAutopilotAction.BringUp or NbaAutopilotAction.GetOpen) ||
             (passer is { } from && (me is not { } at || !NbaPassingLane.Open(from, at, others)))))
             return choice;
 
@@ -352,10 +356,25 @@ internal sealed class NbaAutopilotPlanner
         return choice with { PressCallForPass = true, Reason = $"Calling for the ball. {choice.Reason}" };
     }
 
+    private static NbaAutopilotDecision StayInBounds(NbaAutopilotDecision choice, CourtPoint position)
+    {
+        // Brake before a baseline or sideline, including while the return
+        // timer is running. Preserve the component parallel to the boundary.
+        double x = choice.StickX, y = choice.StickY;
+        double sideRoom = 25 - Math.Abs(position.Across);
+        if (sideRoom < 3 && x * position.Across > 0)
+            x *= Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
+        if (sideRoom < .75) x = -Math.Sign(position.Across) * .45;
+        if (position.Out < 3 && y > 0) y *= Math.Clamp(position.Out / 3, 0, 1);
+        if (position.Out < -1) y = Math.Min(-.45, y);
+        if (position.Out > 86 && y < 0) y = 0;
+        return choice with { StickX = x, StickY = y, Sprint = choice.Sprint && position.Out > 25 && sideRoom >= 1.5 };
+    }
+
     private NbaAutopilotDecision PlanMovement(double seconds, NbaAutopilotPhase phase, bool hasBall,
         double ballHandSignal, int? clock, CourtPoint? me, IReadOnlyList<CourtPoint> others,
         bool rematchPromptVisible, bool inbound, VisionMovementDecision? movement, DefensiveCue cue,
-        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer)
+        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer, bool deepView, bool frontView)
     {
         if (rematchPromptVisible && AutoRematch && phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.AdvanceMenu, "", "Advancing past post-game menu.", PressAdvanceMenu: true);
@@ -415,6 +434,8 @@ internal sealed class NbaAutopilotPlanner
         }
 
         // Ignore a single bad projection of the near hoop during the cut.
+        if (liveOffense && clock < 24 && (me is { Out: < 20 } || (me is null && frontView)))
+            _returnUntil = _backcourtUntil = 0;
         if (seconds < _returnUntil && liveOffense && clock < 24 && me is { Out: >= 0 and <= 30 })
         {
             if (double.IsNaN(_frontcourtSince)) _frontcourtSince = seconds;
@@ -472,12 +493,33 @@ internal sealed class NbaAutopilotPlanner
 
         if (me is not { } player || !double.IsFinite(player.Length))
         {
+            // From the baseline the scoreboard covers the player completely.
+            // A current distant hoop and live attack clock independently show
+            // that running forward is safe, even after a missed inbound.
+            if (deepView && liveOffense && clock < 24)
+                return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Leaving the baseline under the scoreboard.",
+                    StickY: 1, Sprint: true);
             if (clock is > 0 and < 24 && seconds < _backcourtUntil)
                 return new(NbaAutopilotAction.BringUp, ActiveGoalKind(), "Reacquiring in the backcourt.",
                     StickY: 1, Sprint: true);
             return new(NbaAutopilotAction.Wait, "", "Your player is not visible.");
         }
         _backcourtUntil = 0;
+        // Clear the lane before settling, coasting, calling a move or shooting.
+        // Do this even on the first frame after reacquiring the controlled player.
+        if (NbaMidRangeGoal.InKey(player, Math.Max(1, projectionError)))
+        {
+            _creation.Reset();
+            _motion.Clear();
+            bool side = NbaMidRangeGoal.HalfLane - Math.Abs(player.Across) < NbaMidRangeGoal.FreeThrow - player.Out;
+            int direction = player.Across < 0 ? -1 : 1;
+            bool mid = ActiveGoalKind() == NbaMidRangeGoal.Kind;
+            CourtPoint exit = side
+                ? new(direction * (mid ? 12 : 23.5), Math.Max(0, player.Out))
+                : new(player.Across, mid ? 18 : 26);
+            return new(hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen,
+                ActiveGoalKind(), "Clearing the paint.", side ? direction : 0, side ? 0 : -1, Target: exit);
+        }
         if (!attacking)
             return new(NbaAutopilotAction.Wait, "", "Waiting for the camera to settle.");
         if (player.Out > 30)

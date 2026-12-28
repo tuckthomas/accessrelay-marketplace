@@ -40,6 +40,12 @@ internal static class MeterShellChecks
             if (Fit(detector, side, 110, 50, 171, 12, 0, 230, .12, .12, paleFloor: true) is not { } pale ||
                 Math.Abs(pale.Foot - 221) > 2 || Math.Abs(pale.Progress - first.Progress) > .01)
                 throw new Exception("The fixed meter lost the foot over a pale court line.");
+            // A bright shoulder above one isolated row at the foot hid a continuous rising strip.
+            var shoulder = Fit(detector, side, 110, 50, 171, 12, 0, 233, .12, 0, shoulderLuma: 160);
+            if (shoulder is not { } recovered || Math.Abs(recovered.Progress - first.Progress) > .01)
+                throw new Exception($"A bright rail near the foot hid the connected strip on side {side}.");
+            if (Fit(detector, side, 110, 50, 171, 12, 0, 235, .12, 0, shoulderLuma: 170) is not null)
+                throw new Exception("An obscured lower rim was treated as a verified foot.");
             foreach (double cap in new[] { 0d, 10d })
             {
                 Fit(detector, side, 110, 50, 171, cap, 2, 240, .12, 0, .622);
@@ -110,7 +116,7 @@ internal static class MeterShellChecks
 
     private static NbaMeterDetector.Shell? Fit(NbaMeterDetector detector, int side, double cx, double top,
         double h, double green, double shift, int ms, double tick, double floorHalfWidth, double? verifyGap = null,
-        bool paleFloor = false, bool tintedTip = false)
+        bool paleFloor = false, bool tintedTip = false, byte? shoulderLuma = null)
     {
         double scale = h / 171;
         int w = (int)Math.Round(W * scale), height = (int)Math.Round(H * scale);
@@ -133,6 +139,8 @@ internal static class MeterShellChecks
             {
                 shade = off >= .054 || t < .009 ? (byte)141 : (byte)105;
                 if (t >= (verifyGap ?? .622) && off < .026) shade = 183;
+                if (shoulderLuma is { } shoulder && t is > .968 and < .995 && length > radius && off is > .032 and < .055)
+                    shade = shoulder;
                 if (Math.Abs(t - tick) < .012) shade = 186;
             }
             pixels[i] = pixels[i + 1] = pixels[i + 2] = shade;

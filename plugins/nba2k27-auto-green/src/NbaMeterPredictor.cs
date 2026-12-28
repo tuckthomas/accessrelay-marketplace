@@ -66,6 +66,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     private const double IdentityGraceMs = 70;
     private const double MinimumVelocityWindowMs = 58;
     private const double MaximumForecastTauMs = 550;
+    private const double EarlyHorizonMs = 175;
     private bool UseSweepTemplates => configuration.TargetProgress <= .85;
     private double MissedTargetProgress => Math.Min(configuration.TargetProgress, .82);
     private bool _held, _forecasted, _awaitingStrokeConfirmation, _strokeAnchored;
@@ -522,11 +523,17 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         double span = Recent[^1].Time - Recent[0].Time;
         bool canFitVelocity = _count >= 4 && span >= MinimumVelocityWindowMs;
         if (_count < 4 || (!canFitVelocity && sweep is null)) return Observation("Measuring the meter's fill velocity.", meter);
-        bool unscheduled = !_forecasted && Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
+        bool beforeStroke = Action.Kind == VisionActionKind.RightStickStroke && context.StrokeAnchorTimestamp == 0;
+        bool unscheduled = !_forecasted && beforeStroke;
         var forecast = canFitVelocity ? NbaMeterForecast.Predict(Recent, RecentCount, configuration.TargetProgress,
             _curvedMeter ? meter.TravelPx : meter.Height, _curvedMeter) : null;
-        if (unscheduled && !UseSweepTemplates && _curvedMeter && meter.MeasuredFill && measuredRise &&
-            forecast is { Tau: > 0 and <= MaximumForecastTauMs } && forecast.Uncertainty > settings.MaximumUncertaintyMs)
+        // Scheduled strokes still need a fresh forecast at motion start. On a
+        // continuous rise, retry a noisy short fit against the longer measured
+        // history. ExtendRise requires both estimates to agree within uncertainty.
+        double fitLimit = _forecasted && forecast is { Tau: > EarlyHorizonMs }
+            ? Math.Min(settings.MaximumUncertaintyMs, NbaMeterForecast.EarlyLimitMs) : settings.MaximumUncertaintyMs;
+        if (beforeStroke && (unscheduled || adjacent) && !UseSweepTemplates && _curvedMeter && measuredRise &&
+            forecast is { Tau: > 0 and <= MaximumForecastTauMs } && forecast.Uncertainty > fitLimit)
             forecast = NbaMeterForecast.ExtendRise(_history.AsSpan(0, _count), forecast, configuration.TargetProgress, meter.TravelPx);
         if (UseSweepTemplates && sweep is { Tau: >=0 } && (forecast is null || sweep.Uncertainty < forecast.Uncertainty)) forecast=sweep;
         double velocity = forecast?.Velocity ?? 0;
@@ -573,7 +580,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                     - settings.MaximumLatenessMs);
         }
         double effectiveMaxUncertainty = settings.MaximumUncertaintyMs;
-        if (tau > 175)
+        if (tau > EarlyHorizonMs)
         {
             // The stroke must start before either the corrected live deadline
             // or a reserved backup. The latter already includes its correction.

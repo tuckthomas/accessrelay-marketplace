@@ -73,8 +73,9 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         }
         double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
         var (rim, marker, recent) = _tracking.Observe(seconds, frame, w, h, stride);
-        var projection = rim is { } basket ? ProjectedCourt.From(basket, w / (double)h, DistanceScale) : null;
-        var visible = projection is { } floor ? CourtBoundary.Measure(floor, frame, w, h, stride).Filter(scene, marker) : scene;
+        var projection = rim is { } basket ? StreetLane.Measure(basket, frame, w, h, stride)
+            ?? ProjectedCourt.From(basket, w / (double)h, DistanceScale) : null;
+        var visible = projection is { } floor ? CourtBoundary.Measure(floor, frame, w, h, stride).Filter(scene, marker) : CourtBoundary.SubjectOnly(scene, marker);
         var people = visible.Sample.People;
         CourtPoint? me = null, handler = null;
         if (_starting)
@@ -120,11 +121,14 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             }
             // Keep observing the opponent even when our own marker is covered.
             _assigned = _arrows.Observe(seconds, visible, frame, stride, court, foot, myPose);
-            if (onBall && _assigned == null && seconds - _assignedAt > 1.25)
+            if (_options.SitPaint || (onBall && _assigned == null && seconds - _assignedAt > 1.25))
                 foreach (var p in people)
                 {
-                    if (p.Confidence < .35 || ReferenceEquals(p, myPose) || _ball.Detect(scene, p) == 0) continue;
-                    handler = court.OnFloor(p.Bounds.Left + p.Bounds.Width * .5, p.Bounds.Top + p.Bounds.Height);
+                    if (p.Confidence < .35 || ReferenceEquals(p, myPose)) continue;
+                    var atFoot = court.OnFloor(p.Bounds.Left + p.Bounds.Width * .5, p.Bounds.Top + p.Bounds.Height);
+                    if (_options.SitPaint && !InLane(atFoot)) continue;
+                    if (_ball.Detect(scene, p) == 0 && StreetBall.Wrist(frame, w, h, stride, p) == 0) continue;
+                    handler = atFoot;
                     break;
                 }
         }
@@ -145,7 +149,8 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         {
             Sprint = movement.Sprint || (me is { Out: > 42 } && movement.Y > .5),
             Subjects = projection.HasValue ? people : [],
-            Target = _assigned is { } target ? new VisionPoint(target.Across, target.Out) : null
+            Target = _options.SitPaint ? movement.Target :
+                _assigned is { } target ? new VisionPoint(target.Across, target.Out) : null
         };
     }
 
@@ -174,12 +179,17 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             _last = current;
             _seen = seconds;
         }
+        if (_options.SitPaint)
+            return position is { } here ? Paint(here, handler, coasting ? null : assignment)
+                : new("Waiting for the player in the paint.");
         double lead = _options.Prediction / 1000;
+        double drive = 0;
         if (matchup is { } opponent)
         {
             // The arrow tracker already advances a hidden matchup. Feeding its
             // guesses back as measurements invents speed through screens.
             var track = coasting ? new NbaBody(opponent, default, 0) : _opponentMotion.Observe(seconds, opponent);
+            drive = Math.Clamp(-track.Velocity.Dot(opponent.Unit()) * track.Certainty, 0, 18);
             var next = opponent + track.Velocity * (lead * track.Certainty);
             PredictedOpponent = new(Math.Clamp(next.Across, -25, 25), Math.Clamp(next.Out, -5.25, 89));
         }
@@ -187,9 +197,26 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             return new("Defense: player temporarily hidden.");
         if (PredictedOpponent is { } expected)
         {
+            // Meet a cutter on the basket side. Running out to the three-point
+            // line while a wing is sprinting inward leaves no time to turn.
             var target = GuardPoint(player, expected, _options.Distance);
+            if (drive > 3 && lead > 0)
+            {
+                double room = Math.Max(0, (expected - player).Length - 3);
+                double intercept = Math.Min(room, drive * Math.Min(lead * 2, room / 22));
+                target = target.Unit() * Math.Max(0, target.Length - Math.Min(target.Length * .65, intercept));
+            }
+            // Avoid chasing a predicted foot behind the baseline during contact.
+            if (target.Out < -1.5) target = new(target.Across, -1.5);
             var error = target - player;
-            double closing = Math.Max(0, _velocity.Dot(error.Unit()));
+            // Brake the sideways component independently. A dot product alone
+            // misses a defender carrying full speed across the driving lane.
+            var axis = error.Unit();
+            double along = _velocity.Dot(axis);
+            var slide = _velocity - axis * along;
+            if (position.HasValue && error.Length > .45 && slide.Length > 2)
+                error -= slide * Math.Min(lead + slide.Length / 80, .32);
+            double closing = Math.Max(0, along);
             double remaining = error.Length - closing * lead - closing * closing / 64;
             double strength = Math.Clamp((remaining - .45) / 5.5, 0, !position.HasValue ? .4 : coasting ? .55 : 1);
             var correction = error.Unit() * (strength * (remaining > 9 ? 1 : _options.Aggression / 100));
@@ -199,8 +226,9 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             _correction = correction;
             string status = assignment.HasValue ? "Guarding the arrow assignment between the opponent and the hoop."
                 : "Assignment unavailable. Guarding the ball handler.";
+            bool beaten = player.Length > expected.Length && correction.Dot(player.Unit()) < -.35;
             return new VisionMovementDecision(status, correction.Across, -correction.Out, true)
-                { Sprint = !coasting && position.HasValue && remaining > 9 && correction.Out < -.25 };
+                { Sprint = !coasting && position.HasValue && remaining > 9 && (correction.Out < -.25 || beaten) };
         }
         _correction = default;
         if (retaining && player.Out <= 30)
@@ -208,6 +236,10 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             if (player.Length < 7 || !position.HasValue)
                 return new("Holding coverage at the rim.", Tracked: true);
             var lane = GuardPoint(player, _lastAssignment!.Value, _options.Distance);
+            // A vanished corner arrow often means the matchup is cutting
+            // behind us. Leave room to defend the baseline, even after contact.
+            if (lane.Length > 14 && Math.Abs(lane.Across) > 13)
+                lane -= lane.Unit() * Math.Min(5, (seconds - _assignedAt) * 7);
             var delta = lane - player;
             var guard = delta.Unit() * Math.Clamp((delta.Length - 1.5) / 9, 0, .38);
             return new("Holding the assigned lane while the arrows are hidden.", guard.Across, -guard.Out, true);
@@ -217,6 +249,42 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         var path = new CourtPoint(0, Math.Clamp(player.Out, 0, 6)) - player;
         var stick = path.Unit() * Math.Min(1, path.Length / 6);
         return new("Assignment unavailable. Protecting the paint.", stick.Across, -stick.Out, true);
+    }
+
+    private static bool InLane(CourtPoint at) =>
+        Math.Abs(at.Across) <= 9 && at.Out is >= -3 and <= 14 && at.Length <= 14;
+
+    // A deep drop is an explicit strategy, even with a visible assignment.
+    // Meet a drive on its path to the rim without following a kick-out.
+    internal static CourtPoint PaintTarget(CourtPoint? threat)
+    {
+        if (threat is not { } drive || !InLane(drive)) return new(0, 3);
+        var point = drive.Unit() * Math.Clamp(drive.Length - 2, 0, 4.5);
+        return new(Math.Clamp(point.Across, -3.5, 3.5), Math.Max(0, point.Out));
+    }
+
+    private VisionMovementDecision Paint(CourtPoint player, CourtPoint? handler, CourtPoint? assignment)
+    {
+        var drive = handler is { } ball && InLane(ball) ? handler :
+            assignment is { } opponent && InLane(opponent) ? assignment : null;
+        var target = PaintTarget(drive);
+        var offset = target - player;
+        // Start braking before crossing the restricted area. Always send a
+        // neutral stick once set so no old slide carries through the basket.
+        double coast = Math.Max(0, _velocity.Dot(offset.Unit()));
+        double remaining = offset.Length - coast * (_options.Prediction / 1000) - coast * coast / 70;
+        double power = Math.Clamp((remaining - .95) / 5, 0, 1);
+        var stick = offset.Unit() * (power * (remaining > 9 ? 1 : _options.Aggression / 100));
+        if (stick.Length > .1 && stick.Dot(_correction) > 0 && stick.Length > _correction.Length && remaining <= 9)
+            stick += (_correction - stick) * (_options.Smoothing / 100);
+        _correction = stick;
+        string status = remaining > 9 ? "Returning to the paint." :
+            drive.HasValue ? "Contesting a drive at the rim." : "Holding the paint.";
+        return new VisionMovementDecision(status, stick.Across, -stick.Out, true)
+        {
+            Sprint = remaining > 9,
+            Target = drive is { } inside ? new(inside.Across, inside.Out) : null
+        };
     }
 
     internal static CourtPoint GuardPoint(CourtPoint player, CourtPoint matchup, double cushion = 5)

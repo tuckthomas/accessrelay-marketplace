@@ -76,6 +76,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         midRangeTarget = state.MidRangeTarget,
         threePointTarget = state.ThreePointTarget,
         autoRematch = state.AutoRematch,
+        autoStartKingOfCourt = state.AutoStartKingOfCourt,
         dontPass = state.DontPass,
         callForPassIntervalSeconds = state.CallForPassIntervalSeconds,
     }, JsonSerializerOptions.Web);
@@ -93,6 +94,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             Flag("autoRematch", current.AutoRematch), Flag("dontPass", current.DontPass),
             current.Rebound, current.AttemptSteals)
         {
+            AutoStartKingOfCourt = Flag("autoStartKingOfCourt", current.AutoStartKingOfCourt),
             CallForPassIntervalSeconds = settings.TryGetProperty("callForPassIntervalSeconds", out var interval)
                 && interval.ValueKind == JsonValueKind.Number && interval.TryGetDouble(out var seconds) && double.IsFinite(seconds)
                 ? Math.Clamp(seconds, .5, 10) : current.CallForPassIntervalSeconds,

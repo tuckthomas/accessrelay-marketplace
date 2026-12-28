@@ -11,16 +11,24 @@ the camera and matchup before relying on it.
    pose.onnx from an installed model provider or CaptureModels/nba2k27-automatic-v1.
 2. Choose an unassigned hold control, distance in feet, aggression, prediction time
    and movement smoothing. Settings persist locally. Enabling never persists.
-3. Enable Lockdown Defender. Release the control first, then hold it near your
-   matchup. In street clothes the nearest player may be a teammate.
+3. For modes without defensive three seconds, such as Street Kings, turn on
+   **Sit Paint** to stay near the basket. Leave it off for normal matchup defense.
+   Enable Lockdown Defender, release the control, then hold it to guard.
 4. Release to stop, or move the left stick beyond 15% to take over. Release and
    hold again to reacquire. Disable Lockdown Defender to stop all its movement
    while leaving the shot feature alone. F9 stops everything.
 
+**Sit Paint** works during a manual hold and in Autopilot. The defender returns
+to a spot three feet in front of the rim, stays home on perimeter assignments
+and steps toward a drive on the basket side. Distance and fallback coverage
+apply to normal matchup defense. Leave **Rebound** enabled for Autopilot to
+box out and jump. During a manual hold the player controls the jump.
+
 Studio runs one pose worker. During a hold it schedules a whole-frame sample at
 most every 80 ms when no higher-priority shot request is pending.
 The tracker reads the same poses and a matching full-resolution frame for the rim
-and stamina bar. It stops issuing movement if either player or marker disappears.
+and stamina bar. Sit Paint needs the player's position and the basket even
+when a matchup is hidden.
 The host rejects movement older than 200 ms and ignores late results after release.
 The add-on does not include its own pose model. Offline reports can still be reviewed
 without a model. Select a report under Defensive replay.

@@ -54,6 +54,7 @@ internal static class MeterForecastChecks
         CheckPhysicalRim();
         CheckOrganicMotionSettings();
         CheckSourcePtsAndEarlyLeadThreshold();
+        CheckScheduledRise();
         CheckBackupDeadlines();
         var linear = Enumerable.Range(0, 8).Select(i => (Time: 100d + i * 20, Progress: .1 + i * .04)).ToArray();
         var near = NbaMeterForecast.Predict(linear, 8, .5, 160, curved: false)!;
@@ -439,6 +440,41 @@ internal static class MeterForecastChecks
         history.Reset();
         if (history.CompletedSweeps != 0 || RunHold(.002))
             throw new Exception("A new source inherited previous meter timing.");
+    }
+
+    private static void CheckScheduledRise()
+    {
+        // Theater moving shot. The eight-frame fit stopped qualifying after 200 ms.
+        // With the stroke due at about 310 ms, the last forecast would be over 80 ms old.
+        (int Ms, double Fill)[] samples = [
+            (0,.037001), (17,.053480), (33,.069733), (50,.092427), (67,.115242), (83,.137055),
+            (100,.161763), (117,.187718), (133,.214900), (150,.240782), (167,.270358), (183,.301833),
+            (200,.337254), (217,.361935), (233,.392890), (250,.432322), (267,.472424), (284,.505167)];
+        var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Scheduled rise", 76, 99, "Base", "A", "B", true, "Push");
+        var config = new NbaMeterSettings { Activation = "tap", Trigger = "largeRight", TargetProgress = 1 };
+        var settings = VisionSettings.Default with { MaximumUncertaintyMs = 12, MaximumFrameAgeMs = 80 };
+        var detector = new SequenceDetector { Height = new NbaMeterGeometry(171, 21).RibbonHeight };
+        using var predictor = new NbaMeterPredictor(profile, config, settings, detector);
+        var pixels = new byte[64 * 64 * 4];
+        long press = Stopwatch.Frequency;
+        bool scheduled = false, refreshed = false;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            var (ms, fill) = samples[i];
+            detector.Progress = fill;
+            long ticks = press + (596 + ms) * Stopwatch.Frequency / 1000;
+            var observation = predictor.Observe(pixels, 64, 64, 256, i + 1, 1, ticks,
+                new(default(ControllerState), ticks, 1, 1, press, true)
+                { HeldPaddles = PaddleButtons.LargeRight, MinimumStrokeLeadMs = 160, SourcePtsNs = ms * 1_000_000L });
+            if (observation.InvalidateAttempt || observation.ContinueCommittedAction)
+                throw new Exception("Continuous fill cancelled or tried to finish an unstarted stroke.");
+            if (observation.TimeToTargetMs is not { } tau) continue;
+            if (ms <= 200) scheduled = true;
+            if (ms >= 250 && observation.UncertaintyMs <= 8.5 && tau >= 160 && Math.Abs(ms + tau - 478) <= 10)
+                refreshed = true;
+        }
+        if (!scheduled || !refreshed)
+            throw new Exception("A scheduled stroke lost fresh timing despite a consistent measured rise.");
     }
 
     private static void CheckBackupDeadlines()

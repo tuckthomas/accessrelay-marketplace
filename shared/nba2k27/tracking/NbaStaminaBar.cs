@@ -57,6 +57,21 @@ internal static class NbaStaminaBar
                 }
                 if (above > 1 || below > 1) continue;
 
+                // The floor logo can contain both fill colors. The thin dark
+                // lower edge of the gauge also has to run under the gold.
+                bool edge = false;
+                for (int row = y + 1; row <= y + offset && !edge; row++)
+                {
+                    int dark = 0;
+                    for (int k = 1; k <= 7; k++)
+                    {
+                        int at = row * stride + (from + length * k / 8) * 4;
+                        if (bgra[at] + bgra[at + 1] + bgra[at + 2] < 360) dark++;
+                    }
+                    edge = dark >= 5;
+                }
+                if (!edge) continue;
+
                 // The cap can disappear under a runner or be only one pixel high in a wide shot.
                 // In the defensive fallback require the adjacent black and white nameplate badge.
                 if (useNameplate)

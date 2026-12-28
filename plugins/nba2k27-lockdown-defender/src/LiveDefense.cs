@@ -5,7 +5,8 @@ using AccessRelayStudio.Core;
 namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal sealed record DefenseOptions(double Distance = 5, double Aggression = 85, double Prediction = 200, double Smoothing = 30,
-    bool SmartLt = true, bool HandsUp = true, bool Rebound = true, bool AttemptSteals = false, string DefenseMode = "sagZone")
+    bool SmartLt = true, bool HandsUp = true, bool Rebound = true, bool AttemptSteals = false, string DefenseMode = "sagZone",
+    bool SitPaint = false)
 {
     internal static DefenseOptions Read(JsonElement value)
     {
@@ -20,6 +21,7 @@ internal sealed record DefenseOptions(double Distance = 5, double Aggression = 8
 internal sealed class LiveDefense : IVisionMovementTracker
 {
     private readonly DefenseOptions _options;
+    private readonly CoordinatedDefense? _paint;
     private readonly NbaLockdownDefender _defender = new();
     private readonly DefensiveTracking _tracking = new();
     private readonly DefensiveStance _stance = new();
@@ -30,6 +32,7 @@ internal sealed class LiveDefense : IVisionMovementTracker
     internal LiveDefense(DefenseOptions options)
     {
         _options = options;
+        if (options.SitPaint) _paint = new(false, options);
         _defender.Toggle();
     }
 
@@ -43,9 +46,23 @@ internal sealed class LiveDefense : IVisionMovementTracker
         _last = now;
         if (w < 640 || h < 360 || stride < w * 4 || frame.Length < (long)stride * h || scene.Region.Width < .99 || scene.Region.Height < .99)
             return Lose("Waiting for a full court view.");
+        if (_paint != null)
+        {
+            var move = _paint.Analyze(scene, frame, stride);
+            if (!move.Tracked || _paint.WorldPosition is not { } at) return Lose(move.Status);
+            _tracked = true;
+            double speed = Math.Sqrt(move.X * move.X + move.Y * move.Y);
+            double distance = new CourtPoint(at.X, at.Y).Length;
+            bool plant = _options.SmartLt && _stance.Update(now / (double)Stopwatch.Frequency, distance, speed, move.Sprint);
+            return move with
+            {
+                Assist = new(plant ? .8 : 0, 0, 0, _options.HandsUp && distance <= 8 && !move.Sprint
+                    ? short.MaxValue : (short)0, .12, true)
+            };
+        }
         var (hoop, marker, _) = _tracking.Observe(now / (double)Stopwatch.Frequency, frame, w, h, stride);
         var floor = hoop is { } rim && ProjectedCourt.From(rim, w / (double)h) is { } court
-            ? CourtBoundary.Measure(court, frame, w, h, stride).Filter(scene, marker) : scene;
+            ? CourtBoundary.Measure(court, frame, w, h, stride).Filter(scene, marker) : CourtBoundary.SubjectOnly(scene, marker);
         var view = _defender.Analyze(floor, hoop, marker);
         if (hoop is null || marker is null || view.MyPose is null || view.MatchupPose is null ||
             view.Me is not { } me || view.Matchup is not { } other || view.State != "guarding")

@@ -119,6 +119,12 @@ internal sealed class MatchupArrows
 
             // A visual match can separate crossing players. Without a learned
             // uniform, require a single unambiguous pose along the motion path.
+            // At the rim, a shirt in the first row of the crowd can look like
+            // a player crossing under the hoop. Require an actual pointer to
+            // pull a held matchup back past the baseline or out of the paint.
+            if (visible is { } visual && (visual.Out < -3 ||
+                (_tracked is { Length: < 7 } && visual.Length > 8 && nearest > 2)))
+                visible = null;
             if (visible.HasValue)
                 found = nearest < 1.6 && second - nearest > .5 ? follow : visible;
             else if (!_appearance.Known && nearest < 2 + 18 * dt && second - nearest > .85)

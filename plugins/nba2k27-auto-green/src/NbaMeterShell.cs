@@ -264,6 +264,14 @@ internal sealed partial class NbaMeterDetector
                 bool right = Cross(arc, y, .37) > 146 && !Colored(arc, y, .37);
                 if (left || right)
                 {
+                    // A bright shoulder at the foot can leave an isolated row below
+                    // the real strip. Discard the false start and search again within
+                    // the original foot window. Never bridge a gap in an established run.
+                    if (lit is > 0 and < 4 && left != right && start - y > gap)
+                    {
+                        start = -1;
+                        lit = 0;
+                    }
                     // A tilted marker can cross the two rails one row apart.
                     // A single bright shoulder cannot connect a detached tip.
                     if (left) lastLeft = y;

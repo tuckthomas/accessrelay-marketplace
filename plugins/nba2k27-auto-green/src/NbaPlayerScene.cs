@@ -45,6 +45,9 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
 
     private readonly List<Track> _tracks = [];
     private readonly List<Ground> _ground = [];
+    private CourtBoundary? _boundary;
+    private long _boundaryAt;
+    private bool _street;
     private int _nextId = 1;
     private int? _subject;
     private int _rival, _rivalHits;
@@ -54,7 +57,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
     internal static VisionPoseRequest Focus((double X, double Y) mark, long ticks) =>
         new(new(Math.Clamp(mark.X - .26, 0, .48), Math.Clamp(mark.Y - .62, 0, .26), .52, .74), ticks) { Subject = new(mark.X, mark.Y) };
 
-    public void Reset() { _tracks.Clear(); _ground.Clear(); _subject = null; _last = 0; }
+    public void Reset() { _boundary = null; _street = false; _tracks.Clear(); _ground.Clear(); _subject = null; _last = 0; }
 
     public VisionSceneView? Analyze(in VisionSceneInput input)
     {
@@ -64,6 +67,9 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         _last = now;
         double aspect = input.SourceWidth / (double)input.SourceHeight;
         var visible = input;
+        bool whole = input.Region is { Width: >= .99, Height: >= .99 };
+        if (whole && !input.Pixels.IsEmpty)
+            _street = CourtBoundary.Scoreboard(input.Pixels, input.Width, input.Height, input.Stride);
         if (input.Region is { Width: >= .99, Height: >= .99 } && input.Width >= 320 && input.Height >= 180 &&
             input.Stride >= input.Width * 4 && input.Pixels.Length >= (long)input.Height * input.Stride &&
             ProjectedCourt.FindHoop(input.Pixels, input.Width, input.Height, input.Stride) is { } rim)
@@ -71,9 +77,15 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
             double expected = rim.Y * .155 / aspect;
             rim = rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) };
             if (ProjectedCourt.From(rim, aspect) is { } floor)
-                visible = CourtBoundary.Measure(floor, input.Pixels, input.Width, input.Height, input.Stride)
-                    .Filter(input, input.Subject);
+            {
+                _boundary = CourtBoundary.Measure(floor, input.Pixels, input.Width, input.Height, input.Stride);
+                _boundaryAt = now;
+            }
         }
+        if (_boundary is { } courtBounds && Seconds(_boundaryAt, now) <= .25)
+            visible = courtBounds.Filter(input, input.Subject);
+        else if (_street)
+            visible = CourtBoundary.SubjectOnly(input, input.Subject);
         Follow(visible, now, aspect);
         FindSubject(input.Subject, now, aspect);
         string court = "notChecked";
@@ -100,7 +112,7 @@ internal sealed class NbaPlayerScene : IVisionSceneAnalyzer
         foreach (var track in _tracks)
         {
             // Bridge one or two missed scans, never longer.
-            if (Seconds(track.Seen, now) > .2) continue;
+            if (Seconds(track.Seen, now) > .2 || (_street && track.Seen != now)) continue;
             var role = track == subject ? VisionSceneRole.Subject : RoleOf(track);
             bool confirmed = track.Hits >= 2 || track == subject;
             bool relevant = confirmed && role != VisionSceneRole.Outside && (subject is null || track == subject || track.Reachable);

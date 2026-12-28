@@ -15,6 +15,7 @@ type AutopilotSettings = {
   midRangeTarget: number;
   threePointTarget: number;
   autoRematch: boolean;
+  autoStartKingOfCourt: boolean;
   dontPass: boolean;
   callForPassIntervalSeconds: number;
 };
@@ -27,6 +28,7 @@ const defaults: AutopilotSettings = {
   midRangeTarget: 600,
   threePointTarget: 600,
   autoRematch: true,
+  autoStartKingOfCourt: false,
   dontPass: true,
   callForPassIntervalSeconds: 2,
 };
@@ -41,6 +43,7 @@ function parseState(raw: any): AutopilotSettings | null {
     midRangeTarget: Math.max(1, Number(raw.midRangeTarget) || 600),
     threePointTarget: Math.max(1, Number(raw.threePointTarget) || 600),
     autoRematch: raw.autoRematch !== false,
+    autoStartKingOfCourt: raw.autoStartKingOfCourt === true,
     dontPass: raw.dontPass !== false,
     callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
   };
@@ -164,7 +167,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
       <div className="stack">
         <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
-          info="Keep calling for the ball while moving into an open lane, even if the passer is hidden. A confirmed catch stops calls for this possession. Inbound passes still run."
+          info="Repeat A while a teammate’s ball-handler indicator is visible. Pause immediately when it disappears or the ball reaches your hands. A confirmed catch stops calls for this possession."
           onChange={dontPass => void save({ dontPass })} />
         <Field label="Seconds between calls for the ball"
           info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">
@@ -225,6 +228,10 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
         </Field>
         <Toggle label="Advance post-game rematch prompts automatically" info="Press A when a post-game rematch prompt appears and the selected goals are unfinished." checked={settings.autoRematch}
           disabled={locked} onChange={autoRematch => void save({ autoRematch })} />
+        <Toggle label="Street Kings – King of Court" description="Auto-start a new game after a loss. Choose Buckets, your player, and Walls in that order."
+          info="While goals remain, Autopilot checks the loss recap, opens the single-player court menu and presses Start once the lineup is ready."
+          checked={settings.autoStartKingOfCourt} disabled={locked}
+          onChange={autoStartKingOfCourt => void save({ autoStartKingOfCourt })} />
         <StatusText>
           Marketplace installs these required add-ons automatically.
         </StatusText>

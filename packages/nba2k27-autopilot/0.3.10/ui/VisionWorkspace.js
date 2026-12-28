@@ -1,0 +1,165 @@
+import { React, Badge, Button, Card, Field, Input, Meter, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText, Toggle, useEffect, useState, } from './host.js';
+import { ShotCreation, creationDefaults } from './ShotCreation.js';
+import { pluginStyles } from './pluginStyles.js';
+const id = 'nba2k27-autopilot';
+const defaults = {
+    creation: creationDefaults,
+    shotSelection: 'midRangeOnly',
+    midRangeDone: 0,
+    threePointDone: 0,
+    midRangeTarget: 600,
+    threePointTarget: 600,
+    autoRematch: true,
+    autoStartKingOfCourt: false,
+    dontPass: true,
+    callForPassIntervalSeconds: 2,
+};
+function parseState(raw) {
+    if (!raw || typeof raw !== 'object')
+        return null;
+    return {
+        creation: { ...creationDefaults, ...raw.creation },
+        shotSelection: raw.shotSelection === 'threePointOnly' || raw.shotSelection === 'midRangeOnly' ? raw.shotSelection : 'sequential',
+        midRangeDone: Math.max(0, Number(raw.midRangeDone) || 0),
+        threePointDone: Math.max(0, Number(raw.threePointDone) || 0),
+        midRangeTarget: Math.max(1, Number(raw.midRangeTarget) || 600),
+        threePointTarget: Math.max(1, Number(raw.threePointTarget) || 600),
+        autoRematch: raw.autoRematch !== false,
+        autoStartKingOfCourt: raw.autoStartKingOfCourt === true,
+        dontPass: raw.dontPass !== false,
+        callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
+    };
+}
+export function Nba2k27AutopilotWorkspace({ status, command, controller }) {
+    const [settings, setSettings] = useState(defaults);
+    const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const live = status?.autopilot;
+    const active = live?.id === id && !!live?.active;
+    const details = active ? live?.details : null;
+    const running = !!status?.session?.running;
+    const connected = !!status?.controllerConnection?.connected;
+    const locked = active || busy || loading;
+    const midDone = details ? Math.max(0, Number(details.midRangeDone) || 0) : settings.midRangeDone;
+    const threeDone = details ? Math.max(0, Number(details.threePointDone) || 0) : settings.threePointDone;
+    const midTarget = details ? Math.max(1, Number(details.midRangeTarget) || settings.midRangeTarget) : settings.midRangeTarget;
+    const threeTarget = details ? Math.max(1, Number(details.threePointTarget) || settings.threePointTarget) : settings.threePointTarget;
+    useEffect(() => {
+        let cancelled = false;
+        setLoading(true);
+        command('autopilotState', { id })
+            .then(result => {
+            const parsed = parseState(result?.state);
+            if (!cancelled && parsed)
+                setSettings(parsed);
+        })
+            .catch(reason => { if (!cancelled)
+            setError(reason instanceof Error ? reason.message : String(reason)); })
+            .finally(() => { if (!cancelled)
+            setLoading(false); });
+        return () => { cancelled = true; };
+    }, [command, controller?.state?.activeProfile?.id]);
+    useEffect(() => {
+        if (!details)
+            return;
+        setSettings(prev => {
+            const nextMid = Math.max(0, Number(details.midRangeDone) || 0);
+            const nextThree = Math.max(0, Number(details.threePointDone) || 0);
+            if (prev.midRangeDone === nextMid && prev.threePointDone === nextThree)
+                return prev;
+            return { ...prev, midRangeDone: nextMid, threePointDone: nextThree };
+        });
+    }, [details?.midRangeDone, details?.threePointDone]);
+    async function save(patch) {
+        const previous = settings;
+        setSettings({ ...previous, ...patch });
+        setBusy(true);
+        setError('');
+        try {
+            const result = await command('autopilotConfigure', { id, settings: patch });
+            const parsed = parseState(result?.state);
+            if (parsed)
+                setSettings(parsed);
+        }
+        catch (reason) {
+            setSettings(previous);
+            setError(reason instanceof Error ? reason.message : String(reason));
+        }
+        finally {
+            setBusy(false);
+        }
+    }
+    async function run(action, args) {
+        setBusy(true);
+        setError('');
+        try {
+            const result = await command(action, args);
+            const parsed = parseState(result?.state);
+            if (parsed)
+                setSettings(parsed);
+        }
+        catch (reason) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+        }
+        finally {
+            setBusy(false);
+        }
+    }
+    return React.createElement("div", { className: "page-stack" },
+        React.createElement("style", null, pluginStyles),
+        React.createElement(Card, { title: "Live Autopilot (offline only)", description: "Starting Autopilot enables Auto-Green and Lockdown Defender for offline Street Kings. Use the controller or press F9 to stop." },
+            React.createElement("div", { className: "stack" },
+                React.createElement("div", { className: "row" },
+                    React.createElement(Button, { variant: active ? 'danger' : 'primary', active: active, disabled: !active && (busy || loading || !connected), onClick: () => void run('autopilotSet', { id, enabled: !active }) }, active ? 'Stop Autopilot' : 'Start Autopilot'),
+                    !running && React.createElement(Button, { disabled: busy, onClick: () => void run('start', { loadModel: false }) }, "Start capture"),
+                    !connected && React.createElement(Button, { disabled: busy, onClick: () => void run('connectOutput') }, "Connect controller output")),
+                React.createElement("p", { role: "status" }, active ? (live?.message ?? 'Autopilot active.') : (live?.message ?? 'Off. You have manual control.')),
+                details && (React.createElement("div", { className: "row" },
+                    React.createElement(Badge, { tone: "neutral" }, String(details.phase ?? 'Unknown')),
+                    React.createElement(Badge, { tone: "neutral" }, String(details.action ?? 'Wait')),
+                    (details.phase === 'TheirBall' || details.phase === 'OurBall') && details.clock !== 24 && (React.createElement(Badge, { tone: details.across == null ? 'neutral' : 'success' }, details.across == null ? 'Locating player' : 'Player tracked')),
+                    details.points != null && React.createElement(Badge, { tone: "neutral" }, 'PTS ' + details.points),
+                    details.zone && React.createElement(Badge, { tone: "neutral" }, {
+                        Post: 'Post (key)', MidRange: 'Mid-range', ThreePoint: '3-point', OutsideCourt: 'Outside court', Backcourt: 'Backcourt',
+                    }[details.zone]),
+                    details.clock != null && React.createElement(Badge, { tone: "neutral" }, 'SC ' + details.clock))),
+                details?.actionNotice && React.createElement(Notice, { tone: "info" }, String(details.actionNotice)),
+                error && React.createElement(Notice, { tone: "danger" }, error))),
+        React.createElement(ShotCreation, { key: controller?.state?.activeProfile?.id, value: settings.creation, locked: locked, save: creation => void save({ creation }) }),
+        React.createElement(Card, { title: "Gameplay", description: active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.' },
+            React.createElement("div", { className: "stack" },
+                React.createElement(Toggle, { label: "Don't pass", checked: settings.dontPass, disabled: locked, info: "Repeat A while a teammate\u2019s ball-handler indicator is visible. Pause immediately when it disappears or the ball reaches your hands. A confirmed catch stops calls for this possession.", onChange: dontPass => void save({ dontPass }) }),
+                React.createElement(Field, { label: "Seconds between calls for the ball", info: "The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball." },
+                    React.createElement(Select, { value: String(settings.callForPassIntervalSeconds), disabled: locked, onValueChange: value => void save({ callForPassIntervalSeconds: Number(value) }) }, Array.from({ length: 20 }, (_, i) => (i + 1) / 2).map(seconds => React.createElement(SelectOption, { key: seconds, value: String(seconds) },
+                        seconds.toFixed(1),
+                        " s")))))),
+        React.createElement(Card, { title: "Autopilot shooting goals", description: "Progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal." },
+            React.createElement("div", { className: "stack" },
+                React.createElement(Field, { label: "Shot selection", info: "Single goals stop at the target. Sequential goals finish mid-range first, then threes." },
+                    React.createElement(Select, { value: settings.shotSelection, disabled: locked, onValueChange: shotSelection => void save({ shotSelection: shotSelection }) },
+                        React.createElement(SelectOption, { value: "midRangeOnly" }, "Mid-range only"),
+                        React.createElement(SelectOption, { value: "threePointOnly" }, "Three-point only"),
+                        React.createElement(SelectOption, { value: "sequential" }, "Sequential goals"))),
+                React.createElement(MetricGrid, { columns: 2 },
+                    React.createElement(MetricTile, { label: "Mid-range", value: midDone, unit: '/ ' + midTarget, detail: "Outside the key and inside the arc." },
+                        React.createElement(Meter, { value: midDone, max: midTarget, label: "Mid-range progress" })),
+                    React.createElement(MetricTile, { label: "Three-point", value: threeDone, unit: '/ ' + threeTarget, detail: "Beyond the arc or the corner line." },
+                        React.createElement(Meter, { value: threeDone, max: threeTarget, label: "Three-point progress" }))),
+                React.createElement("div", { className: "row" },
+                    React.createElement(Button, { disabled: locked, onClick: () => void run('autopilotResetProgress', { id, scope: 'midRange' }) }, "Reset mid-range"),
+                    React.createElement(Button, { disabled: locked, onClick: () => void run('autopilotResetProgress', { id, scope: 'threePoint' }) }, "Reset 3-point"),
+                    React.createElement(Button, { disabled: locked, onClick: () => void run('autopilotResetProgress', { id, scope: 'all' }) }, "Reset both")),
+                React.createElement(Field, { label: "Mid-range target makes", info: "Number of made two-point shots outside the key to record before completing this goal. Post shots are excluded." },
+                    React.createElement(Input, { type: "number", min: 1, max: 10000, disabled: loading || active, value: settings.midRangeTarget, onChange: event => void save({ midRangeTarget: Math.max(1, Number(event.target.value) || 600) }) })),
+                React.createElement(Field, { label: "Three-point target makes", info: "Number of made shots beyond the arc or corner line to record before completing this goal." },
+                    React.createElement(Input, { type: "number", min: 1, max: 10000, disabled: loading || active, value: settings.threePointTarget, onChange: event => void save({ threePointTarget: Math.max(1, Number(event.target.value) || 600) }) })),
+                React.createElement(Toggle, { label: "Advance post-game rematch prompts automatically", info: "Press A when a post-game rematch prompt appears and the selected goals are unfinished.", checked: settings.autoRematch, disabled: locked, onChange: autoRematch => void save({ autoRematch }) }),
+                React.createElement(Toggle, { label: "Street Kings \u2013 King of Court", description: "Auto-start a new game after a loss. Choose Buckets, your player, and Walls in that order.", info: "While goals remain, Autopilot checks the loss recap, opens the single-player court menu and presses Start once the lineup is ready.", checked: settings.autoStartKingOfCourt, disabled: locked, onChange: autoStartKingOfCourt => void save({ autoStartKingOfCourt }) }),
+                React.createElement(StatusText, null, "Marketplace installs these required add-ons automatically."),
+                React.createElement("div", { className: "autopilot-prerequisites" },
+                    React.createElement(Badge, { tone: "neutral" }, "Auto-Green"),
+                    React.createElement(Badge, { tone: "neutral" }, "Lockdown Defender"),
+                    React.createElement(Badge, { tone: "neutral" }, "Quick Stop"),
+                    React.createElement(Badge, { tone: "neutral" }, "Dribble Moves")))));
+}

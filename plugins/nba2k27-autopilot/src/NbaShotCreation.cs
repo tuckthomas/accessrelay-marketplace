@@ -4,10 +4,13 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
 {
     private readonly NbaCourtRead _read = new();
     internal MovePerformance Performance { get; set; } = new();
+    internal bool VerifyCoverage { get; set; }
     internal NbaCourtRead.Body? Defender => _read.Defender;
     internal double Gap(CourtPoint at) => _read.Gap(at, 0);
     internal NbaMoveRequest? Pending => _pending;
     private CourtPoint? _route;
+    private CourtPoint? _cutFrom;
+    private double _cutStarted;
     private bool _hadBall;
     private int _possession;
     private int _moves;
@@ -23,6 +26,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     {
         _read.Reset();
         _route = null;
+        _cutFrom = null;
         _pending = null;
         _moves = 0;
         _observeUntil = 0;
@@ -70,6 +74,21 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         bool open = gap >= options.SeparationFt;
         bool urgent = clock <= options.UrgencySeconds;
         bool balanced = speed <= 3;
+        // The pose model can merge a defender with the shooter. A clear view
+        // of distant players alone does not prove the release is open.
+        bool blind = VerifyCoverage && hasBall && goal == NbaMidRangeGoal.Kind && options.CreateSpace &&
+            options.AvoidContestedShots && !urgent && _read.Gap(at, 0) > 10;
+        if (blind && legal && safeStop && balanced && !_cutFrom.HasValue)
+        {
+            _cutFrom = at;
+            _cutStarted = now;
+            _route = null;
+        }
+        // Require observed lateral travel, never count requested stick time as
+        // distance. Bound the attempt if contact or a screen stops movement.
+        bool cut = blind && _cutFrom is { } start && now - _cutStarted < 1.6 &&
+            Lateral(start, at) < Math.Min(3.5, options.SeparationFt * .75);
+        if (cut) open = false;
         bool preferred = PreferenceCost(goal, at) == 0;
         bool take = clock <= Math.Min(2, options.UrgencySeconds) || ((options.ShootWhenOpen || preferred || urgent) &&
             (open || (!options.AvoidContestedShots && gap >= 1.5)));
@@ -92,6 +111,13 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
                 return Request(now, goal, "auto-quick-stop", hand, -hand, landing);
             }
         }
+        if (!balanced && NbaMidRangeGoal.InKey(stop, margin + .75))
+        {
+            // Brake before momentum carries a drive across a lane line.
+            bool side = Math.Abs(at.Across) - NbaMidRangeGoal.HalfLane > at.Out - NbaMidRangeGoal.FreeThrow;
+            return new(hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen,
+                goal, "Braking outside the paint.", side ? Math.Sign(at.Across) * .7 : 0, side ? 0 : -.7);
+        }
         if (hasBall && !balanced && safeStop && (open || urgent))
             return new(NbaAutopilotAction.MoveToSpot, goal, "Coasting into the opening.", Target: stop);
 
@@ -102,7 +128,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             return move;
 
         var action = hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen;
-        _route = PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others);
+        _route = PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
         if (_route is not { } target)
             return new(NbaAutopilotAction.Wait, goal, "No safe landing inside the selected zone.");
         if (urgent && hasBall && legal && safeStop && balanced &&
@@ -115,6 +141,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         if (!balanced && stick.Dot(velocity) < 0 && OffensiveCourt.Eligible(goal, at, 0))
             stick -= velocity.Unit() * stick.Dot(velocity.Unit());
         string reason = !hasBall ? (passer.HasValue ? "Moving into a clear passing lane." : "Spacing for a pass.") :
+            cut ? "Creating lateral space before rechecking coverage." :
             urgent ? "No balanced shot in the selected zone. Seeking a legal pull-up." :
             !open && options.UseDribbleMoves && !moves.DribblesAvailable ? "Dribble Moves unavailable. Finding space on foot." :
             "Moving to a clear pull-up.";
@@ -128,7 +155,11 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         return Math.Max(0, Math.Max(low - p.Length, p.Length - high));
     }
 
-    private CourtPoint? PickRoute(string goal, CourtPoint at, CourtPoint stop, double margin, int clock, CourtPoint? passer, IReadOnlyList<CourtPoint> bodies)
+    private static double Lateral(CourtPoint from, CourtPoint to) =>
+        Math.Abs((to - from).Dot(new CourtPoint(from.Out, -from.Across).Unit()));
+
+    private CourtPoint? PickRoute(string goal, CourtPoint at, CourtPoint stop, double margin, int clock, CourtPoint? passer,
+        IReadOnlyList<CourtPoint> bodies, CourtPoint? cutFrom)
     {
         double best = double.NegativeInfinity;
         CourtPoint? pick = null;
@@ -153,6 +184,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
                 if (NbaPassingLane.Open(teammate, p, bodies)) score += 5;
             }
             if (travel < 1 && gap < options.SeparationFt) score -= 2;
+            if (cutFrom is { } origin)
+                score += 2 * Math.Min(5, Lateral(origin, p)) - Math.Abs(p.Length - origin.Length) * .4;
             if (!options.ShootWhenOpen && PreferenceCost(goal, p) > 0) score -= 2;
             if (retained && gap >= options.SeparationFt && congestion < 1) score += 1.1;
             if (options.VaryShotLocations) score += .24 * Math.Sin(_possession * 2.4 + p.Across * .47 + p.Out * .3);
@@ -172,6 +205,14 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             }
         }
         if (_route is { } held) Consider(held, true);
+        if (cutFrom is { } start)
+        {
+            var tangent = new CourtPoint(start.Out, -start.Across).Unit() * 5;
+            Consider(start + tangent);
+            Consider(start - tangent);
+            Consider(start + tangent - start.Unit() * 1.5);
+            Consider(start - tangent - start.Unit() * 1.5);
+        }
         Consider(at);
         Consider(stop);
         for (int side = -1; side <= 1; side += 2)

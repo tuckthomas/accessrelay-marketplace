@@ -64,8 +64,26 @@ Change these settings while Autopilot is stopped. Studio saves each change for t
 | --- | --- | --- |
 | Don't pass | On | Keep requesting the ball during live offense, including when waiting at the shot spot. Stop on a catch or change of possession. When off, request a pass only while bringing the ball up or getting open. |
 | Seconds between calls for the ball | 2.0 s | Choose 0.5 to 10 seconds in half-second steps. The interval applies to repeat requests. |
-| Rebound | On | After a raised ball leaves a wrist, approach the basket and attempt one Y jump within eight feet. A catch, clock reset or loss of tracking cancels the attempt. |
+| Sit Paint | Off | In Lockdown Defender, choose this for Street Kings or other modes without defensive three seconds. Stay near the rim and meet drives inside the lane even when assigned to a perimeter player. |
+| Rebound | On | Close on a shot in flight, box out near the basket and attempt one Y jump within eight feet on arrival. A sustained wrist raise followed by a release is a fallback. A clock reset can finish the approach after rim contact without initiating a late jump. |
 | Attempt steals | Off | Tap X after two nearby low-dribble observations. Allow at least 2.5 seconds between attempts to limit reaching fouls. |
+| Street Kings - King of Court | Off | After a loss, start a new single-player game with Buckets, your player, and Walls while shooting goals remain. This works independently of the rematch switch. |
+
+### King of Court after a loss
+
+Enable **Street Kings - King of Court** before starting Autopilot. After observing a running Street Kings clock and a loss recap, Autopilot advances each visible recap prompt once. It waits through rewards until **Open Court Menu** appears. It checks the highlighted tile, lineup slots and teammate names as the menus change.
+
+The December 28 recording shows the following 17 controller presses. Directions use the D-pad. The times identify the recorded inputs. Autopilot waits for the screen to change between steps.
+
+| Recording time | Action | Xbox input |
+| --- | --- | --- |
+| 5:09.137 | Open the court menu | A |
+| 5:10.591–5:12.184 | Select **King of Hollows Park** on the Single Player tab | Up, Left, A |
+| 5:15.427–5:15.911 | Move Tepes III to the middle matchup | A, Down, A |
+| 5:16.526–5:18.870 | Put Buckets in the first slot | Up, A, Right, A |
+| 5:19.646–5:22.039 | Put Walls in the third slot | Down, Down, A, Right, Right, A |
+
+The recording ends with **Start Game** available. Autopilot adds one **Menu (Start)** press after confirming the filled lineup and that prompt. It waits for live play before another loss can trigger the sequence.
 
 ## Street Kings tracking and possession
 
@@ -76,7 +94,7 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - **Offensive zones** — The key and its boundary are post territory. Mid-range begins outside the key and includes the three-point line. Three-point territory begins beyond the arc or corner line. Approach speed and projection uncertainty determine the required clearance. The live zone badge reports position independently of the current goal.
 - **Possession** — The clock side identifies the team. A matching player label or the ball at the controlled player's wrist confirms a catch. An unreadable label preserves the last known owner during the possession.
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
-- **Spacing on offense** - The planner checks the player’s feet and projected stop before comparing routes. It estimates who is defending from repeated observations and treats every other body as traffic. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
+- **Spacing on offense** - The planner checks the player's feet and projected stop before comparing routes. Nearby players and visible takeover rings count as traffic. With Create Space and Avoid Contested Shots on, an unclear mid-range read prompts a lateral cut. The planner checks the new location and limits this extra cut to 1.6 seconds. A short clock skips the cut. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
 - **Defense** - The blue floor arrows identify the assignment. The target is on the line from the assigned opponent to the hoop, typically 1.2 to 2.75 feet inside the opponent. Hold position when already covering that line. After acquisition, each new visual match keeps the assignment active without an arrow timeout. The tracker uses motion, nearby poses and a shirt and shorts color sample learned from confirmed arrows. It keeps looking through gaps in the controlled player marker. If the opponent disappears completely, prediction stops after 0.4 seconds. The configured fallback protects the paint or shades the ball handler while the tracker looks for the same uniform for up to 1.25 seconds from the last sighting. A clear arrow pair can switch the matchup. A new possession clears it.
 
 ## Tracking and shot rules in 0.2.1

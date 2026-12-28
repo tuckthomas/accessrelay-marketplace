@@ -16,7 +16,7 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
     private NbaMoveRequest? _lastMove;
     internal CourtPoint? ObservedPosition => _lastPosition;
     internal IReadOnlyList<CourtPoint> ObservedPlayers { get; private set; } = [];
-    internal bool ObservedPossession => _tracker.Mine;
+    internal bool ObservedPossession => _tracker.ConfirmedControl;
     internal long CompletedSequence => _feedback.CompletedSequence;
     internal long CancelledSequence => _feedback.CancelledSequence;
     private int _hand;
@@ -27,7 +27,7 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
 
     public bool CancelPendingAction
     {
-        get { lock (_gate) return !_tracker.Mine || _tracker.Clock is not (> 0 and < 24); }
+        get { lock (_gate) return !_tracker.ConfirmedControl || _tracker.Clock is not (> 0 and < 24); }
     }
 
     public string? AbortReason

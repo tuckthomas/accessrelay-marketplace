@@ -17,7 +17,7 @@ internal sealed class DefensiveTracking
         var marker = NbaStaminaBar.Find(frame, w, h, stride, _bar);
         marker ??= NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
         if (marker.HasValue && _bar is null) _hoop = null;
-        if (ProjectedCourt.FindHoop(frame, w, h, stride, _hoop) is { } rim)
+        if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim)
         {
             // Compressing a thin rim by one pixel can move the projected baseline several feet.
             // Bound the apparent width against the camera zoom before smoothing consecutive views.

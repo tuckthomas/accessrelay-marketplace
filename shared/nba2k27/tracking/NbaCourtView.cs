@@ -182,6 +182,23 @@ internal readonly record struct CourtBoundary(ProjectedCourt Court, double Top, 
         return new(court, top, -25 + Align(pixels, -1), 25 + Align(pixels, 1));
     }
 
+    // The bottom overlay hides the feet of spectators directly behind
+    // the near baseline. Their clipped boxes otherwise project inside the key.
+    internal static bool Scoreboard(ReadOnlySpan<byte> pixels, int w, int h, int stride)
+    {
+        if (w < 300 || h < 170 || stride < w * 4 || pixels.Length < (long)stride * h) return false;
+        int blue = 0, panel = 0;
+        for (int line = 0; line < 6; line++)
+        {
+            int y = (int)((.932 + line * .007) * h) * stride;
+            int at = y + (int)(.215 * w) * 4;
+            if (pixels[at] > pixels[at + 2] + 55 && pixels[at] > 95) blue++;
+            int dark = y + (int)(.32 * w) * 4;
+            if (pixels[dark] is > 40 and < 100 && pixels[dark] > pixels[dark + 2] + 15) panel++;
+        }
+        return blue >= 3 && panel >= 3;
+    }
+
     internal bool Contains(VisionPersonPose person)
     {
         var b = person.Bounds;
@@ -193,17 +210,28 @@ internal readonly record struct CourtBoundary(ProjectedCourt Court, double Top, 
             if (l.Confidence >= .45 && r.Confidence >= .45 && Math.Abs((l.X + r.X) * .5 - x) < b.Width * .45)
                 x = (l.X + r.X) * .5;
         }
-        if (y < Top - .006) return false;
+        if (y < Top || y >= .89 || (y > .78 && (x < .08 || x > .92))) return false;
         var at = Court.OnFloor(x, y);
-        return at.Across >= Left - .55 && at.Across <= Right + .55 && at.Out <= 89.5;
+        return at.Across >= Left && at.Across <= Right && at.Out <= 88.75;
     }
 
     internal VisionSceneInput Filter(VisionSceneInput input, VisionPoint? marker = null)
     {
         var bounds = this;
-        var people = input.Sample.People.Where(p => bounds.Contains(p) ||
-            (marker is { } bar && Math.Abs(p.Bounds.Left + p.Bounds.Width * .5 - bar.X) < .025 &&
-             Math.Abs(p.Bounds.Top + p.Bounds.Height - bar.Y + .025) < .035)).ToArray();
+        var people = input.Sample.People.Where(p => bounds.Contains(p) || IsSubject(p, marker)).ToArray();
+        return WithPeople(input, people);
+    }
+
+    // A missing basket cannot turn all detections into court players.
+    internal static VisionSceneInput SubjectOnly(VisionSceneInput input, VisionPoint? marker) =>
+        WithPeople(input, marker.HasValue ? input.Sample.People.Where(p => IsSubject(p, marker)).ToArray() : []);
+
+    private static bool IsSubject(VisionPersonPose p, VisionPoint? marker) =>
+        marker is { } bar && Math.Abs(p.Bounds.Left + p.Bounds.Width * .5 - bar.X) < .025 &&
+        Math.Abs(p.Bounds.Top + p.Bounds.Height - bar.Y + .025) < .035;
+
+    private static VisionSceneInput WithPeople(VisionSceneInput input, VisionPersonPose[] people)
+    {
         return new VisionSceneInput(input.Sample with { People = people }, input.Region, input.SourceWidth, input.SourceHeight)
             { Subject = input.Subject, Pixels = input.Pixels, Width = input.Width, Height = input.Height, Stride = input.Stride };
     }

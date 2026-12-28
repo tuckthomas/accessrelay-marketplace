@@ -21,7 +21,8 @@ it('saves each gameplay switch independently and preserves goal counts', async (
   expect(screen.queryByRole('checkbox', { name: 'Attempt steals' })).toBeNull();
   expect(screen.getByText('Dribble Moves')).toBeTruthy();
   await waitFor(() => expect(control("Don't pass").disabled).toBe(false));
-  for (const [name, key, initial] of [["Don't pass", 'dontPass', true]] as const) {
+  for (const [name, key, initial] of [["Don't pass", 'dontPass', true],
+    ['Street Kings – King of Court', 'autoStartKingOfCourt', false]] as const) {
     expect(control(name).checked).toBe(initial);
     fireEvent.click(control(name));
     await waitFor(() => expect(control(name).disabled).toBe(false));
@@ -31,6 +32,7 @@ it('saves each gameplay switch independently and preserves goal counts', async (
   expect(state.midRangeDone).toBe(45);
   page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
   expect(control("Don't pass").disabled).toBe(true);
+  expect(control('Street Kings – King of Court').disabled).toBe(true);
 });
 
 it('restores the previous setting if saving fails', async () => {

@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "gta-vi-legwork",
+  "version": "0.1.0",
+  "name": "Legwork",
+  "description": "Hold LT to aim at visible legs, fire the selected number of rounds and move to the next person.",
+  "license": "0BSD",
+  "gameId": "gta-vi-legwork",
+  "gameName": "Grand Theft Auto VI",
+  "xboxTitleId": 2035456122,
+  "trainingAdapter": "none",
+  "visionAdapter": "temporal-release-v1",
+  "runtime": {
+    "assembly": "runtime/accessrelay.gta-vi-legwork.dll",
+    "factory": "AccessRelay.GtaViLegwork.GtaViLegworkFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 30
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.gta-vi-legwork.dll",
+      "kind": "runtime",
+      "bytes": 24576,
+      "sha256": "13d42adc568f16437481e3e773305af3cfa7de3c8af287e6efb1473401ba2b84"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1700,
+      "sha256": "3b74a893eed0e08d8f04013406573e18880386c6dcebd6c327df21766734e626"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 214,
+      "sha256": "c8acf228c403aac650f07862e7fa4daa61081830c92f2a0785cb526c99d718f6"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 249,
+      "sha256": "9735466c1ea67592b68321a2fe1189604bbd75bf9d584af24b914a2ca2b61e0e"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 5099,
+      "sha256": "be5948edc50a1323571dccdef0b46c44f7f4f77e8dc528d1efe7e0c9eb1fd8ff"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 612,
+      "sha256": "33ceaaff853e0a9fa3d9d0545dc5252ece2edcc5459bded0c0486881f2af066c"
+    },
+    {
+      "path": "data/xbox-title-ids.json",
+      "kind": "data",
+      "bytes": 3,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 1737,
+      "sha256": "947c2a8dce1597e2926a5ab5bd7872ca5e738958e1c5aa47ed99225fbdedf633"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -12,10 +12,12 @@ internal static class DefenseChecks
     {
         Floor();
         FindsHoop();
+        ShadedBasket();
         FindsBar();
         SubjectLock();
         BaselineRecovery();
         ArrowCoverage();
+        SitPaint();
         Live();
         Choices();
         var sag = new CoordinatedDefense(false);
@@ -123,10 +125,35 @@ internal static class DefenseChecks
     private static void FindsBar()
     {
         var pixels = Blank();
+        Fill(pixels, 800, 920, 150, 30, (180, 160, 170));
+        Fill(pixels, 800, 920, 120, 6, (220, 190, 40));
+        Fill(pixels, 920, 920, 30, 6, (60, 170, 180));
+        Check(NbaStaminaBar.Find(pixels, W, H, W * 4, null) == null, "Court art replaced the stamina bar.");
         Fill(pixels, 1000, 800, 120, 6, (220, 190, 40)); Fill(pixels, 1120, 800, 30, 6, (60, 170, 180));
         // A gold shirt is not a bar.
         Fill(pixels, 400, 700, 90, 120, (220, 190, 40));
         Check(NbaStaminaBar.Find(pixels, W, H, W * 4, null) is { } bar && Math.Abs(bar.X * W - 1075) < 20 && Math.Abs(bar.Y * H - 802) < 6, "The stamina bar was missed.");
+    }
+
+    private static void ShadedBasket()
+    {
+        var pixels = new byte[W * H * 4];
+        Fill(pixels, 1318, 236, 13, 4, (205, 125, 133));
+        var tracking = new DefensiveTracking();
+        Check(tracking.Observe(1, pixels, W, H, W * 4).Hoop == null, "Isolated red fleck became a basket.");
+        Fill(pixels, 1302, 206, 45, 4, (88, 88, 93));
+        Fill(pixels, 1302, 206, 5, 32, (88, 88, 93));
+        Fill(pixels, 1342, 206, 5, 32, (88, 88, 93));
+        Fill(pixels, 1060, 1096, 174, 8, (210, 175, 32));
+        Fill(pixels, 1234, 1096, 24, 8, (45, 152, 180));
+        var defense = new CoordinatedDefense(false);
+        var scene = new VisionSceneInput(new(0, 0, Stopwatch.Frequency, [], 0, "test"), new(0, 0, 1, 1), W, H);
+        var move = defense.Analyze(scene, pixels, W * 4);
+        Check(move is { Tracked: true, Sprint: true, Y: > .8 } && defense.WorldPosition is { Y: > 42 },
+            "Shaded net stopped the transition.");
+        Array.Clear(pixels);
+        var cut = new VisionSceneInput(scene.Sample with { CaptureTicks = 2 * Stopwatch.Frequency }, scene.Region, W, H);
+        Check(!defense.Analyze(cut, pixels, W * 4).Tracked, "A stale basket survived a cut.");
     }
 
     // The tracker checks draw simple people on a floor seen by a 25 ft high camera.
@@ -187,6 +214,24 @@ internal static class DefenseChecks
             Check(view.Me is { } own && (own.At - me).Length < 2.5, $"The user's player moved to someone else on scan {i}.");
             Check(view.Matchup is { } other && (other.At - them).Length < 2.5, $"The matchup was swapped on scan {i}.");
         }
+    }
+
+    private static void SitPaint()
+    {
+        var settings = DefenseOptions.Read(System.Text.Json.JsonSerializer.SerializeToElement(new { sitPaint = true }));
+        var paint = new CoordinatedDefense(true, settings);
+        Check(paint.Move(0, new(20, 32), null, new(23, 32)) is { X: < 0, Y: > .7, Sprint: true },
+            "Sat on the perimeter instead of returning to the paint.");
+        Check(paint.Move(2, new(0, 3), new(-18, 10), new(20, 9)) is { X: 0, Y: 0, Target: null },
+            "A perimeter assignment pulled the defender out of the paint.");
+        Check(paint.Move(3, new(0, 3), new(-6, 5), new(20, 9)) is { X: < 0, Sprint: false },
+            "Ignored the driver in favor of the outside assignment.");
+        Check(paint.Move(4, new(0, 3), null, new(6, 4)).X > 0, "Did not meet a cut.");
+        Check(!paint.Move(4.1, null, null).Tracked, "Paint coverage repeated stale movement.");
+        for (int i = -25; i <= 25; i++)
+        for (int j = -5; j < 45; j++)
+            Check(CoordinatedDefense.PaintTarget(new(i, j)) is { Length: <= 4.51, Out: >= 0 },
+                "Paint target left the restricted area.");
     }
 
     private static void ArrowCoverage()
