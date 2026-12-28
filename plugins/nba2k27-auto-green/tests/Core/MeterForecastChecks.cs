@@ -15,6 +15,7 @@ internal static class MeterForecastChecks
         CheckOpeningCrossing();
         MeterLearningChecks.Run();
         MeterUpstrokeChecks.Run();
+        MeterPaceChecks.Run();
         int qualified = 0, conservative = 0;
         // Causal rolling windows across realistic curved meters (p = (t/T)^(1/0.65) and nearby exponents).
         foreach (double exponent in new[] { 1.45, 1.0 / NbaMeterForecast.CurvedExponent, 1.65 })

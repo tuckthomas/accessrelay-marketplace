@@ -95,6 +95,7 @@ internal sealed class NbaMeterEvidence
     private volatile Dictionary<string, Reference> _variants = [];
     internal NbaShotTiming Timing { get; } = new();
     internal NbaNameTracking Names { get; } = new();
+    internal NbaFillPace Pace { get; } = new();
     private sealed record Reference(long Generation, string Key, long PressToAnchor, long LandmarkToAnchor,
         long EarlyToAnchor, double AdjustmentMs = 0, int PendingDirection = 0,
         NbaLiveTiming.Evidence PendingMeasurement = default)

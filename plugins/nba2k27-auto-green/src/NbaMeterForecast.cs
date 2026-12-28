@@ -8,7 +8,7 @@ internal static class NbaMeterForecast
     internal const int HistoryCapacity = 2 * RecentSamples;
     internal const double EarlyLimitMs = 8.5;
     internal sealed record Estimate(double Tau, double Velocity, double Uncertainty, double ModelSpread, string Model, double NormalizedRate = 0);
-    private readonly record struct Fit(double A, double B, double Span, double LastTime, double Rms, int Used);
+    private readonly record struct Fit(double A, double B, double Span, double LastTime, double Rms, int Used, double CenterX, double CenterY);
 
     // Progress and target are physical. Keep the measured 1% onset in the
     // acceleration fit only, so the fitted time axis now ends at the rim.
@@ -43,13 +43,65 @@ internal static class NbaMeterForecast
     }
 
     internal static Estimate? Predict(ReadOnlySpan<(double Time, double Progress)> history, int count, double target,
-        double height, bool curved, double decay = .88)
+        double height, bool curved, double decay = .88, NbaFillPace.Learned? pace = null)
     {
         if (count < 4 || count > history.Length || !double.IsFinite(target) || !double.IsFinite(height) || height <= 0) return null;
         for (int i = 0; i < count; i++)
             if (!double.IsFinite(history[i].Time) || !double.IsFinite(history[i].Progress)
                 || i > 0 && history[i].Time <= history[i - 1].Time) return null;
 
+        if (FitRise(history, count, curved, decay) is not { } fit) return null;
+
+        double dyDt = fit.B / fit.Span;
+        double velocity = dyDt / Derivative(history[count - 1].Progress, curved);
+        if (!double.IsFinite(velocity) || velocity is <= .00015 or > .03) return null;
+
+        double tau = (Transform(target, curved) - fit.A) / dyDt;
+        if (!double.IsFinite(tau) || tau is < -100 or > 800) return null;
+
+        double fitErrorMs = fit.Rms / dyDt;
+        double horizon = Math.Max(0.0, tau) / fit.Span;
+        double pixelTime = 1.25 / (Math.Max(1.0, height) * velocity);
+        double pixelProjection = pixelTime * Math.Sqrt(1.0 + 0.08 * horizon * horizon);
+        double fitProjection = fitErrorMs * Math.Sqrt(1.0 + 3.0 * horizon * horizon);
+        double uncertainty = Math.Sqrt(pixelProjection * pixelProjection + fitProjection * fitProjection) * 1.15 + fitErrorMs * 1.2;
+        var own = new Estimate(tau, velocity, uncertainty, 0, curved ? "power-0.65" : "linear", dyDt);
+        if (!curved || pace is not { } usual) return own;
+
+        // Weigh this rise's own speed against the usual one by how well each is known.
+        // A clearly different rise keeps its own.
+        double slopeError = SlopeError(fit, fitErrorMs, pixelTime);
+        double ownVariance = slopeError * slopeError, usualVariance = usual.Spread * usual.Spread;
+        if (Math.Abs(dyDt / usual.Rate - 1) > 2 * Math.Sqrt(ownVariance + usualVariance)) return own;
+        double weight = ownVariance / (ownVariance + usualVariance);
+        double rate = dyDt + weight * (usual.Rate - dyDt);
+        // The line still passes through the middle of the measured rise.
+        double center = fit.CenterX * fit.Span;
+        double steadyTau = center + (Transform(target, curved) - fit.CenterY) / rate;
+        double projection = Math.Sqrt(weight) * usual.Spread * (Math.Max(0, steadyTau) - center);
+        double steadyUncertainty = Math.Sqrt(pixelTime * pixelTime + fitErrorMs * fitErrorMs + projection * projection) * 1.15 + fitErrorMs * 1.2;
+        return steadyUncertainty < uncertainty
+            ? new Estimate(steadyTau, rate / Derivative(history[count - 1].Progress, curved), steadyUncertainty, 0, own.Model, rate)
+            : own;
+    }
+
+    // Relative error of the fitted speed, using the same allowances as the projection above.
+    private static double SlopeError(Fit fit, double fitErrorMs, double pixelTime) =>
+        Math.Sqrt(3 * fitErrorMs * fitErrorMs + .08 * pixelTime * pixelTime) / fit.Span;
+
+    // The fill speed of one rise on its own, or null when it was too short or uneven to teach.
+    internal static double? MeasureRate(ReadOnlySpan<(double Time, double Progress)> rise, double height)
+    {
+        if (rise.Length < 10 || rise[^1].Time - rise[0].Time < 150 || height <= 0 ||
+            FitRise(rise, rise.Length, curved: true, decay: 1) is not { } fit) return null;
+        double rate = fit.B / fit.Span;
+        double pixelTime = 1.25 * Derivative(rise[^1].Progress, curved: true) / (height * rate);
+        return SlopeError(fit, fit.Rms / rate, pixelTime) <= .08 ? rate : null;
+    }
+
+    // One bad frame must not bend the rise.
+    private static Fit? FitRise(ReadOnlySpan<(double Time, double Progress)> history, int count, bool curved, double decay)
+    {
         if (FitLine(history, count, curved, decay, skipIndex: -1) is not { } fit) return null;
 
         if (count >= 5)
@@ -71,21 +123,7 @@ internal static class NbaMeterForecast
                 FitLine(history, count, curved, decay, skipIndex: worst) is { } trimmed)
                 fit = trimmed;
         }
-
-        double dyDt = fit.B / fit.Span;
-        double velocity = dyDt / Derivative(history[count - 1].Progress, curved);
-        if (!double.IsFinite(velocity) || velocity is <= .00015 or > .03) return null;
-
-        double tau = (Transform(target, curved) - fit.A) / dyDt;
-        if (!double.IsFinite(tau) || tau is < -100 or > 800) return null;
-
-        double fitErrorMs = fit.Rms / dyDt;
-        double horizon = Math.Max(0.0, tau) / fit.Span;
-        double pixelTime = 1.25 / (Math.Max(1.0, height) * velocity);
-        double pixelProjection = pixelTime * Math.Sqrt(1.0 + 0.08 * horizon * horizon);
-        double fitProjection = fitErrorMs * Math.Sqrt(1.0 + 3.0 * horizon * horizon);
-        double uncertainty = Math.Sqrt(pixelProjection * pixelProjection + fitProjection * fitProjection) * 1.15 + fitErrorMs * 1.2;
-        return new Estimate(tau, velocity, uncertainty, 0, curved ? "power-0.65" : "linear", dyDt);
+        return fit;
     }
 
     private static Fit? FitLine(ReadOnlySpan<(double Time, double Progress)> history, int count, bool curved, double decay, int skipIndex)
@@ -124,6 +162,6 @@ internal static class NbaMeterForecast
             used++;
         }
         double rms = Math.Sqrt(errSq / Math.Max(1.0, sw - 2.0));
-        return new Fit(a, b, span, lastTime, rms, used);
+        return new Fit(a, b, span, lastTime, rms, used, sx / sw, sy / sw);
     }
 }
