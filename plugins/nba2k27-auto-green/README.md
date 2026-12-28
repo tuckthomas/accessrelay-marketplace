@@ -21,10 +21,11 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 At the top of **Shot meter**, check the selected profile under **Meter assistance**.
 To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
 With **Auto-tune shot timing** on, Studio saves every accepted adjustment
-immediately for the selected shot profile and setup. Practice and competitive
-stationary shots use the same normal correction. In every game mode, a
-change to that shared value also moves each learned shot type, which keeps
-its own offset. Both carry over when you switch profiles or restart Studio.
+immediately for the selected shot profile, setup and game mode. Every shot type
+shares that timing. Post fades and shots with a very small green window can
+differ from it by at most 6 ms. The saved timing changes only when a graded
+shot adjusts it or you pick another game mode. Time between shots has no
+effect. It carries over when you switch profiles or restart Studio.
 Switch tuning off to keep playing with fixed timings.
 Auto-tuning is off whenever **Auto-assistance** is off, and no timing changes on its own.
 Your choice for the profile returns when you turn assistance back on.
@@ -201,16 +202,17 @@ button-to-stroke delay when there is no matching fill measurement.
 A fresh forecast can replace the backup before the stroke starts. The backup
 requires enough time for the stroke. It cannot start a shot, survive Stop All,
 or override a released hold, a controller disconnect or a setup change.
+A backup measured from the picture moves with any change in stream delay that
+Studio reports since its reference shot.
 
 For an Excellent rhythm grade, the add-on checks where the fill settled.
 A gap within measurement uncertainty leaves the correction unchanged.
 A wide green window can grade a release Excellent well before the top.
-One Excellent is enough to move timing when the fill settled more than
-0.4 meter widths short (7 px on a 17.5 px meter), both readings agree and its
-speed was measured. Each shot moves timing by its measured travel, up to
-8 ms. If the new timing grades Late, the tuner returns to the previous one
-and stops moving later for that session. Smaller gaps and reversals on an
-Excellent leave timing unchanged.
+Two Excellents in a row that settle at least 0.2 meter widths short (3.5 px
+or more) move timing later by about a third of the smaller gap, up to 4 ms.
+Both shots need agreeing readings and an open look. The step stays below any
+timing that already graded Late. Smaller gaps and reversals on an Excellent
+leave timing unchanged.
 
 To close a smaller gap, use **Re-examine last shot**. Assign the script to a
 button in **Controller → Button mapping**, or choose it in the player's
@@ -250,11 +252,17 @@ correction. If those sweeps fail to produce a forecast, complete rises measured
 locally can replace them for the session. A live forecast
 requires matching meter movement. Backup timing is kept only for the current session.
 
-The meter forecast compares linear, logarithmic and quadratic progression models
-using causal held-out frames. Uncertainty includes image resolution, forecast
-horizon, validation error and disagreement between plausible models. It may withhold
-an early forecast when the evidence cannot support the configured timing budget;
-a small regression residual alone no longer qualifies a stroke.
+The meter forecast fits one fill curve to the latest frames. Uncertainty includes
+image resolution, fit error and forecast horizon. It may withhold an early
+forecast when the evidence cannot support the configured timing budget.
+
+After five finished rises, the add-on also knows the usual fill speed for the
+selected profile, setup and meter. It combines that speed with the current
+rise, which needs fewer frames for the same accuracy. This matters most in
+modes with a long delay, where the release has to be decided early. The weight
+follows how closely recent speeds agree. A rise that clearly runs at another
+speed uses only its own measurement. Shots with the left trigger held neither
+teach nor use the speed. It is kept across restarts in `MeterTiming`.
 
 The first shot uses Studio’s saved correction. During a session the add-on keeps
 separate timing evidence for rhythm shots with **Distance** and **Coverage** banners

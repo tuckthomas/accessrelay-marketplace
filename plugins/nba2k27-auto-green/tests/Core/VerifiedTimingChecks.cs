@@ -403,6 +403,8 @@ internal static class VerifiedTimingChecks
         var evidence = new NbaMeterEvidence();
         var session = new NbaFeedbackSession(settings, evidence);
         double Adjustment() => evidence.Adjustment(moving: false, minimalGreen);
+        // Stream delay of the graded backups; their reference was measured 30 ms above the usual level when it is set.
+        double delay = 0;
         VisionSignalContext Open(int id, int start)
         {
             var press = new VisionSignalContext(default(ControllerState), At(start), 1, id, At(start), true);
@@ -421,8 +423,8 @@ internal static class VerifiedTimingChecks
         {
             int start = id * 2000;
             var press = Open(id, start);
-            double adjust = Adjustment();
-            var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap,
+            double adjust = Adjustment() + (delay > 0 ? 30 - delay : 0);
+            var shot = prior with { Id = id, ShotToken = id, UsedTimingBackup = true, UsedCaptureGapTiming = gap, StreamDelayAdjustmentMs = delay,
                 EligibleForFeedback = false, TriggerSample = new(At(start), 0, 0, 0, 0),
                 StartedTimestamp = At(start + 600 + adjust), AnchorTimestamp = At(start + 646 + adjust),
                 CompletedTimestamp = At(start + 702 + adjust), ActualStartedTimestamp = At(start + 600 + adjust),
@@ -491,6 +493,17 @@ internal static class VerifiedTimingChecks
         evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
         if (Adjustment() != 0 || evidence.Backup(context, "key", At(50526), 0, out _) != At(50646))
             throw new Exception("A new verified release inherited the previous backup's adjustment.");
+        // A lasting ping change moves a deadline measured from the picture. The
+        // press and the release reach the console equally late, so their interval stays.
+        var slower = context with { StreamDelayAdjustmentMs = 30 };
+        if (evidence.Backup(slower, "key", At(50526), 0, out _) != At(50616) || evidence.Backup(slower, "key", 0, 0, out _) != At(50646))
+            throw new Exception("A backup release ignored the changed stream delay.");
+        evidence.Remember(replacement with { StreamDelayAdjustmentMs = 30 },
+            new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12, At(26450)));
+        if (evidence.Backup(slower, "key", At(50526), 0, out _) != At(50646) || evidence.Backup(context, "key", At(50526), 0, out _) != At(50676) ||
+            evidence.Backup(context, "key", 0, At(50450), out _) != At(50676))
+            throw new Exception("A backup reference forgot the stream delay it was measured at.");
+        evidence.Remember(replacement, new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
         settings = settings with { PluginAssistance = new NbaMeterSettings { ConsecutiveMissesRequired = 1 }.Export() };
         Grade(14, "reversed", "late", speed: .5);
         if (Adjustment() != -20) throw new Exception("A single measured reversal did not adjust the backup immediately.");
@@ -507,6 +520,12 @@ internal static class VerifiedTimingChecks
         if (Adjustment() != 120) throw new Exception("A single reversal bypassed the configured confirmation count.");
         Grade(27, "reversed", "late", distance: 12, speed: null);
         if (Adjustment() != 107.125) throw new Exception($"Unmeasured return speeds failed to use rise speed: {Adjustment()} ms.");
+        evidence.Remember(replacement with { StreamDelayAdjustmentMs = 30 },
+            new(1, 13, replacement.AnchorTimestamp, At(26526), "top", 0, 0, 18, 12));
+        delay = 10;
+        Grade(28, "short", "early", distance: 15, speed: .25);
+        Grade(29, "short", "early", distance: 15, speed: .25);
+        if (Adjustment() <= 0) throw new Exception("A backup at another stream delay could not be refined.");
         // A noisy slow retraction speed (< 0.6 * riseSpeed) falls back to rise speed.
         var slowBounce = NbaLiveTiming.Measure("late",
             new(1, 1, 1, 1, "reversed", 0, 10, 18, 12, FillRetreatPx: 10, FillSpeedPxPerMs: .7, RetractionSpeedPxPerMs: .25),

@@ -30,7 +30,7 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Run-NbaTraining.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 23,
+    "contractVersion": 32,
     "auditEntry": "training/Audit-VisionDataset.py",
     "experimentsEntry": "training/Run-VisionExperiments.py"
   },

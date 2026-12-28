@@ -97,7 +97,7 @@ internal sealed class NbaMeterEvidence
     internal NbaNameTracking Names { get; } = new();
     internal NbaFillPace Pace { get; } = new();
     private sealed record Reference(long Generation, string Key, long PressToAnchor, long LandmarkToAnchor,
-        long EarlyToAnchor, double AdjustmentMs = 0, int PendingDirection = 0,
+        long EarlyToAnchor, double StreamDelayMs = 0, double AdjustmentMs = 0, int PendingDirection = 0,
         NbaLiveTiming.Evidence PendingMeasurement = default)
     {
         // Feedback-only data, scoped to this verified reference. The capture
@@ -199,7 +199,7 @@ internal sealed class NbaMeterEvidence
             !receipt.UsedTimingBackup || receipt.UsedCaptureGapTiming || prior.LandmarkToAnchor <= 0) return 0;
         int direction = 0;
         if (finish is { Landmark: > 0, Conflicting: false } && finish == Match(receipt) &&
-            AlignedAnchor(prior, finish.Landmark) == receipt.AnchorTimestamp)
+            AlignedAnchor(prior, finish.Landmark, receipt.StreamDelayAdjustmentMs) == receipt.AnchorTimestamp)
         {
             string position = finish.MeasuredPosition;
             if (position == "unresolved" && timing != "excellent" &&
@@ -252,11 +252,15 @@ internal sealed class NbaMeterEvidence
         return next - prior.AdjustmentMs;
     }
 
-    private static long? AlignedAnchor(Reference reference, long landmark)
+    // The picture shows a landmark later, and the release lands later, by any
+    // stream delay added since the reference was measured.
+    private static double DelayShiftMs(Reference reference, double streamDelayMs) => reference.StreamDelayMs - streamDelayMs;
+
+    private static long? AlignedAnchor(Reference reference, long landmark, double streamDelayMs)
     {
         // Reject an unrepresentable timestamp instead of wrapping to a
         // different instant or truncating the learned correction.
-        double ticks = Math.Round(reference.AdjustmentMs * Stopwatch.Frequency / 1000d);
+        double ticks = Math.Round((reference.AdjustmentMs + DelayShiftMs(reference, streamDelayMs)) * Stopwatch.Frequency / 1000d);
         if (!double.IsFinite(ticks) || ticks >= long.MaxValue || ticks <= long.MinValue ||
             landmark > long.MaxValue - reference.LandmarkToAnchor) return null;
         long anchor = landmark + reference.LandmarkToAnchor;
@@ -279,7 +283,8 @@ internal sealed class NbaMeterEvidence
         bool moving = shot?.Moving ?? NbaShotTiming.Moving(press);
         bool minimalGreen = shot?.MinimalGreen == true;
         // A newly verified anchor already includes its correction.
-        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly),
+        Set(moving, new(receipt.SessionGeneration, receipt.ConfigurationKey, finish.Anchor - press.Timestamp, fromMeter, fromEarly,
+            receipt.StreamDelayAdjustmentMs),
             minimalGreen, shot?.Lane);
     }
 
@@ -291,10 +296,12 @@ internal sealed class NbaMeterEvidence
         if (prior is null || !context.Armed || context.ShotToken <= 0 || prior.Key != key ||
             context.ShotStartedTimestamp <= 0 || prior.Generation != context.SessionGeneration) return null;
         aligned = landmark >= context.ShotStartedTimestamp && prior.LandmarkToAnchor > 0;
-        if (aligned) return AlignedAnchor(prior, landmark);
+        if (aligned) return AlignedAnchor(prior, landmark, context.StreamDelayAdjustmentMs);
         // With no matching landmark these deadlines are for a real capture gap only.
         if (earlyLandmark >= context.ShotStartedTimestamp && prior.EarlyToAnchor > 0)
-            return earlyLandmark + prior.EarlyToAnchor;
+            return earlyLandmark + prior.EarlyToAnchor +
+                (long)Math.Round(DelayShiftMs(prior, context.StreamDelayAdjustmentMs) * Stopwatch.Frequency / 1000);
+        // The press and the release reach the console equally late.
         return context.ShotStartedTimestamp + prior.PressToAnchor;
     }
 }
