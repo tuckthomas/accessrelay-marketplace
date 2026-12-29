@@ -40,6 +40,18 @@ internal static class MeterShellChecks
             if (Fit(detector, side, 110, 50, 171, 12, 0, 230, .12, .12, paleFloor: true) is not { } pale ||
                 Math.Abs(pale.Foot - 221) > 2 || Math.Abs(pale.Progress - first.Progress) > .01)
                 throw new Exception("The fixed meter lost the foot over a pale court line.");
+            // A thin painted line can run on from one rail exactly where the
+            // meter ends. That rail then meets a dark color, not bright wood.
+            foreach (int rail in new[] { -1, 1 })
+                if (Fit(detector, side, 110, 50, 171, 12, 0, 231, .12, .12, lineRail: rail) is not { } painted ||
+                    Math.Abs(painted.Foot - 221) > 2 || Math.Abs(painted.Progress - first.Progress) > .01)
+                    throw new Exception($"A painted line under rail {rail} hid the lower rim on side {side}.");
+            // A boosted green window covers the rails over half the meter.
+            // The rim beside it and the gray rails below still fix the shell.
+            foreach (double fill in new[] { .622, .45, .30 })
+                if (Fit(detector, side, 110, 50, 171, 105, 0, 232, .18, 0, fill, boosted: true) is not { } boosted ||
+                    Math.Abs(boosted.Foot - 221) > 2 || Math.Abs(boosted.Progress - (1 - fill)) > .012)
+                    throw new Exception($"A long green window hid the shell at gap {fill} on side {side}.");
             // A bright shoulder above one isolated row at the foot hid a continuous rising strip.
             var shoulder = Fit(detector, side, 110, 50, 171, 12, 0, 233, .12, 0, shoulderLuma: 160);
             if (shoulder is not { } recovered || Math.Abs(recovered.Progress - first.Progress) > .01)
@@ -116,7 +128,8 @@ internal static class MeterShellChecks
 
     private static NbaMeterDetector.Shell? Fit(NbaMeterDetector detector, int side, double cx, double top,
         double h, double green, double shift, int ms, double tick, double floorHalfWidth, double? verifyGap = null,
-        bool paleFloor = false, bool tintedTip = false, byte? shoulderLuma = null)
+        bool paleFloor = false, bool tintedTip = false, byte? shoulderLuma = null, int lineRail = 0,
+        bool boosted = false)
     {
         double scale = h / 171;
         int w = (int)Math.Round(W * scale), height = (int)Math.Round(H * scale);
@@ -155,9 +168,14 @@ internal static class MeterShellChecks
                 pixels[i + 1] = paleFloor ? (byte)160 : (byte)184;
                 pixels[i + 2] = paleFloor ? (byte)170 : (byte)216;
             }
-            if (off < .057 && t > 0 && t * h < green)
+            if (t > 1 && lineRail != 0 && Math.Abs((length - radius) / h - lineRail * .0455) < .013)
             {
-                pixels[i] = 52; pixels[i + 1] = 216; pixels[i + 2] = 32;
+                pixels[i] = 55; pixels[i + 1] = 40; pixels[i + 2] = 170;
+            }
+            if (off < (boosted ? .052 : .057) && t > 0 && t * h < green && !(boosted && shade is 183 or 186))
+            {
+                // The boosted window's color as recorded, a little darker than the rim.
+                pixels[i] = boosted ? (byte)25 : (byte)52; pixels[i + 1] = boosted ? (byte)190 : (byte)216; pixels[i + 2] = boosted ? (byte)35 : (byte)32;
             }
         }
         var hint = new NbaMeterDetector.Measurement(default, .25, .99, h * 1.02, cx, top + h * .02 + shift,

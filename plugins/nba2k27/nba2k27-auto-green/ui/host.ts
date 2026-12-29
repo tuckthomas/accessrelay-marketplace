@@ -8,6 +8,7 @@ export let useState: GameUiHost['React']['useState'];
 export let useEffect: GameUiHost['React']['useEffect'];
 export let useRef: GameUiHost['React']['useRef'];
 export let GameplayPreview: GameUiHost['GameplayPreview'];
+export let PoseModelPicker: GameUiHost['PoseModelPicker'];
 export let ControllerTrainer: GameUiHost['ControllerTrainer'];
 export let ProfilePicker: GameUiHost['ui']['ProfilePicker'];
 export let Select: GameUiHost['ui']['Select'];
@@ -45,6 +46,7 @@ export function bindHost(host: GameUiHost) {
   React = host.React;
   ({ useState, useEffect, useRef } = host.React);
   GameplayPreview = host.GameplayPreview;
+  PoseModelPicker = host.PoseModelPicker;
   ControllerTrainer = host.ControllerTrainer;
   ({
     ProfilePicker, Select, SelectGroup, SelectOption, Input, Slider, Checkbox, Badge, Button, Card,

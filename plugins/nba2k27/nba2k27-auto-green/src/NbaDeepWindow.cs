@@ -5,7 +5,9 @@ internal sealed partial class NbaMeterDetector
     // Some boosts (heat check, for example) lengthen the green window far down
     // the ribbon. Its size and centroid then say nothing about the tip, so only
     // the outer end of the colored area may locate the fixed ribbon.
-    private const double DeepestWindow = .55;
+    private const double DeepestWindow = .62;
+    // The white tempo tick, with its dark edges, along the ribbon.
+    private const double TickLength = .06;
     private const int MaxDeepCaps = 12;
     private readonly List<(double X, double Y, int Side, int Area)> _deepCaps = [];
 

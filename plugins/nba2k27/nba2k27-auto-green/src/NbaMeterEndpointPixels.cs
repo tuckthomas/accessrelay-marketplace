@@ -78,7 +78,7 @@ internal sealed partial class NbaMeterDetector
             // Color can help relocate the HUD after release. It cannot move
             // the timing origin. The bottom and both rails must agree in the
             // current frame, including when the entire cap is obscured.
-            var image = new ShellImage(pixels, width, height, stride);
+            var image = new ShellImage(pixels, width, height, stride, settings);
             double inset = _shape.Span - .96 * _shape.RibbonHeight;
             var match = image.Anchor(tipX + side * slope * inset, tipY + inset, (int)side, _shape);
             if (match is null && tipVisible)

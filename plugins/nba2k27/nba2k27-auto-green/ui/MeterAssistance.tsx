@@ -1,6 +1,6 @@
 import {
   React, useEffect, useRef, useState, Button, Card, Disclosure, Field, GameplayPreview, Icon,
-  Input, MetricGrid, MetricTile, Notice, ProfilePicker, Select, SelectOption, StatusText,
+  Input, MetricGrid, MetricTile, Notice, PoseModelPicker, ProfilePicker, Select, SelectOption, StatusText,
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
@@ -517,11 +517,12 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               value={missCount} disabled={preferencesDisabled}
               onChange={e => editPreference('consecutiveMissesRequired', e.target.value === '' ? '' : e.target.valueAsNumber)} />
           </Field>
+          {PoseModelPicker && <PoseModelPicker label="Auto Green pose model" />}
           <div className="meter-shot-controls" role="group" aria-label="Pose settings">
             <Toggle label="Pose detection" checked={poseDetection} disabled={preferencesDisabled}
               description={!poseDetection ? 'Off. Your pose settings are saved for when you turn detection back on.'
                 : !poseMeterSearch && !poseShotGrouping ? 'Diagnostics only. Pose data has no effect on shot timing or meter search.'
-                : 'Tracks the shooter’s movement at the start of each rhythm shot.'}
+                : 'Tracks the shooter for up to 350 ms while finding the meter. Meter fill determines the release.'}
               onChange={value => editPreference('poseDetection', value)} />
             <Toggle label="Use pose to find the meter" checked={poseDetection && poseMeterSearch}
               disabled={preferencesDisabled || !poseDetection}

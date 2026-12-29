@@ -15,6 +15,21 @@ function renderMeter(element: Parameters<typeof render>[0]) {
   go('Shot meter');
   return view;
 }
+it('places the Studio pose model picker with Auto Green controls without editing the shot profile', async () => {
+  const host = await loadGameUiHost();
+  const picker = vi.fn(({ label }: { label: string }) => <span>{label}</span>);
+  const command = vi.fn();
+  const state = fixture();
+  try {
+    const Plugin = createPlugin({ ...host, PoseModelPicker: picker }).VisionWorkspace!;
+    render(<Plugin mode="live" state={state} status={state.status} command={command} />);
+    const settings = screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!;
+    expect(within(settings).getByText('Auto Green pose model')).toBeTruthy();
+    expect(within(settings).getByRole('checkbox', { name: 'Pose detection' })).toBeTruthy();
+    expect(command).not.toHaveBeenCalled();
+  } finally { createPlugin(host); }
+});
+
 it('saves the camera on the selected profile without changing meter settings', async () => {
   const state = fixture({ selectedFingerprint: 'saved', cameraViews: ['2K', '2K Low', '2K Legacy'] });
   const command = vi.fn().mockResolvedValue(null);

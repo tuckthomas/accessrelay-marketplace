@@ -89,9 +89,10 @@ internal sealed partial class NbaMeterDetector
         internal Arc Move(double dx, double dy) => this with { X = X + dx, Y = Y + dy };
     }
 
-    private readonly ref struct ShellImage(MeterPixels source, int width, int height, int stride)
+    private readonly ref struct ShellImage(MeterPixels source, int width, int height, int stride, NbaMeterSettings settings)
     {
         private readonly MeterPixels pixels = source;
+        private readonly double hue = Hue(settings.TargetRed, settings.TargetGreen, settings.TargetBlue);
         private double At(double x, double y) => Pixel(pixels, width, height, stride, x, y).Luma;
 
         private double Rail(double predicted, double y, double half, int side)
@@ -102,7 +103,10 @@ internal sealed partial class NbaMeterDetector
             {
                 double x = predicted + j;
                 var inner = Pixel(pixels, width, height, stride, x - side * half * .29, y);
-                if (inner.Chroma > 35 || inner.Luma is < 76 or > 130) continue;
+                // Beside a large green window the rim is still brighter than
+                // the window's own color, so those rows locate the rail too.
+                bool window = inner.Chroma > 60 && MatchesCap(pixels, PixelOffset(width, height, stride, x - side * half * .29, y), hue, settings.ColorToleranceDegrees);
+                if (!window && inner.Chroma > 35 || inner.Luma is < 76 or > 130) continue;
                 double ridge = At(x, y), outside = At(x + side * half * .20, y);
                 double contrast = ridge - inner.Luma;
                 if (contrast < 10 || ridge > 164) continue;
@@ -220,6 +224,16 @@ internal sealed partial class NbaMeterDetector
             return foot ?? BrightFloorFoot(arc, guess, radius);
         }
 
+        // A rail is neutral gray. Where it ends, the court shows instead: bright
+        // wood, or a painted line of any brightness.
+        private double PastRail(Arc arc, double y) => Math.Min(PastRail(arc, y, -.37), PastRail(arc, y, .37));
+        private double PastRail(Arc arc, double y, double fraction)
+        {
+            double k = arc.Tangent(y), u = arc.Width * fraction / Math.Sqrt(1 + k * k);
+            var pixel = Pixel(pixels, width, height, stride, arc.Center(y) + u, y - k * u);
+            return pixel.Chroma > 44 ? 255 : pixel.Luma;
+        }
+
         private double? BrightFloorFoot(Arc arc, double guess, int radius)
         {
             // Over bright hardwood the core can stay above 148 all the way
@@ -230,13 +244,13 @@ internal sealed partial class NbaMeterDetector
             {
                 double y = Math.Round(guess) + j;
                 if (y >= height - 2 || !InnerRails(arc, y - 3, out double darker)) continue;
-                double end = Math.Min(Cross(arc, y, -.37), Cross(arc, y, .37));
+                double end = PastRail(arc, y);
                 if (end <= 135 || end - darker < 22) continue;
                 var inside = Pixel(pixels, width, height, stride, arc.Center(y - 2), y - 2);
                 var outside = Pixel(pixels, width, height, stride, arc.Center(y + 2), y + 2);
                 if (inside.Chroma > 44 || Strip(arc, y - 2) < 152 || outside.Luma < 148) continue;
                 if (outside.Chroma > 44) return y - .5;
-                double beyond = Math.Min(Cross(arc, y + 2, -.37), Cross(arc, y + 2, .37));
+                double beyond = PastRail(arc, y + 2);
                 if (beyond > 135 && Strip(arc, y + 2) - beyond < 18 &&
                     Strip(arc, y - 3) - darker > 36) return y - .5;
             }
@@ -301,7 +315,7 @@ internal sealed partial class NbaMeterDetector
     {
         if (!SelectGeometry(width, height)) return null;
         var shape = _shape;
-        var image = new ShellImage(pixels, width, height, stride);
+        var image = new ShellImage(pixels, width, height, stride, settings);
         if (image.Anchor(m.TargetX, m.TargetY, Math.Sign(m.Bow), shape) is not { } arc) return null;
         double bottom = arc.Foot, rim = arc.Rim;
         if (image.Leading(arc, rim, bottom) is not { } leading) return null;

@@ -599,7 +599,8 @@ internal static class MeterLearningChecks
         long frame = Stopwatch.Frequency / 60;
         foreach (bool mirror in new[] { false, true })
         foreach (uint color in new[] { 0xff3cb630u, 0xff5af546u })
-        foreach (double window in new[] { .16, .25, .35, .45 })
+        foreach (bool tick in new[] { false, true })
+        foreach (double window in new[] { .16, .25, .35, .45, .55, .60 })
         {
             var normal = new NbaMeterDetector(config);
             var boosted = new NbaMeterDetector(config);
@@ -607,12 +608,12 @@ internal static class MeterLearningChecks
             long ticks = Stopwatch.Frequency;
             for (double progress = .15; progress <= .96; progress += .04, ticks += frame)
             {
-                Render(plain, progress, mirror: mirror, rim: true);
-                Render(pixels, progress, mirror: mirror, rim: true, capVisible: false, window: window, windowColor: color);
+                Render(plain, progress, mirror: mirror, rim: true, tick: tick);
+                Render(pixels, progress, mirror: mirror, rim: true, capVisible: false, window: window, windowColor: color, tick: tick);
                 if (normal.Detect(plain, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } expected)
                     throw new Exception($"The normal meter was not measured at {progress:F2}.");
                 if (boosted.Detect(pixels, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } found)
-                    throw new Exception($"A {window:P0} green window hid the meter at {progress:F2} (mirror {mirror}, color {color:x}).");
+                    throw new Exception($"A {window:P0} green window hid the meter at {progress:F2} (mirror {mirror}, color {color:x}, tick {tick}).");
                 // Live frames reach the detector as a color mask with on-demand pixels.
                 var gpu = new MeterPixels(new ClassifiedMeterFrame(pixels, Width, Height, config), Width, Height);
                 if (classified.Detect(gpu, Width, Height, Width * 4, ticks) is not { MeasuredFill: true } live ||
@@ -633,7 +634,7 @@ internal static class MeterLearningChecks
 
     private static void Render(byte[] pixels, double progress, bool twoMeters = false, bool capVisible = true,
         int shift = 0, bool mirror = false, double capHalfWidth = 8, bool grayCourt = false, bool rim = false,
-        double window = 0, bool ribbon = true, uint windowColor = 0xff3cb630)
+        double window = 0, bool ribbon = true, uint windowColor = 0xff3cb630, bool tick = false)
     {
         // The rails and the moving inner fill are rasterized independently of the detector.
         System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Fill(grayCourt ? 0xff757575 : 0xff262626);
@@ -671,6 +672,9 @@ internal static class MeterLearningChecks
                 if (window > 0 && t >= -.02 && t <= window && distance <= .55 * bar &&
                     !(ribbon && t >= leading && distance <= .24 * bar))
                     BitConverter.TryWriteBytes(pixels.AsSpan(offset), windowColor);
+                // The white tempo tick lies across the ribbon, with a dark edge.
+                if (tick && Math.Abs(t - .175) < .018 && distance <= .6 * bar)
+                    pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = Math.Abs(t - .175) < .009 ? (byte)182 : (byte)38;
                 if (capVisible && Math.Abs(dx * .8 - dy * .6) <= capHalfWidth && Math.Abs(dx * .6 + dy * .8) <= 2)
                 {
                     pixels[offset] = 95; pixels[offset + 1] = 210; pixels[offset + 2] = 80; pixels[offset + 3] = 255;
