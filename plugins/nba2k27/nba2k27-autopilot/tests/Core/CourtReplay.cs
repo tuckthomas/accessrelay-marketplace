@@ -44,6 +44,10 @@ internal static class CourtReplay
                         arc = At(0, seen.Lines.Radius(0)), stripe = new[] { At(-seen.Lines.Lane(-1), seen.Lines.Top), At(seen.Lines.Lane(1), seen.Lines.Top) },
                         lane = new[] { Math.Round(seen.Lines.Lane(-1), 2), Math.Round(seen.Lines.Lane(1), 2) }, top = Math.Round(seen.Lines.Top, 2),
                         corner = new[] { Math.Round(seen.Lines.Corner(-1), 2), Math.Round(seen.Lines.Corner(1), 2) }, radius = Math.Round(seen.Lines.Radius(0), 2),
+                        paths = new CourtLayers(true, true).Draw(court, seen.Lines, W, H, 0)!.Paths.Select(p => new
+                        {
+                            ink = p.Ink.ToString(), p.Estimated, at = p.Points.Select(q => new[] { Math.Round(q.X * W), Math.Round(q.Y * H) }),
+                        }),
                     };
                 }
                 writer.WriteLine(JsonSerializer.Serialize(new

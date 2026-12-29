@@ -6,6 +6,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 // crowded drive, and the clock can show 24 before anyone has the rebound.
 internal sealed class NbaRimFlight
 {
+    private readonly NbaBasket _basket = new();
     private NbaHoop? _rim;
     private double _seen = double.NegativeInfinity, _contact = double.NegativeInfinity;
     private double _arcAt = double.NegativeInfinity;
@@ -27,7 +28,7 @@ internal sealed class NbaRimFlight
     {
         double dt = now - _seen;
         if (dt is <= 0 or > .35) Reset();
-        var rim = StreetBasket.Find(pixels, w, h, stride, _rim);
+        var rim = _basket.Find(now, pixels, w, h, stride, _rim);
         if (rim is not { Y: >= .15 and <= .33 } hoop ||
             (_rim is { } last && (Math.Abs(last.X - hoop.X) > .07 || Math.Abs(last.Y - hoop.Y) > .05)))
         {
