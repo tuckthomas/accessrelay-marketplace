@@ -219,8 +219,9 @@ internal static class PerimeterChecks
             "Ignored the measured corner boundary.");
     }
 
-    // The game draws the gauge on the floor about 2 ft in front of the shoes.
-    // Two corner twos were read as threes because the lift moved them outward.
+    // The game draws the gauge on the floor about 2.7 ft in front of the shoes.
+    // Lifting it straight up the picture moved corner twos outward, and stopping
+    // 1.5 ft short of the shoes read every shot at the arc a foot too long.
     private static void MarkerPosition()
     {
         var court = ProjectedCourt.From(new(.5, .2, .02), 16d / 9)!.Value;
@@ -228,11 +229,29 @@ internal static class PerimeterChecks
         foreach (double across in new[] { 21.8, 23.3 })
         foreach (double depth in new[] { 0.0, 4, 8 })
         {
-            var gauge = court.OnScreen(new(side * across, depth + 2));
+            var gauge = court.OnScreen(new(side * across, depth + 2.7));
             var feet = NbaLiveAutopilotSession.MarkerFeet(court, gauge);
-            Check(Math.Abs(feet.Across - side * across) < .05, $"Corner feet at {across} were read at {feet.Across}.");
+            Check(Math.Abs(feet.Across - side * across) < .05 && Math.Abs(feet.Out - depth) < .05,
+                $"Corner feet at {across}, {depth} were read at {feet}.");
             Check(OffensiveCourt.Eligible(Three, feet, .6) == across > 23, $"Wrong side of the corner line at {feet}.");
         }
+        // Gauge position at the release, the painted line there and the
+        // distance the game reported, from thirteen Street Kings shots.
+        (double Across, double Out, double Line, double Feet)[] shots =
+        [
+            (4.3, 27.5, 23.3, 25.17), (-11.7, 23.9, 23.4, 23.92), (-5.9, 27.9, 23.3, 26), (4.3, 24.8, 23.3, 22.5),
+            (-10.4, 24.0, 23.4, 23.92), (18.4, 19.6, 23.7, 24.33), (-12.4, 22.8, 23.5, 23.92), (15.0, 20.1, 23.6, 21.83),
+            (-.5, 26.5, 23.3, 23.92), (9.0, 26.1, 23.4, 25.08), (-3.4, 26.9, 23.3, 24.58), (9.2, 25.8, 23.4, 24.75),
+            (-.7, 26.4, 23.3, 23.92),
+        ];
+        double error = 0;
+        foreach (var shot in shots)
+        {
+            var feet = NbaLiveAutopilotSession.MarkerFeet(court, court.OnScreen(new(shot.Across, shot.Out)));
+            error += (feet.Length - shot.Feet) / shots.Length;
+            Check(feet.Length > shot.Line == shot.Feet > 23, $"A {shot.Feet:F1} ft shot was read at {feet.Length:F1}.");
+        }
+        Check(Math.Abs(error) < .3, $"Shots at the arc were read {error:F2} ft too far from the rim.");
     }
 
     // Close the loop around a player who answers the stick late and keeps

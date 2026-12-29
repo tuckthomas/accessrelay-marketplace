@@ -18,7 +18,7 @@ internal sealed record CourtLayers(bool ShowPaint = false, bool ShowThreePoint =
     {
         if (!Enabled) return null;
         var paths = new List<VisionGuidePath>();
-        bool Estimated(int i) => (lines.Visible & (1 << i)) == 0;
+        bool Estimated(int i) => ((lines.Visible | lines.Held) & (1 << i)) == 0;
         VisionPoint Point(double x, double y) => court.OnScreen(new(x, y));
         const double baseline = -5.25;
         var left = Point(-lines.Lane(-1), baseline);
@@ -55,7 +55,7 @@ internal sealed record CourtLayers(bool ShowPaint = false, bool ShowThreePoint =
             if (ShowMidRange)
             {
                 outline.AddRange([end, right, rightTop, leftTop, left]);
-                paths.Insert(0, new(VisionGuideInk.Accent, outline.ToArray(), lines.Visible == 0, Fill: true));
+                paths.Insert(0, new(VisionGuideInk.Accent, outline.ToArray(), (lines.Visible | lines.Held) == 0, Fill: true));
             }
         }
         if (ShowPaint)
@@ -107,25 +107,33 @@ internal sealed class NbaCourtOverlay
         }
     }
 
-    // Manual play and defensive frames have no attacking projection.
-    internal VisionGuideFrame? Measure(NbaLineTracker tracker, ReadOnlySpan<byte> pixels, int w, int h, int stride, long ticks)
+    // Manual play and defensive frames have no attacking projection. A frame
+    // without a usable basket returns nothing, and the last view stays up briefly.
+    private readonly NbaRimHold _rim = new();
+    private readonly NbaCourtMotion _motion = new();
+    private NbaCourtView? _view;
+    internal NbaCourtView? Measure(NbaLineTracker tracker, ReadOnlySpan<byte> pixels, int w, int h, int stride, long ticks)
     {
-        var layers = Current;
-        if (!layers.Enabled || StreetBasket.Find(pixels, w, h, stride, null) is not { Y: >= .10 and <= .33 } rim)
-        {
-            tracker.Reset();
-            return null;
-        }
-        var lane = rim.Y < .18 ? NbaLineTracker.WideView(rim, pixels, w, h, stride)
-            : NbaLaneLines.Measure(rim, pixels, w, h, stride);
+        if (!Current.Enabled) return _view = null;
+        double now = ticks / (double)Stopwatch.Frequency;
+        if (Look(tracker, now, pixels, w, h, stride, ticks) is { } seen) return _view = seen;
+        if (_view is { } last && now - last.CaptureTicks / (double)Stopwatch.Frequency is >= 0 and <= .25) return last;
+        tracker.Reset();
+        return _view = null;
+    }
+
+    private NbaCourtView? Look(NbaLineTracker tracker, double now, ReadOnlySpan<byte> pixels, int w, int h, int stride, long ticks)
+    {
+        if (StreetBasket.Find(pixels, w, h, stride, null) is not { Y: >= .10 and <= .33 } rim || !_rim.Accept(now, rim)) return null;
         double expected = rim.Y * .155 * h / w;
-        var court = lane ?? ProjectedCourt.From(rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) }, (double)w / h);
-        if (court is not { } floor) return null;
-        var lines = tracker.Observe(ticks / (double)Stopwatch.Frequency, floor, pixels, w, h, stride);
+        var fit = tracker.Locate(now, rim, pixels, w, h, stride);
+        var view = fit.Court.HasValue ? fit.Rim : rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) };
+        if ((fit.Court ?? ProjectedCourt.From(view, (double)w / h)) is not { } floor) return null;
+        var lines = tracker.Observe(now, floor, pixels, w, h, stride, fit.Confirmed);
         // On zoomed-out transitions both baskets can be in view. Never project
         // a full-court guess from a tiny red mark alone.
         if (rim.Y < .17 && ((lines.Visible & 7) == 0 || (lines.Visible >> NbaCourtLines.Arc) == 0)) return null;
-        if (lane == null && lines.Visible == 0 && !CourtBoundary.Scoreboard(pixels, w, h, stride)) return null;
-        return layers.Draw(floor, lines, w, h, ticks);
+        if (!fit.Confirmed && lines.Visible == 0 && !CourtBoundary.Scoreboard(pixels, w, h, stride)) return null;
+        return _motion.Observe(now, view, lines, w, h, ticks);
     }
 }

@@ -14,8 +14,11 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     internal NbaCourtOverlay? Overlay { get; init; }
     private readonly NbaLineTracker _lines = new(), _defensiveLines = new();
     private NbaCourtLines _releaseLines;
-    private volatile VisionGuideFrame? _guides;
-    public VisionGuideFrame? Guides => Overlay?.Current.Enabled == true ? _guides : null;
+    private NbaRimHold _rimHold = new();
+    private readonly NbaCourtMotion _motion = new();
+    private volatile NbaCourtView? _view;
+    public VisionGuideFrame? Guides => _view is { } view && Overlay is { } overlay
+        ? view.Draw(overlay.Current, Stopwatch.GetTimestamp()) : null;
     private static readonly string? PluginVersion = typeof(NbaLiveAutopilotSession).Assembly.GetName().Version?.ToString(3);
     private static readonly VisionAutopilotHudCrop[] Crops =
     [
@@ -210,7 +213,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             scale = _distanceScale;
         }
 
-        if (online || allDone) _guides = null;
+        if (online || allDone) _view = null;
         if (online)
             return Record("Online mode detected. Autopilot is restricted to offline modes only.", "Wait", "",
                 new("Online mode detected. Autopilot is restricted to offline modes only.", StopRequired: true, OfflineEligible: false));
@@ -237,7 +240,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             && scene.Region.Width >= .99 && scene.Region.Height >= .99;
         if (full && _kingRestart?.Observe(seconds, frame, w, h, stride, frameClock) is { } menu)
         {
-            _guides = null;
+            _view = null;
             _lines.Reset();
             _releaseCheck.Reset();
             return Record(menu.Status, menu.Active ? "AdvanceMenu" : "Wait", "", menu);
@@ -256,6 +259,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             _defense.Reset();
             _bar = null;
             _hoop = null;
+            _rimHold = new();
         }
         VisionMovementDecision? movement = null;
         var cue = DefensiveCue.None;
@@ -289,7 +293,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             marker = NbaCatchGuard.FindGauge(frame,w,h,stride,stars[..starCount])
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar)
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
-            if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim)
+            if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim && _rimHold.Accept(seconds, rim))
             {
                 // Compressing a thin rim by one pixel can move the projected baseline several feet.
                 // Bound the apparent width against the camera zoom before smoothing consecutive views.
@@ -312,9 +316,10 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         // the right-hand clock holds 24 until the inbound, then the left clock starts.
         CourtBoundary? boundary = null;
         var visible = CourtBoundary.SubjectOnly(scene, marker);
-        var lane = !defend && full && _hoopSeen == seconds && _hoop is { } basket
-            ? NbaLaneLines.Measure(basket, frame, w, h, stride) : null;
-        ProjectedCourt? offenseCourt = lane ?? (!defend && full && _hoop is { } hoop
+        var fit = !defend && full && _hoopSeen == seconds && _hoop is { Y: >= .17 and <= .33 } basket
+            ? _lines.Locate(seconds, basket, frame, w, h, stride) : default;
+        var lane = fit.Confirmed ? fit.Court : null;
+        ProjectedCourt? offenseCourt = fit.Court ?? (!defend && full && _hoop is { } hoop
             ? ProjectedCourt.From(hoop, w / (double)h, scale) : null);
         if (offenseCourt is { } projection)
         {
@@ -349,21 +354,25 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         VisionPoint? feet = marker is { } current ? new(current.X, current.Y - .025)
             : subject.Valid && _hoopSeen == seconds ? subject.Foot : null;
-        if (attacking && !lane.HasValue && _hoop is { } obscured)
+        if (attacking && !fit.Court.HasValue && _hoop is { } obscured)
             offenseCourt = NbaLaneLines.Occluded(obscured, w / (double)h, scale, feet);
-        NbaCourtLines lines = default;
+        var lines = _lines.Known;
         if (offenseCourt is { } fitted && _hoopSeen == seconds && _hoop is { Y: >= .17 and <= .33 })
         {
-            lines = _lines.Observe(seconds, fitted, frame, w, h, stride);
-            _guides = attacking || lane.HasValue || lines.Visible != 0
-                ? Overlay?.Current.Draw(fitted, lines, w, h, scene.Sample.CaptureTicks) : null;
+            lines = _lines.Observe(seconds, fitted, frame, w, h, stride, fit.Confirmed);
+            _view = attacking || lane.HasValue || lines.Visible != 0
+                ? _motion.Observe(seconds, fit.Court.HasValue ? fit.Rim : _hoop.Value, lines, w, h,
+                    scene.Sample.CaptureTicks, fitted.DistanceScale) : null;
         }
-        else
+        else if (full && defend)
+            _view = Overlay?.Measure(_defensiveLines, frame, w, h, stride, scene.Sample.CaptureTicks);
+        else if (seconds - _hoopSeen is not (>= 0 and <= .25))
         {
             _lines.Reset();
-            _guides = full && (defend || _hoopSeen == seconds)
-                ? Overlay?.Measure(_defensiveLines, frame, w, h, stride, scene.Sample.CaptureTicks) : null;
+            _view = null;
         }
+        else if (_hoopSeen == seconds)
+            _view = Overlay?.Measure(_defensiveLines, frame, w, h, stride, scene.Sample.CaptureTicks);
         if (offenseCourt is { } court)
         {
             if (marker is { } gauge) me = MarkerFeet(court, gauge);
@@ -416,7 +425,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             _laneVisible = lane.HasValue;
             _planner.Creation.Lines = lines;
             _lastMarker = marker;
-            double projectionError = !marker.HasValue ? 1.6 : _hoopSeen == seconds ? .6 : 1.2;
+            double projectionError = !marker.HasValue ? 1.6 : _hoopSeen == seconds && lane.HasValue ? .6 : 1.2;
             // A HUD update can arrive while the pose was being processed.
             if (_tracker.DefensiveReset || _tracker.Phase != phase || _tracker.Clock != clock)
             {
@@ -512,11 +521,12 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, ToOutput(status, decision) with { ActionRequest = action });
     }
 
-    // The gauge is drawn on the floor in front of the player. Lifting its screen
-    // position straight up slides it outward along a receding sideline, by more
-    // than a foot in the corner. Keep the sideways reading at the gauge's own depth.
+    // The gauge is drawn on the floor in front of the player. Step back from it on
+    // the floor, not up the picture, which moves outward along a receding sideline
+    // and covers a different distance at every depth. Recorded shots put the shoes
+    // 2.7 ft behind it.
     internal static CourtPoint MarkerFeet(ProjectedCourt court, VisionPoint gauge) =>
-        new(court.OnFloor(gauge.X, gauge.Y).Across, court.OnFloor(gauge.X, gauge.Y - .025).Out);
+        court.OnFloor(gauge.X, gauge.Y) - new CourtPoint(0, 2.7);
 
     internal static VisionAutopilotDecision ToOutput(string status, NbaAutopilotDecision decision) => new(
             Status: status,

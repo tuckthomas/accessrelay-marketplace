@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Packs.Nba2K27;
@@ -62,7 +63,9 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
 
     public IReadOnlyList<VisionPlayerControl> GuideControls => _overlay.Current.Controls;
     public VisionGuideFrame? MeasureGuides(ReadOnlySpan<byte> pixels, int width, int height, int stride, long captureTicks) =>
-        _overlay.Measure(_manual, pixels, width, height, stride, captureTicks);
+        // Studio keeps this picture up until the next one, about 80 ms later.
+        _overlay.Measure(_manual, pixels, width, height, stride, captureTicks)
+            ?.Draw(_overlay.Current, Stopwatch.GetTimestamp() + Stopwatch.Frequency / 25);
 
     public VisionCaptureModelSet AutopilotModels => NbaCaptureModels.Models;
 
