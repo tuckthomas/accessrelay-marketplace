@@ -3,6 +3,8 @@ using AccessRelayStudio.Core;
 if (args is ["--check-upgrade", var prior, var current, var fixture])
 { PackageUpgradeVerification.Run(prior, current, fixture); return; }
 
+if (args is ["--game-meter-replay", var game, var chosen, var player, var trace, .. var seconds])
+{ GameMeterReplay.Run(game, chosen, player, trace, seconds); return; }
 if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
 if (args is ["--compare-recording", var recording, var plan, var destination])
 { RecordingComparison.Run(recording, plan, destination); return; }
