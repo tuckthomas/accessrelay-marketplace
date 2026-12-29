@@ -49,15 +49,87 @@ internal readonly partial struct NbaCourtLines(double[]? offsets, int visible, i
     }
 }
 
+internal readonly record struct NbaCourtFit(ProjectedCourt? Court, NbaHoop Rim, bool Confirmed);
+
+// The paint never moves on the floor. Learn where each line is once, then keep
+// it there. Later readings only refine it, and a body can't switch it off.
 internal sealed class NbaLineTracker
 {
     private const int Rays = 20;
-    private readonly double[] _last = new double[NbaCourtLines.Count];
+    // The projection reads the top of the arc slightly short on every court.
+    private static readonly double[] Lens = [0, 0, 0, .15, .12, .05, -.29, -.47, -.3, .03];
+    private readonly double[] _line = [.. Lens];
+    private readonly int[] _count = new int[NbaCourtLines.Count];
+    private readonly double[] _other = new double[NbaCourtLines.Count];
+    private readonly int[] _others = new int[NbaCourtLines.Count];
     private readonly double[] _seen = new double[NbaCourtLines.Count];
     private VisionPoint _anchor;
-    private double _time = double.NegativeInfinity;
+    private double _time = double.NegativeInfinity, _zoom, _zoomSeen = double.NegativeInfinity;
 
-    internal void Reset() => _time = double.NegativeInfinity;
+    internal NbaLineTracker() => Array.Fill(_seen, double.NegativeInfinity);
+
+    // Where the lines are, without evidence from this picture.
+    internal NbaCourtLines Known => new([.. _line], 0, 0);
+
+    // A new view of the same court. The camera has to be found again.
+    internal void Reset() => _time = _zoomSeen = double.NegativeInfinity;
+
+    // The free throw line gives the depth of the view. While a body covers it,
+    // use the other lines. The width of the red ring is off by several feet.
+    internal NbaCourtFit Locate(double now, NbaHoop rim, ReadOnlySpan<byte> pixels, int w, int h, int stride)
+    {
+        double aspect = w / (double)h, age = now - _zoomSeen;
+        var court = rim.Y < .18 ? null : NbaLaneLines.Measure(rim, pixels, w, h, stride);
+        if (court is { } lane) _zoom = Zoom(lane, rim, aspect);
+        else
+        {
+            if (age is >= 0 and <= 3) court = Refit(rim, pixels, w, h, stride);
+            if (court == null && rim.Y < .18 && WideView(rim, pixels, w, h, stride) is { } wide)
+            {
+                court = wide;
+                _zoom = Zoom(wide, rim, aspect);
+            }
+        }
+        bool confirmed = court.HasValue;
+        if (confirmed) _zoomSeen = now;
+        else if (age is not (>= 0 and <= 1)) return new(null, rim, false);
+        rim = rim with { Width = rim.Y * _zoom / aspect };
+        return new(court ?? ProjectedCourt.From(rim, aspect), rim, confirmed);
+    }
+
+    // Rim width that produces this court, relative to the height of the rim.
+    private static double Zoom(ProjectedCourt court, NbaHoop rim, double aspect)
+    {
+        double low = .1, high = .24;
+        for (int i = 0; i < 20; i++)
+        {
+            double middle = (low + high) / 2;
+            if (ProjectedCourt.From(rim with { Width = rim.Y * middle / aspect }, aspect) is { } trial &&
+                trial.Horizon > court.Horizon) low = middle;
+            else high = middle;
+        }
+        return (low + high) / 2;
+    }
+
+    private ProjectedCourt? Refit(NbaHoop rim, ReadOnlySpan<byte> pixels, int w, int h, int stride)
+    {
+        ProjectedCourt? fit = null;
+        double aspect = w / (double)h, best = 24, zoom = _zoom;
+        for (int n = -8; n <= 8; n++)
+        {
+            double trial = _zoom + n * .0012, score = -.5 * Math.Abs(n);
+            if (ProjectedCourt.From(rim with { Width = rim.Y * trial / aspect }, aspect) is not { } court) continue;
+            for (int edge = 0; edge < NbaCourtLines.Count; edge++)
+                if (_count[edge] > 0 && Measure(edge, court, pixels, w, h, stride, out int votes) is { } offset)
+                    score += votes / (1 + 6 * Math.Abs(offset - _line[edge]));
+            if (score <= best) continue;
+            best = score;
+            fit = court;
+            zoom = trial;
+        }
+        _zoom = zoom;
+        return fit;
+    }
 
     // For display in the backcourt only. One pixel of apparent rim width can
     // move the far basket by several feet. The flattened top of the arc can
@@ -84,7 +156,9 @@ internal sealed class NbaLineTracker
         return fit;
     }
 
-    internal NbaCourtLines Observe(double now, ProjectedCourt court, ReadOnlySpan<byte> pixels, int w, int h, int stride)
+    // Without a confirmed depth a reading only holds for this picture.
+    internal NbaCourtLines Observe(double now, ProjectedCourt court, ReadOnlySpan<byte> pixels, int w, int h, int stride,
+        bool confirmed = true)
     {
         if (w < 320 || h < 180 || stride < (long)w * 4 || pixels.Length < (long)h * stride)
         {
@@ -97,25 +171,38 @@ internal sealed class NbaLineTracker
         _time = now;
         _anchor = anchor;
         int visible = 0, held = 0;
-        var offsets = new double[NbaCourtLines.Count];
+        double[] offsets = [.. _line];
         for (int i = 0; i < offsets.Length; i++)
         {
-            if (Measure(i, court, pixels, w, h, stride, out _) is { } measured)
+            if (Measure(i, court, pixels, w, h, stride, out _) is { } measured && (!confirmed || Learn(i, measured)))
             {
                 visible |= 1 << i;
-                if (now - _seen[i] < .12 && Math.Abs(measured - _last[i]) < .45)
-                    measured = .65 * _last[i] + .35 * measured;
                 _seen[i] = now;
-                offsets[i] = _last[i] = measured;
+                offsets[i] = confirmed ? _line[i] : measured;
             }
-            else if (now - _seen[i] <= .25)
-            {
-                // Never refresh the age of a held measurement.
-                held |= 1 << i;
-                offsets[i] = _last[i];
-            }
+            else if (now - _seen[i] <= 1) held |= 1 << i;
         }
         return new(offsets, visible, held);
+    }
+
+    // A shoe or a parallel stripe is wrong for a moment. A different court
+    // is wrong in the same place until the line is learned again.
+    private bool Learn(int i, double measured)
+    {
+        if (_count[i] == 0 || Math.Abs(measured - _line[i]) <= .3)
+        {
+            _count[i]++;
+            _line[i] = _count[i] == 1 ? measured : _line[i] + (measured - _line[i]) * Math.Max(.04, 1d / _count[i]);
+            _others[i] = 0;
+            return true;
+        }
+        _others[i] = _others[i] > 0 && Math.Abs(measured - _other[i]) <= .3 ? _others[i] + 1 : 1;
+        _other[i] = _others[i] == 1 ? measured : _other[i] + (measured - _other[i]) / _others[i];
+        if (_others[i] < Math.Clamp(_count[i], 3, 20)) return false;
+        _line[i] = _other[i];
+        _count[i] = _others[i];
+        _others[i] = 0;
+        return true;
     }
 
     private static double? Measure(int edge, ProjectedCourt court, ReadOnlySpan<byte> pixels, int w, int h, int stride, out int votes)

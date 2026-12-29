@@ -29,14 +29,26 @@
     {
       "path": "runtime/accessrelay.nba2k27-autopilot.dll",
       "kind": "runtime",
-      "bytes": 252928,
-      "sha256": "8c7ea4c19803692a655e660b0879732b1fbe3678d4b9141e98f4c9024f9e9f64"
+      "bytes": 260608,
+      "sha256": "b7155c2af5ee05dbec5a35681f9287293698be86c91b7115f1c099c3604cfab7"
     },
     {
       "path": "ui/CourtOverlay.js",
       "kind": "ui",
       "bytes": 3840,
       "sha256": "3bcba45d5fe18985eebc0d585bd853fb50b53aeb63cc2cd4b2683c183baf8b31"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 6596,
+      "sha256": "591232c845666b4013a9e8db83ed598d8d16562d092533288d7701078dbaa2fd"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 14032,
+      "sha256": "d3e1226f80e040aefe50d8e74d25bc6d9302c0677e653dd5453f722244c020ec"
     },
     {
       "path": "ui/host.js",
@@ -57,28 +69,10 @@
       "sha256": "11580012b31d89ad4117e5c6ba01f775605ca3d2ebbc7abb7960b416224dc2fe"
     },
     {
-      "path": "ui/ShotCreation.js",
-      "kind": "ui",
-      "bytes": 6596,
-      "sha256": "591232c845666b4013a9e8db83ed598d8d16562d092533288d7701078dbaa2fd"
-    },
-    {
-      "path": "ui/VisionWorkspace.js",
-      "kind": "ui",
-      "bytes": 14032,
-      "sha256": "d3e1226f80e040aefe50d8e74d25bc6d9302c0677e653dd5453f722244c020ec"
-    },
-    {
       "path": "training/Audit-AutopilotDataset.py",
       "kind": "workflow",
       "bytes": 11914,
       "sha256": "ff84c1b722cbbd478462a4a62b2d645ff0e1e42688c356d9b77d774ed92b7440"
-    },
-    {
-      "path": "training/autopilot_ml_contract.py",
-      "kind": "workflow",
-      "bytes": 42567,
-      "sha256": "75643777654a89f2959fe779b5b6f3be7c366ae8e5ffcf6c6cf90c18aefba3e7"
     },
     {
       "path": "training/Check-Plugin.py",
@@ -97,6 +91,12 @@
       "kind": "workflow",
       "bytes": 23152,
       "sha256": "8df73fbdc27c2449c2f30708d789eb3ae9ecd01a1a6466e9605c4e1c21703d43"
+    },
+    {
+      "path": "training/autopilot_ml_contract.py",
+      "kind": "workflow",
+      "bytes": 42567,
+      "sha256": "75643777654a89f2959fe779b5b6f3be7c366ae8e5ffcf6c6cf90c18aefba3e7"
     },
     {
       "path": "capture-models/pose.onnx",
@@ -120,8 +120,8 @@
     {
       "path": "data/source.json",
       "kind": "data",
-      "bytes": 6781,
-      "sha256": "6a2763f2180c1fcf4958fcd445a74c1811411a1c5503d7d2f575044468c7a098"
+      "bytes": 6560,
+      "sha256": "25709e2a2a9daaf6de40b990881ebc4b5753f49f9084812eca57b7091a4896b2"
     }
   ],
   "bindings": [],

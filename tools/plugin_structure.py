@@ -130,7 +130,8 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     if spec.get('controllerTrainerFile'):
         source(spec['controllerTrainerFile'])
 
-    require(entry is not None, 'missing catalog.json listing. Run tools/package_plugin.py for this plugin')
+    if entry is None:
+        raise ValueError('missing catalog.json listing. Run tools/package_plugin.py for this plugin')
     require(entry['version'] == version and entry['kind'] == spec['kind'], 'catalog version or kind differs from source')
     require(entry['manifestPath'] == f'packages/{folder.name}/{version}/pack.json', 'incorrect package path')
     manifest = json.loads((root / entry['manifestPath']).read_bytes())

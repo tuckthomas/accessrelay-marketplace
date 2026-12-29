@@ -14,9 +14,9 @@ Change **Shot selection** while Autopilot is stopped. Both counters survive mode
 
 In **Autopilot → Court overlay**, enable **Paint boundary**, **Three-point line**, or **Mid-range area**. The Autopilot icon in the player opens the same switches and a separate Start or Stop action. Changes persist during manual play and automation. Capture must be running. With no live court, the settings page shows a labeled diagram.
 
-The player outlines the lane and the arc with its two straight corners. Hatching marks the area between them. Solid sections follow visible markings. Dashed sections use a recent measurement for up to 250 ms in a stable view, then the projected court. Guides disappear when the basket is lost. The display switches have no effect on gameplay.
+The player outlines the lane and the arc with its two straight corners. Hatching marks the area between them. Autopilot learns where each line is painted and keeps it there, so a player crossing a line or a brief false reading cannot move it. Solid sections were seen within the last second. Dashed sections are hidden and stay at their learned position. While a body covers the free throw line, the other lines keep the court in place. The guides follow the camera between two analyzed pictures. They disappear when the basket is lost for more than 250 ms. The display switches have no effect on gameplay.
 
-Autopilot samples each boundary in floor coordinates. It favors spots halfway from the lane to the perimeter along each direction from the rim while accounting for defenders, movement, and the clock. A three-point target sits beyond the measured perimeter. Release checks use the same lines as the guides.
+Autopilot samples each boundary in floor coordinates. It favors spots halfway from the lane to the perimeter along each direction from the rim while accounting for defenders, movement, and the clock. A three-point target sits beyond the measured perimeter. Release checks use the same lines as the guides. The player's position is measured on the floor 2.7 ft behind the stamina gauge, where recorded shots place the shoes. If the depth of the court cannot be confirmed, a shot needs twice the clearance from the line.
 
 ## Prerequisites
 
@@ -27,7 +27,7 @@ in dependency order first:
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
 
-Autopilot 0.3.17 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
+Autopilot 0.3.18 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
 
 Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 

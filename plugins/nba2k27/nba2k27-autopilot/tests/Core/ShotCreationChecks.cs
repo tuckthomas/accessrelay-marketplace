@@ -12,6 +12,8 @@ internal static class ShotCreationChecks
         Selection();
         Geometry();
         MeasuredCourt();
+        SteadyCourt();
+        CourtMotion();
         Pressure();
         LiveSpacing();
         RingCoverage();
@@ -71,10 +73,106 @@ internal static class ShotCreationChecks
         Array.Clear(frame);
         var masked = tracker.Observe(1.1, court, frame, w, h, stride);
         Check(masked.Visible == 0 && masked.Held == 1023 && masked.Radius(0) == lines.Radius(0) &&
-            layers.Draw(court, masked, w, h, 43)!.Paths.All(p => p.Estimated), "Occlusion presented as current measurement.");
-        var expired = tracker.Observe(1.26, court, frame, w, h, stride);
-        Check(expired.Held == 0 && expired.Visible == 0 && expired.Radius(0) == 23.75 &&
-            expired.Top == 13.75 && expired.Lane(-1) == 8 && expired.Corner(1) == 22, "Fallback retained stale evidence.");
+            layers.Draw(court, masked, w, h, 43)!.Paths.Count(p => p.Estimated) == 1, "A crossing body changed the lines.");
+        var hidden = tracker.Observe(2.4, court, frame, w, h, stride);
+        Check(hidden.Held == 0 && hidden.Visible == 0 && hidden.Radius(0) == lines.Radius(0) &&
+            hidden.Top == lines.Top && hidden.Lane(-1) == lines.Lane(-1) && hidden.Corner(1) == lines.Corner(1) &&
+            layers.Draw(court, hidden, w, h, 44)!.Paths.All(p => p.Estimated), "Hidden lines moved or were drawn as seen.");
+    }
+
+    private static byte[] Paint(ProjectedCourt court, int w, int h, double arc = 23.75, bool stripe = true)
+    {
+        var frame = new byte[h * w * 4];
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            var p = court.OnFloor((double)x / w, (double)y / h);
+            double key = Math.Max(Math.Abs(p.Across) - 8, p.Out - 13.75);
+            double perimeter = Math.Max(Math.Abs(p.Across) - 22, p.Length - arc);
+            if (p.Out >= -5.25 && (Math.Abs(key) < .14 && (stripe || p.Out < 13.4) || Math.Abs(perimeter) < .14))
+                frame.AsSpan((y * w + x) * 4, 4).Fill(235);
+        }
+        return frame;
+    }
+
+    // The painted lines never move on the floor, so neither may the court.
+    private static void SteadyCourt()
+    {
+        const int w = 1280, h = 720, stride = w * 4;
+        var rim = new NbaHoop(.52, .23, .23 * .15 * h / w);
+        var court = ProjectedCourt.From(rim, w / (double)h)!.Value;
+        byte[] frame = Paint(court, w, h), other = Paint(court, w, h, 24.6);
+        var tracker = new NbaLineTracker();
+        double now = 1;
+        NbaCourtLines Look(byte[] f) => tracker.Observe(now += .05, court, f, w, h, stride);
+        for (int i = 0; i < 20; i++) Look(frame);
+        double line = Look(frame).Radius(0);
+        for (int i = 0; i < 5; i++)
+            Check(Math.Abs(Look(other).Radius(0) - line) < .02, "A brief wrong stripe moved the three-point line.");
+        for (int i = 0; i < 60; i++) Look(other);
+        Check(Math.Abs(Look(other).Radius(0) - 24.6) < .15, "A different court was never learned.");
+
+        // A body on the free throw line used to switch the depth of the whole
+        // court to the width of the red ring, several feet away at the arc.
+        tracker = new();
+        for (int i = 0; i < 20; i++)
+        {
+            Check(tracker.Locate(now += .05, rim, frame, w, h, stride) is { Confirmed: true, Court: { } seen } &&
+                Math.Abs(seen.OnFloor(.5, .62).Out - court.OnFloor(.5, .62).Out) < .3, "Missed the painted lane.");
+            tracker.Observe(now, court, frame, w, h, stride);
+        }
+        var blocked = Paint(court, w, h, stripe: false);
+        var ring = rim with { Width = rim.Width * .88 };
+        for (int i = 0; i < 100; i++)
+        {
+            Check(tracker.Locate(now += .05, ring, blocked, w, h, stride) is { Confirmed: true, Court: { } found } &&
+                Math.Abs(found.OnFloor(.5, .62).Out - court.OnFloor(.5, .62).Out) < .4,
+                $"Hiding the free throw line moved the court at {now}.");
+            tracker.Observe(now, court, blocked, w, h, stride);
+        }
+        var empty = new byte[frame.Length];
+        Check(tracker.Locate(now += .05, ring, empty, w, h, stride) is { Confirmed: false, Court: { } held } &&
+            Math.Abs(held.OnFloor(.5, .62).Out - court.OnFloor(.5, .62).Out) < .5, "Lost the court with every line covered.");
+        Check(tracker.Locate(now += 5, ring, empty, w, h, stride).Court == null, "Held an old camera position.");
+
+        // After a shot a red patch below the net can pass for the basket.
+        var hold = new NbaRimHold();
+        Check(hold.Accept(1, rim) && hold.Accept(1.05, rim with { X = .53 }), "Rejected the basket.");
+        Check(!hold.Accept(1.1, new(.36, .35, .02)) && !hold.Accept(1.4, new(.37, .35, .02)) && hold.Accept(1.45, rim),
+            "Jumped to a different red patch.");
+        Check(!hold.Accept(1.5, new(.7, .3, .02)) && hold.Accept(2.2, new(.7, .3, .02)), "Ignored a camera cut.");
+    }
+
+    // Analysis finishes after the picture has moved on. Draw where the camera is now.
+    private static void CourtMotion()
+    {
+        const int w = 1280, h = 720;
+        const double aspect = w / (double)h;
+        var layers = new CourtLayers(ShowThreePoint: true);
+        var random = new Random(4);
+        var motion = new NbaCourtMotion();
+        NbaHoop At(double t) => new(.5 + .06 * t, .23 + .02 * t, (.23 + .02 * t) * .15 / aspect);
+        double Second(double t) => t * System.Diagnostics.Stopwatch.Frequency;
+        double Error(NbaCourtView view, double drawn, double shown)
+        {
+            var guide = view.Draw(layers, (long)Second(drawn))!;
+            var real = layers.Draw(ProjectedCourt.From(At(shown), aspect)!.Value, view.Lines, w, h, 0)!;
+            return guide.Paths.Zip(real.Paths).Max(pair => pair.First.Points.Zip(pair.Second.Points)
+                .Max(p => Math.Max(Math.Abs(p.First.X - p.Second.X) * w, Math.Abs(p.First.Y - p.Second.Y) * h)));
+        }
+        NbaCourtView? last = null;
+        double worst = 0, still = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            double t = 1 + i * .06, jitter = (random.NextDouble() - .5) / h;
+            var seen = At(t) with { Y = At(t).Y + jitter };
+            last = motion.Observe(t, seen, default, w, h, (long)Second(t));
+            if (i > 10) worst = Math.Max(worst, Error(last, t + .1, t + .1));
+            if (i > 10) still = Math.Max(still, Error(last, t, t + .1));
+        }
+        Check(worst < still / 2, $"The overlay trailed the camera by {worst:F1} px, against {still:F1} px without prediction.");
+        Check(last!.Draw(new(), 0) == null && last.Draw(layers, 0)!.CaptureTicks == (long)Second(1 + 39 * .06),
+            "Prediction hid the age of the picture.");
     }
 
     private static void Selection()
