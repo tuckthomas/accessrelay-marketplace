@@ -45,6 +45,7 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
 | `src/OpenRunRestart.cs`, `src/OpenRunScreens.cs` | Start the next Open Run from the recap pages, the blackboard and the matchup screen. |
+| `src/NbaGoatSkill.cs` | Reads the right-stick symbol of an unlocked GOAT Skill and times the press. |
 | `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
@@ -116,6 +117,16 @@ The December 28 recording shows the following 17 controller presses. Directions 
 | 5:19.646–5:22.039 | Put Walls in the third slot | Down, Down, A, Right, Right, A |
 
 The recording ends with **Start Game** available. Autopilot adds one **Menu (Start)** press after confirming the filled lineup and that prompt. It waits for live play before another loss can trigger the sequence.
+
+## GOAT Skills
+
+An unlocked GOAT Skill adds a tab with its icon to the left end of the player bar at the top right. Autopilot activates it by pressing in the right stick for 110 ms, the length of the recorded press.
+
+- The tab and the icon change color with the skill. Autopilot reads only the right-stick symbol below the icon, which is white on black.
+- The symbol must stay visible for 0.4 seconds. Each unlock gets one press. If the tab is still there after three seconds, Autopilot tries again, at most three presses in total. The tab must be gone for two seconds before the next unlock counts.
+- The press needs a running shot clock, so it waits while the clock stands at 24 after a basket. It also waits until no other button, shot, move or right-stick input has been requested for 0.3 seconds, and until three seconds after a shot request. It never replaces another input.
+
+In the Open Run recorded on December 29 at 09:39, the tab appeared with the takeover at 171.7 seconds, the right stick was pressed at 176.4 seconds with 21 on the clock, and the game answered **GOAT SKILL ACTIVATED** as the tab disappeared. Both recorded skills are purple. Other colors are covered by recolored test pictures.
 
 ## Street Kings tracking and possession
 

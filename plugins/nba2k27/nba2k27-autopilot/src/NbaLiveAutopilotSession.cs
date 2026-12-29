@@ -35,6 +35,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private readonly NbaAutopilotPlanner _planner;
     private readonly KingOfCourtRestart? _kingRestart;
     private readonly OpenRunRestart? _openRunRestart;
+    private readonly NbaGoatSkill _goatSkill = new();
+    private double _controllerUsed = double.NegativeInfinity;
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
     private readonly NbaOpenCourtClock _openCourt = new();
@@ -526,7 +528,15 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 : phase == NbaAutopilotPhase.TheirBall ? "Defense" : "Autopilot";
         string status = $"v{PluginVersion} {goalPrefix} · {decision.Reason}";
 
-        return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, ToOutput(status, decision) with { ActionRequest = action });
+        var output = ToOutput(status, decision) with { ActionRequest = action };
+        // Activate an unlocked GOAT Skill only while nothing else needs the controller. A shot,
+        // a move, a deflected right stick and every other button come first.
+        if (action != null || output is { TriggerVisionAction: true } or { RepeatTap: true } or not { TapButton: 0, RightX: 0, RightY: 0 })
+            _controllerUsed = seconds;
+        bool unlocked = full && NbaGoatSkill.Unlocked(frame, w, h, stride);
+        if (_goatSkill.Press(seconds, unlocked, frameClock is { Seconds: > 0 and < 24 } && seconds - _controllerUsed > .3 && seconds - _lastShot > 3))
+            output = output with { TapButton = ControlId.RightStick, TapDurationMs = 110, Status = $"{status} Activating the GOAT Skill." };
+        return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, output);
     }
 
     // The gauge is drawn on the floor in front of the player. Step back from it on

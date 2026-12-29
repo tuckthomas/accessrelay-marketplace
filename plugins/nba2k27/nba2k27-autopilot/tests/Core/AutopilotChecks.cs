@@ -71,6 +71,7 @@ internal static class AutopilotChecks
         HudAndRematchParsing();
         KingOfCourtChecks.Run();
         OpenRunRestartChecks.Run();
+        GoatSkillChecks.Run();
         OpenCourtClockChecks.Run();
         ProgressPersistence();
         LiveSessionAndOnlineGuard();
