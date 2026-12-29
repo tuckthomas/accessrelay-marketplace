@@ -65,6 +65,7 @@ internal static class OpenCourtClockChecks
         FollowsTheBasket();
         CorrectsTheEnds();
         DrivesTheSession();
+        ThrowsTheBallIn();
     }
 
     private static void ReadsBoard()
@@ -111,7 +112,8 @@ internal static class OpenCourtClockChecks
         // Our basket: the clock waits on 24 while the camera turns.
         Check(game.Show(Draw(0, 0, 24, false)) == new NbaFrameClock(true, 24), "Lost the team at the basket.");
         Check(game.Show(Draw(0, 3, 24, true)) == new NbaFrameClock(true, 24), "The camera turn alone moved the ball.");
-        Check(game.Show(Draw(0, 3, 23, true)) == new NbaFrameClock(false, 23), "Missed the opponent's next possession.");
+        // The first live picture must already show the new team, or Autopilot calls for a pass on defense.
+        Check(game.Show(Draw(0, 3, 23, true), .08) == new NbaFrameClock(false, 23), "Changed teams late after the camera had turned.");
         // A single picture from the other side is a cut, not a turnover.
         Check(game.Show(Draw(0, 3, 20, false), .08) == new NbaFrameClock(false, 20), "One picture moved the ball.");
         Check(game.Show(Draw(0, 3, 19, true)) == new NbaFrameClock(false, 19), "Did not settle after a cut.");
@@ -151,6 +153,68 @@ internal static class OpenCourtClockChecks
         Check(Phase(Draw(2, 3, 14, false, Strip.Violation)) == "Stopped", "Autopilot played through a violation.");
         Phase(Draw(2, 3, 22, false));
         Check(Phase(Draw(2, 6, 24, true)) == "TheirBall", "Autopilot did not get back after our basket.");
+    }
+
+    // The star beside the name of the player holding the ball.
+    private static void Tag(byte[] f, int x, int y)
+    {
+        for (int dy = -13; dy <= 13; dy++)
+        for (int dx = -13; dx <= 13; dx++)
+        {
+            double r = Math.Sqrt(dx * dx + dy * dy), turn = Math.Atan2(dx, -dy) / Math.PI * 180 + 360;
+            if (r > 13) continue;
+            double a = Math.Abs((turn + 36) % 72 - 36) / 180 * Math.PI, tip = Math.PI / 5;
+            byte shade = (byte)(r <= 42 * Math.Sin(tip) / (10 * Math.Sin(a) + 4.2 * Math.Sin(tip - a)) ? 235 : 6);
+            int i = ((y + dy) * W + x + dx) * 4;
+            f[i] = f[i + 1] = f[i + 2] = shade;
+        }
+    }
+
+    private static void ThrowsTheBallIn()
+    {
+        var body = new VisionPersonPose(new(.45, .66, .06, .24), .9, []);
+        var empty = Draw(4, 3, 24, false);
+        var named = Draw(4, 3, 24, false);
+        Tag(named, 742, 1310);
+        // Plays an opponent's basket, the camera turn and the throw-in, then the running clock.
+        (List<VisionAutopilotDecision> Waiting, VisionAutopilotDecision Live) Play(params byte[][] waiting)
+        {
+            var defense = (IVisionMovementPlugin)new defender::AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory()
+                .Create(new GamePluginContext(".", null));
+            var session = new NbaLiveAutopilotSession(new(), _ => { }, defense);
+            double now = 50;
+            VisionAutopilotDecision Show(byte[] frame)
+            {
+                now += .08;
+                return session.Analyze(new(new(0, 0, (long)(now * Stopwatch.Frequency), [body], 0, "test"), new(0, 0, 1, 1), W, H), frame, Stride);
+            }
+            var running = Draw(2, 3, 18, true);
+            var scored = Draw(4, 3, 24, true);
+            for (int i = 0; i < 6; i++) Show(running);
+            for (int i = 0; i < 6; i++) Show(scored);
+            var seen = waiting.Select(Show).ToList();
+            var live = Draw(4, 3, 23, false);
+            Show(live);
+            return (seen, Show(live));
+        }
+        byte[][] Repeat(byte[] frame, int count) => Enumerable.Repeat(frame, count).ToArray();
+
+        // Nobody else is named: the player at the baseline is ours and throws the ball in.
+        var own = Play(Repeat(empty, 14));
+        Check(own.Waiting.Count(d => d.TapButton == ControlId.A && d.RepeatTap && d.Sprint && d.Y == 1) == 1, "Did not throw the ball in.");
+        Check(own.Waiting[^1] is { Sprint: true, Y: 1 }, "Stopped running after our own throw-in.");
+
+        // A teammate holds the ball. The name leaves the picture before the throw.
+        var mate = Play([.. Repeat(empty, 1), .. Repeat(named, 6), .. Repeat(empty, 10)]);
+        Check(mate.Waiting.All(d => !d.Sprint && d.X == 0 && d.Y == 0 && !d.RepeatTap), "Ran away from a teammate's throw-in.");
+        Check(mate.Waiting.Count(d => d.TapButton == ControlId.A) == 1, "Did not call for the ball exactly once on a teammate's throw-in.");
+        Check(mate.Live is { Sprint: true, Y: > 0, TapButton: 0 }, "Did not run after the teammate's pass.");
+
+        // One stray spot must not cost the throw-in, and neither may a teammate who never throws.
+        var stray = Play([.. Repeat(named, 1), .. Repeat(empty, 14)]);
+        Check(stray.Waiting.Any(d => d.TapButton == ControlId.A && d.Sprint), "A stray spot blocked our throw-in.");
+        var late = Play([.. Repeat(named, 4), .. Repeat(empty, 40)]);
+        Check(late.Waiting.Take(20).All(d => !d.Sprint) && late.Waiting.Any(d => d.RepeatTap && d.Sprint), "Waited forever for a teammate.");
     }
 
     // Usage: --open-court-clock <game.mp4> <output.jsonl> <start> <seconds>

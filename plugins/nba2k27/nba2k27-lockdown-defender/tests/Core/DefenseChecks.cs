@@ -14,6 +14,7 @@ internal static class DefenseChecks
         FindsHoop();
         ShadedBasket();
         IndoorBasket();
+        YellowFloor();
         FindsBar();
         SubjectLock();
         BaselineRecovery();
@@ -141,6 +142,39 @@ internal static class DefenseChecks
         {
             var seen = tracking.Observe(1 + i * .08, pixels, W, H, W * 4).Hoop;
             Check(seen is { } s && Math.Abs(s.X * W - 1254) < 6 && Math.Abs(s.Y * H - 256) < 8, $"Took red paint for the basket: {seen}.");
+        }
+    }
+
+    // Open Court Athletics paints its floor in the gold of the stamina bar, which leaves only faint edges.
+    private static void YellowFloor()
+    {
+        var pixels = new byte[W * H * 4];
+        Fill(pixels, 0, 0, W, H, (205, 207, 109));
+        Star(pixels, 971, 706);
+        Check(new DefensiveTracking().Observe(1, pixels, W, H, W * 4).Marker == null, "A name without a bar became the player.");
+        // A painted line has one dark edge and no blue end.
+        Fill(pixels, 940, 667, 180, 8, (190, 60, 60));
+        Check(new DefensiveTracking().Observe(1, pixels, W, H, W * 4).Marker == null, "A painted line became the player.");
+        Fill(pixels, 940, 660, 180, 24, (205, 207, 109));
+        Fill(pixels, 954, 664, 146, 12, (170, 172, 92));
+        Fill(pixels, 954, 667, 146, 6, (188, 191, 104));
+        Fill(pixels, 1078, 667, 22, 6, (100, 176, 192));
+        var tracking = new DefensiveTracking();
+        Check(tracking.Observe(1, pixels, W, H, W * 4).Marker is { } bar && Math.Abs(bar.X * W - 1027) < 12 && Math.Abs(bar.Y * H - 669) < 6,
+            "Lost the player on a yellow floor.");
+    }
+
+    private static void Star(byte[] pixels, int x, int y)
+    {
+        const double outer = 10, inner = 4.2;
+        for (int dy = -13; dy <= 13; dy++)
+        for (int dx = -13; dx <= 13; dx++)
+        {
+            double r = Math.Sqrt(dx * dx + dy * dy), turn = Math.Atan2(dx, -dy) / Math.PI * 180 + 360;
+            if (r > 13) continue;
+            double a = Math.Abs((turn + 36) % 72 - 36) / 180 * Math.PI, tip = Math.PI / 5;
+            bool white = r <= outer * inner * Math.Sin(tip) / (outer * Math.Sin(a) + inner * Math.Sin(tip - a));
+            Fill(pixels, x + dx, y + dy, 1, 1, white ? (235, 235, 235) : (6, 6, 6));
         }
     }
 

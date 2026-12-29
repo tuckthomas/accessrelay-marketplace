@@ -140,7 +140,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <style>{pluginStyles}</style>
     <Card
       title="Live Autopilot (offline only)"
-      description="Starting Autopilot enables Auto-Green and Lockdown Defender for offline Street Kings. Use the controller or press F9 to stop."
+      description="Starting Autopilot enables Auto-Green and Lockdown Defender for offline Street Kings and Open Run. Use the controller or press F9 to stop."
     >
       <div className="stack">
         <div className="row">

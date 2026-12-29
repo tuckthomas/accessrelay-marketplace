@@ -67,7 +67,7 @@ A shot profile keeps player height, three-point rating, jump shot, release blend
 | [Lockdown Defender](plugins/nba2k27-lockdown-defender/docs/lockdown-defender.md) | Guard a nearby matchup while holding a control, review defensive movement from recordings, or supply defense to Autopilot. |
 | [Dribble Moves](plugins/nba2k27-dribble-moves/README.md) | Assign dribble moves to controller buttons, build combos and adjust timing independently of Auto-Green. |
 | Quick Stop | Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in **Script Builder** or **Controls**. |
-| [Autopilot](plugins/nba2k27-autopilot/docs/autopilot.md) | Create mid-range or three-point shots in offline Street Kings using no jersey colors and no defensive matchup arrow. Stops immediately on any physical input or if an online venue is detected. |
+| [Autopilot](plugins/nba2k27-autopilot/docs/autopilot.md) | Create mid-range or three-point shots in offline Street Kings and Open Run using no jersey colors and no defensive matchup arrow. Stops immediately on any physical input or if an online venue is detected. |
 | [Model Training](plugins/nba2k27-auto-green/docs/vision-model-workflow.md) | Record clips, review evidence and train a model for a specific profile and camera. |
 | [Record diagnostics](plugins/nba2k27-auto-green/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each shot input, capturing up to 300 ms before the press even when the detector misses the meter. |
 

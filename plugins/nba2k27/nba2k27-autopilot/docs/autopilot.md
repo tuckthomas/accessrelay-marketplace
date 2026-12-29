@@ -1,6 +1,6 @@
 # Autopilot: Offline Shooting Goals
 
-Autopilot supports three shooting modes in offline Street Kings. New progress files start with **Mid-range only**. Existing progress files without a saved selection retain **Sequential goals**. Each counter starts with a target of 600 makes.
+Autopilot supports three shooting modes in offline Street Kings and in MyCAREER Open Run (the Open Court Athletics gym). New progress files start with **Mid-range only**. Existing progress files without a saved selection retain **Sequential goals**. Each counter starts with a target of 600 makes.
 
 | Shot selection | Eligible attempts | Stop condition |
 | --- | --- | --- |
@@ -41,9 +41,11 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | Studio `Core/ControllerActionResolver.cs` | Exposes `IControllerPoseProvider` / `IControllerPoseSignal` for live pose observations. |
 | `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
 | `src/NbaLiveAutopilotSession.cs` | Implements `IVisionAutopilotSession` combining court/stamina-bar tracking, HUD OCR, `BallHandDetector`, `NbaAutopilotPlanner`, and online-mode safety stops. |
-| `shared/nba2k27/tracking/` | Shared court projection, marker detection and ball detection. |
+| `shared/nba2k27/tracking/` | Shared court projection, marker detection, name star detection and ball detection. |
 | Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
+| `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
+| `src/NbaThrowIn.cs` | Tells a teammate's throw-in from yours in Open Run. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
 
@@ -125,6 +127,18 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
 - **Spacing on offense** - The planner checks the player's feet and projected stop before comparing routes. Nearby players and visible takeover rings count as traffic. With Create Space and Avoid Contested Shots on, an unclear mid-range read prompts a lateral cut. The planner checks the new location and limits this extra cut to 1.6 seconds. A short clock skips the cut. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
 - **Defense** - The blue floor arrows identify the assignment. The target is on the line from the assigned opponent to the hoop, typically 1.2 to 2.75 feet inside the opponent. Hold position when already covering that line. After acquisition, each new visual match keeps the assignment active without an arrow timeout. The tracker uses motion, nearby poses and a shirt and shorts color sample learned from confirmed arrows. It keeps looking through gaps in the controlled player marker. If the opponent disappears completely, prediction stops after 0.4 seconds. The configured fallback protects the paint or shades the ball handler while the tracker looks for the same uniform for up to 1.25 seconds from the last sighting. A clear arrow pair can switch the matchup. A new possession clears it.
+
+## Open Run scoreboard
+
+Open Run is five against five with one shot clock for both teams, so the clock alone does not show whose ball it is. The camera always faces the basket under attack, and the walls behind the baskets differ: a black curtain at one end, red graffiti at the other. Autopilot reads the wall while the clock runs and keeps the last team while it waits on 24.
+
+Autopilot starts with your team attacking the curtain, as in every recorded game. Each basket shows whose end it was. The first one can swap the ends, later ones need two in a row. The ends start over after 20 seconds without the scoreboard. The automatic King of Court restart ignores this scoreboard, and the post-game **Continue** prompt sits outside the area Autopilot reads for a rematch. Start the next Open Run yourself.
+
+The graffiti wall holds many orange spots of ball size. When one picture has six or more spots of one ball color, the shot tracker ignores that color for a second, so the wall cannot start a rebound. The gold floor hides the gold strip of the stamina bar. On defense the tracker then looks for the bar beside the name star, and accepts a weaker match if its blue end is visible.
+
+After an opponent's basket a teammate can throw the ball in. The game names the player holding the ball, and at the baseline your own name is below the picture. A name there that is not yours therefore belongs to a teammate. Autopilot then calls for the ball once and holds its place. It runs upcourt when the clock starts. If nothing happens for 2.5 seconds after the last sighting of the name, it goes back to its own throw-in.
+
+A defender pressed against the shooter can merge with the shooter in pose detection, here as in Street Kings. Autopilot can then treat the shot as open.
 
 ## Tracking and shot rules in 0.2.1
 

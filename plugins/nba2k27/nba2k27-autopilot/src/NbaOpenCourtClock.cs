@@ -128,13 +128,10 @@ internal sealed class NbaOpenCourtClock
         Learn(seconds, board);
         // The camera turns around while the clock waits on 24. Keep the last team
         // until it runs again, which is how the Street Kings board behaves too.
-        if (board is { Clock: > 0 and < 24, Stopped: false })
-        {
-            var end = Facing(pixels, w, h, stride);
-            if (end != _candidate) (_candidate, _since) = (end, seconds);
-            else if (end != End.Unknown && seconds - _since >= .12) _live = end;
-        }
-        else _candidate = End.Unknown;
+        var end = Facing(pixels, w, h, stride);
+        if (end != _candidate) (_candidate, _since) = (end, seconds);
+        else if (board is { Clock: > 0 and < 24, Stopped: false } && end != End.Unknown && seconds - _since >= .12)
+            _live = end;
         return _live == End.Unknown || board.Clock < 0 ? null
             : new((_live == End.Curtain) == _curtainIsOurs, board.Clock);
     }

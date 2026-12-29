@@ -11,6 +11,8 @@ internal sealed class NbaRimFlight
     private double _seen = double.NegativeInfinity, _contact = double.NegativeInfinity;
     private double _arcAt = double.NegativeInfinity;
     private Disc _arc;
+    // When a color last covered the wall behind the basket, by disc color.
+    private readonly double[] _painted = [0, double.NegativeInfinity, double.NegativeInfinity];
     private readonly List<Disc> _previous = [], _current = [];
     private byte[] _mask = [];
     private readonly Queue<int> _queue = new();
@@ -20,7 +22,7 @@ internal sealed class NbaRimFlight
     {
         _rim = null;
         _previous.Clear();
-        _seen = _contact = _arcAt = double.NegativeInfinity;
+        _seen = _contact = _arcAt = _painted[1] = _painted[2] = double.NegativeInfinity;
         _current.Clear();
     }
 
@@ -47,6 +49,13 @@ internal sealed class NbaRimFlight
             return now - _contact is >= 0 and <= .42 ? DefensiveCue.Carom : DefensiveCue.None;
         }
         Find(pixels, w, h, stride, hoop);
+        // Two patches of a mural look like one ball that moved. There is only one
+        // ball, so a color with many ball-sized spots cannot show it.
+        for (byte color = 1; color <= 2; color++)
+        {
+            if (_current.Count(ball => ball.Color == color) >= 6) _painted[color] = now;
+            if (now - _painted[color] <= 1) _current.RemoveAll(ball => ball.Color == color);
+        }
         DefensiveCue cue = DefensiveCue.None;
         // A ball can disappear against the backboard. Bridge that gap only
         // from a confirmed approach of the same color to the same rim.

@@ -29,6 +29,11 @@ internal static class AutopilotChecks
             OpenCourtClockChecks.Replay(openGame, openOutput, openStart, openLength);
             return;
         }
+        if (args is ["--defense-replay", var flightGame, var flightOutput, var flightStart, var flightLength])
+        {
+            DefenseReplay.Run(flightGame, flightOutput, flightStart, flightLength);
+            return;
+        }
         if (args is ["--trace", var input, var output])
         {
             PossessionReplay.Run(input, output);
@@ -43,6 +48,7 @@ internal static class AutopilotChecks
         TransitionSprint();
         GameplaySwitches();
         DefensiveCues();
+        RimFlightChecks.Run();
         PassingLanes();
         Inbound();
         MarkerTracking();
@@ -303,7 +309,7 @@ internal static class AutopilotChecks
         const int w = 1280, h = 720, stride = w*4;
         var frame = new byte[stride*h];
         NameplateStar[] stars = [new(296,390,5), new(603,550,7)];
-        Check(NbaCatchGuard.FindGauge(frame,w,h,stride,stars) == null, "Stars alone located the player.");
+        Check(NbaNameplate.FindGauge(frame,w,h,stride,stars) == null, "Stars alone located the player.");
         // A depleted gray gauge under a blue selection ring, with the far
         // right cap still visible. The teammate's star comes first in scan order.
         for (int y = 488; y < 504; y++)
@@ -317,7 +323,7 @@ internal static class AutopilotChecks
             frame[k+1] = (byte)(glow ? 136 : 178);
             frame[k+2] = (byte)(glow ? 35 : cap ? 96 : 171);
         }
-        var bar = NbaCatchGuard.FindGauge(frame,w,h,stride,stars);
+        var bar = NbaNameplate.FindGauge(frame,w,h,stride,stars);
         Check(bar is { X: > .49 and < .51, Y: > .69 and < .71 }, "Low stamina lost the player's position.");
         var single = NbaCatchGuard.Classify(stars.AsSpan(1),w,h,bar);
         var pair = NbaCatchGuard.Classify(stars,w,h,bar);

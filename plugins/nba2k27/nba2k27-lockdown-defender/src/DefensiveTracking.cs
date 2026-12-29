@@ -16,7 +16,12 @@ internal sealed class DefensiveTracking
         if (seconds - _barSeen > .3) _bar = null;
         if (seconds - _hoopSeen > .25) _hoop = null;
         var marker = NbaStaminaBar.Find(frame, w, h, stride, _bar);
-        marker ??= NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
+        if (!marker.HasValue)
+        {
+            Span<NameplateStar> stars = stackalloc NameplateStar[6];
+            marker = NbaNameplate.FindGauge(frame, w, h, stride, stars[..NbaNameplate.FindStars(frame, w, h, stride, stars)])
+                ?? NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
+        }
         if (marker.HasValue && _bar is null) _hoop = null;
         if (_basket.Find(seconds, frame, w, h, stride, _hoop) is { } rim)
         {
