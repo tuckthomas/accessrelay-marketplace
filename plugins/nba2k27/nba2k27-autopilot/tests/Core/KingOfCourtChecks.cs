@@ -83,7 +83,7 @@ internal static class KingOfCourtChecks
                 "-ss", start.ToString(), "-i", Path.GetFullPath(game), "-vf", $"fps={rate},scale={width}:{height}",
                 "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1" }
         })!;
-        var session = new NbaLiveAutopilotSession(new() { AutoStartKingOfCourt = true, ShotSelection = ShotSelection.MidRange },
+        var session = new NbaLiveAutopilotSession(new() { AutoStartKingOfCourt = true, AutoStartOpenRun = true, ShotSelection = ShotSelection.MidRange },
             _ => { }, movement);
         var frame = new byte[width * height * 4];
         int i = 0;

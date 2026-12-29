@@ -17,6 +17,7 @@ type AutopilotSettings = CourtOptions & {
   threePointTarget: number;
   autoRematch: boolean;
   autoStartKingOfCourt: boolean;
+  autoStartOpenRun: boolean;
   dontPass: boolean;
   callForPassIntervalSeconds: number;
 };
@@ -33,6 +34,7 @@ const defaults: AutopilotSettings = {
   threePointTarget: 600,
   autoRematch: true,
   autoStartKingOfCourt: false,
+  autoStartOpenRun: false,
   dontPass: true,
   callForPassIntervalSeconds: 2,
 };
@@ -51,6 +53,7 @@ function parseState(raw: any): AutopilotSettings | null {
     threePointTarget: Math.max(1, Number(raw.threePointTarget) || 600),
     autoRematch: raw.autoRematch !== false,
     autoStartKingOfCourt: raw.autoStartKingOfCourt === true,
+    autoStartOpenRun: raw.autoStartOpenRun === true,
     dontPass: raw.dontPass !== false,
     callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
   };
@@ -251,6 +254,10 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
           info="While goals remain, Autopilot checks the loss recap, opens the single-player court menu and presses Start once the lineup is ready."
           checked={settings.autoStartKingOfCourt} disabled={locked}
           onChange={autoStartKingOfCourt => void save({ autoStartKingOfCourt })} />
+        <Toggle label="Open Court Athletics – Play again" description="Auto-start the next Open Run after a game ends."
+          info="While goals remain, Autopilot presses A on both recap pages, A again at the blackboard and then Start."
+          checked={settings.autoStartOpenRun} disabled={locked}
+          onChange={autoStartOpenRun => void save({ autoStartOpenRun })} />
         <StatusText>
           Marketplace installs these required add-ons automatically.
         </StatusText>

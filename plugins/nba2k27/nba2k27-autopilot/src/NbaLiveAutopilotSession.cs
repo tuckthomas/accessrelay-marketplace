@@ -34,6 +34,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private readonly NbaAutopilotGameTracker _tracker = new();
     private readonly NbaAutopilotPlanner _planner;
     private readonly KingOfCourtRestart? _kingRestart;
+    private readonly OpenRunRestart? _openRunRestart;
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
     private readonly NbaOpenCourtClock _openCourt = new();
@@ -83,6 +84,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             as ICoordinatedMovementTracker ?? throw new InvalidOperationException("Update Lockdown Defender to use Autopilot.");
         _state = initial;
         if (initial.AutoStartKingOfCourt) _kingRestart = new();
+        if (initial.AutoStartOpenRun) _openRunRestart = new();
         _persist = persist;
         _planner = new NbaAutopilotPlanner(
             initial.MidRangeTarget,
@@ -243,7 +245,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         bool full = w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h
             && scene.Region.Width >= .99 && scene.Region.Height >= .99;
-        if (full && _kingRestart?.Observe(seconds, frame, w, h, stride, streetClock) is { } menu)
+        if (full && (_kingRestart?.Observe(seconds, frame, w, h, stride, streetClock)
+            ?? _openRunRestart?.Observe(seconds, frame, w, h, stride, openClock, streetClock.HasValue)) is { } menu)
         {
             _view = null;
             _lines.Reset();
@@ -629,6 +632,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 defenseMode = _state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
                 autoRematch = _state.AutoRematch,
                 autoStartKingOfCourt = _state.AutoStartKingOfCourt,
+                autoStartOpenRun = _state.AutoStartOpenRun,
                 dontPass = _state.DontPass,
                 callForPassIntervalSeconds = _state.CallForPassIntervalSeconds,
                 rebound = _state.Rebound,

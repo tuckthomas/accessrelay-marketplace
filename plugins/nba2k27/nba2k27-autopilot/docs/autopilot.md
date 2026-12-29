@@ -44,6 +44,7 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | `shared/nba2k27/tracking/` | Shared court projection, marker detection, name star detection and ball detection. |
 | Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
+| `src/OpenRunRestart.cs`, `src/OpenRunScreens.cs` | Start the next Open Run from the recap pages, the blackboard and the matchup screen. |
 | `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
@@ -98,6 +99,7 @@ Change these settings while Autopilot is stopped. Studio saves each change for t
 | Rebound | On | Close on a shot in flight, box out near the basket and attempt one Y jump within eight feet on arrival. A sustained wrist raise followed by a release is a fallback. A clock reset can finish the approach after rim contact without initiating a late jump. |
 | Attempt steals | Off | Tap X after two nearby low-dribble observations. Allow at least 2.5 seconds between attempts to limit reaching fouls. |
 | Street Kings - King of Court | Off | After a loss, start a new single-player game with Buckets, your player, and Walls while shooting goals remain. This works independently of the rematch switch. |
+| Open Court Athletics - Play again | Off | After an Open Run ends, press **A** on both recap pages, **A** at the blackboard and then **Start**, while shooting goals remain. This works independently of the rematch switch. |
 
 ### King of Court after a loss
 
@@ -131,13 +133,28 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 
 Open Run is five against five with one shot clock for both teams, so the clock alone does not show whose ball it is. The camera always faces the basket under attack, and the walls behind the baskets differ: a black curtain at one end, red graffiti at the other. Autopilot reads the wall while the clock runs and keeps the last team while it waits on 24.
 
-Autopilot starts with your team attacking the curtain, as in every recorded game. Each basket shows whose end it was. The first one can swap the ends, later ones need two in a row. The ends start over after 20 seconds without the scoreboard. The automatic King of Court restart ignores this scoreboard, and the post-game **Continue** prompt sits outside the area Autopilot reads for a rematch. Start the next Open Run yourself.
+Autopilot starts with your team attacking the curtain, as in every recorded game. Each basket shows whose end it was. The first one can swap the ends, later ones need two in a row. The ends start over after 20 seconds without the scoreboard. The automatic King of Court restart ignores this scoreboard.
 
 The graffiti wall holds many orange spots of ball size. When one picture has six or more spots of one ball color, the shot tracker ignores that color for a second, so the wall cannot start a rebound. The gold floor hides the gold strip of the stamina bar. On defense the tracker then looks for the bar beside the name star, and accepts a weaker match if its blue end is visible.
 
 Autopilot runs upcourt right away on every throw-in after an opponent's basket, also when a teammate throws the ball in. It does not wait for the catch.
 
 A defender pressed against the shooter can merge with the shooter in pose detection, here as in Street Kings. Autopilot can then treat the shot as open.
+
+### The next Open Run
+
+Enable **Open Court Athletics - Play again** before starting Autopilot. After observing a running Open Run clock, Autopilot recognizes each screen by its own words, waits a quarter second and presses once.
+
+| Screen | Recognized by | Xbox input |
+| --- | --- | --- |
+| Recap, page 1 | **MyCAREER RECAP** title, **A Continue** and the glow under **PAGE 1** | A |
+| Recap, page 2 | The same with the glow under **PAGE 2** | A |
+| Blackboard | **A Open Court Menu** at the bottom | A |
+| **OPEN RUN MATCHUP** | The title and **Start Game** at the bottom | Menu (Start) |
+
+The recap pages also move on by themselves after about six seconds, so Autopilot never repeats a press there. At the blackboard and the matchup it presses again after four seconds if the screen has not changed, at most twice. Start needs the matchup screen to follow the A press at the blackboard. If Start does nothing three times, or the next game does not begin within two minutes, Autopilot stops with a message. On any other screen it waits.
+
+Two recorded endings from December 29 define these screens. Both were wins. No sign of a win or loss is used, but a loss has not been recorded yet.
 
 ## Tracking and shot rules in 0.2.1
 
