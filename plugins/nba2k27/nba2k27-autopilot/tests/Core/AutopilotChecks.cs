@@ -24,6 +24,11 @@ internal static class AutopilotChecks
             CourtReplay.Run(video, lines, double.Parse(length, System.Globalization.CultureInfo.InvariantCulture), starts);
             return;
         }
+        if (args is ["--open-court-clock", var openGame, var openOutput, var openStart, var openLength])
+        {
+            OpenCourtClockChecks.Replay(openGame, openOutput, openStart, openLength);
+            return;
+        }
         if (args is ["--trace", var input, var output])
         {
             PossessionReplay.Run(input, output);
@@ -54,6 +59,7 @@ internal static class AutopilotChecks
         DefensiveMovementHandoff();
         HudAndRematchParsing();
         KingOfCourtChecks.Run();
+        OpenCourtClockChecks.Run();
         ProgressPersistence();
         LiveSessionAndOnlineGuard();
         PluginPersistenceLifecycle();

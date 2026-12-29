@@ -36,6 +36,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private readonly KingOfCourtRestart? _kingRestart;
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
+    private readonly NbaOpenCourtClock _openCourt = new();
     private readonly Action<NbaAutopilotState> _persist;
     private readonly Queue<(double Seconds, double RawDistFt)> _recentRawDists = new();
     private NbaAutopilotState _state;
@@ -184,12 +185,15 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
     public VisionAutopilotDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
     {
-        var frameClock = scene.Region is { Width: >= .99, Height: >= .99 }
-            ? NbaFrameClock.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        bool screen = scene.Region is { Width: >= .99, Height: >= .99 };
+        var streetClock = screen ? NbaFrameClock.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        var openClock = screen && !streetClock.HasValue
+            ? _openCourt.Observe(scene.Sample.CaptureTicks / (double)Stopwatch.Frequency, frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        var frameClock = streetClock ?? openClock;
         var rebounds = frameClock.HasValue
             ? ReboundGlyph.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
         bool violation = frameClock is { Ours: true, Seconds: > 0 and < 24 } &&
-            NbaFrameClock.Violation(frame, scene.SourceWidth, scene.SourceHeight, stride);
+            (openClock.HasValue ? _openCourt.Stopped : NbaFrameClock.Violation(frame, scene.SourceWidth, scene.SourceHeight, stride));
         bool online, rematch, allDone;
         NbaAutopilotPhase phase;
         double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
@@ -199,7 +203,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         double scale;
         lock (_gate)
         {
-            if (frameClock is { } sample) _tracker.ObserveClock(seconds, sample, violation);
+            if (frameClock is { } sample) _tracker.ObserveClock(seconds, sample, violation, openClock.HasValue && _openCourt.OutOfBounds);
             _tracker.ObserveRebounds(seconds, rebounds);
             online = _onlineDetected;
             rematch = _rematchVisible;
@@ -239,7 +243,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         bool full = w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h
             && scene.Region.Width >= .99 && scene.Region.Height >= .99;
-        if (full && _kingRestart?.Observe(seconds, frame, w, h, stride, frameClock) is { } menu)
+        if (full && _kingRestart?.Observe(seconds, frame, w, h, stride, streetClock) is { } menu)
         {
             _view = null;
             _lines.Reset();
