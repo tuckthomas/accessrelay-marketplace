@@ -45,7 +45,6 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
 | `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
-| `src/NbaThrowIn.cs` | Tells a teammate's throw-in from yours in Open Run. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
 
@@ -136,7 +135,7 @@ Autopilot starts with your team attacking the curtain, as in every recorded game
 
 The graffiti wall holds many orange spots of ball size. When one picture has six or more spots of one ball color, the shot tracker ignores that color for a second, so the wall cannot start a rebound. The gold floor hides the gold strip of the stamina bar. On defense the tracker then looks for the bar beside the name star, and accepts a weaker match if its blue end is visible.
 
-After an opponent's basket a teammate can throw the ball in. The game names the player holding the ball, and at the baseline your own name is below the picture. A name there that is not yours therefore belongs to a teammate. Autopilot then calls for the ball once and holds its place. It runs upcourt when the clock starts. If nothing happens for 2.5 seconds after the last sighting of the name, it goes back to its own throw-in.
+Autopilot runs upcourt right away on every throw-in after an opponent's basket, also when a teammate throws the ball in. It does not wait for the catch.
 
 A defender pressed against the shooter can merge with the shooter in pose detection, here as in Street Kings. Autopilot can then treat the shot as open.
 

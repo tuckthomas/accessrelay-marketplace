@@ -204,17 +204,9 @@ internal static class OpenCourtClockChecks
         Check(own.Waiting.Count(d => d.TapButton == ControlId.A && d.RepeatTap && d.Sprint && d.Y == 1) == 1, "Did not throw the ball in.");
         Check(own.Waiting[^1] is { Sprint: true, Y: 1 }, "Stopped running after our own throw-in.");
 
-        // A teammate holds the ball. The name leaves the picture before the throw.
-        var mate = Play([.. Repeat(empty, 1), .. Repeat(named, 6), .. Repeat(empty, 10)]);
-        Check(mate.Waiting.All(d => !d.Sprint && d.X == 0 && d.Y == 0 && !d.RepeatTap), "Ran away from a teammate's throw-in.");
-        Check(mate.Waiting.Count(d => d.TapButton == ControlId.A) == 1, "Did not call for the ball exactly once on a teammate's throw-in.");
-        Check(mate.Live is { Sprint: true, Y: > 0, TapButton: 0 }, "Did not run after the teammate's pass.");
-
-        // One stray spot must not cost the throw-in, and neither may a teammate who never throws.
-        var stray = Play([.. Repeat(named, 1), .. Repeat(empty, 14)]);
-        Check(stray.Waiting.Any(d => d.TapButton == ControlId.A && d.Sprint), "A stray spot blocked our throw-in.");
-        var late = Play([.. Repeat(named, 4), .. Repeat(empty, 40)]);
-        Check(late.Waiting.Take(20).All(d => !d.Sprint) && late.Waiting.Any(d => d.RepeatTap && d.Sprint), "Waited forever for a teammate.");
+        // A teammate throws it in: run at once here too. Waiting for the catch is not wanted.
+        var mate = Play([.. Repeat(empty, 1), .. Repeat(named, 6), .. Repeat(empty, 7)]);
+        Check(mate.Waiting.SequenceEqual(own.Waiting) && mate.Live == own.Live, "A teammate's throw-in changed or delayed the run upcourt.");
     }
 
     // Usage: --open-court-clock <game.mp4> <output.jsonl> <start> <seconds>

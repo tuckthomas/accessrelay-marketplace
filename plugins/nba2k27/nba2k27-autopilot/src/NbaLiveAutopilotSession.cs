@@ -37,7 +37,6 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
     private readonly NbaOpenCourtClock _openCourt = new();
-    private readonly NbaThrowIn _throwIn = new();
     private readonly Action<NbaAutopilotState> _persist;
     private readonly Queue<(double Seconds, double RawDistFt)> _recentRawDists = new();
     private NbaAutopilotState _state;
@@ -354,9 +353,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         // An inbounder stands outside the playable area. Inspect only this
         // narrow baseline strip for the pass, never add those poses to coverage.
         bool baseline = full && seconds - _barSeen > .55 && scene.Sample.People.Any(AtBaseline);
-        var throwIn = inboundWindow ? _throwIn.Observe(seconds, full && openClock.HasValue &&
-            NbaThrowIn.Named(frame, w, h, stride, marker)) : ThrowIn.Ours;
-        bool inbound = inboundWindow && baseline && throwIn == ThrowIn.Ours;
+        bool inbound = inboundWindow && baseline;
         bool deepView = full && _hoopSeen == seconds && _hoop is { Y: < .17, X: > .4 and < .6 } &&
             frameClock is { Ours: true, Seconds: > 0 and < 24 };
 
@@ -441,7 +438,6 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 clock = _tracker.Clock;
                 inboundWindow = _tracker.InboundWindow(seconds);
                 inbound &= inboundWindow;
-                if (!inboundWindow) throwIn = ThrowIn.Ours;
             }
             // A pose can arrive while OCR has stalled. Do not spend a call
             // deadline against a scoreboard from a previous possession.
@@ -487,13 +483,13 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 ballNearHands: possibleContact || _tracker.PossibleCatch(seconds), handler: handler, passer: _passer,
                 deepView: deepView, frontView: _hoopSeen == seconds && _hoop is { Y: >= .23 },
                 observation: new(ownHeight, heights, coverage == others ? null : _pressureRing,
-                    BlockScreen: !valid || rebounding || seconds - _lastShot <= 3, Feet: cornerFeet), throwIn: throwIn);
+                    BlockScreen: !valid || rebounding || seconds - _lastShot <= 3, Feet: cornerFeet));
             if (_state.DontPass)
             {
                 // A repeat is only for the two edges of the inbound. A
                 // catch on the next pose must cancel the second edge too.
                 bool protectedBall = rebounding || mine || possibleContact || _planner.PassCallsBlockedByCatch;
-                if (protectedBall || (!decision.PressInbound && !safeCall && !decision.RepeatTap && throwIn != ThrowIn.CallTeammate))
+                if (protectedBall || (!decision.PressInbound && !safeCall && !decision.RepeatTap))
                     decision = decision with { PressCallForPass = false, RepeatTap = false };
             }
             action = Dispatch(ref decision, valid && mine, me, seconds, coverage.Count > 0);

@@ -289,8 +289,7 @@ internal sealed class NbaAutopilotPlanner
         NbaMoveFeedback moves = default,
         double projectionError = .6,
         bool inboundWindow = false, bool teammateHasBall = false, bool outOfBounds = false, bool defensiveReset = false, bool ballNearHands = false, HandlerRead handler = default, CourtPoint? passer = null,
-        bool deepView = false, bool frontView = false, NbaOffenseFrame observation = default,
-        ThrowIn throwIn = ThrowIn.Ours)
+        bool deepView = false, bool frontView = false, NbaOffenseFrame observation = default)
     {
         if (AllGoalsFinished) return new(NbaAutopilotAction.Wait, "", "Selected shooting goals completed.");
         if (!double.IsFinite(ballHandSignal)) ballHandSignal = 0;
@@ -336,7 +335,7 @@ internal sealed class NbaAutopilotPlanner
         if (!hudMine && ballHandSignal == 0) observation = observation with { BlockScreen = true };
         _coast = default;
         var choice = PlanMovement(seconds, phase, hasBall, ballHandSignal, clock, me, others,
-            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView, observation, throwIn);
+            rematchPromptVisible, inbound, movement, cue, moves, projectionError, inboundWindow, outOfBounds, defensiveReset, handler, passer, deepView, frontView, observation);
         if (me is { } position && phase == NbaAutopilotPhase.OurBall && !outOfBounds &&
             choice.Action is NbaAutopilotAction.BringUp or NbaAutopilotAction.MoveToSpot or NbaAutopilotAction.GetOpen)
             choice = StayInBounds(choice, position, position + _coast);
@@ -357,12 +356,6 @@ internal sealed class NbaAutopilotPlanner
 
         // Keep the second edge queued across fresh poses during the A-up gap.
         if (seconds < _possibleCatchUntil) return choice;
-        // One call only. A second A could arrive with the pass and give the ball away.
-        if (choice.Action == NbaAutopilotAction.GetOpen && throwIn == ThrowIn.CallTeammate)
-        {
-            _lastPassCall = seconds;
-            return choice with { PressCallForPass = true, Reason = "Calling for a teammate's throw-in." };
-        }
         if (choice.Action == NbaAutopilotAction.BringUp && seconds - _lastInboundPass is >= 0 and <= .21)
             return choice with { RepeatTap = true };
         // A also passes the ball. Unknown ownership never authorizes a tap.
@@ -408,7 +401,7 @@ internal sealed class NbaAutopilotPlanner
     private NbaAutopilotDecision PlanMovement(double seconds, NbaAutopilotPhase phase, bool hasBall,
         double ballHandSignal, int? clock, CourtPoint? me, IReadOnlyList<CourtPoint> others,
         bool rematchPromptVisible, bool inbound, VisionMovementDecision? movement, DefensiveCue cue,
-        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer, bool deepView, bool frontView, NbaOffenseFrame observation, ThrowIn throwIn)
+        NbaMoveFeedback moves, double projectionError, bool inboundWindow, bool outOfBounds, bool defensiveReset, HandlerRead handler, CourtPoint? passer, bool deepView, bool frontView, NbaOffenseFrame observation)
     {
         if (rematchPromptVisible && AutoRematch && phase is NbaAutopilotPhase.Unknown or NbaAutopilotPhase.Stopped)
             return new(NbaAutopilotAction.AdvanceMenu, "", "Advancing past post-game menu.", PressAdvanceMenu: true);
@@ -438,13 +431,6 @@ internal sealed class NbaAutopilotPlanner
         else if (reset && phase != NbaAutopilotPhase.Unknown)
         {
             _lastInboundWindow = seconds;
-            if (throwIn != ThrowIn.Ours)
-            {
-                // The defense has run back. Stay in reach until the clock starts with the catch.
-                _inboundSent = false;
-                _returnUntil = 0;
-                return new(NbaAutopilotAction.GetOpen, ActiveGoalKind(), "Waiting for a teammate's throw-in.");
-            }
             // A first tap can land before the inbound animation accepts it.
             // Retry once only with fresh baseline AND scoreboard evidence.
             if (inbound && (!_inboundSent || (inboundWindow && !_retriedInbound &&
