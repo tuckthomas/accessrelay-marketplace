@@ -5,6 +5,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 // Shared by the manual hold and the offline coordinator. Never reuse a rim across a camera cut.
 internal sealed class DefensiveTracking
 {
+    private readonly NbaBasket _basket = new();
     private NbaHoop? _hoop;
     private VisionPoint? _bar;
     private double _barSeen = double.NegativeInfinity, _hoopSeen = double.NegativeInfinity;
@@ -15,9 +16,14 @@ internal sealed class DefensiveTracking
         if (seconds - _barSeen > .3) _bar = null;
         if (seconds - _hoopSeen > .25) _hoop = null;
         var marker = NbaStaminaBar.Find(frame, w, h, stride, _bar);
-        marker ??= NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
+        if (!marker.HasValue)
+        {
+            Span<NameplateStar> stars = stackalloc NameplateStar[6];
+            marker = NbaNameplate.FindGauge(frame, w, h, stride, stars[..NbaNameplate.FindStars(frame, w, h, stride, stars)])
+                ?? NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
+        }
         if (marker.HasValue && _bar is null) _hoop = null;
-        if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim)
+        if (_basket.Find(seconds, frame, w, h, stride, _hoop) is { } rim)
         {
             // Compressing a thin rim by one pixel can move the projected baseline several feet.
             // Bound the apparent width against the camera zoom before smoothing consecutive views.

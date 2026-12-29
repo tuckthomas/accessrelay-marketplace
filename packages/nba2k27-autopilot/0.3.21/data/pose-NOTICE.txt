@@ -1,0 +1,12 @@
+AccessRelay Studio capture model notices
+
+These unmodified pretrained model artifacts are redistributed under the
+Apache License, Version 2.0. A copy is included as pose-APACHE-2.0.txt.
+
+pose.onnx
+  RTMO-t, body7, 416x416, OpenMMLab/MMPose.
+  Copyright 2018-2020 Open-MMLab. All rights reserved.
+  Source: https://github.com/open-mmlab/mmpose/tree/main/projects/rtmo
+  License: https://github.com/open-mmlab/mmpose/blob/main/LICENSE
+  Official ONNX archive: rtmo-t_8xb32-600e_body7-416x416-f48f75cb_20231219.zip
+  Distributed archive entry: end2end.onnx, renamed pose.onnx without alteration.

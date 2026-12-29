@@ -1,6 +1,6 @@
 # Autopilot: Offline Shooting Goals
 
-Autopilot supports three shooting modes in offline Street Kings. New progress files start with **Mid-range only**. Existing progress files without a saved selection retain **Sequential goals**. Each counter starts with a target of 600 makes.
+Autopilot supports three shooting modes in offline Street Kings and in MyCAREER Open Run (the Open Court Athletics gym). New progress files start with **Mid-range only**. Existing progress files without a saved selection retain **Sequential goals**. Each counter starts with a target of 600 makes.
 
 | Shot selection | Eligible attempts | Stop condition |
 | --- | --- | --- |
@@ -10,11 +10,24 @@ Autopilot supports three shooting modes in offline Street Kings. New progress fi
 
 Change **Shot selection** while Autopilot is stopped. Both counters survive mode changes. An expiring clock can relax the separation requirement, but the selected zone still applies. The planner reports rejected releases through `planningErrors` and `lastPlanningError`.
 
+## Game modes
+
+The Autopilot page starts with **Auto-restart**. Below it, a tab selects the game mode: **Street Kings** or **Open Court Athletics**. Autopilot starts with the settings of the selected tab. It does not check which mode the game is in. Studio remembers the tab, and it cannot change during a run.
+
+| Setting | Kept for |
+| --- | --- |
+| Shot selection, Don't pass, Seconds between calls for the ball | Each game mode |
+| Shot creation | Each game mode and controller profile |
+| Shooting goals: counts and targets | Both modes together |
+| Auto-restart, Court overlay | Both modes together |
+
+A mode that has never been edited starts from the settings saved before the modes were separate. Editing one mode leaves the other as it was.
+
 ## Court overlay
 
 In **Autopilot → Court overlay**, enable **Paint boundary**, **Three-point line**, or **Mid-range area**. The Autopilot icon in the player opens the same switches and a separate Start or Stop action. Changes persist during manual play and automation. Capture must be running. With no live court, the settings page shows a labeled diagram.
 
-The player outlines the lane and the arc with its two straight corners. Hatching marks the area between them. Autopilot learns where each line is painted and keeps it there, so a player crossing a line or a brief false reading cannot move it. Solid sections were seen within the last second. Dashed sections are hidden and stay at their learned position. While a body covers the free throw line, the other lines keep the court in place. The guides follow the camera between two analyzed pictures. They disappear when the basket is lost for more than 250 ms. The display switches have no effect on gameplay.
+The player outlines the lane and the arc with its two straight corners. Hatching marks the area between them. Autopilot learns where each line is painted and keeps it there, so a player crossing a line or a brief false reading cannot move it. Solid sections were seen within the last second. Dashed sections are hidden and stay at their learned position. While a body covers the free throw line, the other lines keep the court in place. The guides follow the camera between two analyzed pictures. They disappear when the basket is lost for more than 250 ms. They also stay hidden until the painted lines confirm where the court is. White lines and dark lines on a bright floor both work, and each court uses one kind. The display switches have no effect on gameplay.
 
 Autopilot samples each boundary in floor coordinates. It favors spots halfway from the lane to the perimeter along each direction from the rim while accounting for defenders, movement, and the clock. A three-point target sits beyond the measured perimeter. Release checks use the same lines as the guides. The player's position is measured on the floor 2.7 ft behind the stamina gauge, where recorded shots place the shoes. If the depth of the court cannot be confirmed, a shot needs twice the clearance from the line.
 
@@ -41,17 +54,21 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | Studio `Core/ControllerActionResolver.cs` | Exposes `IControllerPoseProvider` / `IControllerPoseSignal` for live pose observations. |
 | `src/AutopilotPlugin.cs` | Registers `nba2k27-autopilot` and implements `IVisionAutopilotPlugin` with persisted state and reset controls. |
 | `src/NbaLiveAutopilotSession.cs` | Implements `IVisionAutopilotSession` combining court/stamina-bar tracking, HUD OCR, `BallHandDetector`, `NbaAutopilotPlanner`, and online-mode safety stops. |
-| `shared/nba2k27/tracking/` | Shared court projection, marker detection and ball detection. |
+| `shared/nba2k27/tracking/` | Shared court projection, marker detection, name star detection and ball detection. |
 | Lockdown Defender `CoordinatedDefense.cs` | Tracks the assigned opponent with `MatchupArrows.cs` and steers between that player and the hoop. The manual tracker and coordinated tracker share `DefensiveTracking.cs`. |
 | `src/NbaAutopilotHud.cs` | Reads Street Kings `PTS`, shot-clock side (`OurBall` / `TheirBall` / `Stopped`), floor name labels, banner distance, and post-game rematch prompts. |
+| `src/OpenRunRestart.cs`, `src/OpenRunScreens.cs` | Start the next Open Run from the recap pages, the blackboard and the matchup screen. |
+| `src/NbaGoatSkill.cs` | Reads the right-stick symbol of an unlocked GOAT Skill and times the press. |
+| `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
+| `src/AutopilotGameMode.cs` | Names the game modes and the settings each one keeps for itself. |
 
 ## Shot creation
 
 Install **Dribble Moves 2.0.2** to enable individual dribbles. Without that optional add-on, Autopilot explains the missing actions and continues to position for legal pull-ups. Quick Stop and Auto-Green remain independent.
 
-Studio saves **Shot creation** settings with the active controller profile. Goal counters survive switching profiles. Stop Autopilot to change the settings.
+Studio saves **Shot creation** settings for each game mode with the active controller profile. Goal counters survive switching profiles. Stop Autopilot to change the settings.
 
 | Shot limit | Default | Range |
 | --- | --- | --- |
@@ -87,7 +104,7 @@ Run `tests/Core/Compare-Planners.ps1 -Trace <trace.json> -Output <comparison.jso
 
 ## Gameplay switches
 
-Change these settings while Autopilot is stopped. Studio saves each change for the next run.
+Change these settings while Autopilot is stopped. Studio saves each change for the next run. The restart switches are at the top of the page.
 
 | Switch | Default | Behavior |
 | --- | --- | --- |
@@ -97,6 +114,7 @@ Change these settings while Autopilot is stopped. Studio saves each change for t
 | Rebound | On | Close on a shot in flight, box out near the basket and attempt one Y jump within eight feet on arrival. A sustained wrist raise followed by a release is a fallback. A clock reset can finish the approach after rim contact without initiating a late jump. |
 | Attempt steals | Off | Tap X after two nearby low-dribble observations. Allow at least 2.5 seconds between attempts to limit reaching fouls. |
 | Street Kings - King of Court | Off | After a loss, start a new single-player game with Buckets, your player, and Walls while shooting goals remain. This works independently of the rematch switch. |
+| Open Court Athletics - Play again | Off | After an Open Run ends, press **A** on both recap pages, **A** at the blackboard and then **Start**, while shooting goals remain. This works independently of the rematch switch. |
 
 ### King of Court after a loss
 
@@ -114,6 +132,16 @@ The December 28 recording shows the following 17 controller presses. Directions 
 
 The recording ends with **Start Game** available. Autopilot adds one **Menu (Start)** press after confirming the filled lineup and that prompt. It waits for live play before another loss can trigger the sequence.
 
+## GOAT Skills
+
+An unlocked GOAT Skill adds a tab with its icon to the left end of the player bar at the top right. Autopilot activates it by pressing in the right stick for 110 ms, the length of the recorded press.
+
+- The tab and the icon change color with the skill. Autopilot reads only the right-stick symbol below the icon, which is white on black.
+- The symbol must stay visible for 0.4 seconds. Each unlock gets one press. If the tab is still there after three seconds, Autopilot tries again, at most three presses in total. The tab must be gone for two seconds before the next unlock counts.
+- The press needs a running shot clock, so it waits while the clock stands at 24 after a basket. It also waits until no other button, shot, move or right-stick input has been requested for 0.3 seconds, and until three seconds after a shot request. It never replaces another input.
+
+In the Open Run recorded on December 29 at 09:39, the tab appeared with the takeover at 171.7 seconds, the right stick was pressed at 176.4 seconds with 21 on the clock, and the game answered **GOAT SKILL ACTIVATED** as the tab disappeared. Both recorded skills are purple. Other colors are covered by recolored test pictures.
+
 ## Street Kings tracking and possession
 
 Street Kings players wear street clothes, so uniform color splits are unreliable. Autopilot uses appearance only for individual identification. Team possession comes from the HUD.
@@ -125,6 +153,33 @@ Street Kings players wear street clothes, so uniform color splits are unreliable
 - **Ball in your hands:** fuses `NbaAutopilotGameTracker.Mine` (name labels, ~2 Hz) with `BallHandSignal` (orange ball at wrists, ~12–15 Hz).
 - **Spacing on offense** - The planner checks the player's feet and projected stop before comparing routes. Nearby players and visible takeover rings count as traffic. With Create Space and Avoid Contested Shots on, an unclear mid-range read prompts a lateral cut. The planner checks the new location and limits this extra cut to 1.6 seconds. A short clock skips the cut. Dribble Moves and Quick Stop requests wait for completion before a fresh court read.
 - **Defense** - The blue floor arrows identify the assignment. The target is on the line from the assigned opponent to the hoop, typically 1.2 to 2.75 feet inside the opponent. Hold position when already covering that line. After acquisition, each new visual match keeps the assignment active without an arrow timeout. The tracker uses motion, nearby poses and a shirt and shorts color sample learned from confirmed arrows. It keeps looking through gaps in the controlled player marker. If the opponent disappears completely, prediction stops after 0.4 seconds. The configured fallback protects the paint or shades the ball handler while the tracker looks for the same uniform for up to 1.25 seconds from the last sighting. A clear arrow pair can switch the matchup. A new possession clears it.
+
+## Open Run scoreboard
+
+Open Run is five against five with one shot clock for both teams, so the clock alone does not show whose ball it is. The camera always faces the basket under attack, and the walls behind the baskets differ: a black curtain at one end, red graffiti at the other. Autopilot reads the wall while the clock runs and keeps the last team while it waits on 24.
+
+Autopilot starts with your team attacking the curtain, as in every recorded game. Each basket shows whose end it was. The first one can swap the ends, later ones need two in a row. The ends start over after 20 seconds without the scoreboard. The automatic King of Court restart ignores this scoreboard.
+
+The graffiti wall holds many orange spots of ball size. When one picture has six or more spots of one ball color, the shot tracker ignores that color for a second, so the wall cannot start a rebound. The gold floor hides the gold strip of the stamina bar. On defense the tracker then looks for the bar beside the name star, and accepts a weaker match if its blue end is visible.
+
+Autopilot runs upcourt right away on every throw-in after an opponent's basket, also when a teammate throws the ball in. It does not wait for the catch.
+
+A defender pressed against the shooter can merge with the shooter in pose detection, here as in Street Kings. Autopilot can then treat the shot as open.
+
+### The next Open Run
+
+Enable **Open Court Athletics - Play again** before starting Autopilot. After observing a running Open Run clock, Autopilot recognizes each screen by its own words, waits a quarter second and presses once.
+
+| Screen | Recognized by | Xbox input |
+| --- | --- | --- |
+| Recap, page 1 | **MyCAREER RECAP** title, **A Continue** and the glow under **PAGE 1** | A |
+| Recap, page 2 | The same with the glow under **PAGE 2** | A |
+| Blackboard | **A Open Court Menu** at the bottom | A |
+| **OPEN RUN MATCHUP** | The title and **Start Game** at the bottom | Menu (Start) |
+
+The recap pages also move on by themselves after about six seconds, so Autopilot never repeats a press there. At the blackboard and the matchup it presses again after four seconds if the screen has not changed, at most twice. Start needs the matchup screen to follow the A press at the blackboard. If Start does nothing three times, or the next game does not begin within two minutes, Autopilot stops with a message. On any other screen it waits.
+
+Two recorded endings from December 29 define these screens. Both were wins. No sign of a win or loss is used, but a loss has not been recorded yet.
 
 ## Tracking and shot rules in 0.2.1
 

@@ -10,13 +10,33 @@ internal static class AutopilotChecks
 {
     private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
 
-    private static readonly IVisionMovementPlugin Lockdown = (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null));
+    internal static readonly IVisionMovementPlugin Lockdown = (IVisionMovementPlugin)new LockdownFactory().Create(new GamePluginContext(".", null));
 
     public static void Main(string[] args)
     {
         if (args is ["--king-replay", var game, var start, var rate, var width])
         {
             KingOfCourtChecks.Replay(Lockdown, game, int.Parse(start), int.Parse(rate), int.Parse(width));
+            return;
+        }
+        if (args is ["--open-run-replay", var run, var runStart, var runLength, var runRate, var runWidth, var presses, .. var mode])
+        {
+            OpenRunRestartChecks.Replay(run, runStart, runLength, int.Parse(runRate), int.Parse(runWidth), int.Parse(presses), mode is [var only] ? only : "");
+            return;
+        }
+        if (args is ["--court-replay", var video, var lines, var length, .. var starts])
+        {
+            CourtReplay.Run(video, lines, double.Parse(length, System.Globalization.CultureInfo.InvariantCulture), starts);
+            return;
+        }
+        if (args is ["--open-court-clock", var openGame, var openOutput, var openStart, var openLength])
+        {
+            OpenCourtClockChecks.Replay(openGame, openOutput, openStart, openLength);
+            return;
+        }
+        if (args is ["--defense-replay", var flightGame, var flightOutput, var flightStart, var flightLength])
+        {
+            DefenseReplay.Run(flightGame, flightOutput, flightStart, flightLength);
             return;
         }
         if (args is ["--trace", var input, var output])
@@ -33,6 +53,7 @@ internal static class AutopilotChecks
         TransitionSprint();
         GameplaySwitches();
         DefensiveCues();
+        RimFlightChecks.Run();
         PassingLanes();
         Inbound();
         MarkerTracking();
@@ -49,7 +70,11 @@ internal static class AutopilotChecks
         DefensiveMovementHandoff();
         HudAndRematchParsing();
         KingOfCourtChecks.Run();
+        OpenRunRestartChecks.Run();
+        GoatSkillChecks.Run();
+        OpenCourtClockChecks.Run();
         ProgressPersistence();
+        GameModeChecks.Run(Lockdown);
         LiveSessionAndOnlineGuard();
         PluginPersistenceLifecycle();
         CourtCalibrationAndFloorGuard();
@@ -292,7 +317,7 @@ internal static class AutopilotChecks
         const int w = 1280, h = 720, stride = w*4;
         var frame = new byte[stride*h];
         NameplateStar[] stars = [new(296,390,5), new(603,550,7)];
-        Check(NbaCatchGuard.FindGauge(frame,w,h,stride,stars) == null, "Stars alone located the player.");
+        Check(NbaNameplate.FindGauge(frame,w,h,stride,stars) == null, "Stars alone located the player.");
         // A depleted gray gauge under a blue selection ring, with the far
         // right cap still visible. The teammate's star comes first in scan order.
         for (int y = 488; y < 504; y++)
@@ -306,7 +331,7 @@ internal static class AutopilotChecks
             frame[k+1] = (byte)(glow ? 136 : 178);
             frame[k+2] = (byte)(glow ? 35 : cap ? 96 : 171);
         }
-        var bar = NbaCatchGuard.FindGauge(frame,w,h,stride,stars);
+        var bar = NbaNameplate.FindGauge(frame,w,h,stride,stars);
         Check(bar is { X: > .49 and < .51, Y: > .69 and < .71 }, "Low stamina lost the player's position.");
         var single = NbaCatchGuard.Classify(stars.AsSpan(1),w,h,bar);
         var pair = NbaCatchGuard.Classify(stars,w,h,bar);
@@ -912,7 +937,7 @@ internal static class AutopilotChecks
             var saved = new NbaAutopilotState(142, 37, 600, 600, NbaAutopilotDefenseMode.BallHandler, AutoRematch: false);
             store.Save(saved);
             var loaded = store.Load();
-            Check(loaded == (saved with { DefenseMode = NbaAutopilotDefenseMode.SagZone }), $"Persisted state mismatch: {loaded} vs {saved}.");
+            Check(loaded with { OtherModes = saved.OtherModes } == (saved with { DefenseMode = NbaAutopilotDefenseMode.SagZone }), $"Persisted state mismatch: {loaded} vs {saved}.");
         }
         finally { dir.Delete(recursive: true); }
     }
@@ -976,6 +1001,7 @@ internal static class AutopilotChecks
                 ResolveMovement = id => id == "nba2k27-lockdown-defender" ? Lockdown : null
             });
             Check(!plugin.ExportAutopilotState().GetProperty("autoStartKingOfCourt").GetBoolean(), "King of Court must be opt-in.");
+            Check(!plugin.ExportAutopilotState().GetProperty("autoStartOpenRun").GetBoolean(), "The next Open Run must be opt-in.");
             var updated = plugin.UpdateAutopilotSettings(System.Text.Json.JsonSerializer.SerializeToElement(new
             {
                 midRangeTarget = 300,
@@ -985,6 +1011,7 @@ internal static class AutopilotChecks
                 defenseMode = "ballHandler",
                 autoRematch = false,
                 autoStartKingOfCourt = true,
+                autoStartOpenRun = true,
                 dontPass = false, rebound = false, attemptSteals = true,
             }));
             Check(updated.GetProperty("midRangeTarget").GetInt32() == 300 && !updated.TryGetProperty("defenseMode", out _) && !updated.TryGetProperty("rebound", out _),
@@ -995,6 +1022,7 @@ internal static class AutopilotChecks
             }));
             var behavior = delegated.ExportStatus();
             Check(behavior.GetProperty("autoStartKingOfCourt").GetBoolean(), "Session lost King of Court preference.");
+            Check(behavior.GetProperty("autoStartOpenRun").GetBoolean(), "Session lost the Open Run preference.");
             Check(!behavior.GetProperty("dontPass").GetBoolean() && !behavior.GetProperty("rebound").GetBoolean()
                 && behavior.GetProperty("attemptSteals").GetBoolean(), "Lost gameplay switches.");
             Check(delegated.ExportStatus().GetProperty("defenseMode").GetString() == "ballHandler", "Lost strategy.");
@@ -1003,6 +1031,7 @@ internal static class AutopilotChecks
                 $"Reset midRange failed: {resetMid}");
             var exported = plugin.ExportAutopilotState();
             Check(exported.GetProperty("autoStartKingOfCourt").GetBoolean(), "Reset erased King of Court preference.");
+            Check(exported.GetProperty("autoStartOpenRun").GetBoolean(), "Reset erased the Open Run preference.");
             Check(exported.GetProperty("threePointTarget").GetInt32() == 400 && !exported.GetProperty("autoRematch").GetBoolean(),
                 $"Exported plugin state mismatch: {exported}");
         }

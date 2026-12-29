@@ -1,6 +1,6 @@
 {
   "name": "@accessrelay/nba2k27-autopilot",
-  "version": "0.3.19",
+  "version": "0.3.25",
   "private": true,
   "type": "module",
   "scripts": {

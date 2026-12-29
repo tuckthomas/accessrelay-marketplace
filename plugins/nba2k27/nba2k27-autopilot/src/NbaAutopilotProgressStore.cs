@@ -26,8 +26,27 @@ internal sealed record NbaAutopilotState(
     [System.Text.Json.Serialization.JsonIgnore]
     public ShotCreationSettings Creation { get; init; } = new();
     public bool AutoStartKingOfCourt { get; init; }
+    public bool AutoStartOpenRun { get; init; }
     public double CallForPassIntervalSeconds { get; init; } = 2;
     public string ShotSelection { get; init; } = Nba2K27.ShotSelection.Sequential;
+
+    /// <summary>The mode Autopilot plays. Its own settings are the ones above.</summary>
+    public string GameMode { get; init; } = AutopilotGameMode.StreetKings;
+    /// <summary>What the modes that are not selected keep until they are.</summary>
+    public IReadOnlyDictionary<string, GameModeSettings> OtherModes { get; init; } = new Dictionary<string, GameModeSettings>();
+
+    internal NbaAutopilotState Select(string mode)
+    {
+        if (mode == GameMode) return this;
+        var own = new GameModeSettings(DontPass, CallForPassIntervalSeconds, ShotSelection);
+        var others = new Dictionary<string, GameModeSettings>(OtherModes) { [GameMode] = own };
+        var next = others.Remove(mode, out var kept) ? kept : own;
+        return this with
+        {
+            GameMode = mode, OtherModes = others, DontPass = next.DontPass,
+            CallForPassIntervalSeconds = next.CallForPassIntervalSeconds, ShotSelection = next.ShotSelection
+        };
+    }
 }
 
 /// <summary>Atomically saves and restores Autopilot shooting-goal counts and preferences across games and restarts.</summary>
@@ -45,15 +64,28 @@ internal sealed class NbaAutopilotProgressStore(string directory)
             if (loaded is null || loaded.MidRangeDone < 0 || loaded.ThreePointDone < 0
                 || loaded.MidRangeTarget <= 0 || loaded.ThreePointTarget <= 0)
                 return new() { ShotSelection = ShotSelection.MidRange };
-            loaded = loaded with { CallForPassIntervalSeconds = Math.Clamp(loaded.CallForPassIntervalSeconds, .5, 10) };
-            return loaded.ShotSelection is ShotSelection.MidRange or ShotSelection.ThreePoint or ShotSelection.Sequential
-                ? loaded : loaded with { ShotSelection = ShotSelection.MidRange };
+            var own = Usable(new(loaded.DontPass, loaded.CallForPassIntervalSeconds, loaded.ShotSelection));
+            string mode = AutopilotGameMode.All.Contains(loaded.GameMode) ? loaded.GameMode : AutopilotGameMode.StreetKings;
+            // A mode without settings of its own starts from the selected one's, before anything is edited.
+            return loaded with
+            {
+                GameMode = mode, CallForPassIntervalSeconds = own.CallForPassIntervalSeconds, ShotSelection = own.ShotSelection,
+                OtherModes = AutopilotGameMode.All.Where(id => id != mode).ToDictionary(id => id,
+                    id => loaded.OtherModes?.GetValueOrDefault(id) is { } kept ? Usable(kept) : own)
+            };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             return new() { ShotSelection = ShotSelection.MidRange };
         }
     }
+
+    private static GameModeSettings Usable(GameModeSettings settings) => settings with
+    {
+        CallForPassIntervalSeconds = Math.Clamp(settings.CallForPassIntervalSeconds, .5, 10),
+        ShotSelection = settings.ShotSelection is ShotSelection.MidRange or ShotSelection.ThreePoint or ShotSelection.Sequential
+            ? settings.ShotSelection : ShotSelection.MidRange
+    };
 
     internal void Save(NbaAutopilotState state)
     {

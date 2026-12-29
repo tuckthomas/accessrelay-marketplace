@@ -317,12 +317,13 @@ internal sealed class NbaAutopilotGameTracker
     private double _frameAt = double.NegativeInfinity, _sideChanged = double.NegativeInfinity;
     internal bool HasFrameClock(double seconds) => seconds - _frameAt is >= 0 and <= .35;
 
-    internal void ObserveClock(double seconds, NbaFrameClock clock, bool violation = false)
+    internal void ObserveClock(double seconds, NbaFrameClock clock, bool violation = false, bool outOfBounds = false)
     {
         if (seconds < _clockSeen) return;
         _frameAt = _playing = seconds;
         SetClock(seconds, clock.Ours, clock.Seconds);
         if (violation && clock is { Ours: true, Seconds: > 0 and < 24 }) _violation = true;
+        if (outOfBounds) _stopped = true;
         RefreshPhase(seconds);
     }
 

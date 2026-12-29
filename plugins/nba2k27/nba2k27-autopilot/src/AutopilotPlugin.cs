@@ -18,15 +18,19 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     private readonly string _directory;
     private Guid _controllerProfile;
     public void SelectControllerProfile(Guid profileId) => _controllerProfile = profileId;
-    private string CreationPath => Path.Combine(_directory, $"shot-creation-{_controllerProfile:N}.json");
+    private string CreationPath(string mode) => Path.Combine(_directory, $"shot-creation-{_controllerProfile:N}-{mode}.json");
 
-    private NbaAutopilotState Load()
+    private NbaAutopilotState Load(string? mode = null)
     {
         var state = _store.Load();
-        if (!File.Exists(CreationPath)) return state;
+        if (mode != null) state = state.Select(mode);
+        string path = CreationPath(state.GameMode);
+        // Until a mode is edited it uses the profile's shot creation from before the modes were separate.
+        if (!File.Exists(path)) path = Path.Combine(_directory, $"shot-creation-{_controllerProfile:N}.json");
+        if (!File.Exists(path)) return state;
         try
         {
-            return state with { Creation = state.Creation.Merge(JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(CreationPath))) };
+            return state with { Creation = state.Creation.Merge(JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(path))) };
         }
         catch (Exception error) when (error is InvalidDataException or JsonException)
         {
@@ -80,6 +84,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     private JsonElement SerializeState(NbaAutopilotState state) => JsonSerializer.SerializeToElement(new
     {
         _overlay.Current.ShowPaint, _overlay.Current.ShowThreePoint, _overlay.Current.ShowMidRange,
+        gameMode = state.GameMode,
         creation = state.Creation,
         shotSelection = state.ShotSelection,
         midRangeDone = state.MidRangeDone,
@@ -88,6 +93,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         threePointTarget = state.ThreePointTarget,
         autoRematch = state.AutoRematch,
         autoStartKingOfCourt = state.AutoStartKingOfCourt,
+        autoStartOpenRun = state.AutoStartOpenRun,
         dontPass = state.DontPass,
         callForPassIntervalSeconds = state.CallForPassIntervalSeconds,
     }, JsonSerializerOptions.Web);
@@ -105,7 +111,9 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             Flag("autoRematch", current.AutoRematch), Flag("dontPass", current.DontPass),
             current.Rebound, current.AttemptSteals)
         {
+            GameMode = current.GameMode, OtherModes = current.OtherModes,
             AutoStartKingOfCourt = Flag("autoStartKingOfCourt", current.AutoStartKingOfCourt),
+            AutoStartOpenRun = Flag("autoStartOpenRun", current.AutoStartOpenRun),
             CallForPassIntervalSeconds = settings.TryGetProperty("callForPassIntervalSeconds", out var interval)
                 && interval.ValueKind == JsonValueKind.Number && interval.TryGetDouble(out var seconds) && double.IsFinite(seconds)
                 ? Math.Clamp(seconds, .5, 10) : current.CallForPassIntervalSeconds,
@@ -114,6 +122,11 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
                 ? ShotSelection.Validate(selection.GetString()) : current.ShotSelection
         };
     }
+
+    // Selecting a mode brings in its own settings before the rest of a change applies.
+    private static string? SelectedMode(JsonElement settings) =>
+        settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("gameMode", out var mode)
+            ? AutopilotGameMode.Validate(mode.ValueKind == JsonValueKind.String ? mode.GetString() : null) : null;
 
     private static int ReadInt(JsonElement obj, string name, int fallback, int min, int max)
     {
@@ -127,12 +140,13 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     public JsonElement UpdateAutopilotSettings(JsonElement settings)
     {
         if (_overlay.Configure(settings)) return SerializeState(Load());
-        var updated = MergeSettings(Load(), settings);
+        var updated = MergeSettings(Load(SelectedMode(settings)), settings);
         if (settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("creation", out _))
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllBytes(CreationPath + ".tmp", JsonSerializer.SerializeToUtf8Bytes(updated.Creation, JsonSerializerOptions.Web));
-            File.Move(CreationPath + ".tmp", CreationPath, true);
+            string path = CreationPath(updated.GameMode);
+            File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(updated.Creation, JsonSerializerOptions.Web));
+            File.Move(path + ".tmp", path, true);
         }
         _store.Save(updated);
         return SerializeState(updated);
@@ -156,7 +170,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
 
     public IVisionAutopilotSession CreateAutopilotSession(JsonElement settings)
     {
-        var state = MergeSettings(Load(), settings);
+        var state = MergeSettings(Load(SelectedMode(settings)), settings);
         _store.Save(state);
         var provider = _movement("nba2k27-lockdown-defender")
             ?? throw new InvalidOperationException("Install Lockdown Defender before starting Autopilot.");

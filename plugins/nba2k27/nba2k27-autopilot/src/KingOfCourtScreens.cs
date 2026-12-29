@@ -12,7 +12,7 @@ internal enum KingScreen
 
 // Read the current full-resolution picture. Menu animations are often shorter
 // than one background OCR cycle. All rectangles use the same 800 x 450 layout.
-internal readonly ref struct KingOfCourtScreens(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+internal readonly ref partial struct KingOfCourtScreens(ReadOnlySpan<byte> pixels, int width, int height, int stride)
 {
     private readonly ReadOnlySpan<byte> _pixels = pixels;
     private enum Ink { White, Light, Dark, Text, Red, Gold, Mint, Cyan, Blue, Empty }

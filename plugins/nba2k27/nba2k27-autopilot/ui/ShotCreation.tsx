@@ -51,8 +51,8 @@ const help: Record<keyof Settings, string> = {
   urgencySeconds: 'With this many seconds remaining, prioritize a legal shot over another move.',
   aggressiveness: 'Higher values favor openings that take less time to reach.'
 };
-export function ShotCreation({ value, locked, save }: {
-  value: Settings; locked: boolean; save: (next: Settings) => void;
+export function ShotCreation({ mode, value, locked, save }: {
+  mode: string; value: Settings; locked: boolean; save: (next: Settings) => void;
 }) {
   const [draft, setDraft] = useState<{ field: string; text: string } | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -61,7 +61,7 @@ export function ShotCreation({ value, locked, save }: {
     setDrag(null);
     if (!locked && next !== value.cornerThreePreference) save({ ...value, cornerThreePreference: next });
   }
-  return <Card title="Shot creation" description="Saved for the active controller profile. Maximum distances apply at release, including on a short clock. Preferred distances guide positioning.">
+  return <Card title="Shot creation" description={`Saved for ${mode} and the active controller profile. Maximum distances apply at release, including on a short clock. Preferred distances guide positioning.`}>
     <div className="stack">
       {switches.map(([key, label]) => <Toggle key={key} label={label} info={help[key]} disabled={locked}
         checked={value[key]} onChange={checked => save({ ...value, [key]: checked })} />)}

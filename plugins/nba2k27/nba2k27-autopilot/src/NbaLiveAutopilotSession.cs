@@ -13,6 +13,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 {
     internal NbaCourtOverlay? Overlay { get; init; }
     private readonly NbaLineTracker _lines = new(), _defensiveLines = new();
+    private readonly NbaBasket _basket = new();
     private NbaCourtLines _releaseLines;
     private NbaRimHold _rimHold = new();
     private readonly NbaCourtMotion _motion = new();
@@ -33,8 +34,12 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private readonly NbaAutopilotGameTracker _tracker = new();
     private readonly NbaAutopilotPlanner _planner;
     private readonly KingOfCourtRestart? _kingRestart;
+    private readonly OpenRunRestart? _openRunRestart;
+    private readonly NbaGoatSkill _goatSkill = new();
+    private double _controllerUsed = double.NegativeInfinity;
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
+    private readonly NbaOpenCourtClock _openCourt = new();
     private readonly Action<NbaAutopilotState> _persist;
     private readonly Queue<(double Seconds, double RawDistFt)> _recentRawDists = new();
     private NbaAutopilotState _state;
@@ -81,6 +86,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             as ICoordinatedMovementTracker ?? throw new InvalidOperationException("Update Lockdown Defender to use Autopilot.");
         _state = initial;
         if (initial.AutoStartKingOfCourt) _kingRestart = new();
+        if (initial.AutoStartOpenRun) _openRunRestart = new();
         _persist = persist;
         _planner = new NbaAutopilotPlanner(
             initial.MidRangeTarget,
@@ -183,12 +189,15 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
     public VisionAutopilotDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
     {
-        var frameClock = scene.Region is { Width: >= .99, Height: >= .99 }
-            ? NbaFrameClock.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        bool screen = scene.Region is { Width: >= .99, Height: >= .99 };
+        var streetClock = screen ? NbaFrameClock.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        var openClock = screen && !streetClock.HasValue
+            ? _openCourt.Observe(scene.Sample.CaptureTicks / (double)Stopwatch.Frequency, frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
+        var frameClock = streetClock ?? openClock;
         var rebounds = frameClock.HasValue
             ? ReboundGlyph.Read(frame, scene.SourceWidth, scene.SourceHeight, stride) : null;
         bool violation = frameClock is { Ours: true, Seconds: > 0 and < 24 } &&
-            NbaFrameClock.Violation(frame, scene.SourceWidth, scene.SourceHeight, stride);
+            (openClock.HasValue ? _openCourt.Stopped : NbaFrameClock.Violation(frame, scene.SourceWidth, scene.SourceHeight, stride));
         bool online, rematch, allDone;
         NbaAutopilotPhase phase;
         double seconds = scene.Sample.CaptureTicks / (double)Stopwatch.Frequency;
@@ -198,7 +207,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         double scale;
         lock (_gate)
         {
-            if (frameClock is { } sample) _tracker.ObserveClock(seconds, sample, violation);
+            if (frameClock is { } sample) _tracker.ObserveClock(seconds, sample, violation, openClock.HasValue && _openCourt.OutOfBounds);
             _tracker.ObserveRebounds(seconds, rebounds);
             online = _onlineDetected;
             rematch = _rematchVisible;
@@ -238,7 +247,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         bool full = w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h
             && scene.Region.Width >= .99 && scene.Region.Height >= .99;
-        if (full && _kingRestart?.Observe(seconds, frame, w, h, stride, frameClock) is { } menu)
+        if (full && (_kingRestart?.Observe(seconds, frame, w, h, stride, streetClock)
+            ?? _openRunRestart?.Observe(seconds, frame, w, h, stride, openClock, streetClock.HasValue)) is { } menu)
         {
             _view = null;
             _lines.Reset();
@@ -249,7 +259,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         VisionPoint? marker = null;
         bool attacking = full && phase == NbaAutopilotPhase.OurBall && clock is > 0 and < 24;
         Span<NameplateStar> stars = stackalloc NameplateStar[6];
-        int starCount = attacking ? NbaCatchGuard.FindStars(frame,w,h,stride,stars) : 0;
+        int starCount = attacking ? NbaNameplate.FindStars(frame,w,h,stride,stars) : 0;
         bool defend = phase == NbaAutopilotPhase.TheirBall && !inboundWindow;
         if (defend != _defending)
         {
@@ -290,10 +300,10 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         {
             if (seconds - _barSeen > .3) _bar = null;
             if (seconds - _hoopSeen > .25) _hoop = null;
-            marker = NbaCatchGuard.FindGauge(frame,w,h,stride,stars[..starCount])
+            marker = NbaNameplate.FindGauge(frame,w,h,stride,stars[..starCount])
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar)
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
-            if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim && _rimHold.Accept(seconds, rim))
+            if (_basket.Find(seconds, frame, w, h, stride, _hoop) is { } rim && _rimHold.Accept(seconds, rim))
             {
                 // Compressing a thin rim by one pixel can move the projected baseline several feet.
                 // Bound the apparent width against the camera zoom before smoothing consecutive views.
@@ -360,8 +370,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         if (offenseCourt is { } fitted && _hoopSeen == seconds && _hoop is { Y: >= .17 and <= .33 })
         {
             lines = _lines.Observe(seconds, fitted, frame, w, h, stride, fit.Confirmed);
-            _view = attacking || lane.HasValue || lines.Visible != 0
-                ? _motion.Observe(seconds, fit.Court.HasValue ? fit.Rim : _hoop.Value, lines, w, h,
+            _view = fit.Court.HasValue && (attacking || lane.HasValue || lines.Visible != 0)
+                ? _motion.Observe(seconds, fit.Rim, lines, w, h,
                     scene.Sample.CaptureTicks, fitted.DistanceScale) : null;
         }
         else if (full && defend)
@@ -518,7 +528,15 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 : phase == NbaAutopilotPhase.TheirBall ? "Defense" : "Autopilot";
         string status = $"v{PluginVersion} {goalPrefix} · {decision.Reason}";
 
-        return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, ToOutput(status, decision) with { ActionRequest = action });
+        var output = ToOutput(status, decision) with { ActionRequest = action };
+        // Activate an unlocked GOAT Skill only while nothing else needs the controller. A shot,
+        // a move, a deflected right stick and every other button come first.
+        if (action != null || output is { TriggerVisionAction: true } or { RepeatTap: true } or not { TapButton: 0, RightX: 0, RightY: 0 })
+            _controllerUsed = seconds;
+        bool unlocked = full && NbaGoatSkill.Unlocked(frame, w, h, stride);
+        if (_goatSkill.Press(seconds, unlocked, frameClock is { Seconds: > 0 and < 24 } && seconds - _controllerUsed > .3 && seconds - _lastShot > 3))
+            output = output with { TapButton = ControlId.RightStick, TapDurationMs = 110, Status = $"{status} Activating the GOAT Skill." };
+        return Record(decision.Reason, decision.Action.ToString(), decision.GoalKind, output);
     }
 
     // The gauge is drawn on the floor in front of the player. Step back from it on
@@ -624,6 +642,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 defenseMode = _state.DefenseMode == NbaAutopilotDefenseMode.BallHandler ? "ballHandler" : "sagZone",
                 autoRematch = _state.AutoRematch,
                 autoStartKingOfCourt = _state.AutoStartKingOfCourt,
+                autoStartOpenRun = _state.AutoStartOpenRun,
                 dontPass = _state.DontPass,
                 callForPassIntervalSeconds = _state.CallForPassIntervalSeconds,
                 rebound = _state.Rebound,

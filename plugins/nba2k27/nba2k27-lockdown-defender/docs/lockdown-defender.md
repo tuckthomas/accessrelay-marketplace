@@ -39,6 +39,7 @@ without a model. Select a report under Defensive replay.
 | --- | --- |
 | `src/NbaCourtView.cs` | Finds the hoop and turns picture positions into feet from the basket. |
 | `src/NbaStaminaBar.cs` | Finds the stamina bar under the user's player. |
+| `shared/nba2k27/tracking/NbaNameplate.cs` | Finds the bar beside the name star when the floor has the bar's own gold color. |
 | `src/NbaLockdownDefender.cs` | Picks the matchup when switched on and follows both players through overlaps. |
 | `src/NbaDefensePlan.cs` | Decides where to stand and which way to move, from floor positions alone. |
 

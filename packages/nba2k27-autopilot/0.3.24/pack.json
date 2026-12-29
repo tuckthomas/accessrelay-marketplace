@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.3.24",
+  "name": "Autopilot",
+  "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+  "license": "0BSD; shared pose model Apache-2.0",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop",
+    "nba2k27-dribble-moves"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 32
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 279040,
+      "sha256": "14e426d3a40afd775096456e979989834c30d0f8fc98a60d851dd8efbe847a6d"
+    },
+    {
+      "path": "ui/CourtOverlay.js",
+      "kind": "ui",
+      "bytes": 3840,
+      "sha256": "3bcba45d5fe18985eebc0d585bd853fb50b53aeb63cc2cd4b2683c183baf8b31"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 727,
+      "sha256": "3c7584ef839af3a449c737756cb0f5d9df6bf3f870ccb2f7d4359591c75f202c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 978,
+      "sha256": "11580012b31d89ad4117e5c6ba01f775605ca3d2ebbc7abb7960b416224dc2fe"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 6596,
+      "sha256": "591232c845666b4013a9e8db83ed598d8d16562d092533288d7701078dbaa2fd"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 14522,
+      "sha256": "1a041f9e08226d758dc7db20e8693a89675b7083dc2f6feecd35a9b5c276d5a4"
+    },
+    {
+      "path": "training/Audit-AutopilotDataset.py",
+      "kind": "workflow",
+      "bytes": 11914,
+      "sha256": "ff84c1b722cbbd478462a4a62b2d645ff0e1e42688c356d9b77d774ed92b7440"
+    },
+    {
+      "path": "training/autopilot_ml_contract.py",
+      "kind": "workflow",
+      "bytes": 42567,
+      "sha256": "75643777654a89f2959fe779b5b6f3be7c366ae8e5ffcf6c6cf90c18aefba3e7"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "training/Evaluate-AutopilotPolicy.py",
+      "kind": "workflow",
+      "bytes": 16667,
+      "sha256": "e280d87d24f7dc414856df3558f86dec8ef20267d542dd3d54c56f76511def6a"
+    },
+    {
+      "path": "training/Train-AutopilotPolicy.py",
+      "kind": "workflow",
+      "bytes": 23152,
+      "sha256": "8df73fbdc27c2449c2f30708d789eb3ae9ecd01a1a6466e9605c4e1c21703d43"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24",
+      "shared": true
+    },
+    {
+      "path": "data/pose-APACHE-2.0.txt",
+      "kind": "data",
+      "bytes": 11400,
+      "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9"
+    },
+    {
+      "path": "data/pose-NOTICE.txt",
+      "kind": "data",
+      "bytes": 593,
+      "sha256": "1f2ec00a98c88dbab36120410eca162374ff80cf4db94c8c17895018216a3be5"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 7664,
+      "sha256": "9db91d99a95266021070ad0ae32f64df25eb5aa2584c0ca44682986f462fd932"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}
