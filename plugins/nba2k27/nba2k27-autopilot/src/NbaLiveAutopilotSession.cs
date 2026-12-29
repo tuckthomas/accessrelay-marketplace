@@ -13,6 +13,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 {
     internal NbaCourtOverlay? Overlay { get; init; }
     private readonly NbaLineTracker _lines = new(), _defensiveLines = new();
+    private readonly NbaBasket _basket = new();
     private NbaCourtLines _releaseLines;
     private NbaRimHold _rimHold = new();
     private readonly NbaCourtMotion _motion = new();
@@ -293,7 +294,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             marker = NbaCatchGuard.FindGauge(frame,w,h,stride,stars[..starCount])
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar)
                 ?? NbaStaminaBar.Find(frame, w, h, stride, _bar, useNameplate: true);
-            if (StreetBasket.Find(frame, w, h, stride, _hoop) is { } rim && _rimHold.Accept(seconds, rim))
+            if (_basket.Find(seconds, frame, w, h, stride, _hoop) is { } rim && _rimHold.Accept(seconds, rim))
             {
                 // Compressing a thin rim by one pixel can move the projected baseline several feet.
                 // Bound the apparent width against the camera zoom before smoothing consecutive views.
@@ -360,8 +361,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         if (offenseCourt is { } fitted && _hoopSeen == seconds && _hoop is { Y: >= .17 and <= .33 })
         {
             lines = _lines.Observe(seconds, fitted, frame, w, h, stride, fit.Confirmed);
-            _view = attacking || lane.HasValue || lines.Visible != 0
-                ? _motion.Observe(seconds, fit.Court.HasValue ? fit.Rim : _hoop.Value, lines, w, h,
+            _view = fit.Court.HasValue && (attacking || lane.HasValue || lines.Visible != 0)
+                ? _motion.Observe(seconds, fit.Rim, lines, w, h,
                     scene.Sample.CaptureTicks, fitted.DistanceScale) : null;
         }
         else if (full && defend)

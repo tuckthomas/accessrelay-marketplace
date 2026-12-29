@@ -19,6 +19,7 @@ internal static class ShotCreationChecks
         RingCoverage();
         MoveLifecycle();
         PerimeterChecks.Run();
+        IndoorCourtChecks.Run();
     }
 
     private static void MeasuredCourt()
@@ -80,7 +81,7 @@ internal static class ShotCreationChecks
             layers.Draw(court, hidden, w, h, 44)!.Paths.All(p => p.Estimated), "Hidden lines moved or were drawn as seen.");
     }
 
-    private static byte[] Paint(ProjectedCourt court, int w, int h, double arc = 23.75, bool stripe = true)
+    internal static byte[] Paint(ProjectedCourt court, int w, int h, double arc = 23.75, bool stripe = true)
     {
         var frame = new byte[h * w * 4];
         for (int y = 0; y < h; y++)

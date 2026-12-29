@@ -19,6 +19,11 @@ internal static class AutopilotChecks
             KingOfCourtChecks.Replay(Lockdown, game, int.Parse(start), int.Parse(rate), int.Parse(width));
             return;
         }
+        if (args is ["--court-replay", var video, var lines, var length, .. var starts])
+        {
+            CourtReplay.Run(video, lines, double.Parse(length, System.Globalization.CultureInfo.InvariantCulture), starts);
+            return;
+        }
         if (args is ["--trace", var input, var output])
         {
             PossessionReplay.Run(input, output);

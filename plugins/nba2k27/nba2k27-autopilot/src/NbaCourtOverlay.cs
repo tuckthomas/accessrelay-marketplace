@@ -109,6 +109,7 @@ internal sealed class NbaCourtOverlay
 
     // Manual play and defensive frames have no attacking projection. A frame
     // without a usable basket returns nothing, and the last view stays up briefly.
+    private readonly NbaBasket _basket = new();
     private readonly NbaRimHold _rim = new();
     private readonly NbaCourtMotion _motion = new();
     private NbaCourtView? _view;
@@ -124,16 +125,16 @@ internal sealed class NbaCourtOverlay
 
     private NbaCourtView? Look(NbaLineTracker tracker, double now, ReadOnlySpan<byte> pixels, int w, int h, int stride, long ticks)
     {
-        if (StreetBasket.Find(pixels, w, h, stride, null) is not { Y: >= .10 and <= .33 } rim || !_rim.Accept(now, rim)) return null;
-        double expected = rim.Y * .155 * h / w;
+        if (_basket.Find(now, pixels, w, h, stride, null) is not { Y: >= .10 and <= .33 } rim || !_rim.Accept(now, rim)) return null;
+        // The basket alone puts the floor several feet off. Show nothing until
+        // the painted lines have confirmed where it is.
         var fit = tracker.Locate(now, rim, pixels, w, h, stride);
-        var view = fit.Court.HasValue ? fit.Rim : rim with { Width = Math.Clamp(rim.Width, expected * .85, expected * 1.1) };
-        if ((fit.Court ?? ProjectedCourt.From(view, (double)w / h)) is not { } floor) return null;
+        if (fit.Court is not { } floor) return null;
         var lines = tracker.Observe(now, floor, pixels, w, h, stride, fit.Confirmed);
         // On zoomed-out transitions both baskets can be in view. Never project
         // a full-court guess from a tiny red mark alone.
         if (rim.Y < .17 && ((lines.Visible & 7) == 0 || (lines.Visible >> NbaCourtLines.Arc) == 0)) return null;
         if (!fit.Confirmed && lines.Visible == 0 && !CourtBoundary.Scoreboard(pixels, w, h, stride)) return null;
-        return _motion.Observe(now, view, lines, w, h, ticks);
+        return _motion.Observe(now, fit.Rim, lines, w, h, ticks);
     }
 }
