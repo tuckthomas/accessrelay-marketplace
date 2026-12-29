@@ -1,6 +1,6 @@
 {
   "name": "@accessrelay/nba2k27-lockdown-defender",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "type": "module",
   "scripts": {
