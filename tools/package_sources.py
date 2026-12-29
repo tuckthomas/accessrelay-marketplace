@@ -6,11 +6,23 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-def _marketplace_shared_root(plugin: Path) -> Path | None:
+def _marketplace_shared_info(plugin: Path) -> tuple[Path, str] | None:
     if len(plugin.parents) >= 2 and plugin.parent.name == "plugins":
         shared = (plugin.parents[1] / "shared").resolve()
         if shared.is_dir():
-            return shared
+            return shared, "../../shared/"
+    if len(plugin.parents) >= 3 and plugin.parents[1].name == "plugins":
+        shared = (plugin.parents[2] / "shared").resolve()
+        if shared.is_dir():
+            return shared, "../../../shared/"
+    return None
+
+
+def _shared_prefix(pattern: str) -> str | None:
+    if pattern.startswith("../../../shared/"):
+        return "../../../shared/"
+    if pattern.startswith("../../shared/"):
+        return "../../shared/"
     return None
 
 
@@ -18,14 +30,14 @@ def _split_include(item: ET.Element) -> list[str]:
     return [part.strip().replace("\\", "/") for part in item.get("Include", "").split(";") if part.strip()]
 
 
-def _validate_shared_pattern(pattern: str) -> str:
-    relative = pattern.removeprefix("../../shared/")
+def _validate_shared_pattern(pattern: str, prefix: str) -> str:
+    relative = pattern.removeprefix(prefix)
     parts = Path(relative).parts
     if not relative or ".." in parts or Path(relative).is_absolute():
         raise ValueError(f"Invalid shared source path: {pattern}")
     if relative == "vision" or relative.startswith("vision/"):
         raise ValueError(
-            "Use AccessRelayStudio.Core.VisionSharedModels instead of linking ../../shared/vision/ in a plugin project."
+            f"Use AccessRelayStudio.Core.VisionSharedModels instead of linking {prefix}vision/ in a plugin project."
         )
     return relative
 
@@ -59,7 +71,7 @@ def implementation_files(plugin: Path) -> list[Path]:
             files.update(f for f in ui_dir.rglob(pattern) if f.is_file() and f.resolve().is_relative_to(plugin))
 
     for _, pattern in _project_items(plugin):
-        if pattern.startswith("../../shared/"):
+        if _shared_prefix(pattern) is not None:
             continue
         _validate_local_pattern(pattern)
         for file in plugin.glob(pattern):
@@ -70,7 +82,7 @@ def implementation_files(plugin: Path) -> list[Path]:
     if spec_path.is_file():
         spec = json.loads(spec_path.read_bytes())
         workflow = str(spec.get("assets", {}).get("trainingGlob", ""))
-        if workflow and not workflow.startswith("../../shared/"):
+        if workflow and _shared_prefix(workflow) is None:
             _validate_local_pattern(workflow)
             for file in plugin.glob(workflow):
                 if file.is_file() and file.resolve().is_relative_to(plugin) and file.suffix == ".py":
@@ -94,17 +106,19 @@ def implementation_files(plugin: Path) -> list[Path]:
 
 def shared_sources(plugin: Path) -> set[Path]:
     # Hash opt-in shared code and embedded metadata referenced by .csproj or pack-spec.json.
-    # Plugins cannot reference ../../shared/vision/ or escape outside Marketplace's shared/ tree.
+    # Plugins cannot reference shared/vision/ or escape outside Marketplace's shared/ tree.
     plugin = plugin.resolve()
-    shared = _marketplace_shared_root(plugin)
+    info = _marketplace_shared_info(plugin)
     files: set[Path] = set()
 
     for _, pattern in _project_items(plugin):
-        if not pattern.startswith("../../shared/"):
+        prefix = _shared_prefix(pattern)
+        if prefix is None:
             continue
-        relative = _validate_shared_pattern(pattern)
-        if shared is None:
-            raise ValueError(f"Standalone plugins cannot reference ../../shared/: {pattern}")
+        relative = _validate_shared_pattern(pattern, prefix)
+        if info is None or prefix != info[1]:
+            raise ValueError(f"Invalid shared include prefix for plugin layout: {pattern}")
+        shared = info[0]
         for file in shared.glob(relative):
             if file.is_file() and file.resolve().is_relative_to(shared):
                 files.add(file)
@@ -113,10 +127,12 @@ def shared_sources(plugin: Path) -> set[Path]:
     if spec_path.is_file():
         spec = json.loads(spec_path.read_bytes())
         workflow = str(spec.get("assets", {}).get("trainingGlob", ""))
-        if workflow.startswith("../../shared/"):
-            relative = _validate_shared_pattern(workflow)
-            if shared is None:
-                raise ValueError(f"Standalone plugins cannot reference ../../shared/: {workflow}")
+        prefix = _shared_prefix(workflow)
+        if prefix is not None:
+            relative = _validate_shared_pattern(workflow, prefix)
+            if info is None or prefix != info[1]:
+                raise ValueError(f"Invalid shared workflow prefix for plugin layout: {workflow}")
+            shared = info[0]
             path = (shared / relative).resolve()
             if not path.is_relative_to(shared) or not path.is_file() or path.suffix != ".py":
                 raise ValueError(f"Invalid shared workflow path: {workflow}")

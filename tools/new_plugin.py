@@ -46,6 +46,7 @@ def scaffold_plugin(
     game_tag: str | None = None,
     game_name: str | None = None,
     version: str = "0.1.0",
+    group: str | None = None,
     xbox_title_ids: list[int] | None = None,
     library_title_id: int | None = None,
     output_dir: Path | None = None,
@@ -87,7 +88,14 @@ def scaffold_plugin(
         "__XBOX_TITLE_IDS_JSON__": json.dumps(activation_ids, indent=2),
     }
 
-    target = output_dir.resolve() if output_dir is not None else (MARKETPLACE_ROOT / "plugins" / plugin_id)
+    if group is not None:
+        validate_plugin_id(group)
+    target = (
+        output_dir.resolve()
+        if output_dir is not None
+        else (MARKETPLACE_ROOT / "plugins" / group / plugin_id if group else MARKETPLACE_ROOT / "plugins" / plugin_id)
+    )
+    nested_in_group = output_dir is None and group is not None
     if target.exists():
         if not force:
             raise FileExistsError(f"Target directory already exists: {target}. Pass --force to overwrite.")
@@ -105,6 +113,10 @@ def scaffold_plugin(
         content = source.read_text(encoding="utf-8")
         for token, value in replacements.items():
             content = content.replace(token, value)
+        if nested_in_group and rel.endswith((".csproj", ".mjs", ".json", ".ts")):
+            content = content.replace("../../../../../AccessRelayStudio-Source", "../../../../../../AccessRelayStudio-Source")
+            content = content.replace("../../../AccessRelayStudio-Source", "../../../../AccessRelayStudio-Source")
+            content = content.replace("../../shared/", "../../../shared/")
         if rel == "pack-spec.json":
             spec = json.loads(content)
             if game_name:
@@ -132,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default="0.1.0", help="Initial semantic version (default: 0.1.0)")
     parser.add_argument("--xbox-title-id", type=int, action="append", default=[], help="Xbox auto-selection ID (repeatable, first also supplies Library art)")
     parser.add_argument("--library-title-id", type=int, help="Xbox title ID for Library art without enabling auto-selection")
+    parser.add_argument("--group", help="Optional folder group under plugins/ (e.g. my-game, studio)")
     parser.add_argument("--output-dir", type=Path, help="Optional target directory override")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing target directory")
     args = parser.parse_args(argv)
@@ -143,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         game_tag=args.game_tag,
         game_name=args.game_name,
         version=args.version,
+        group=args.group,
         xbox_title_ids=args.xbox_title_id,
         library_title_id=args.library_title_id,
         output_dir=args.output_dir,

@@ -1,8 +1,9 @@
 # AccessRelay Marketplace — Agent Guide
 
+- **Plugin layout:** Plugins are grouped under `plugins/<group>/<id>/` (`nba2k27`, `gta-vi`, `studio`), keeping each folder name equal to its `pack-spec.json` `id`. Packages remain flat under `packages/<id>/<version>/`.
 - **Creating a new vision/game plugin:** Read [`skills/create-vision-plugin/SKILL.md`](skills/create-vision-plugin/SKILL.md) and [`docs/creating-a-vision-plugin.md`](docs/creating-a-vision-plugin.md). Scaffold from [`templates/vision-plugin/`](templates/vision-plugin/) using:
   ```powershell
-  python tools/new_plugin.py <plugin-id> --name "<Display Name>" --game-tag <game-tag>
+  python tools/new_plugin.py <plugin-id> --group <game-or-studio> --name "<Display Name>" --game-tag <game-tag>
   ```
 - **Studio SDK contract docs (companion checkout):**
   - `../AccessRelayStudio-Source/docs/extensions/installed-game-plugins.md`

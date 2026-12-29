@@ -61,6 +61,18 @@ class StructureTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'ui/index.ts'):
             check_structure(snapshot, [self.entry])
 
+    def test_nested_group_folder_is_discovered_and_validated(self):
+        nested_dir = scaffold_plugin('grouped-assist', game_name='Grouped Game', output_dir=self.root / 'plugins/example-game/grouped-assist')
+        spec = json.loads((nested_dir / 'pack-spec.json').read_bytes())
+        entry = {'id': 'grouped-assist', 'kind': 'plugin', 'version': '0.1.0',
+                 'manifestPath': 'packages/grouped-assist/0.1.0/pack.json'}
+        manifest = self.root / entry['manifestPath']
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({**spec, 'assets': [{'path': 'data/xbox-title-ids.json'}]}))
+        check_structure(self.root, [self.entry, entry])
+        with self.assertRaisesRegex(SystemExit, 'grouped-assist: missing catalog'):
+            check_structure(self.root, [self.entry])
+
 
 if __name__ == '__main__':
     unittest.main()

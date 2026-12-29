@@ -33,7 +33,30 @@ def export_index(repo: Path, dest: Path) -> None:
     git('checkout-index', '--prefix=' + dest.as_posix() + '/', '-z', '--stdin', data=b'\0'.join(paths) + b'\0')
 
 
-def check_plugin(folder: Path, entry: dict | None) -> None:
+def _is_plugin_dir(folder: Path) -> bool:
+    return (folder / 'pack-spec.json').is_file() or any(folder.glob('*.csproj')) or (folder / 'src').is_dir() or (folder / 'ui').is_dir()
+
+
+def discover_plugin_dirs(root: Path) -> dict[str, Path]:
+    """Discover plugin directories under plugins/<id>/ and grouped plugins/<group>/<id>/."""
+    plugins_root = root / 'plugins'
+    found: dict[str, Path] = {}
+    if not plugins_root.is_dir():
+        return found
+    for entry in sorted(p for p in plugins_root.iterdir() if p.is_dir()):
+        if _is_plugin_dir(entry):
+            if entry.name in found:
+                raise SystemExit(f'Duplicate plugin directory name: {entry.name}')
+            found[entry.name] = entry
+        else:
+            for nested in sorted(p for p in entry.iterdir() if p.is_dir()):
+                if nested.name in found:
+                    raise SystemExit(f'Duplicate plugin directory name: {nested.name}')
+                found[nested.name] = nested
+    return found
+
+
+def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     def require(condition, message: str) -> None:
         if not condition:
             raise ValueError(message)
@@ -43,6 +66,9 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
         require(path.resolve().is_relative_to(folder.resolve()) and path.is_file() and path.stat().st_size,
                 f'missing or empty {name}')
         return path
+
+    shared_prefix = '../../../shared/' if folder.parents[1].name == 'plugins' else '../../shared/'
+    shared_root = (root / 'shared').resolve()
 
     spec = json.loads(source('pack-spec.json').read_bytes())
     require(spec['schemaVersion'] == 1 and spec['id'] == folder.name, 'spec ID must match the plugin folder')
@@ -68,9 +94,9 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
         source('ui/VisionWorkspace.tsx')
         require(assets['trainingGlob'] and runtime['modelDirectory'] == 'capture-models', 'missing game workflow configuration')
         workflow = assets['trainingGlob']
-        if workflow.startswith('../../shared/'):
+        if workflow.startswith(shared_prefix):
             script = (folder / workflow).resolve()
-            require(script.is_relative_to((folder.parents[1] / 'shared').resolve()) and script.is_file()
+            require(script.is_relative_to(shared_root) and script.is_file()
                     and runtime['trainingEntry'] == 'training/' + script.name, 'invalid shared training entry')
         else:
             source(runtime['trainingEntry'])
@@ -90,10 +116,10 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
             pattern = raw_pattern.strip().replace('\\', '/')
             if not pattern:
                 continue
-            require(not pattern.startswith('../../shared/vision/') and pattern != '../../shared/vision',
-                    'do not link ../../shared/vision/ in .csproj; use AccessRelayStudio.Core.VisionSharedModels and assets.sharedPose')
-            if pattern.startswith('../../shared/'):
-                rel = pattern.removeprefix('../../shared/')
+            require(not pattern.startswith(shared_prefix + 'vision/') and pattern != shared_prefix + 'vision',
+                    f'do not link {shared_prefix}vision/ in .csproj; use AccessRelayStudio.Core.VisionSharedModels and assets.sharedPose')
+            if pattern.startswith(shared_prefix):
+                rel = pattern.removeprefix(shared_prefix)
                 require(bool(rel) and '..' not in Path(rel).parts and not Path(rel).is_absolute(),
                         f'invalid shared include path in .csproj: {pattern}')
             else:
@@ -107,7 +133,7 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
     require(entry is not None, 'missing catalog.json listing. Run tools/package_plugin.py for this plugin')
     require(entry['version'] == version and entry['kind'] == spec['kind'], 'catalog version or kind differs from source')
     require(entry['manifestPath'] == f'packages/{folder.name}/{version}/pack.json', 'incorrect package path')
-    manifest = json.loads((folder.parents[1] / entry['manifestPath']).read_bytes())
+    manifest = json.loads((root / entry['manifestPath']).read_bytes())
     for key in ('id', 'name', 'gameId', 'gameName', 'xboxTitleId', 'visionAdapter', 'trainingAdapter', 'runtime'):
         require(manifest.get(key) == spec.get(key), f'packaged {key} differs from pack-spec.json')
     packaged = {item['path']: item for item in manifest['assets']}
@@ -115,14 +141,14 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
         require('data/' + Path(name).name in packaged, f'missing packaged data file {name}')
     require((ASSET in packaged) == bool(assets.get('sharedPose')), 'shared pose dependency differs from source')
     if assets.get('sharedPose'):
-        require(packaged[ASSET] == pose_asset(folder.parents[1]), 'incorrect shared pose model pin')
+        require(packaged[ASSET] == pose_asset(root), 'incorrect shared pose model pin')
     for name, digest in models.items():
         item = packaged.get('capture-models/' + name, {})
         require(item.get('kind') == 'captureModel' and item.get('sha256') == digest, f'missing or mismatched model {name}')
 
 
 def check_structure(root: Path, entries: list[dict], selected: str | None = None) -> None:
-    plugins = {folder.name: folder for folder in (root / 'plugins').iterdir() if folder.is_dir()}
+    plugins = discover_plugin_dirs(root)
     listed = {item['id']: item for item in entries if item['kind'] in ('plugin', 'training-plugin')}
     errors = []
     for name in sorted(plugins.keys() | listed.keys()):
@@ -132,8 +158,9 @@ def check_structure(root: Path, entries: list[dict], selected: str | None = None
             errors.append(f'{name}: missing plugin directory')
             continue
         try:
-            check_plugin(plugins[name], listed.get(name))
+            check_plugin(root, plugins[name], listed.get(name))
         except (ValueError, KeyError, TypeError, AttributeError, OSError, ET.ParseError) as error:
-            errors.append(f'plugins/{name}: {error}')
+            rel = plugins[name].relative_to(root).as_posix()
+            errors.append(f'{rel}: {error}')
     if errors:
         raise SystemExit('Plugin structure check failed:\n  ' + '\n  '.join(errors))

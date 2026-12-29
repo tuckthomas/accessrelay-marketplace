@@ -1,0 +1,23 @@
+{
+  "plugin": "plugins/studio/google-colab",
+  "contractVersion": 24,
+  "sources": {
+    "plugins/studio/google-colab/accessrelay.google-colab.csproj": "6d82420bf7c82ba359d92bf993328adc6a2dea93c42ca55d2c42f57b329f4ac7",
+    "plugins/studio/google-colab/build-ui.mjs": "d24c93cfe9be556f667e47c23dc98992a65992263c4e4fd239a499181e4d359b",
+    "plugins/studio/google-colab/package.json": "ace2fd67213f3f5065d27ba11a6970c72373b58c6dc96108cb93bbbe06246eac",
+    "plugins/studio/google-colab/src/ColabContracts.cs": "91c0f23ffc4ff38b28437b50d0a564a596e5e822ac88394ed9b6adbd291f79fd",
+    "plugins/studio/google-colab/src/ColabLedger.cs": "9f4f81457aaa24cfad64d3e2e5e3a06abf41aaba50b8043a2bdcd29186ed566c",
+    "plugins/studio/google-colab/src/ColabNativeCli.cs": "f4bd12b6ae77d02fdc65cd4db120d8626e9999300e8e005e79b740ac1103bc10",
+    "plugins/studio/google-colab/src/ColabPolicy.cs": "afc2051cf006d6e798a0ed1fd0f2eb4c593560e8f0cea82a6e28a548bf898a54",
+    "plugins/studio/google-colab/src/ColabSession.cs": "5c2e6f07ff1960edd7a56ca90ea82782e5da6f629f3ed04a4ef97a22d9a55c74",
+    "plugins/studio/google-colab/src/ColabSessionManager.cs": "2bf53deb9ea5896640974752d5ba083ba9c06e424d612e1a99f20b8ad339dc87",
+    "plugins/studio/google-colab/src/ColabTransfer.cs": "dc50f18a1fcbc0cb0e6601e9bc1d65e5b18ca30fb922edce2f6a85fa6938cc97",
+    "plugins/studio/google-colab/src/ColabWorker.cs": "e4bdf8b266706158105f16d54ca3aed84ebf36404b34161981c1ac1c2c2f0e93",
+    "plugins/studio/google-colab/src/GoogleColabFactory.cs": "8d7090ee905970111add0aa594464f14507599ac6e518e050ccf4339be54948e",
+    "plugins/studio/google-colab/src/GoogleColabPlugin.cs": "c2e97d2daa0b71d63292568b9dd150155eb99e5d3a33bad78f6fb4541d18d854",
+    "plugins/studio/google-colab/ui/ColabWorkspace.tsx": "a3263fa1a0ba14aa9f5228b0ca746c02b0cd55bdbff42b11fd2d8a954ceb6ccf",
+    "plugins/studio/google-colab/ui/host.ts": "ae629dadb83eecdb4aa72870b1e46266fc2d89563c5f32f8ff73c177d18979f7",
+    "plugins/studio/google-colab/ui/index.ts": "54fe046768d4a6dea485aca914cc0c6b883dff37a585bec77ff63b6c0bf2dcf9",
+    "plugins/studio/google-colab/ui/pluginStyles.ts": "5f71881d9038992c3eaea6e3ba51a85a6089b358eb1ada38e8a470da90105ee7"
+  }
+}

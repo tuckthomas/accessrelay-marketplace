@@ -1,0 +1,791 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+namespace AccessRelay.GoogleColab;
+
+internal sealed record ColabPluginSettings(
+    bool LocalOnly = true,
+    string SubscriberEmailLabel = "",
+    string VenvDirectory = "",
+    string MarketplaceRoot = "",
+    string PythonExecutable = "",
+    bool IncludedAllowanceConfirmed = false,
+    decimal IncludedUnitsAllowance = 0,
+    decimal SessionUnitCeiling = 5,
+    decimal ReserveUnits = 10,
+    int MaxDurationMinutes = 30,
+    int ReuseIdleMinutes = 0,
+    string Accelerator = "T4",
+    string[]? EnabledWorkloads = null);
+
+public sealed class GoogleColabPlugin : IWorkspacePlugin
+{
+    public const string PluginId = "google-colab";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private readonly GamePluginContext _context;
+    private readonly string _dataDir;
+    private readonly string _settingsPath;
+    private readonly string _ledgerDir;
+    private readonly string _stagingDir;
+    private readonly string _quarantineDir;
+    private readonly string _outputDir;
+    private readonly TimeProvider _clock;
+    private readonly ColabRecipeCatalog _catalog;
+    private readonly Func<ColabPluginSettings, Guid, (IColabRuntime Runtime, IColabTransferRuntime Transfer)>? _runtimeFactory;
+    private readonly Func<ColabPluginSettings, CancellationToken, Task<ColabCliCheckResult>>? _ensureCli;
+    private readonly Func<ColabPluginSettings, CancellationToken, Task<IColabSignInFlow>>? _startSignIn;
+    private readonly Func<ColabPluginSettings, CancellationToken, Task>? _logoutAction;
+    private readonly object _gate = new();
+    private readonly ColabConsentRegistry _consent = new();
+    private ColabPluginSettings _settings;
+    private ColabSessionManager? _manager;
+    private ColabLedger? _ledger;
+    private ColabWorker? _worker;
+    private IColabSignInFlow? _signInFlow;
+    private string? _signInMessage;
+    private ColabCliCheckResult? _lastCliCheck;
+    private ColabTransferPhase _lastPhase = ColabTransferPhase.Idle;
+    private string _lastPhaseMessage = "";
+    private string? _lastError;
+    private DateTimeOffset? _lastRefreshedAt;
+    private bool _disposed;
+
+    public string Id => PluginId;
+
+    public GoogleColabPlugin(GamePluginContext context)
+        : this(context, TimeProvider.System, ColabRecipeCatalog.Default, null, null, null, null) { }
+
+    internal GoogleColabPlugin(
+        GamePluginContext context,
+        TimeProvider clock,
+        ColabRecipeCatalog catalog,
+        Func<ColabPluginSettings, Guid, (IColabRuntime Runtime, IColabTransferRuntime Transfer)>? runtimeFactory,
+        Func<ColabPluginSettings, CancellationToken, Task<ColabCliCheckResult>>? ensureCli = null,
+        Func<ColabPluginSettings, CancellationToken, Task<IColabSignInFlow>>? startSignIn = null,
+        Func<ColabPluginSettings, CancellationToken, Task>? logoutAction = null)
+    {
+        _context = context;
+        _clock = clock;
+        _catalog = catalog;
+        _runtimeFactory = runtimeFactory;
+        _ensureCli = ensureCli;
+        _startSignIn = startSignIn;
+        _logoutAction = logoutAction;
+        _dataDir = string.IsNullOrWhiteSpace(context.DataDirectory)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Plugins", PluginId)
+            : Path.GetFullPath(context.DataDirectory);
+        Directory.CreateDirectory(_dataDir);
+        _settingsPath = Path.Combine(_dataDir, "colab-settings.json");
+        _ledgerDir = Path.Combine(_dataDir, "ledger");
+        _stagingDir = Path.Combine(_dataDir, "staging");
+        _quarantineDir = Path.Combine(_dataDir, "quarantine");
+        _outputDir = Path.Combine(_dataDir, "candidates");
+        _settings = LoadSettings();
+    }
+
+    internal ColabPluginSettings Settings { get { lock (_gate) return _settings; } }
+
+    private string DefaultVenvDir => Path.Combine(_dataDir, "venv");
+
+    private string DetectMarketplaceRoot()
+    {
+        if (!string.IsNullOrWhiteSpace(_context.PackageDirectory))
+        {
+            var dir = new DirectoryInfo(_context.PackageDirectory);
+            for (int i = 0; i < 4 && dir is not null; i++, dir = dir.Parent)
+            {
+                if (Directory.Exists(Path.Combine(dir.FullName, "plugins")) &&
+                    File.Exists(Path.Combine(dir.FullName, "catalog.json")))
+                    return dir.FullName;
+            }
+        }
+        return "";
+    }
+
+    private ColabPluginSettings LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath))
+                return Sanitize(new ColabPluginSettings(VenvDirectory: DefaultVenvDir, MarketplaceRoot: DetectMarketplaceRoot()));
+            var loaded = JsonSerializer.Deserialize<ColabPluginSettings>(File.ReadAllBytes(_settingsPath), Json);
+            return Sanitize(loaded ?? new ColabPluginSettings());
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return Sanitize(new ColabPluginSettings());
+        }
+    }
+
+    private ColabPluginSettings Sanitize(ColabPluginSettings raw)
+    {
+        var workloads = (raw.EnabledWorkloads ?? [])
+            .Select(name => Enum.TryParse<ColabWorkload>(name, ignoreCase: true, out var w) ? w : ColabWorkload.Unknown)
+            .Where(ColabPolicy.IsEligibleMlWorkload)
+            .Select(w => w.ToString())
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        string accel = Enum.TryParse<ColabAccelerator>(raw.Accelerator, ignoreCase: true, out var a) && a != ColabAccelerator.Unspecified
+            ? a.ToString() : "T4";
+        string venv = string.IsNullOrWhiteSpace(raw.VenvDirectory) ? DefaultVenvDir : raw.VenvDirectory.Trim();
+        string mp = string.IsNullOrWhiteSpace(raw.MarketplaceRoot) ? DetectMarketplaceRoot() : raw.MarketplaceRoot.Trim();
+        return raw with
+        {
+            SubscriberEmailLabel = (raw.SubscriberEmailLabel ?? "").Trim(),
+            VenvDirectory = venv,
+            MarketplaceRoot = mp,
+            PythonExecutable = (raw.PythonExecutable ?? "").Trim(),
+            IncludedUnitsAllowance = Math.Max(0, raw.IncludedUnitsAllowance),
+            SessionUnitCeiling = Math.Max(0.1m, raw.SessionUnitCeiling),
+            ReserveUnits = Math.Max(0, raw.ReserveUnits),
+            MaxDurationMinutes = Math.Clamp(raw.MaxDurationMinutes, 1, 1440),
+            ReuseIdleMinutes = Math.Clamp(raw.ReuseIdleMinutes, 0, 10),
+            Accelerator = accel,
+            EnabledWorkloads = workloads
+        };
+    }
+
+    private void SaveSettings(ColabPluginSettings next)
+    {
+        var clean = Sanitize(next);
+        string temp = _settingsPath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(clean, Json));
+        File.Move(temp, _settingsPath, overwrite: true);
+        lock (_gate) _settings = clean;
+    }
+
+    private static Guid AccountIdFor(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return Guid.Empty;
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes("accessrelay-colab-account:" + email.Trim().ToLowerInvariant()));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+
+    private ColabPolicy CurrentPolicy(ColabPluginSettings s)
+    {
+        if (s.LocalOnly) return ColabPolicy.LocalOnly;
+        var workloads = (s.EnabledWorkloads ?? [])
+            .Select(name => Enum.TryParse<ColabWorkload>(name, out var w) ? w : ColabWorkload.Unknown)
+            .Where(ColabPolicy.IsEligibleMlWorkload);
+        return _catalog.ToPolicy(workloads);
+    }
+
+    private ColabSessionManager EnsureManager()
+    {
+        lock (_gate)
+        {
+            if (_manager is not null) return _manager;
+            var s = _settings;
+            var account = AccountIdFor(s.SubscriberEmailLabel);
+            if (account == Guid.Empty) throw new ColabException(ColabFailure.SignInRequired, "Enter your subscriber email label in Settings first.");
+
+            IColabRuntime runtime;
+            IColabTransferRuntime transfer;
+            if (_runtimeFactory is not null)
+            {
+                (runtime, transfer) = _runtimeFactory(s, account);
+            }
+            else
+            {
+                var cli = new ColabNativeCli(s.VenvDirectory, _dataDir, s.SubscriberEmailLabel, account, _clock);
+                runtime = cli;
+                transfer = cli;
+            }
+
+            _ledger ??= new ColabLedger(_ledgerDir);
+            _worker = new ColabWorker(transfer, _catalog, _consent, _clock, update =>
+            {
+                lock (_gate)
+                {
+                    _lastPhase = update.Phase;
+                    _lastPhaseMessage = update.Message;
+                }
+                _context.PublishEvent(new WorkspacePluginEvent("colab.phase", new
+                {
+                    jobId = update.JobId,
+                    phase = update.Phase.ToString(),
+                    percent = update.Percent,
+                    message = update.Message
+                }));
+            });
+            var sub = new ColabSubscription(account, s.IncludedUnitsAllowance, s.IncludedAllowanceConfirmed,
+                MinimumFreeMiB: 2048, ReuseIdleLimit: TimeSpan.FromMinutes(s.ReuseIdleMinutes));
+            _manager = new ColabSessionManager(runtime, _ledger, sub, CurrentPolicy(s), _worker, _clock);
+            return _manager;
+        }
+    }
+
+    private async Task ResetManagerAsync()
+    {
+        ColabSessionManager? old;
+        lock (_gate) { old = _manager; _manager = null; _worker = null; _ledger = null; }
+        if (old is not null) await old.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private string ResolveTrainingDir(string pluginId)
+    {
+        var s = Settings;
+        if (!string.IsNullOrWhiteSpace(s.MarketplaceRoot))
+        {
+            string pluginsDir = Path.Combine(s.MarketplaceRoot, "plugins");
+            string direct = Path.Combine(pluginsDir, pluginId, "training");
+            if (Directory.Exists(direct)) return direct;
+            if (Directory.Exists(pluginsDir))
+            {
+                foreach (string groupDir in Directory.EnumerateDirectories(pluginsDir))
+                {
+                    string nested = Path.Combine(groupDir, pluginId, "training");
+                    if (Directory.Exists(nested)) return nested;
+                }
+            }
+        }
+        var installed = _context.GetStudioInfo().InstalledPlugins
+            .FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+        if (installed is not null)
+        {
+            string fromInstalled = Path.Combine(installed.PackageDirectory, "training");
+            if (Directory.Exists(fromInstalled)) return fromInstalled;
+        }
+        return "";
+    }
+
+    private IReadOnlyList<object> ListRecipes() =>
+        _catalog.All.Select(r =>
+        {
+            string dir = ResolveTrainingDir(r.PluginId);
+            bool available = dir.Length > 0 &&
+                File.Exists(Path.Combine(dir, r.AuditScript)) &&
+                File.Exists(Path.Combine(dir, r.EntryScript));
+            return (object)new
+            {
+                recipeId = r.RecipeId,
+                pluginId = r.PluginId,
+                title = r.Title,
+                workload = r.Workload.ToString(),
+                description = r.Description,
+                maxEpochs = r.MaxEpochs,
+                minimumFreeMiB = r.MinimumFreeMiB,
+                available
+            };
+        }).ToArray();
+
+    private void DisposeSignInFlow()
+    {
+        IColabSignInFlow? flow;
+        lock (_gate) { flow = _signInFlow; _signInFlow = null; _signInMessage = null; }
+        flow?.Dispose();
+    }
+
+    private object BuildStateView()
+    {
+        ColabPluginSettings s;
+        ColabSessionManager? mgr;
+        ColabCliCheckResult? cli;
+        ColabTransferPhase phase;
+        string phaseMsg;
+        string? err;
+        string? signInMsg;
+        bool signInPending;
+        DateTimeOffset? refreshed;
+        lock (_gate)
+        {
+            s = _settings;
+            mgr = _manager;
+            cli = _lastCliCheck;
+            phase = _lastPhase;
+            phaseMsg = _lastPhaseMessage;
+            err = _lastError;
+            signInMsg = _signInMessage;
+            signInPending = _signInFlow is not null;
+            refreshed = _lastRefreshedAt;
+        }
+        var status = mgr?.GetStatus() ?? new ColabStatus(
+            ColabSessionState.Disconnected, null, null, null, ColabCleanup.None,
+            s.LocalOnly ? ColabFailure.NotEnabled : ColabFailure.Unavailable);
+
+        return new
+        {
+            nativeWindows = true,
+            requiresWsl = false,
+            cliPin = ColabNativeCli.Pin,
+            cli = cli is null ? null : new { cli.Installed, cli.ExecutablePath, cli.VersionOutput, cli.Error },
+            signIn = new
+            {
+                signedIn = !string.IsNullOrWhiteSpace(s.SubscriberEmailLabel),
+                pending = signInPending,
+                message = signInMsg
+            },
+            settings = s,
+            status = new
+            {
+                state = status.State.ToString(),
+                sessionId = status.SessionId,
+                activeJobId = status.ActiveJobId,
+                cleanup = status.Cleanup.ToString(),
+                failure = status.Failure.ToString(),
+                accountUsage = status.AccountUsage is { } u ? new
+                {
+                    balance = u.Balance,
+                    unitsPerHour = u.UnitsPerHour,
+                    activeAssignments = u.ActiveAssignments,
+                    observedAt = u.ObservedAt
+                } : null,
+                estimatedAccountHours = mgr?.EstimatedAccountHours,
+                cleanupInstructions = mgr?.CleanupInstructions,
+                lastRefreshedAt = refreshed,
+                phase = phase.ToString(),
+                phaseMessage = phaseMsg,
+                lastError = err
+            },
+            recipes = ListRecipes(),
+            candidateDirectory = _outputDir,
+            policies = new
+            {
+                usesExistingUnitsOnly = true,
+                noAutomaticPurchases = true,
+                voiceCloningLocalOnly = true,
+                liveAudioLocalOnly = true,
+                liveGameplayLocalOnly = true
+            }
+        };
+    }
+
+    public async Task<object?> InvokeAsync(string action, JsonElement args, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_gate) _lastError = null;
+        try
+        {
+            switch (action)
+            {
+                case "getState":
+                    return BuildStateView();
+                case "checkCli":
+                {
+                    var res = await ColabNativeCli.CheckInstalledAsync(Settings.VenvDirectory, cancellationToken).ConfigureAwait(false);
+                    lock (_gate) _lastCliCheck = res;
+                    return BuildStateView();
+                }
+                case "provisionCli":
+                {
+                    var res = await ColabNativeCli.ProvisionVenvAsync(Settings.VenvDirectory, cancellationToken).ConfigureAwait(false);
+                    lock (_gate) _lastCliCheck = res;
+                    return BuildStateView();
+                }
+                case "beginSignIn":
+                {
+                    DisposeSignInFlow();
+                    var s = Settings;
+                    ColabCliCheckResult cliCheck;
+                    if (_ensureCli is not null)
+                    {
+                        cliCheck = await _ensureCli(s, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        cliCheck = await ColabNativeCli.CheckInstalledAsync(s.VenvDirectory, cancellationToken).ConfigureAwait(false);
+                        if (!cliCheck.Installed)
+                            cliCheck = await ColabNativeCli.ProvisionVenvAsync(s.VenvDirectory, cancellationToken).ConfigureAwait(false);
+                    }
+                    lock (_gate) _lastCliCheck = cliCheck;
+                    if (!cliCheck.Installed)
+                        throw new ColabException(ColabFailure.Unavailable, cliCheck.Error ?? "Could not install pinned Colab CLI.");
+
+                    IColabSignInFlow flow = _startSignIn is not null
+                        ? await _startSignIn(s, cancellationToken).ConfigureAwait(false)
+                        : new ColabSignInSession(s.VenvDirectory, _dataDir);
+                    ColabSignInStartResult start;
+                    try
+                    {
+                        start = await flow.StartAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        flow.Dispose();
+                        throw;
+                    }
+                    if (start.AlreadySignedIn && !string.IsNullOrWhiteSpace(start.Email))
+                    {
+                        flow.Dispose();
+                        SaveSettings(Settings with { SubscriberEmailLabel = start.Email, LocalOnly = false });
+                        await ResetManagerAsync().ConfigureAwait(false);
+                        var mgr = EnsureManager();
+                        await mgr.RefreshAsync(cancellationToken).ConfigureAwait(false);
+                        lock (_gate) _lastRefreshedAt = _clock.GetUtcNow();
+                        return BuildStateView();
+                    }
+                    lock (_gate)
+                    {
+                        _signInFlow = flow;
+                        _signInMessage = "Browser opened for Google sign-in. Paste the one-time code shown by Google below.";
+                    }
+                    return BuildStateView();
+                }
+                case "completeSignIn":
+                {
+                    string code = Str(args, "code");
+                    IColabSignInFlow? flow;
+                    lock (_gate) flow = _signInFlow;
+                    if (flow is null)
+                        throw new ColabException(ColabFailure.SignInRequired, "Click Sign in with Google first.");
+                    string email;
+                    try
+                    {
+                        email = await flow.SubmitCodeAsync(code, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        DisposeSignInFlow();
+                    }
+                    SaveSettings(Settings with { SubscriberEmailLabel = email, LocalOnly = false });
+                    await ResetManagerAsync().ConfigureAwait(false);
+                    var mgr = EnsureManager();
+                    await mgr.RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    lock (_gate) _lastRefreshedAt = _clock.GetUtcNow();
+                    return BuildStateView();
+                }
+                case "cancelSignIn":
+                    DisposeSignInFlow();
+                    return BuildStateView();
+                case "openSignInBrowser":
+                {
+                    lock (_gate) _signInFlow?.ReopenBrowser();
+                    return BuildStateView();
+                }
+                case "signOut":
+                {
+                    DisposeSignInFlow();
+                    await ResetManagerAsync().ConfigureAwait(false);
+                    var s = Settings;
+                    if (_logoutAction is not null)
+                        await _logoutAction(s, cancellationToken).ConfigureAwait(false);
+                    else
+                        await ColabNativeCli.LogoutAsync(s.VenvDirectory, _dataDir, cancellationToken).ConfigureAwait(false);
+                    SaveSettings(s with { SubscriberEmailLabel = "", LocalOnly = true });
+                    lock (_gate) { _lastPhase = ColabTransferPhase.Idle; _lastPhaseMessage = ""; _lastRefreshedAt = null; }
+                    return BuildStateView();
+                }
+                case "saveConfig":
+                {
+                    var cur = Settings;
+                    var next = new ColabPluginSettings(
+                        LocalOnly: Bool(args, "localOnly", cur.LocalOnly),
+                        SubscriberEmailLabel: Str(args, "subscriberEmailLabel", cur.SubscriberEmailLabel),
+                        VenvDirectory: Str(args, "venvDirectory", cur.VenvDirectory),
+                        MarketplaceRoot: Str(args, "marketplaceRoot", cur.MarketplaceRoot),
+                        PythonExecutable: Str(args, "pythonExecutable", cur.PythonExecutable),
+                        IncludedAllowanceConfirmed: Bool(args, "includedAllowanceConfirmed", cur.IncludedAllowanceConfirmed),
+                        IncludedUnitsAllowance: Dec(args, "includedUnitsAllowance", cur.IncludedUnitsAllowance),
+                        SessionUnitCeiling: Dec(args, "sessionUnitCeiling", cur.SessionUnitCeiling),
+                        ReserveUnits: Dec(args, "reserveUnits", cur.ReserveUnits),
+                        MaxDurationMinutes: Int(args, "maxDurationMinutes", cur.MaxDurationMinutes),
+                        ReuseIdleMinutes: Int(args, "reuseIdleMinutes", cur.ReuseIdleMinutes),
+                        Accelerator: Str(args, "accelerator", cur.Accelerator),
+                        EnabledWorkloads: args.ValueKind == JsonValueKind.Object && args.TryGetProperty("enabledWorkloads", out var ew) && ew.ValueKind == JsonValueKind.Array
+                            ? ew.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray()
+                            : cur.EnabledWorkloads);
+                    SaveSettings(next);
+                    await ResetManagerAsync().ConfigureAwait(false);
+                    return BuildStateView();
+                }
+                case "localOnly":
+                {
+                    bool enabled = Bool(args, "enabled", true);
+                    SaveSettings(Settings with { LocalOnly = enabled });
+                    if (enabled && _manager is not null)
+                    {
+                        var st = _manager.GetStatus();
+                        if (st.SessionId is Guid sid) await _manager.StopAsync(sid).ConfigureAwait(false);
+                    }
+                    await ResetManagerAsync().ConfigureAwait(false);
+                    return BuildStateView();
+                }
+                case "connect":
+                case "refresh":
+                {
+                    if (Settings.LocalOnly) throw new ColabException(ColabFailure.NotEnabled);
+                    var mgr = EnsureManager();
+                    await mgr.RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    lock (_gate) _lastRefreshedAt = _clock.GetUtcNow();
+                    return BuildStateView();
+                }
+                case "disconnect":
+                {
+                    await ResetManagerAsync().ConfigureAwait(false);
+                    lock (_gate) { _lastPhase = ColabTransferPhase.Idle; _lastPhaseMessage = ""; }
+                    return BuildStateView();
+                }
+                case "start":
+                {
+                    var s = Settings;
+                    if (s.LocalOnly) throw new ColabException(ColabFailure.NotEnabled);
+                    var mgr = EnsureManager();
+                    var accel = Enum.Parse<ColabAccelerator>(s.Accelerator, ignoreCase: true);
+                    var req = new ColabStartRequest(accel, new(s.SessionUnitCeiling, TimeSpan.FromMinutes(s.MaxDurationMinutes)), s.ReserveUnits);
+                    await mgr.StartAsync(req, cancellationToken).ConfigureAwait(false);
+                    return BuildStateView();
+                }
+                case "stop":
+                {
+                    if (_manager is not null)
+                    {
+                        var st = _manager.GetStatus();
+                        if (st.SessionId is Guid sid) await _manager.StopAsync(sid).ConfigureAwait(false);
+                    }
+                    return BuildStateView();
+                }
+                case "reconcile":
+                {
+                    var mgr = EnsureManager();
+                    await mgr.ReconcileAsync(Bool(args, "manualCleanupConfirmed", false)).ConfigureAwait(false);
+                    return BuildStateView();
+                }
+                case "previewUpload":
+                    return await PreviewUploadAsync(args, cancellationToken).ConfigureAwait(false);
+                case "submitJob":
+                    return await SubmitJobAsync(args, cancellationToken).ConfigureAwait(false);
+                case "observeJob":
+                {
+                    var (sid, jid) = ReadIds(args);
+                    if (_manager is null) return new { jobId = jid, state = "UnknownJob", failure = "UnknownJob", percent = 0 };
+                    var u = _manager.Observe(sid, jid);
+                    return new
+                    {
+                        jobId = u.JobId,
+                        sessionId = sid,
+                        state = u.State.ToString(),
+                        failure = u.Failure.ToString(),
+                        percent = u.Percent,
+                        estimatedJobUnits = u.EstimatedJobUnits,
+                        localOffer = u.LocalOffer.ToString(),
+                        resultsCount = u.Results.Length,
+                        publishedDirectory = _worker?.GetPublishedOutput(jid)?.PublishedDirectory
+                    };
+                }
+                case "cancelJob":
+                {
+                    var (sid, jid) = ReadIds(args);
+                    if (_manager is null) return new { jobId = jid, state = "UnknownJob", failure = "UnknownJob" };
+                    var u = await _manager.CancelAsync(sid, jid).ConfigureAwait(false);
+                    return new { jobId = u.JobId, sessionId = sid, state = u.State.ToString(), failure = u.Failure.ToString() };
+                }
+                default:
+                    throw new InvalidDataException($"Unknown Google Colab action: {action}");
+            }
+        }
+        catch (ColabException ex)
+        {
+            lock (_gate) _lastError = ex.Message;
+            return BuildStateView();
+        }
+    }
+
+    private (ColabRecipeDefinition Recipe, string DatasetPath, int Epochs, int MaxMinutes, decimal MaxUnits) ParseJobArgs(JsonElement args)
+    {
+        foreach (var forbidden in new[] { "scriptPath", "rawScript", "extraArgs", "args", "outputPath", "command" })
+        {
+            if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty(forbidden, out var f) &&
+                f.ValueKind != JsonValueKind.Null && !(f.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(f.GetString())))
+                throw new InvalidDataException($"Remote Colab recipes reject raw/unrestricted parameter '{forbidden}'.");
+        }
+
+        string recipeId = Str(args, "recipeId");
+        var recipe = _catalog.Find(recipeId) ?? throw new InvalidDataException("Choose a supported ML training recipe.");
+        string rawDataset = Str(args, "datasetPath");
+        if (rawDataset.Length == 0) throw new InvalidDataException("Select a reviewed dataset manifest or folder.");
+        string resolved = Path.IsPathFullyQualified(rawDataset)
+            ? Path.GetFullPath(rawDataset)
+            : !string.IsNullOrWhiteSpace(Settings.MarketplaceRoot)
+                ? Path.GetFullPath(Path.Combine(Settings.MarketplaceRoot, rawDataset))
+                : throw new InvalidDataException("Provide a full dataset path or configure Marketplace root.");
+        if (!File.Exists(resolved) && !Directory.Exists(resolved))
+            throw new InvalidDataException("The selected dataset path does not exist.");
+
+        int epochs = Int(args, "epochs", 10);
+        if (epochs < 1 || epochs > recipe.MaxEpochs)
+            throw new InvalidDataException($"Epochs must be between 1 and {recipe.MaxEpochs}.");
+        int maxMinutes = Int(args, "maxDurationMinutes", 30);
+        if (maxMinutes < 1 || maxMinutes > 120)
+            throw new InvalidDataException("Max duration must be between 1 and 120 minutes.");
+        decimal maxUnits = Dec(args, "maxComputeUnits", 2m);
+        if (maxUnits <= 0 || maxUnits > 50)
+            throw new InvalidDataException("Max compute units must be positive and at most 50.");
+        return (recipe, resolved, epochs, maxMinutes, maxUnits);
+    }
+
+    private async Task<(bool Passed, string Message)> RunLocalAuditAsync(ColabRecipeDefinition recipe, string datasetPath, CancellationToken ct)
+    {
+        string trainingDir = ResolveTrainingDir(recipe.PluginId);
+        if (trainingDir.Length == 0)
+            return (false, $"Could not locate training scripts for '{recipe.PluginId}'. Set Marketplace root in Settings.");
+        string auditScript = Path.Combine(trainingDir, recipe.AuditScript);
+        if (!File.Exists(auditScript))
+            return (false, $"Missing local audit script: {recipe.AuditScript}");
+
+        if (recipe.Workload is ColabWorkload.PolicyTraining or ColabWorkload.PolicyExperiment)
+        {
+            string manifest = Directory.Exists(datasetPath) ? Path.Combine(datasetPath, "dataset-manifest.json") : datasetPath;
+            if (!File.Exists(manifest)) return (false, "Policy ML datasets require dataset-manifest.json.");
+            string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+            string report = Path.Combine(Path.GetTempPath(), $"ar-colab-audit-{Guid.NewGuid():N}.json");
+            try
+            {
+                var info = new ProcessStartInfo(python)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = trainingDir,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                info.ArgumentList.Add(auditScript);
+                info.ArgumentList.Add("--dataset-manifest");
+                info.ArgumentList.Add(manifest);
+                info.ArgumentList.Add("--out");
+                info.ArgumentList.Add(report);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromMinutes(2));
+                using var proc = Process.Start(info) ?? throw new IOException("Could not run local dataset audit.");
+                var stderr = proc.StandardError.ReadToEndAsync(deadline.Token);
+                _ = proc.StandardOutput.ReadToEndAsync(deadline.Token);
+                await proc.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+                if (proc.ExitCode != 0)
+                    return (false, string.IsNullOrWhiteSpace(await stderr.ConfigureAwait(false))
+                        ? "Local dataset audit failed (overlapping splits or invalid provenance)."
+                        : (await stderr.ConfigureAwait(false)).Trim());
+                return (true, "Policy dataset passed local split-isolation and provenance audit.");
+            }
+            finally { try { if (File.Exists(report)) File.Delete(report); } catch (IOException) { } }
+        }
+
+        if (File.Exists(datasetPath) && datasetPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            using var _ = JsonDocument.Parse(await File.ReadAllBytesAsync(datasetPath, ct).ConfigureAwait(false));
+            return (true, "Vision dataset manifest parsed locally.");
+        }
+        return (true, "Vision dataset folder verified locally.");
+    }
+
+    private Dictionary<string, string> CollectStageMap(ColabRecipeDefinition recipe, string datasetPath)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        string trainingDir = ResolveTrainingDir(recipe.PluginId);
+        if (trainingDir.Length > 0)
+        {
+            foreach (var py in Directory.EnumerateFiles(trainingDir, "*.py", SearchOption.TopDirectoryOnly))
+                map[Path.GetFileName(py)] = py;
+        }
+        if (File.Exists(datasetPath))
+            map["dataset/" + Path.GetFileName(datasetPath)] = datasetPath;
+        else if (Directory.Exists(datasetPath))
+        {
+            foreach (var f in Directory.EnumerateFiles(datasetPath, "*", SearchOption.TopDirectoryOnly))
+                map["dataset/" + Path.GetFileName(f)] = f;
+        }
+        return map;
+    }
+
+    private async Task<object> PreviewUploadAsync(JsonElement args, CancellationToken ct)
+    {
+        var (recipe, datasetPath, epochs, maxMinutes, maxUnits) = ParseJobArgs(args);
+        var audit = await RunLocalAuditAsync(recipe, datasetPath, ct).ConfigureAwait(false);
+        if (!audit.Passed) throw new InvalidDataException($"Local dataset audit failed: {audit.Message}");
+        var staged = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir, Settings.SubscriberEmailLabel);
+        ColabStaging.TryDeleteDirectory(staged.StagingDirectory);
+        var p = staged.Preview;
+        return new
+        {
+            recipeId = p.RecipeId,
+            workload = p.Workload.ToString(),
+            auditPassed = true,
+            auditSummary = audit.Message,
+            fileCount = p.FileCount,
+            totalBytes = p.TotalBytes,
+            categories = p.Categories,
+            destinationAccount = p.DestinationAccountLabel,
+            manifestSha256 = p.ManifestSha256,
+            epochs,
+            maxDurationMinutes = maxMinutes,
+            maxComputeUnits = maxUnits,
+            candidateOnly = true,
+            note = "Candidates download to a separate folder and never replace active models automatically."
+        };
+    }
+
+    private async Task<object> SubmitJobAsync(JsonElement args, CancellationToken ct)
+    {
+        if (!Bool(args, "uploadConsent", false))
+            throw new InvalidDataException("Approve the upload preview before submitting a remote Colab training job.");
+        var (recipe, datasetPath, epochs, maxMinutes, maxUnits) = ParseJobArgs(args);
+        var mgr = EnsureManager();
+        var status = mgr.GetStatus();
+        if (status.SessionId is not Guid sessionId || status.State != ColabSessionState.Running)
+            throw new ColabException(ColabFailure.Unavailable, $"Colab session is not running ({status.State}: {status.Failure}).");
+        var audit = await RunLocalAuditAsync(recipe, datasetPath, ct).ConfigureAwait(false);
+        if (!audit.Passed) throw new InvalidDataException($"Local dataset audit blocked submission: {audit.Message}");
+
+        var bundle = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir, Settings.SubscriberEmailLabel);
+        var jobId = Guid.NewGuid();
+        var outputs = recipe.Workload is ColabWorkload.VisionExperiment or ColabWorkload.PolicyExperiment
+            ? ImmutableArray.Create(ColabArtifactKind.Metrics)
+            : ImmutableArray.Create(ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics);
+        var job = new ColabJob(ColabJob.CurrentVersion, jobId, sessionId, recipe.Workload, recipe.RecipeId,
+            [bundle.Artifact], new(maxUnits, TimeSpan.FromMinutes(maxMinutes)), outputs, ColabFallback.OfferLocal);
+        _consent.Grant(sessionId, jobId, bundle.Preview.ManifestSha256, recipe.RecipeId);
+        var parameters = ImmutableDictionary<string, string>.Empty
+            .Add("epochs", epochs.ToString())
+            .Add("dataset-manifest", File.Exists(datasetPath) ? "dataset/" + Path.GetFileName(datasetPath) : "dataset/dataset-manifest.json");
+        _worker!.Register(new(job, bundle, parameters, _outputDir, _quarantineDir));
+
+        var update = await mgr.SubmitAsync(job, ct).ConfigureAwait(false);
+        if (update.State != ColabJobState.Running)
+        {
+            _consent.Revoke(sessionId, jobId);
+            ColabStaging.TryDeleteDirectory(bundle.StagingDirectory);
+        }
+        return new
+        {
+            jobId = update.JobId,
+            sessionId,
+            recipeId = recipe.RecipeId,
+            state = update.State.ToString(),
+            failure = update.Failure.ToString(),
+            percent = update.Percent,
+            localOffer = update.LocalOffer.ToString()
+        };
+    }
+
+    private static string Str(JsonElement args, string key, string fallback = "") =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString()! : fallback;
+    private static bool Bool(JsonElement args, string key, bool fallback = false) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? v.GetBoolean() : fallback;
+    private static int Int(JsonElement args, string key, int fallback = 0) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.TryGetInt32(out var val) ? val : fallback;
+    private static decimal Dec(JsonElement args, string key, decimal fallback = 0) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.TryGetDecimal(out var val) ? val : fallback;
+    private static (Guid SessionId, Guid JobId) ReadIds(JsonElement args)
+    {
+        if (!Guid.TryParse(Str(args, "sessionId"), out var sid) || sid == Guid.Empty)
+            throw new InvalidDataException("A valid sessionId is required.");
+        if (!Guid.TryParse(Str(args, "jobId"), out var jid) || jid == Guid.Empty)
+            throw new InvalidDataException("A valid jobId is required.");
+        return (sid, jid);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        DisposeSignInFlow();
+        try { ResetManagerAsync().GetAwaiter().GetResult(); }
+        catch (Exception) { }
+    }
+}

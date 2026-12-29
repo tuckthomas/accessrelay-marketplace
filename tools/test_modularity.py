@@ -177,7 +177,7 @@ class ModularityTests(unittest.TestCase):
             manifest_path = root / entry["manifestPath"]
             manifest_path.parent.mkdir(parents=True)
             manifest_path.write_text(json.dumps({**spec, "assets": [{"path": "data/xbox-title-ids.json"}]}), encoding="utf-8")
-            check_plugin(folder, entry)
+            check_plugin(root, folder, entry)
             self.assertEqual(check_plugin_projects(root), [])
 
 

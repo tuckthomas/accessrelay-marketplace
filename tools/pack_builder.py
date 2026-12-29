@@ -19,12 +19,13 @@ BINARY_IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.webp')
 
 
 def discover_plugin_specs(marketplace_root: Path = MARKETPLACE_ROOT) -> dict[str, tuple[Path, dict[str, Any]]]:
-    """Return {pack_id: (plugin_dir, spec)} for every plugins/*/pack-spec.json."""
+    """Return {pack_id: (plugin_dir, spec)} for every plugins/<id>/ or plugins/<group>/<id>/ pack-spec.json."""
     plugins_root = marketplace_root / 'plugins'
     found: dict[str, tuple[Path, dict[str, Any]]] = {}
     if not plugins_root.is_dir():
         return found
-    for spec_path in sorted(plugins_root.glob(f'*/{SPEC_FILENAME}')):
+    spec_paths = sorted(plugins_root.glob(f'*/{SPEC_FILENAME}')) + sorted(plugins_root.glob(f'*/*/{SPEC_FILENAME}'))
+    for spec_path in spec_paths:
         plugin_dir = spec_path.parent
         spec = json.loads(spec_path.read_text(encoding='utf-8'))
         if spec.get('schemaVersion') != 1:
@@ -32,6 +33,8 @@ def discover_plugin_specs(marketplace_root: Path = MARKETPLACE_ROOT) -> dict[str
         pack_id = spec.get('id')
         if not isinstance(pack_id, str) or pack_id != plugin_dir.name:
             raise SystemExit(f'Plugin spec id {pack_id!r} in {spec_path} must match folder name {plugin_dir.name!r}.')
+        if pack_id in found:
+            raise SystemExit(f'Duplicate plugin id {pack_id!r} found at {found[pack_id][0]} and {plugin_dir}.')
         found[pack_id] = (plugin_dir, spec)
     return dict(sorted(found.items()))
 
@@ -260,7 +263,7 @@ def stage_plugin_package(
     provenance_path = target / 'data/source.json'
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance = {
-        'plugin': f'plugins/{plugin_dir.name}' if in_marketplace else pack_id,
+        'plugin': resolved_plugin.relative_to(resolved_root).as_posix() if in_marketplace else pack_id,
         'contractVersion': contract_version,
         'sources': {
             (file.relative_to(resolved_root) if in_marketplace else file.relative_to(resolved_plugin)).as_posix(): hashlib.sha256(

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <AssemblyName>AccessRelay.PluginVerification</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <HostSdkRoot Condition="'$(HostSdkRoot)' == ''">$(MSBuildProjectDirectory)/../../../../../../AccessRelayStudio-Source</HostSdkRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../accessrelay.nba2k27.csproj" />
+    <Compile Include="../Core/DiagnosticFrames.cs" Link="DiagnosticFrames.cs" />
+    <Compile Include="../Core/MeterDiagnosticChecks.cs;../Core/MeterShotReplay.cs;../Core/RecordedMeterGeometry.cs" />
+    <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
+    <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/RuntimeTestDevices.cs" Link="RuntimeTestDevices.cs" />
+    <Compile Include="$(HostSdkRoot)/src/AccessRelayStudio/WindowsVerification/XboxColorConversionBenchmark.cs" Link="XboxColorConversionBenchmark.cs" />
+    <!-- The offline autopilot test consumes Lockdown scans. No runtime add-on dependency. -->
+    <Compile Include="../../../../shared/nba2k27/tracking/NbaCourtView.cs;../../../../shared/nba2k27/tracking/NbaStaminaBar.cs" />
+    <Compile Include="../../../nba2k27-lockdown-defender/src/Nba*.cs" />
+    <Compile Include="../../../nba2k27-lockdown-defender/tests/Core/DefenseGhost.cs;../../../nba2k27-lockdown-defender/tests/Windows/DefenseReplay.cs" />
+  </ItemGroup>
+</Project>

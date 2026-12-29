@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from check_modularity import check_modularity
 from package_sources import implementation_files, shared_sources
-from plugin_structure import check_structure, export_index
+from plugin_structure import check_structure, discover_plugin_dirs, export_index
 from shared_pose import model_path, pose_asset
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -101,7 +101,9 @@ for item in catalog['entries'] + themes['entries']:
         if not args.catalog_only:
             game = manifest['gameId']
             assert re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,59}', game)
-            assert trainer == json.loads((root / 'plugins' / game / 'controller-trainer.json').read_text(encoding='utf-8'))
+            plugin_dirs = discover_plugin_dirs(root)
+            assert game in plugin_dirs, f'Missing plugin directory for {game}'
+            assert trainer == json.loads((plugin_dirs[game] / 'controller-trainer.json').read_text(encoding='utf-8'))
     for asset in manifest['assets']:
         parts = Path(asset['path']).parts
         assert not Path(asset['path']).is_absolute() and '..' not in parts and ':' not in asset['path']
@@ -150,9 +152,11 @@ for item in catalog['entries'] + themes['entries']:
             assert set(declared.values()) <= {'runtime', 'data'} and not manifest['bindings']
         provenance = json.loads((path.parent / 'data/source.json').read_text())
         assert provenance['contractVersion'] == runtime['contractVersion']
-        assert provenance['plugin'] == "plugins/" + (manifest.get('gameId') or manifest['id'])
+        expected_name = manifest.get('gameId') or manifest['id']
         plugin = (root / provenance['plugin']).resolve()
-        assert plugin.parent == (root / 'plugins').resolve() and provenance['sources']
+        plugins_root = (root / 'plugins').resolve()
+        assert plugin.name == expected_name and (plugin.parent == plugins_root or plugin.parents[1] == plugins_root), provenance['plugin']
+        assert provenance['sources']
         if not args.catalog_only:
             spec = json.loads((plugin / 'pack-spec.json').read_text(encoding='utf-8'))
             assert spec.get('xboxTitleId') == manifest.get('xboxTitleId'), 'Repackage the changed Xbox title ID.'

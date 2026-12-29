@@ -53,19 +53,21 @@ def check_plugin_projects(root: Path) -> list[str]:
     plugins_dir = root / "plugins"
     if not plugins_dir.is_dir():
         return errors
-    for plugin in sorted(p for p in plugins_dir.iterdir() if p.is_dir()):
+    from plugin_structure import discover_plugin_dirs
+    for plugin in sorted(discover_plugin_dirs(root).values()):
+        shared_prefix = "../../../shared/" if plugin.parents[1].name == "plugins" else "../../shared/"
         for proj in sorted(plugin.glob("*.csproj")):
             rel_proj = proj.relative_to(root).as_posix()
             for item in ET.parse(proj).iter():
                 if item.tag not in {"Compile", "EmbeddedResource"}:
                     continue
                 for pattern in _split_include(item):
-                    if pattern == "../../shared/vision" or pattern.startswith("../../shared/vision/"):
+                    if pattern == shared_prefix + "vision" or pattern.startswith(shared_prefix + "vision/"):
                         errors.append(
                             f"{rel_proj}: links {pattern!r}; use AccessRelayStudio.Core.VisionSharedModels and assets.sharedPose instead"
                         )
-                    elif pattern.startswith("../../shared/"):
-                        tail = pattern.removeprefix("../../shared/")
+                    elif pattern.startswith(shared_prefix):
+                        tail = pattern.removeprefix(shared_prefix)
                         if not tail or ".." in Path(tail).parts or Path(tail).is_absolute():
                             errors.append(f"{rel_proj}: invalid shared include path {pattern!r}")
                     elif ".." in Path(pattern).parts or Path(pattern).is_absolute():

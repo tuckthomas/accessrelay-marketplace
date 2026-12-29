@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "gta-vi-legwork",
+  "name": "Legwork",
+  "description": "Hold LT to aim at visible legs, fire the selected number of rounds and move to the next person.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD; shared pose model Apache-2.0",
+  "gameId": "gta-vi-legwork",
+  "tags": [
+    "gta-vi",
+    "vision"
+  ],
+  "trainingAdapter": "none",
+  "visionAdapter": "temporal-release-v1",
+  "build": {
+    "csproj": "accessrelay.gta-vi-legwork.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.gta-vi-legwork.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.gta-vi-legwork.dll",
+    "factory": "AccessRelay.GtaViLegwork.GtaViLegworkFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 32
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "trainingGlob": "../../../shared/gta-vi/Check-Plugin.py",
+    "dataFiles": [
+      "xbox-title-ids.json"
+    ],
+    "sharedPose": true
+  },
+  "xboxTitleId": 2035456122,
+  "gameName": "Grand Theft Auto VI"
+}

@@ -1,0 +1,8 @@
+{
+  "plugin": "plugins/studio/youtube-audio",
+  "contractVersion": 21,
+  "sources": {
+    "plugins/studio/youtube-audio/accessrelay.youtube-audio.csproj": "823328fd4ba7a15d49d073712dfc25dc0e5edb920d2fca214f92661e588eb44a",
+    "plugins/studio/youtube-audio/src/YouTubeAudio.cs": "eea8be3770e6953c72496e189768c37cd1d8ca9f8bacd899402bc78f563eda39"
+  }
+}
