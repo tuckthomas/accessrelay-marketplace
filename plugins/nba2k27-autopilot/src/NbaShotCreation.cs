@@ -28,6 +28,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
     private bool _usedStop;
     private string? _goal;
     private double _cornerClear;
+    private double _cornerArrival = double.NaN;
+    private bool _leaveCorner;
     private double Horizon => options.PredictionMs / 1000.0;
 
     internal void Reset()
@@ -41,6 +43,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         _moves = 0;
         _observeUntil = 0;
         _hadBall = _usedStop = false;
+        _cornerArrival = double.NaN;
+        _leaveCorner = false;
         _goal = null;
     }
 
@@ -90,6 +94,18 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         bool urgent = clock <= options.UrgencySeconds;
         bool balanced = speed <= 3;
         bool inRange = WithinRange(goal, at);
+        bool atCorner = three && Lines.InCorner(at);
+        bool cornerShot = atCorner || three && Lines.InCorner(stop);
+        bool feetClear = !cornerShot || observation.Feet.Clear(Lines, at, coast);
+        // Do not keep nudging against a defender or a hidden stripe. If the
+        // stance cannot be confirmed, find a wing for this possession.
+        if (!atCorner || !hasBall || Math.Abs(at.Across) < 21) _cornerArrival = double.NaN;
+        else if (double.IsNaN(_cornerArrival)) _cornerArrival = now;
+        else if (now - _cornerArrival >= 2.5 && !feetClear) _leaveCorner = true;
+        bool useCorners = options.CornerThreePreference > 0 && !_leaveCorner;
+        if (!useCorners) Corner = null;
+        bool ready = inRange && legal && safeStop && balanced &&
+            (!cornerShot || options.CornerThreePreference > 0 && feetClear);
         // Keep an established corner run through a momentary opening on the
         // wing. A catch, a blocked corner or a short clock can change the plan.
         bool runningCorner = !urgent && Corner is { } prior && (at - prior).Length > 2 &&
@@ -113,7 +129,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         bool preferred = PreferenceCost(goal, at) == 0;
         bool take = clock <= Math.Min(2, options.UrgencySeconds) || ((options.ShootWhenOpen || preferred || urgent) &&
             (open || (!options.AvoidContestedShots && gap >= 1.5)));
-        if (hasBall && !runningCorner && inRange && legal && safeStop && balanced && take && (now >= _observeUntil || others.Count > 0 || urgent))
+        if (hasBall && !runningCorner && ready && take && (now >= _observeUntil || others.Count > 0 || urgent))
         {
             Corner = null;
             return new(NbaAutopilotAction.SettleAndShoot, goal,
@@ -124,12 +140,31 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         if (now < _observeUntil && !urgent)
             return new(NbaAutopilotAction.Wait, goal, "Reading the defender after the move.");
 
+        if (atCorner && useCorners && hasBall && balanced && (open || urgent) &&
+            Math.Abs(at.Across) >= 21 && (!feetClear || !legal || !safeStop || !inRange))
+        {
+            var pocket = CornerSpot(Math.Sign(at.Across));
+            if (Lines.Eligible(goal, pocket, error))
+            {
+                // Correct across the line, not toward the rim. A tiny stick
+                // value disappears in the controller deadzone. Center as soon
+                // as movement already in flight will reach the pocket.
+                double dx = pocket.Across - stop.Across;
+                double x = Math.Abs(dx) < .18 || dx * (pocket.Across - at.Across) <= 0
+                    ? 0 : Math.CopySign(Math.Clamp(Math.Abs(dx) / 3.5, .26, .55), dx);
+                double y = !inRange || stop.Out < -3 ? Math.Clamp((stop.Out - pocket.Out) / 4, -.55, .55) : 0;
+                return new(NbaAutopilotAction.MoveToSpot, goal, "Setting both feet behind the corner line.",
+                    x, y, Target: pocket);
+            }
+        }
+
         if (hasBall && !runningCorner && !balanced && legal && !_usedStop && options.QuickStop && moves.QuickStopAvailable &&
             hand != 0 && clock > 1 && _read.Gap(at, lookahead) >= options.SeparationFt &&
             (!safeStop || !open || coast.Length > 2))
         {
             var landing = at + velocity * .065;
-            if (WithinRange(goal, landing) && Lines.Eligible(goal, landing, margin) &&
+            if ((!three || useCorners || !Lines.InCorner(landing)) &&
+                WithinRange(goal, landing) && Lines.Eligible(goal, landing, margin) &&
                 _read.Gap(landing, lookahead) >= options.SeparationFt)
             {
                 _screen.Cancel();
@@ -144,7 +179,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             return new(hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen,
                 goal, "Braking outside the paint.", side ? Math.Sign(at.Across) * .7 : 0, side ? 0 : -.7);
         }
-        if (hasBall && !runningCorner && !balanced && safeStop && (open || urgent))
+        if (hasBall && !runningCorner && !balanced && safeStop && (open || urgent) && (!cornerShot || useCorners))
             return new(NbaAutopilotAction.MoveToSpot, goal, "Coasting into the opening.", Target: stop);
 
         // Do not launch a deep three just because we entered the frontcourt.
@@ -152,7 +187,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         if (three && hasBall && !runningCorner && legal && open && !inRange)
         {
             var arc = options.WithinLimit(goal, Lines.ShootingSpot(at, false));
-            if (Lines.Eligible(goal, arc, error) && _read.Gap(arc, lookahead) >= options.SeparationFt)
+            if ((useCorners || !Lines.InCorner(arc)) && Lines.Eligible(goal, arc, error) && _read.Gap(arc, lookahead) >= options.SeparationFt)
             {
                 var stickToArc = (arc - at).Unit() * Math.Clamp(
                     ((arc - at).Length + velocity.Dot(at.Unit()) * .28) / 4, balanced ? .3 : 0, 1);
@@ -166,10 +201,22 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         // One misplaced body must not send a player who is nearly there to the
         // other side of the court, and a short clock is no reason to leave.
         var held = three && hasBall && Corner is { } near && (near - at).Length < 12 ? Corner : null;
-        Corner = three && (!urgent || held.HasValue) ? PickCorner(at, error, clock, hasBall ? null : passer, others) : null;
+        Corner = three && useCorners && (!urgent || held.HasValue)
+            ? PickCorner(at, error, clock, hasBall ? null : passer, others) : null;
         if (held is not { } spot || (Corner is { } chosen && chosen.Across * spot.Across > 0)) _cornerClear = now;
         else if (urgent) Corner = null;
         else if (now - _cornerClear < .5) Corner = spot;
+
+        // Rank the best open corner alongside wings and the top of the arc.
+        // Keep an established cut stable instead of rolling a die per frame.
+        CourtPoint? route = null;
+        if (Corner is { } candidate && options.CornerThreePreference < 100 && !runningCorner && !held.HasValue)
+        {
+            // Compare destinations at rest. The current sprint margin can be
+            // wider than every proposed arc spot, unfairly forcing a corner.
+            route = PickRoute(goal, at, stop, error, clock, hasBall ? null : passer, others, null, candidate);
+            if (route != candidate) Corner = null;
+        }
         if (hasBall && !open && !urgent && clock > 6 && !observation.BlockScreen &&
             options.CreateSpace && options.UseScreens && !cut)
         {
@@ -189,12 +236,12 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             return move;
 
         var action = hasBall ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen;
-        _route = Corner ?? PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
+        _route = Corner ?? route ?? PickRoute(goal, at, stop, margin, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
         if (!_route.HasValue && margin > error)
             _route = PickRoute(goal, at, stop, error, clock, hasBall ? null : passer, others, cut ? _cutFrom : null);
         if (_route is not { } target)
             return new(NbaAutopilotAction.Wait, goal, "No safe landing inside the selected zone.");
-        if (urgent && hasBall && inRange && legal && safeStop && balanced &&
+        if (urgent && hasBall && ready &&
             (_read.Gap(target, Horizon) < gap + 1 || (target - at).Length / 14 + 1 >= clock))
             return new(NbaAutopilotAction.SettleAndShoot, goal, "Best remaining legal pull-up.", TriggerAutoGreen: true);
         var path = Lines.Waypoint(at, target) - at;
@@ -220,6 +267,15 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             Sprint: Corner.HasValue && remaining > 12 && stick.Out < -.25);
     }
 
+    private CourtPoint CornerSpot(int side)
+    {
+        // Leave space for the inside shoe and for the sideline. Short
+        // distance limits can only be used with a directly observed stance.
+        double x = Math.Min(23.85, Lines.Corner(side) + 1.8);
+        double depth = Math.Sqrt(Math.Max(0, Math.Pow(options.MaxThreePointShotFt - .1, 2) - x * x));
+        return options.WithinLimit(NbaThreePointGoal.Kind, new CourtPoint(side * x, Math.Min(3.5, depth)));
+    }
+
     private CourtPoint? PickCorner(CourtPoint at, double error, int clock, CourtPoint? passer,
         IReadOnlyList<CourtPoint> bodies)
     {
@@ -227,14 +283,14 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         double best = double.PositiveInfinity;
         for (int side = -1; side <= 1; side += 2)
         {
-            // Stand between the measured corner line and the sideline, and
-            // midway between the baseline and the start of the arc.
-            double x = Math.Min(23.48, Lines.Corner(side) + Math.Max(1.35, error + .3));
-            double depth = Math.Sqrt(Math.Max(0, Math.Pow(options.MaxThreePointShotFt - .1, 2) - x * x));
-            var p = options.WithinLimit(NbaThreePointGoal.Kind, new CourtPoint(side * x, Math.Min(3.5, depth)));
+            // Once the ball is in the corner, a defender closing to normal
+            // shooting distance must not send the player across the baseline.
+            if (_hadBall && Lines.InCorner(at) && at.Across * side < 0) continue;
+            var p = CornerSpot(side);
             if (!Lines.Eligible(NbaThreePointGoal.Kind, p, error + .15)) continue;
             double gap = _read.Gap(p, Math.Max(.45, Horizon));
-            if (gap < Math.Max(6, options.SeparationFt) || passer is { } from && (from - p).Length < 7) continue;
+            double needed = _hadBall && (at - p).Length <= 5 ? options.SeparationFt : Math.Max(6, options.SeparationFt);
+            if (gap < needed || passer is { } from && (from - p).Length < 7) continue;
             var waypoint = Lines.Waypoint(at, p);
             double travel = (waypoint - at).Length + (p - waypoint).Length;
             if (travel / 12 + 1.2 >= clock) continue;
@@ -259,14 +315,17 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         Math.Abs((to - from).Dot(new CourtPoint(from.Out, -from.Across).Unit()));
 
     private CourtPoint? PickRoute(string goal, CourtPoint at, CourtPoint stop, double margin, int clock, CourtPoint? passer,
-        IReadOnlyList<CourtPoint> bodies, CourtPoint? cutFrom)
+        IReadOnlyList<CourtPoint> bodies, CourtPoint? cutFrom, CourtPoint? corner = null)
     {
         double best = double.NegativeInfinity;
         CourtPoint? pick = null;
-        void Consider(CourtPoint p, bool retained = false)
+        void Consider(CourtPoint p, bool retained = false, bool openCorner = false)
         {
             p = options.WithinLimit(goal, p);
-            if (!Lines.Eligible(goal, p, margin)) return;
+            // Only PickCorner can supply a straight-line candidate. Generic
+            // samples, passer cuts and retained routes must respect the slider.
+            if (!Lines.Eligible(goal, p, margin) ||
+                !openCorner && goal == NbaThreePointGoal.Kind && Lines.InCorner(p)) return;
             var waypoint = Lines.Waypoint(at, p);
             var path = waypoint - at;
             double travel = path.Length + (waypoint - p).Length;
@@ -281,6 +340,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
                 - Math.Max(0, eta - clock) * 5;
             if (goal == NbaMidRangeGoal.Kind)
                 score -= Math.Abs(p.Length - Lines.ShootingSpot(p, true).Length) * .22;
+            if (openCorner) score += (options.CornerThreePreference - 40) * .18;
             if (passer is { } teammate)
             {
                 score -= NbaPassingLane.Penalty(teammate, p, bodies);
@@ -295,6 +355,7 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
             if (score > best) { best = score; pick = p; }
         }
 
+        if (corner is { } spot) Consider(spot, _route == spot, openCorner: true);
         if (passer is { } handler)
         {
             // Sample catch locations around the actual passer, including short
@@ -353,7 +414,8 @@ internal sealed class NbaShotCreation(ShotCreationSettings options)
         void Try(string file, int side, double across, double forward, double priority)
         {
             var end = start + new CourtPoint(side * across, -forward);
-            if (!WithinRange(goal, end) || !Lines.Eligible(goal, end, margin + .35) ||
+            if (goal == NbaThreePointGoal.Kind && Lines.InCorner(end) ||
+                !WithinRange(goal, end) || !Lines.Eligible(goal, end, margin + .35) ||
                 Lines.InPaint((at + end) * .5, margin) || _read.Congestion(at, end) > 1) return;
             double gap = _read.Gap(end, Horizon);
             if (gap < before + (_moves > 0 ? 1 : .4)) return;

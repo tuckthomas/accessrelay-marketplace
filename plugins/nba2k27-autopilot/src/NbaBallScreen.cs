@@ -68,7 +68,8 @@ internal sealed class NbaBallScreen(ShotCreationSettings options)
                 var landing = options.WithinLimit(goal, lines.Eligible(goal, turn, margin)
                     ? turn : lines.ShootingSpot(turn, goal == NbaMidRangeGoal.Kind));
                 var path = landing - at;
-                if (!lines.Eligible(goal, landing, margin) || path.Dot(direction) < 3 ||
+                if (goal == NbaThreePointGoal.Kind && lines.InCorner(landing) ||
+                    !lines.Eligible(goal, landing, margin) || path.Dot(direction) < 3 ||
                     path.Length > 11 || lines.Waypoint(at, landing) != landing ||
                     read.Gap(landing, .25) < 2.5) continue;
                 double score = range + read.Congestion(at, landing) - .3 * read.Gap(landing, .25);

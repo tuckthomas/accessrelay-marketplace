@@ -54,8 +54,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private double _lastShot = double.NegativeInfinity;
     private CourtPoint? _release;
     private bool _invalidRelease;
-    private CourtPoint? _lastPosition, _shotCandidate;
-    private double _candidateTime;
+    private CourtPoint? _lastPosition;
+    private readonly NbaReleaseCheck _releaseCheck = new();
     private int _courtPeople, _excluded;
     private VisionPoint? _assignment;
     private CourtPoint? _passer;
@@ -239,7 +239,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         {
             _guides = null;
             _lines.Reset();
-            _shotCandidate = null;
+            _releaseCheck.Reset();
             return Record(menu.Status, menu.Active ? "AdvanceMenu" : "Wait", "", menu);
         }
         var people = scene.Sample.People;
@@ -458,6 +458,9 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 _tracker.Phase == NbaAutopilotPhase.OurBall && _tracker.Clock is > 0 and < 24 &&
                 mine && me.HasValue && (marker.HasValue || subject.Source is "pixels" or "appearance") &&
                 _hoopSeen == seconds;
+            var cornerFeet = attacking && me is { } spot && lines.InCorner(spot) && lane is { } floorView
+                ? NbaCornerFeet.Observe(floorView, lines, spot, marker, myPose)
+                : new NbaCornerFeet(null, null, true);
             decision = _planner.Decide(seconds, phase, mine, ballHandSignal, clock, me, coverage, rematch, inbound && !rebounding, movement, cue,
                 moves: mine ? _feedback : _feedback with { DribblesAvailable = false, QuickStopAvailable = false },
                 projectionError: projectionError, inboundWindow: inboundWindow,
@@ -466,7 +469,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 ballNearHands: possibleContact || _tracker.PossibleCatch(seconds), handler: handler, passer: _passer,
                 deepView: deepView, frontView: _hoopSeen == seconds && _hoop is { Y: >= .23 },
                 observation: new(ownHeight, heights, coverage == others ? null : _pressureRing,
-                    BlockScreen: !valid || rebounding || seconds - _lastShot <= 3));
+                    BlockScreen: !valid || rebounding || seconds - _lastShot <= 3, Feet: cornerFeet));
             if (_state.DontPass)
             {
                 // A repeat is only for the two edges of the inbound. A
@@ -480,11 +483,9 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             {
                 bool confirmed = valid && action == null && _planner.Creation.WithinRange(decision.GoalKind, at) &&
                     lines.Eligible(decision.GoalKind, at, projectionError);
-                bool stable = confirmed && _shotCandidate is { } prior && seconds - _candidateTime is > 0 and <= .3 &&
-                    (prior - at).Length <= .8 && _planner.Creation.WithinRange(decision.GoalKind, prior) &&
-                    lines.Eligible(decision.GoalKind, prior, projectionError);
-                _shotCandidate = confirmed ? at : null;
-                _candidateTime = seconds;
+                if (!confirmed) _releaseCheck.Reset();
+                bool stable = confirmed && _releaseCheck.Confirm(seconds, decision.GoalKind, at, lines,
+                    projectionError, _state.Creation.Limit(decision.GoalKind));
                 if (!stable)
                     decision = new(NbaAutopilotAction.Wait, decision.GoalKind, "Settling at the shot location.");
                 else if (seconds - _lastShot <= 3)
@@ -498,7 +499,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                     _lastShot = seconds;
                 }
             }
-            else _shotCandidate = null;
+            else _releaseCheck.Reset();
         }
 
         string goalPrefix = decision.GoalKind == NbaThreePointGoal.Kind

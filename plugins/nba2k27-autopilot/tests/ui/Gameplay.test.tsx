@@ -78,6 +78,32 @@ it('restores the previous setting if saving fails', async () => {
   expect(control("Don't pass").checked).toBe(false);
 });
 
+it('saves a corner preference once per drag, supports keyboard changes and locks during play', async () => {
+  let state = { creation: { maxMoves: 2 } };
+  const command = vi.fn(async (action, args) => {
+    if (action === 'autopilotConfigure') state = { ...state, ...args.settings };
+    return { state };
+  });
+  const page = render(<VisionWorkspace command={command} status={{}} />);
+  const corner = screen.getByRole('slider', { name: /Corner three preference/ }) as HTMLInputElement;
+  await waitFor(() => expect(corner.disabled).toBe(false));
+  expect([corner.value, corner.min, corner.max]).toEqual(['25', '0', '100']);
+  const calls = command.mock.calls.length;
+  fireEvent.pointerDown(corner);
+  fireEvent.change(corner, { target: { value: '50' } });
+  fireEvent.change(corner, { target: { value: '100' } });
+  expect(command).toHaveBeenCalledTimes(calls);
+  fireEvent.pointerUp(corner);
+  await waitFor(() => expect(corner.disabled).toBe(false));
+  expect(command).toHaveBeenCalledTimes(calls + 1);
+  expect(state.creation).toMatchObject({ cornerThreePreference: 100, maxMoves: 2 });
+  fireEvent.change(corner, { target: { value: '0' } });
+  await waitFor(() => expect(corner.disabled).toBe(false));
+  expect(state.creation).toMatchObject({ cornerThreePreference: 0 });
+  page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
+  expect(corner.disabled).toBe(true);
+});
+
 it('persists shot creation separately from gameplay and locks controls during play', async () => {
   let state = { dontPass: false, creation: { maxMoves: 2 } };
   const command = vi.fn(async (action, args) => {
@@ -107,7 +133,7 @@ it('persists shot creation separately from gameplay and locks controls during pl
   fireEvent.blur(gap);
   await waitFor(() => expect(gap.disabled).toBe(false));
   expect(state.creation).toMatchObject({ maxMoves: 2, separationFt: 5.25, quickStop: false, useScreens: false,
-    maxThreePointShotFt: 24.75, maxMidRangeShotFt: 19.25 });
+    maxThreePointShotFt: 24.75, maxMidRangeShotFt: 19.25, cornerThreePreference: 25 });
   expect(control("Don't pass").checked).toBe(false);
   page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
   expect(control('Quick Stop').disabled && control('Call for a pick').disabled &&

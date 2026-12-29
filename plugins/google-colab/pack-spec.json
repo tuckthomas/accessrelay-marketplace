@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "google-colab",
+  "name": "Google Colab ML Training",
+  "description": "Adds a Colab training page to Studio's sidebar for optional native-Windows GPU offloading of reviewed Autopilot ML and vision training jobs using your existing Google AI subscription units only.",
+  "author": "AccessRelay",
+  "kind": "plugin",
+  "license": "0BSD",
+  "tags": [
+    "colab",
+    "ml",
+    "training",
+    "gpu",
+    "autopilot",
+    "vision"
+  ],
+  "build": {
+    "csproj": "accessrelay.google-colab.csproj",
+    "assembly": "bin/Release/net10.0/accessrelay.google-colab.dll",
+    "uiBuildScript": "build-ui.mjs"
+  },
+  "runtime": {
+    "assembly": "runtime/accessrelay.google-colab.dll",
+    "factory": "AccessRelay.GoogleColab.GoogleColabFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 24,
+    "sidebarPage": {
+      "id": "colab",
+      "label": "Colab training",
+      "icon": "zap",
+      "order": 85
+    }
+  },
+  "assets": {
+    "uiDir": "dist/ui",
+    "noticesDir": "notices"
+  }
+}

@@ -18,6 +18,7 @@ internal sealed record ShotCreationSettings
     public double MaxDistanceFt { get; init; } = 21;
     public double MaxMidRangeShotFt { get; init; } = 23.75;
     public double MaxThreePointShotFt { get; init; } = 27.5;
+    public int CornerThreePreference { get; init; } = 25;
     public double SeparationFt { get; init; } = 4.5;
     public int MaxMoves { get; init; } = 3;
     public int PredictionMs { get; init; } = 250;
@@ -41,7 +42,7 @@ internal sealed record ShotCreationSettings
             next.MaxMidRangeShotFt is < 10 or > 23.75 || next.MaxThreePointShotFt is < 23 or > 41.75 ||
             next.SeparationFt is < 1 or > 12 || next.MaxMoves is < 1 or > 6 ||
             next.PredictionMs is < 0 or > 1000 || next.UrgencySeconds is < 1 or > 23 ||
-            next.Aggressiveness is < 0 or > 100)
+            next.Aggressiveness is < 0 or > 100 || next.CornerThreePreference is < 0 or > 100)
             throw new InvalidDataException("Check the shot creation ranges and preferred distances.");
         return next;
     }

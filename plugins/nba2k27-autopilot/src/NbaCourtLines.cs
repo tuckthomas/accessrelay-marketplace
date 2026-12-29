@@ -18,6 +18,10 @@ internal readonly partial struct NbaCourtLines(double[]? offsets, int visible, i
         EndRadius(sign) - .05);
     private double EndRadius(double sign) => 23.75 + Offset(sign < 0 ? Arc : Arc + Sectors - 1);
     internal double Join(double sign) => Math.Asin(Corner(sign) / EndRadius(sign));
+    // Include the transition to the arc so a stance straddling the join
+    // cannot be treated as a wing shot by moving the marker a few inches.
+    internal bool InCorner(CourtPoint p) => Math.Abs(p.Across) >= 16 &&
+        p.Out <= Math.Max(10, EndRadius(p.Across) * Math.Cos(Join(p.Across)) + 1);
     internal double Radius(double angle)
     {
         if (!double.IsFinite(angle)) return 23.75;

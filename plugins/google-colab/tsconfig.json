@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@accessrelay/plugin-ui": ["../../../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi/src/game-plugins/api.ts"]
+    }
+  },
+  "include": ["ui/*.ts", "ui/*.tsx", "tests/ui/*.ts", "tests/ui/*.tsx"]
+}

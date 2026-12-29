@@ -3,7 +3,8 @@ using AccessRelayStudio.Core;
 namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal readonly record struct NbaOffenseFrame(double? OwnHeightFt = null,
-    IReadOnlyDictionary<CourtPoint, double>? Heights = null, CourtPoint? RingOnly = null, bool BlockScreen = false);
+    IReadOnlyDictionary<CourtPoint, double>? Heights = null, CourtPoint? RingOnly = null, bool BlockScreen = false,
+    NbaCornerFeet Feet = default);
 
 // A pose is a projection, not a roster measurement. Use the same landmarks
 // on both players so hats, raised hands and the camera zoom do not add height.

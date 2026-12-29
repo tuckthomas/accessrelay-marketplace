@@ -13,6 +13,8 @@ internal static class PerimeterChecks
     internal static void Run()
     {
         MarkerPosition();
+        CornerPreference();
+        CornerFootwork();
         Corners();
         CornerRuns();
         Picks();
@@ -53,9 +55,106 @@ internal static class PerimeterChecks
         }
     }
 
+    private static void CornerPreference()
+    {
+        var settings = new ShotCreationSettings();
+        Check(settings.CornerThreePreference == 25, "Existing profiles should default to a lower corner preference.");
+        using var patch = System.Text.Json.JsonDocument.Parse("""{"cornerThreePreference":65}""");
+        Check(settings.Merge(patch.RootElement).CornerThreePreference == 65, "Corner preference was not saved.");
+        foreach (int invalid in new[] { -1, 101 })
+        {
+            using var bad = System.Text.Json.JsonDocument.Parse($$"""{"cornerThreePreference":{{invalid}}}""");
+            try { settings.Merge(bad.RootElement); throw new Exception("Invalid corner preference accepted."); }
+            catch (InvalidDataException) { }
+        }
+        foreach (bool mine in new[] { true, false })
+        {
+            var play = new NbaShotCreation(settings);
+            var top = play.Decide(1, Three, new(0, 25.5), default, [new(0, 23)], mine, 1, 16, default, .6);
+            Check(top.Target is { } p && !play.Lines.InCorner(p) && play.Corner is null,
+                $"The default still bypassed a nearby perimeter option: {top}.");
+            play.Reset();
+            var sprint = play.Decide(1, Three, new(0, 28), new(0, -22), [new(0, 22)], mine, 1, 16, default, .6);
+            Check(sprint.Target is { } arc && !play.Lines.InCorner(arc) && play.Corner is null,
+                "Sprinting eliminated every arc option.");
+            var off = new NbaShotCreation(new() { CornerThreePreference = 0 });
+            foreach (int clock in new[] { 17, 1 })
+            {
+                var leave = off.Decide(2, Three, new(-23.8, 3.5), default, [], mine, 1, clock, default, .6);
+                Check(!leave.TriggerAutoGreen && leave.Target is { } wing && !off.Lines.InCorner(wing) &&
+                    off.Corner is null, $"Disabled corner was selected: {leave}.");
+            }
+            Check(off.Decide(3, Three, new(0, 25.5), default, [], true, 1, 17, default, .6).TriggerAutoGreen,
+                "Disabling corners blocked the top of the arc.");
+            Check(off.Decide(4, NbaMidRangeGoal.Kind, new(18, 3), default, [], true, 1, 17, default, .6).TriggerAutoGreen,
+                "Corner preference changed a mid-range goal.");
+        }
+    }
+
+    private static void CornerFootwork()
+    {
+        foreach (int sign in new[] { -1, 1 })
+        {
+            CourtPoint At(double x) => new(sign * x, 3.5);
+            var court = ProjectedCourt.From(new(.5, .25, .022), 16d / 9)!.Value;
+            var gauge = court.OnScreen(new(sign * 23.8, 5.5));
+            var joints = new VisionKeypoint[17];
+            VisionKeypoint Ankle(double x, double depth)
+            {
+                var p = court.OnScreen(new(sign * x, depth));
+                return new(p.X, p.Y - .08 * .17, .9);
+            }
+            joints[15] = Ankle(22.4, 2.8);
+            joints[16] = Ankle(23.95, 4.2);
+            var pose = new VisionPersonPose(new(gauge.X - .04, gauge.Y - .195, .08, .17), .8, joints);
+            int edge = sign < 0 ? NbaCourtLines.LeftCorner : NbaCourtLines.RightCorner;
+            var lines = new NbaCourtLines(null, 1 << edge, 0);
+            var detected = NbaCornerFeet.Observe(court, lines, At(23.8), gauge, pose);
+            Check(detected.Left is { } left && Math.Abs(left.Across - sign * 22.4) < .01 &&
+                detected.Right is { } right && Math.Abs(right.Out - 4.2) < .01 &&
+                !detected.Clear(lines, At(23.8), default), "Projected the inside ankle onto the wrong side.");
+            joints[15] = Ankle(23.1, 2.8);
+            Check(NbaCornerFeet.Observe(court, lines, At(23.8), gauge, pose).Clear(lines, At(23.8), default) &&
+                !NbaCornerFeet.Observe(court, default, At(23.8), gauge, pose).Clear(default, At(23.8), default) &&
+                !NbaCornerFeet.Observe(court, lines, At(23.8), null, pose).Clear(lines, At(23.8), default),
+                "Release did not require the gauge and evidence on the shooting side.");
+            var play = new NbaShotCreation(new() { CornerThreePreference = 100 });
+            NbaAutopilotDecision Try(double time, double x, NbaCornerFeet feet = default, int clock = 15,
+                double drift = 0) => play.Decide(time, Three, At(x), default, [], true, 1, clock, default, .6,
+                    observation: new(Feet: feet), momentum: new CourtPoint(sign * drift, 0));
+            // 1:22, 6:06 and 9:15 in the 12/28 Street Kings recording.
+            foreach (double x in new[] { 22.59, 22.84, 23.34 })
+            {
+                var fix = Try(1, x, clock: 1);
+                Check(!fix.TriggerAutoGreen && fix.StickX * sign >= .2 && fix.StickY == 0,
+                    $"Did not step clear of a recorded corner two at {x}.");
+            }
+            Check(!Try(1.1, 23.8, new(At(22.1), At(24.1)), 1).TriggerAutoGreen &&
+                !Try(1.2, 23.8, new(null, At(22.2))).TriggerAutoGreen &&
+                !Try(1.3, 23.8, new(At(23.1), At(24.8))).TriggerAutoGreen,
+                "Missed the inside shoe, lone visible ankle or sideline.");
+            Check(!Try(1.4, 23.8, drift: -.35).TriggerAutoGreen, "Coasted across the corner safety margin.");
+            Check(Try(1.5, 23.8, new(At(23.1), At(24))).TriggerAutoGreen &&
+                Try(1.6, 23.8).TriggerAutoGreen, "Rejected a set stance with room for both feet.");
+            var obscured = new NbaCornerFeet(null, null, true);
+            Check(!Try(1.7, 23.8, obscured).TriggerAutoGreen, "Shot without a reliable stripe.");
+            var escape = Try(3.5, 23.8, obscured);
+            Check(!escape.TriggerAutoGreen && escape.Target is { } wing && !play.Lines.InCorner(wing),
+                "Stuck on a hidden corner line.");
+            Check(Try(3.6, 23.8).TriggerAutoGreen, "A clean stance remained locked out after reacquisition.");
+            var gate = new NbaReleaseCheck();
+            bool Confirm(double t, double x = 23.8) => gate.Confirm(t, Three, At(x), default, .6, 27.5);
+            Check(!Confirm(1) && !Confirm(1.08) && Confirm(1.16), "Corner plant was not sustained.");
+            gate.Reset();
+            Check(!Confirm(2) && !Confirm(2.08, 24.05) && !Confirm(2.17, 23.3) && !Confirm(2.5),
+                "Accepted inward drift or stale observations.");
+        }
+    }
+
     private static void Corners()
     {
-        var creation = new NbaShotCreation(new());
+        var settings = new ShotCreationSettings { CornerThreePreference = 100 };
+        var creation = new NbaShotCreation(settings);
         CourtPoint top = new(0, 25.5), left = new(-23, 1), right = new(23, 1);
         NbaAutopilotDecision Frame(double t, CourtPoint p, bool mine, CourtPoint[] others,
             CourtPoint? passer = null, int clock = 17) =>
@@ -73,7 +172,7 @@ internal static class PerimeterChecks
             var occupied = sign < 0 ? right : left;
             var run = Frame(3, top, mine, [new(0, 23), occupied]);
             Check(run.Action == (mine ? NbaAutopilotAction.MoveToSpot : NbaAutopilotAction.GetOpen) &&
-                run.Target is { } dest && sign * dest.Across > 22 && dest.Length < 23.75 &&
+                run.Target is { } dest && sign * dest.Across is > 23.55 and < 24 && dest.Length < 24.2 &&
                 sign * run.StickX > .3 && run.StickY > .3 && !run.TriggerAutoGreen && !run.HoldScreen,
                 $"Wrong corner or action {run}.");
             var target = run.Target!.Value;
@@ -89,12 +188,14 @@ internal static class PerimeterChecks
             "One misplaced body turned a finished corner run around.");
         Check(Frame(4.4, beside, true, [new(14, 6)], clock: 6).Target is { Across: > 22 },
             "Left the corner because the clock ran low.");
+        var covered = Frame(5.1, new(22.7, 3.5), true, [right]);
+        Check(covered.Target is not { Across: < -22 }, "Crossed the baseline for the other corner when covered.");
         creation.Reset();
         var route = Frame(4.5, top, true, [left, new(0, 22)]);
         var wing = Frame(4.9, new(19, 17), true, [left]);
         Check(route.Target is { Across: > 22 } && wing.Target == route.Target && !wing.TriggerAutoGreen,
             "Abandoned the corner cut in a brief wing opening.");
-        var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.ThreePoint);
+        var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.ThreePoint, options: settings);
         var atWing = new CourtPoint(12, 22);
         planner.Decide(0, NbaAutopilotPhase.OurBall, false, 0, 18, atWing, [left]);
         var offBall = planner.Decide(.5, NbaAutopilotPhase.OurBall, false, 0, 17, atWing, [left]);
@@ -114,7 +215,7 @@ internal static class PerimeterChecks
         offsets[NbaCourtLines.RightCorner] = .7;
         creation.Lines = new(offsets, 1 << NbaCourtLines.RightCorner, 0);
         var adjusted = Frame(9, top, false, [left]);
-        Check(adjusted.Target is { Across: > 23.3 and < 23.5 } point && creation.Lines.Eligible(Three, point, .6),
+        Check(adjusted.Target is { Across: > 23.8 and < 24 } point && creation.Lines.Eligible(Three, point, .6),
             "Ignored the measured corner boundary.");
     }
 
@@ -140,22 +241,25 @@ internal static class PerimeterChecks
     {
         CourtPoint[] starts = [new(0, 26), new(7, 24), new(12, 18), new(17, 9), new(21, 14), new(19, 1), new(24.6, -3.5), new(26, 1)];
         int runs = 0, shots = 0;
+        var corners = new int[101];
         double clocks = 0;
         var problems = new List<string>();
+        foreach (int preference in new[] { 0, 25, 100 })
         foreach (int hz in new[] { 12, 30 })
         foreach (int side in new[] { -1, 1 })
         for (int n = 0; n < starts.Length; n++)
         for (int seed = 0; seed < 4; seed++)
         {
-            string name = $"{hz} Hz, side {side}, start {starts[n]}, seed {seed}";
-            var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.ThreePoint);
+            string name = $"{preference}%, {hz} Hz, side {side}, start {starts[n]}, seed {seed}";
+            var planner = new NbaAutopilotPlanner(shotSelection: ShotSelection.ThreePoint,
+                options: new() { CornerThreePreference = preference });
             var random = new Random(seed * 100 + n);
             double Noise() => (random.NextDouble() - .5) * .7;
             CourtPoint at = new(starts[n].Across * side, starts[n].Out), v = default;
             var guard = at - at.Unit() * 3;
             var sent = new Queue<CourtPoint>(Enumerable.Repeat(default(CourtPoint), 18));
             bool entered = Math.Abs(at.Across) < 25;
-            CourtPoint? candidate = null;
+            var gate = new NbaReleaseCheck();
             bool shot = false;
             runs++;
             for (int frame = 0; frame < 15 * hz && !shot; frame++)
@@ -165,17 +269,20 @@ internal static class PerimeterChecks
                 var d = planner.Decide(t, NbaAutopilotPhase.OurBall, true, 1, 16 - frame / hz, seen, [guard]);
                 if (d.TriggerAutoGreen)
                 {
-                    if (candidate is { } prior && (prior - seen).Length <= .8)
+                    if (gate.Confirm(t, Three, seen, default, .6, 27.5))
                     {
                         shot = true;
                         shots++;
+                        if (planner.Creation.Lines.InCorner(seen)) corners[preference]++;
                         clocks += 16 - frame / (double)hz;
                         if (OffensiveCourt.Clearance(Three, at) < .1)
                             problems.Add($"Shot on or inside a line at {at}: {name}");
+                        if (planner.Creation.Lines.InCorner(seen) &&
+                            (preference == 0 || planner.Creation.Lines.ThreeGap(at) < 1.15))
+                            problems.Add($"Unsafe or disabled corner at {at}: {name}");
                     }
-                    candidate = seen;
                 }
-                else candidate = null;
+                else gate.Reset();
                 var stick = d.TriggerAutoGreen ? default : new CourtPoint(d.StickX, -d.StickY);
                 if (stick.Length < .2) stick = default;
                 for (int i = 0; i < 60 / hz; i++)
@@ -198,6 +305,8 @@ internal static class PerimeterChecks
             if (!shot) problems.Add($"Never found a three: {name}");
         }
         Console.WriteLine($"Corner runs: {shots} of {runs} shot, {clocks / Math.Max(1, shots):0.0} s left on average, {problems.Count} problems.");
+        Console.WriteLine($"Corner shots per {runs / 3} runs at 0%, 25%, 100%: {corners[0]}, {corners[25]}, {corners[100]}.");
+        Check(corners[0] == 0 && corners[25] > 0 && corners[25] < corners[100], "Corner preference did not change the shot mix.");
         Check(problems.Count == 0, string.Join('\n', problems.Take(12)));
     }
 

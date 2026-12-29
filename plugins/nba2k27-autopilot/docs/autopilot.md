@@ -27,7 +27,7 @@ in dependency order first:
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
 
-Autopilot 0.3.16 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
+Autopilot 0.3.17 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
 
 Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 
@@ -62,9 +62,9 @@ Both limits use the estimated distance from the rim, in quarter-foot increments.
 
 ### Three-point positioning
 
-With the ball, Autopilot looks for an open stop as the player reaches the arc. Otherwise it checks both corners against the measured lines, available sideline space, travel time and nearby players. Off the ball it also considers the passing lane from the handler. Any nearby player can occupy a corner, including a teammate. If both corners fill, the planner looks for a legal opening elsewhere. A short clock favors reachable shots.
+**Shot creation → Corner three preference** defaults to **25%**. Lower values favor the wings and top of the arc. At **0%**, Autopilot skips corner threes entirely. At **100%**, it prioritizes an open corner when choosing a new spot. The percentage sets a preference. Actual attempts depend on openings, travel time, passing lanes and the shot clock. The slider applies with or without the ball and leaves mid-range goals unchanged. Disabling corners while setting the maximum three-point distance below the arc can leave no legal shot.
 
-The game answers the stick about 0.3 seconds after the picture that prompted it. Autopilot predicts where the player will come to rest from the measured speed and the directions it has already sent. It releases or reverses the stick when that point would cross a sideline, the baseline or the three-point line. The corner goal sits between the three-point line and the sideline, about nine feet up from the baseline. Once the player is close, a single misread body or a short clock does not send them to the other corner. A three needs the feet at least 0.6 feet behind the line.
+Autopilot checks the measured line on the shooting side, the current position and the projected stop. It projects each visible ankle separately and leaves room for the shoe. When either ankle is obscured, the floor marker must clear the line by more than 1.55 feet. An inside shoe still blocks the shot. The player must remain set for at least 150 ms. Autopilot nudges the player sideways to clear the line and looks for a wing if it cannot establish a safe stance. The same checks apply on a short clock.
 
 ### Screens and matchups
 

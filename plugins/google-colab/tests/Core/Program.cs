@@ -1,0 +1,381 @@
+using System.Collections.Immutable;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AccessRelay.GoogleColab;
+using AccessRelayStudio.Core;
+
+string temp = Path.Combine(Path.GetTempPath(), "ar-google-colab-test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(temp);
+try
+{
+    var clock = new TestClock();
+    var account = Guid.NewGuid();
+    var id = Guid.NewGuid();
+
+    // 1. Native Windows CLI arg allowlist & real 0.8.1 output parsing (no WSL/Linux).
+    string sampleLocal = Path.Combine(temp, "inputs.zip");
+    string sampleRemote = $"/content/{ColabNativeCli.Name(id)}/job-{id:N}/inputs.zip";
+    foreach (var cmd in Enum.GetValues<ColabNativeCli.Command>())
+    {
+        var cliArgs = ColabNativeCli.Arguments(cmd, id, ColabAccelerator.T4, sampleLocal, sampleRemote, 120);
+        Check(cliArgs[0] is "version" or "whoami" or "usage" or "sessions" or "new" or "exec" or "stop"
+            or "upload" or "download" or "rm" or "logout", $"Unexpected command {cliArgs[0]}");
+        Check(!cliArgs.Contains("pay") && !cliArgs.Contains("--all") && !cliArgs.Contains("drivemount"), "Forbidden CLI arg.");
+    }
+    Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: user@example.invalid") == "user@example.invalid", "ExtractIdentityEmail valid.");
+    Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: adc\nEmail: user@example.invalid") is null, "ExtractIdentityEmail rejects ADC.");
+    Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: a@x.io\nEmail: b@x.io") is null, "ExtractIdentityEmail rejects duplicates.");
+    Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: invalid") is null, "ExtractIdentityEmail rejects invalid email.");
+    var nativeCli = new ColabNativeCli(Path.Combine(temp, "venv"), temp, "user@example.invalid", account, clock);
+    var inv = nativeCli.BuildInvocation(ColabNativeCli.Command.Usage);
+    Check(!inv.FileName.Contains("wsl", StringComparison.OrdinalIgnoreCase), "Must run natively without WSL.");
+    Check(inv.ArgumentList.Contains("--auth") && inv.ArgumentList.Contains("oauth2"), "Must pin oauth2.");
+    Check(ColabNativeCli.ParseSessions("[colab] No active sessions found on server.").Length == 0, "Empty sessions v1.");
+    Check(ColabNativeCli.ParseSessions("[colab] No active sessions.").Length == 0, "Empty sessions v2 (0.8.1).");
+    Check(ColabNativeCli.ParseSessions("[personal] ep-1 | Hardware: L4 | Shape: Standard | Variant: GPU").Length == 1, "Session parse.");
+    Check(ColabNativeCli.ParseUsage("Current balance: 600 compute units\nUsage rate: 0/hr\nActive assignments: 0", clock.GetUtcNow()).Balance == 600m, "Usage parse.");
+    Check(ColabNativeCli.MatchesIdentity("Auth provider: oauth2\nEmail: user@example.invalid", "user@example.invalid"), "Identity match.");
+    Check(!ColabNativeCli.MatchesIdentity("Auth provider: adc\nEmail: user@example.invalid", "user@example.invalid"), "Reject ADC.");
+    Check(!ColabNativeCli.ValidRemotePath(id, "/content/drive/MyDrive/secret"), "Reject Drive mount.");
+    Check(!ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}/../other"), "Reject traversal.");
+
+    // 2. Stage 7 voice-cloning & live-audio LocalOnly guardrail.
+    var policy = ColabRecipeCatalog.Default.ToPolicy([
+        ColabWorkload.PolicyTraining, ColabWorkload.PolicyExperiment,
+        ColabWorkload.VisionTraining, ColabWorkload.VisionExperiment
+    ]);
+    var sampleInput = new ColabArtifact(Guid.NewGuid(), ColabArtifactKind.ReviewedDataset, 32, new string('a', 64));
+    foreach (var restricted in new[]
+    {
+        ColabWorkload.VoiceCloning, ColabWorkload.ReferenceSpeech, ColabWorkload.VoiceTraining,
+        ColabWorkload.LiveConversion, ColabWorkload.VoiceCommands, ColabWorkload.GameplayInference, ColabWorkload.XboxAudio
+    })
+    {
+        var job = new ColabJob(1, Guid.NewGuid(), id, restricted, "renamed-ml-preset", [sampleInput],
+            new(2, TimeSpan.FromMinutes(5)), [ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics], ColabFallback.OfferLocal);
+        var res = ColabPolicy.Reject(job, policy.Validate(job, true));
+        Check(res.Failure == ColabFailure.LocalOnly && res.LocalOffer == ColabLocalTarget.None, $"Guardrail failed for {restricted}");
+    }
+
+    // 3. Staging secret/traversal/exe rejection + Quarantine hash/exe/traversal/OOM no-retry.
+    string src = Path.Combine(temp, "src");
+    Directory.CreateDirectory(src);
+    string dsFile = Path.Combine(src, "dataset-manifest.json");
+    string pyFile = Path.Combine(src, "Train-AutopilotPolicy.py");
+    string envFile = Path.Combine(src, ".env");
+    string keyFile = Path.Combine(src, "key.pem");
+    File.WriteAllText(dsFile, """{"schemaVersion":1}""");
+    File.WriteAllText(pyFile, "print('synthetic')\n");
+    File.WriteAllText(envFile, "SECRET=1");
+    File.WriteAllText(keyFile, "KEY");
+    var recipe = ColabRecipeCatalog.Default.Find("policy-imitation-v1")!;
+    Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { [".env"] = envFile }, temp, "u@x.invalid"), "secret .env");
+    Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["key.pem"] = keyFile }, temp, "u@x.invalid"), "secret .pem");
+    Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["../x.json"] = dsFile }, temp, "u@x.invalid"), "traversal");
+
+    var consent = new ColabConsentRegistry();
+    var transfer = new FakeTransferRuntime { RecipeId = recipe.RecipeId };
+    var worker = new ColabWorker(transfer, ColabRecipeCatalog.Default, consent, clock);
+    var bundle = ColabStaging.Stage(recipe, new Dictionary<string, string>
+    {
+        ["dataset/dataset-manifest.json"] = dsFile,
+        ["Train-AutopilotPolicy.py"] = pyFile
+    }, Path.Combine(temp, "stage"), "u@x.invalid");
+    var policyJob = new ColabJob(1, Guid.NewGuid(), id, ColabWorkload.PolicyTraining, recipe.RecipeId,
+        [bundle.Artifact], new(2, TimeSpan.FromMinutes(10)),
+        [ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics], ColabFallback.OfferLocal);
+    worker.Register(new(policyJob, bundle, ImmutableDictionary<string, string>.Empty.Add("epochs", "2"),
+        Path.Combine(temp, "out"), Path.Combine(temp, "q")));
+    Check(!worker.Approved(policyJob, new(ColabAccelerator.T4, 8192)), "Must require upload consent.");
+    consent.Grant(id, policyJob.JobId, bundle.Preview.ManifestSha256, recipe.RecipeId);
+    Check(worker.Approved(policyJob, new(ColabAccelerator.T4, 8192)), "Consented job approved.");
+    var outputs = await worker.RunAsync(policyJob, ColabNativeCli.Name(id), (_, _) => { }, default);
+    Check(outputs.Length == 2 && transfer.RemovedPaths.Count == 1 && !Directory.Exists(bundle.StagingDirectory), "Round trip & cleanup.");
+
+    // Tampered hash & OOM no-retry.
+    foreach (var (mode, expected) in new[] { ("tamper", ColabFailure.TransferFailed), ("exe", ColabFailure.TransferFailed), ("oom", ColabFailure.AcceleratorUnavailable) })
+    {
+        var t = new FakeTransferRuntime { RecipeId = recipe.RecipeId, Tamper = mode == "tamper", Exe = mode == "exe", Oom = mode == "oom" };
+        var w = new ColabWorker(t, ColabRecipeCatalog.Default, consent, clock);
+        var b = ColabStaging.Stage(recipe, new Dictionary<string, string> { ["dataset/dataset-manifest.json"] = dsFile, ["Train-AutopilotPolicy.py"] = pyFile },
+            Path.Combine(temp, "stage"), "u@x.invalid");
+        var j = policyJob with { JobId = Guid.NewGuid(), Inputs = [b.Artifact] };
+        consent.Grant(id, j.JobId, b.Preview.ManifestSha256, recipe.RecipeId);
+        w.Register(new(j, b, ImmutableDictionary<string, string>.Empty, Path.Combine(temp, "out"), Path.Combine(temp, "q")));
+        try
+        {
+            await w.RunAsync(j, ColabNativeCli.Name(id), (_, _) => { }, default);
+            throw new InvalidOperationException($"Expected {expected} for {mode}");
+        }
+        catch (ColabException ex)
+        {
+            Check(ex.Reason == expected, $"{mode}: expected {expected}, got {ex.Reason}");
+            if (mode == "oom") Check(t.ExecCount == 1, "OOM must not retry.");
+        }
+    }
+
+    // 4. End-to-end GoogleColabPlugin: fresh local-only default, connect without GPU, voice strip, overlapping-split audit block, rollback.
+    string mp = Path.Combine(temp, "mp");
+    string apDir = Path.Combine(mp, "plugins", "nba2k27-autopilot", "training");
+    Directory.CreateDirectory(apDir);
+    File.WriteAllText(Path.Combine(apDir, "Audit-AutopilotDataset.py"),
+        "import argparse, json, pathlib, sys\n" +
+        "p = argparse.ArgumentParser(); p.add_argument('--dataset-manifest'); p.add_argument('--out')\n" +
+        "a = p.parse_args(); data = json.loads(pathlib.Path(a.dataset_manifest).read_text())\n" +
+        "if data.get('overlap'): print('overlapping game ids', file=sys.stderr); sys.exit(2)\n" +
+        "pathlib.Path(a.out).write_text(json.dumps({'passed': True}))\n");
+    File.WriteAllText(Path.Combine(apDir, "Train-AutopilotPolicy.py"), "print('ok')\n");
+    string cleanDs = Path.Combine(mp, "clean-manifest.json");
+    string overlapDs = Path.Combine(mp, "overlap-manifest.json");
+    File.WriteAllText(cleanDs, """{"schemaVersion":1,"overlap":false}""");
+    File.WriteAllText(overlapDs, """{"schemaVersion":1,"overlap":true}""");
+
+    FakeRuntime? fakeRt = null;
+    var ctx = new GamePluginContext(temp, Path.Combine(temp, "data")) { DataDirectory = Path.Combine(temp, "data") };
+    using (var plugin = new GoogleColabPlugin(ctx, clock, ColabRecipeCatalog.Default, (_, acc) =>
+    {
+        fakeRt = new FakeRuntime(clock, acc);
+        return (fakeRt, fakeRt);
+    }))
+    {
+        Check(plugin.Settings.LocalOnly, "Fresh install must default to local-only.");
+        var cfg = JsonSerializer.SerializeToElement(new
+        {
+            localOnly = false,
+            subscriberEmailLabel = "subscriber@example.invalid",
+            marketplaceRoot = mp,
+            includedAllowanceConfirmed = true,
+            includedUnitsAllowance = 20,
+            sessionUnitCeiling = 4,
+            reserveUnits = 5,
+            maxDurationMinutes = 15,
+            accelerator = "T4",
+            enabledWorkloads = new[] { "PolicyTraining", "VoiceCloning" }
+        });
+        await plugin.InvokeAsync("saveConfig", cfg, default);
+        Check(!plugin.Settings.EnabledWorkloads!.Contains("VoiceCloning"), "VoiceCloning must be stripped.");
+        await plugin.InvokeAsync("connect", default, default);
+        Check(fakeRt is not null && fakeRt.Allocations == 0 && fakeRt.RefreshCalls >= 1, "Connect must not allocate GPU.");
+
+        // Clean dataset preview passes.
+        var prevJson = JsonSerializer.Serialize(await plugin.InvokeAsync("previewUpload", JsonSerializer.SerializeToElement(new
+        {
+            recipeId = "policy-imitation-v1",
+            datasetPath = cleanDs,
+            epochs = 2,
+            maxDurationMinutes = 10,
+            maxComputeUnits = 1.5
+        }), default));
+        Check(prevJson.Contains("\"auditPassed\":true") && prevJson.Contains("\"candidateOnly\":true"), "Clean preview failed.");
+
+        // Overlapping split blocked.
+        bool blockedOverlap = false;
+        try
+        {
+            await plugin.InvokeAsync("previewUpload", JsonSerializer.SerializeToElement(new
+            {
+                recipeId = "policy-imitation-v1",
+                datasetPath = overlapDs,
+                epochs = 2,
+                maxDurationMinutes = 10,
+                maxComputeUnits = 1.5
+            }), default);
+        }
+        catch (InvalidDataException) { blockedOverlap = true; }
+        Check(blockedOverlap, "Overlapping split must be rejected.");
+
+        // Raw scriptPath blocked.
+        bool blockedRaw = false;
+        try
+        {
+            await plugin.InvokeAsync("previewUpload", JsonSerializer.SerializeToElement(new
+            {
+                recipeId = "policy-imitation-v1",
+                datasetPath = cleanDs,
+                scriptPath = "evil.py"
+            }), default);
+        }
+        catch (InvalidDataException) { blockedRaw = true; }
+        Check(blockedRaw, "Raw scriptPath must be rejected.");
+
+        // Explicit start + rollback stops only owned session and preserves personal session.
+        await plugin.InvokeAsync("start", default, default);
+        Check(fakeRt!.Allocations == 1, "Explicit start allocates once.");
+        await plugin.InvokeAsync("localOnly", JsonSerializer.SerializeToElement(new { enabled = true }), default);
+        Check(fakeRt.Stops == 1 && fakeRt.Sessions.Count == 1 && fakeRt.Sessions[0].Name == "personal", "Rollback preserves personal session.");
+    }
+
+    // 5. One-button in-app Google sign-in & sign-out (zero PowerShell, auto-provision, no code leaked, zero GPU allocated).
+    int ensureCalls = 0, logoutCalls = 0;
+    bool flowDisposed = false;
+    string secretCode = "4/0A-SECRET-AUTH-CODE-987654";
+    var signInCtx = new GamePluginContext(temp, Path.Combine(temp, "signin-data")) { DataDirectory = Path.Combine(temp, "signin-data") };
+    FakeRuntime? signInRt = null;
+    using (var plugin = new GoogleColabPlugin(
+        signInCtx,
+        clock,
+        ColabRecipeCatalog.Default,
+        (_, acc) => { signInRt = new FakeRuntime(clock, acc); return (signInRt, signInRt); },
+        ensureCli: (_, _) => { ensureCalls++; return Task.FromResult(new ColabCliCheckResult(true, "colab.exe", "Version: 0.8.1")); },
+        startSignIn: (_, _) => Task.FromResult<IColabSignInFlow>(new FakeSignInFlow("googleuser@example.invalid", secretCode, () => flowDisposed = true)),
+        logoutAction: (_, _) => { logoutCalls++; return Task.CompletedTask; }))
+    {
+        var beginJson = JsonSerializer.Serialize(await plugin.InvokeAsync("beginSignIn", default, default));
+        Check(ensureCalls == 1 && beginJson.Contains("\"pending\":true"), "beginSignIn auto-provisions CLI and awaits code.");
+
+        var doneJson = JsonSerializer.Serialize(await plugin.InvokeAsync("completeSignIn",
+            JsonSerializer.SerializeToElement(new { code = secretCode }), default));
+        Check(flowDisposed && !doneJson.Contains(secretCode, StringComparison.Ordinal), "Authorization code must never appear in state.");
+        Check(plugin.Settings.SubscriberEmailLabel == "googleuser@example.invalid" && !plugin.Settings.LocalOnly,
+            "Verified email auto-saved on completeSignIn.");
+        Check(signInRt is not null && signInRt.Allocations == 0,
+            "completeSignIn must never allocate a GPU.");
+
+        // Confirming included allowance allows read-only balance refresh with zero GPU allocation.
+        await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
+        {
+            localOnly = false,
+            includedAllowanceConfirmed = true,
+            includedUnitsAllowance = 20
+        }), default);
+        await plugin.InvokeAsync("refresh", default, default);
+        Check(signInRt.RefreshCalls >= 1 && signInRt.Allocations == 0,
+            "refresh reads balance without allocating a GPU.");
+
+        var stateAfter = JsonSerializer.Serialize(await plugin.InvokeAsync("getState", default, default));
+        Check(!stateAfter.Contains(secretCode, StringComparison.Ordinal) && !stateAfter.Contains("PowerShell", StringComparison.OrdinalIgnoreCase),
+            "State must contain no auth code or PowerShell instruction.");
+
+        await plugin.InvokeAsync("signOut", default, default);
+        Check(logoutCalls == 1 && plugin.Settings.LocalOnly && plugin.Settings.SubscriberEmailLabel == "",
+            "signOut clears account, calls logout, and restores LocalOnly.");
+    }
+
+    Console.WriteLine("SUCCESS Google Colab add-on Core verification passed (native Windows CLI, in-app sign-in, zero WSL).");
+}
+finally
+{
+    if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+}
+
+static void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); }
+static void Throws(Action action, string label)
+{
+    try { action(); }
+    catch (ColabException) { return; }
+    throw new InvalidOperationException($"Expected ColabException for {label}");
+}
+
+sealed class TestClock : TimeProvider
+{
+    private long _ticks = TimeSpan.FromMinutes(1).Ticks;
+    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(_ticks);
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => _ticks;
+}
+
+sealed class FakeTransferRuntime : IColabTransferRuntime
+{
+    internal string RecipeId = "policy-imitation-v1";
+    internal bool Tamper, Exe, Oom;
+    internal int ExecCount;
+    internal readonly List<string> RemovedPaths = [];
+
+    public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token) => Task.CompletedTask;
+    public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token)
+    {
+        ExecCount++;
+        onProgressLine?.Invoke("PROGRESS 50");
+        return Task.CompletedTask;
+    }
+    public Task DownloadAsync(Guid id, string remotePath, string localPath, CancellationToken token)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
+        using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
+        var files = new List<object>();
+        if (Exe)
+        {
+            using var w = zip.CreateEntry("bad.exe").Open();
+            w.WriteByte(0x4D);
+        }
+        if (!Oom)
+        {
+            foreach (var name in new[] { "autopilot-policy.onnx", "manifest.json", "training-run.json" })
+            {
+                byte[] bytes = name.EndsWith(".onnx")
+                    ? Encoding.UTF8.GetBytes("FAKE_ONNX_MODEL_BYTES")
+                    : Encoding.UTF8.GetBytes("{}");
+                string sha = Tamper ? new string('0', 64) : Convert.ToHexStringLower(SHA256.HashData(bytes));
+                using (var w = zip.CreateEntry(name).Open()) w.Write(bytes);
+                files.Add(new { path = name, bytes = bytes.Length, sha256 = sha });
+            }
+        }
+        using (var mw = zip.CreateEntry("outputs-manifest.json").Open())
+            mw.Write(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schemaVersion = 1,
+                recipeId = RecipeId,
+                status = Oom ? "failed" : "ok",
+                error = Oom ? "OUT_OF_MEMORY" : (string?)null,
+                files
+            }));
+        return Task.CompletedTask;
+    }
+    public Task RemoveRemoteAsync(Guid id, string remotePath, CancellationToken token)
+    {
+        RemovedPaths.Add(remotePath);
+        return Task.CompletedTask;
+    }
+}
+
+sealed class FakeRuntime(TestClock clock, Guid account) : IColabRuntime, IColabTransferRuntime
+{
+    internal int Allocations, Stops, RefreshCalls;
+    internal List<ColabAssignment> Sessions = [new("personal", "unrelated", "L4")];
+
+    public Task<Guid> IdentityAsync(CancellationToken token) => Task.FromResult(account);
+    public Task<ColabAccountUsage> UsageAsync(CancellationToken token)
+    {
+        RefreshCalls++;
+        return Task.FromResult(new ColabAccountUsage(25m, 2m, Sessions.Count, clock.GetUtcNow()));
+    }
+    public Task<ColabAssignment[]> SessionsAsync(CancellationToken token) => Task.FromResult(Sessions.ToArray());
+    public Task AllocateAsync(Guid id, ColabAccelerator accelerator, CancellationToken token)
+    {
+        Allocations++;
+        Sessions.Add(new(ColabNativeCli.Name(id), id.ToString("N"), accelerator.ToString()));
+        return Task.CompletedTask;
+    }
+    public Task<ColabDevice> ProbeAsync(Guid id, CancellationToken token) => Task.FromResult(new ColabDevice(ColabAccelerator.T4, 12000));
+    public Task StopAsync(Guid id, CancellationToken token)
+    {
+        Stops++;
+        Sessions.RemoveAll(s => s.Name == ColabNativeCli.Name(id));
+        return Task.CompletedTask;
+    }
+    public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token) => Task.CompletedTask;
+    public Task DownloadAsync(Guid id, string remotePath, string localPath, CancellationToken token) => Task.CompletedTask;
+    public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token) => Task.CompletedTask;
+    public Task RemoveRemoteAsync(Guid id, string remotePath, CancellationToken token) => Task.CompletedTask;
+}
+
+sealed class FakeSignInFlow(string email, string expectedCode, Action onDispose) : IColabSignInFlow
+{
+    public bool WaitingForCode { get; private set; }
+    public Task<ColabSignInStartResult> StartAsync(CancellationToken token)
+    {
+        WaitingForCode = true;
+        return Task.FromResult(new ColabSignInStartResult(AlreadySignedIn: false, WaitingForCode: true));
+    }
+    public Task<string> SubmitCodeAsync(string code, CancellationToken token)
+    {
+        WaitingForCode = false;
+        if (code != expectedCode) throw new ColabException(ColabFailure.SignInRequired);
+        return Task.FromResult(email);
+    }
+    public void ReopenBrowser() { }
+    public void Dispose() => onDispose();
+}

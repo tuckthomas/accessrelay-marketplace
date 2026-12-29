@@ -382,7 +382,10 @@ internal sealed class NbaAutopilotPlanner
         double sideRoom = 25 - Math.Abs(ahead.Across);
         if (sideRoom < 3 && x * ahead.Across > 0)
         {
-            double cap = Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
+            bool corner = choice.GoalKind == NbaThreePointGoal.Kind && choice.Target is { Out: <= 10 } target &&
+                Math.Abs(target.Across) >= 22;
+            double cap = corner ? Math.Clamp((sideRoom - 1.05) / 1.25, 0, 1)
+                : Math.Clamp((sideRoom - 1.5) / 1.5, 0, 1);
             x = choice.GoalKind == NbaThreePointGoal.Kind
                 ? Math.CopySign(Math.Min(Math.Abs(x), cap), x) : x * cap;
         }

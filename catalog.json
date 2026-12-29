@@ -130,11 +130,11 @@
       "name": "Autopilot",
       "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
       "author": "AccessRelay",
-      "version": "0.3.16",
+      "version": "0.3.17",
       "kind": "plugin",
       "license": "0BSD; shared pose model Apache-2.0",
-      "manifestPath": "packages/nba2k27-autopilot/0.3.16/pack.json",
-      "manifestSha256": "e8515f805e19e59d77638826271efaefec7c57c93660e418390a40bd534503e9",
+      "manifestPath": "packages/nba2k27-autopilot/0.3.17/pack.json",
+      "manifestSha256": "534c31c64b973158b74325ff52403027b4e2e35aa5131904c244b1fe5a4f60e4",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -190,6 +190,26 @@
       "gameId": "gta-vi-deadeye",
       "gameName": "Grand Theft Auto VI",
       "xboxTitleId": 2035456122
+    },
+    {
+      "id": "google-colab",
+      "name": "Google Colab ML Training",
+      "description": "Adds a Colab training page to Studio's sidebar for optional native-Windows GPU offloading of reviewed Autopilot ML and vision training jobs using your existing Google AI subscription units only.",
+      "author": "AccessRelay",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "license": "0BSD",
+      "manifestPath": "packages/google-colab/1.0.0/pack.json",
+      "manifestSha256": "8d523eab4e37ba5569c1c2ea2f97d9dc695662c75a1bd50ce7d69a7bd4c6e304",
+      "tags": [
+        "colab",
+        "ml",
+        "training",
+        "gpu",
+        "autopilot",
+        "vision"
+      ],
+      "nativeCode": true
     }
   ]
 }

@@ -1,10 +1,10 @@
-import { React, Card, Field, Input, Toggle, useState } from './host.js';
+import { React, Card, Field, Input, Slider, Toggle, useState } from './host.js';
 
 export const creationDefaults = {
   createSpace: true, useScreens: true, useDribbleMoves: true, allowCounters: true, allowStepbacks: true,
   allowHesitations: true, quickStop: true, shootWhenOpen: true, avoidContestedShots: true,
   varyShotLocations: true, minDistanceFt: 12, maxDistanceFt: 21, separationFt: 4.5,
-  maxMidRangeShotFt: 23.75, maxThreePointShotFt: 27.5,
+  maxMidRangeShotFt: 23.75, maxThreePointShotFt: 27.5, cornerThreePreference: 25,
   maxMoves: 3, predictionMs: 250, urgencySeconds: 5, aggressiveness: 70,
 };
 
@@ -40,6 +40,7 @@ const help: Record<keyof Settings, string> = {
   shootWhenOpen: 'Take a balanced opening outside the preferred range while respecting both maximum distances.',
   avoidContestedShots: 'Seek more separation before shooting. The final seconds of the shot clock allow an urgent attempt.',
   varyShotLocations: 'Vary the choice between similarly open spots across possessions.',
+  cornerThreePreference: 'At 0%, skip corner threes. Lower values favor the wings and top of the arc. At 100%, prefer an open corner when choosing a new spot. This controls positioning with or without the ball, not the percentage of shots taken.',
   minDistanceFt: 'Prefer mid-range shots at least this far from the basket. The key is always excluded.',
   maxDistanceFt: 'Prefer mid-range shots within this distance. The three-point line still limits the zone.',
   maxThreePointShotFt: 'Never attempt a three beyond this distance from the rim, even with the clock running down. Low limits can restrict shots to the corners.',
@@ -54,10 +55,25 @@ export function ShotCreation({ value, locked, save }: {
   value: Settings; locked: boolean; save: (next: Settings) => void;
 }) {
   const [draft, setDraft] = useState<{ field: string; text: string } | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const preference = drag ?? value.cornerThreePreference;
+  function commitPreference(next: number) {
+    setDrag(null);
+    if (!locked && next !== value.cornerThreePreference) save({ ...value, cornerThreePreference: next });
+  }
   return <Card title="Shot creation" description="Saved for the active controller profile. Maximum distances apply at release, including on a short clock. Preferred distances guide positioning.">
     <div className="stack">
       {switches.map(([key, label]) => <Toggle key={key} label={label} info={help[key]} disabled={locked}
         checked={value[key]} onChange={checked => save({ ...value, [key]: checked })} />)}
+      <Field label="Corner three preference" valueText={preference + '%'} info={help.cornerThreePreference}>
+        <Slider min={0} max={100} step={5} value={preference} disabled={locked}
+          aria-valuetext={preference === 0 ? 'Off' : preference + '%'}
+          onPointerDown={() => setDrag(value.cornerThreePreference)}
+          onChange={event => drag === null ? commitPreference(event.target.valueAsNumber) : setDrag(event.target.valueAsNumber)}
+          onPointerUp={event => commitPreference(event.currentTarget.valueAsNumber)}
+          onPointerCancel={() => setDrag(null)}
+          onBlur={() => { if (drag !== null) commitPreference(drag); }} />
+      </Field>
       {numeric.map(([key, label, min, max, step]) => <Field key={key} label={label} info={help[key]}>
         <Input type="number" min={min} max={max} step={step} disabled={locked}
           value={draft?.field === key ? draft.text : value[key]}
