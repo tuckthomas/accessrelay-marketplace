@@ -32,7 +32,7 @@ internal static class VerifiedTimingChecks
         FillTrajectoryChecks.Run();
         FillOcclusionChecks.Run();
         PoseGatherChecks.Run();
-        SeparateShotHistories();
+        SharedShotHistory();
         AdaptiveSessionChecks.Run();
         MeterShellChecks.Run();
         DeferredSweep();
@@ -223,7 +223,7 @@ internal static class VerifiedTimingChecks
             throw new Exception($"The line became the measured finish or its trajectory was lost: {finish}.");
     }
 
-    private static void SeparateShotHistories()
+    private static void SharedShotHistory()
     {
         var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export() };
         var evidence = new NbaMeterEvidence();
@@ -243,7 +243,7 @@ internal static class VerifiedTimingChecks
                 { TriggerSample = shot.TriggerSample };
             var opening = evidence.Timing.Begin(press, "key", moving);
             foreach (double ratio in new[] { .2, .01, minimal ? 0 : .3 }.Take(readings))
-                opening = evidence.Timing.ObserveGreen(opening, "key", ratio);
+                opening = evidence.Timing.ObserveGreen(opening, ratio);
             if (finish is not null)
                 evidence.Publish(new(1, id, shot.AnchorTimestamp, At(start + 526), finish, 0, 0, 18, 12));
             var banner = new ShotFeedbackAnalysis.ParsedBanner("rhythm", timing, "none", "RHYTHM", null, distance);
@@ -256,60 +256,71 @@ internal static class VerifiedTimingChecks
                     settings = settings with { PluginAssistance = combined };
             }
             var entry = System.Text.Json.JsonSerializer.SerializeToElement(decision.Describe(shared, decision.Message));
+            if (entry.GetProperty("effectiveCorrectionMs").GetDouble() != shot.CorrectionMs ||
+                entry.GetProperty("nextCorrectionMs").GetDouble() != shared ||
+                entry.TryGetProperty("minimalGreenTiming", out _) || entry.TryGetProperty("nextMovingCorrectionMs", out _))
+                throw new Exception("Live timing diverged from the mode correction.");
             if (readings < 3)
             {
                 if (entry.GetProperty("greenRatio").ValueKind != System.Text.Json.JsonValueKind.Null ||
-                    entry.GetProperty("feedbackEligible").GetBoolean() || decision.ProposedCorrectionMs.HasValue ||
-                    evidence.Timing.Confirmed(1, id))
-                    throw new Exception("An incomplete opening trained a timing group.");
+                    !entry.GetProperty("feedbackEligible").GetBoolean() || !evidence.Timing.Confirmed(1, id))
+                    throw new Exception("Incomplete color classification blocked an eligible timing grade.");
                 return "unknown";
             }
             if (entry.GetProperty("greenRatio").GetDouble() != (minimal ? .01 : .2) ||
                 entry.GetProperty("greenRatioSamples").GetArrayLength() != 3 ||
                 entry.GetProperty("movingAtPress").GetBoolean() != moving ||
-                entry.GetProperty("forecastGroup").GetString() != entry.GetProperty("timingGroup").GetString() ||
-                minimal && entry.GetProperty("movementOffsetMs").GetDouble() != 0)
-                throw new Exception("Feedback lost the opening color samples or applied two offsets.");
+                entry.GetProperty("forecastGroup").GetString() != entry.GetProperty("timingGroup").GetString())
+                throw new Exception("Feedback lost the opening color or shot label.");
             return entry.GetProperty("timingGroup").GetString()!;
         }
         if (Grade("excellent", finish: "top") != "stationary" || Grade("excellent", finish: "top") != "stationary")
             throw new Exception("Low stick drift was classified as movement.");
         var press = new VisionSignalContext(default(ControllerState), At(6000), 1, 3, At(6000), true)
             { TriggerSample = new(At(6000), 0, 0, 0, 24000) };
-        if (evidence.Backup(press, "key", At(6526), 0, out _) is not null ||
+        if (evidence.Backup(press, "key", At(6526), 0, out _) != At(6646) ||
             evidence.Backup(press with { TriggerSample = null }, "key", At(6526), 0, out _) != At(6646))
-            throw new Exception("A pull-up borrowed a stationary backup.");
+            throw new Exception("Identical measured rises gave different backups for moving and standing shots.");
         if (Grade("early", moving: true) != "moving" ||
-            Grade("late", "32'0", moving: true, minimal: true) != "minimalGreen" ||
-            evidence.Timing.MinimalGreenOffset(1, "key") != -2 ||
-            Grade("late", "41 ft", minimal: true) != "minimalGreen" || Grade("early", moving: true) != "moving" ||
-            shared != initial + 4 || evidence.Timing.MovingOffset(1, "key") != 0 || evidence.Timing.MovingOffset(2, "key") != 0 ||
-            evidence.Timing.MinimalGreenOffset(1, "key") != -3 || evidence.Timing.MinimalGreenOffset(2, "key") != -2)
-            throw new Exception("Minimal-green shots contaminated shared timing or moving shots failed to tune shared timing.");
+            Grade("late", "32'0", moving: true, minimal: true) != "minimalGreen" || shared != initial ||
+            Grade("late", "41 ft", minimal: true) != "minimalGreen" || shared >= initial)
+            throw new Exception("Moving and minimal-green results failed to share one confirmation count.");
+        double afterLate = shared;
+        if (evidence.Backup(press, "key", At(6526), 0, out _) != At(6646 + shared - initial))
+            throw new Exception("A previously verified backup missed the accepted mode correction.");
         Grade("early", minimal: true);
-        Grade("late", minimal: true);
+        Grade("late", moving: true);
         Grade("early", minimal: true);
-        if (evidence.Timing.MinimalGreenOffset(1, "key") != -3)
-            throw new Exception("Alternating results moved minimal-green timing.");
-        Grade("early", minimal: true);
-        if (evidence.Timing.MinimalGreenOffset(1, "key") != -2.5 || Grade("excellent", "38 ft", finish: "top") != "stationary")
-            throw new Exception("Alternating grades did not halve the return step or distance changed the opening selection.");
+        if (shared != afterLate) throw new Exception("Alternating results moved the shared correction.");
+        Grade("early");
+        if (shared <= afterLate || Grade("excellent", "38 ft", finish: "top") != "stationary")
+            throw new Exception("A standing result failed to confirm a minimal-green grade.");
         double beforeBadPair = shared;
         Grade("late", moving: true, finish: "short");
         Grade("late", moving: true);
         if (shared != beforeBadPair) throw new Exception("A contradictory grade counted toward a pair.");
         for (int i = 0; i < 12; i++) Grade("early");
-        if (shared <= beforeBadPair ||
-            evidence.Timing.MinimalGreenOffset(1, "key") != -2.5)
-            throw new Exception($"Stationary timing drifted or dropped the bounded minimal-green trim (shared={shared}, before={beforeBadPair}, minOffset={evidence.Timing.MinimalGreenOffset(1, "key")}).");
+        if (shared <= beforeBadPair)
+            throw new Exception("Standing results failed to update shared timing.");
         for (int count = 0; count < 3; count++) Grade("early", readings: count);
-        double trimBefore = evidence.Timing.MinimalGreenOffset(1, "key");
-        // Bounded trim must clamp strictly within ±6 ms around shared timing.
+        double beforeLate = shared;
         for (int i = 1; i <= 20; i++)
             Grade("late", minimal: true, moving: i % 2 == 0);
-        double trimAfter = evidence.Timing.MinimalGreenOffset(1, "key");
-        if (trimAfter < -NbaShotTiming.MaxGroupTrimMs || trimAfter > trimBefore)
-            throw new Exception($"Minimal-green trim escaped ±{NbaShotTiming.MaxGroupTrimMs} ms bound: {trimAfter}.");
+        if (shared >= beforeLate - 6) throw new Exception("Minimal-green timing retained a separate adjustment limit.");
+
+        var anchor = new VisionActionReceipt(1, 1, 1, At(600), At(646), At(702), 54, .85, "key", "run")
+            { TriggerSample = new(At(0), 0, 0, 0, 0), EligibleForFeedback = true };
+        evidence.Remember(anchor, new(1, 1, anchor.AnchorTimestamp, At(526), "top", 0, 0, 18, 12, At(426)));
+        var slow = evidence.Backup(press, "key", At(6526), At(6406), out var aligned);
+        var fast = evidence.Backup(press, "key", At(6526), At(6446), out _);
+        if (!aligned || slow is null || fast is null || slow <= At(6646) || fast >= At(6646) ||
+            slow + fast != 2 * At(6646) || evidence.Backup(press, "other", At(6526), At(6446), out _) is not null)
+            throw new Exception("The verified fallback failed to follow fill speed or leaked to another mode.");
+        evidence.CorrectionAccepted(anchor, 8);
+        evidence.CorrectionAccepted(anchor, 8);
+        if (evidence.Backup(press, "key", At(6526), At(6406), out _) != slow + At(8) - At(0) ||
+            evidence.Backup(press, "key", 0, 0, out _) != At(6654))
+            throw new Exception("A mode change was scaled with the rise, duplicated or lost on a capture gap.");
     }
 
     private static void DeferredSweep()
@@ -364,7 +375,11 @@ internal static class VerifiedTimingChecks
         using var predictor = new NbaMeterPredictor(profile, config, VisionSettings.Default with { TempoCorrectionMs = 6 }, detector);
         var prior = new VisionActionReceipt(1, 1, 1, At(-902), At(-856), At(-799), 54, .85, predictor.Action.ConfigurationKey)
             { EligibleForFeedback = true, TriggerSample = new(At(-1500), 0, 0, 0, 0) };
-        profile.MeterEvidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(-976), "top", 0, 0, 18, 12, At(-1050)));
+        // Keep the 15%-to-30% travel identical so this case isolates gather delay.
+        long first = At(580) + (long)Math.Round((At(596) - At(580)) * (.15 - .133) / (.16 - .133));
+        long priorFirst = At(-976) - (At(672) - first);
+        profile.MeterEvidence.Remember(prior, new(1, 1, prior.AnchorTimestamp, At(-976), "top", 0, 0, 18, 12, priorFirst),
+            config.TargetProgress);
         var context = new VisionSignalContext(default(ControllerState), At(0), 1, 2, At(0), true);
         byte[] pixels = new byte[40000];
         VisionSignalObservation Frame(int ms, double fill, long anchor = 0, long token = 2)
@@ -392,7 +407,8 @@ internal static class VerifiedTimingChecks
             throw new Exception("A real gap lost the previous verified press time or carried another shot's rise.");
         Frame(563, .11);
         Frame(583, .19);
-        if (predictor.OnCaptureGap(context) != At(767)) throw new Exception("A gap ignored the early part of a delayed rise.");
+        if (predictor.OnCaptureGap(context) != At(573) + prior.AnchorTimestamp - priorFirst)
+            throw new Exception("A gap ignored the early part of a delayed rise.");
         if (predictor.OnCaptureGap(context with { SessionGeneration = 2 }) is not null)
             throw new Exception("A timing backup crossed a session boundary.");
     }
@@ -402,7 +418,7 @@ internal static class VerifiedTimingChecks
         var settings = VisionSettings.Default with { PluginAssistance = new NbaMeterSettings().Export(), MaximumLatenessMs = 5 };
         var evidence = new NbaMeterEvidence();
         var session = new NbaFeedbackSession(settings, evidence);
-        double Adjustment() => evidence.Adjustment(moving: false, minimalGreen);
+        double Adjustment() => evidence.BackupAdjustmentMs;
         // Stream delay of the graded backups; their reference was measured 30 ms above the usual level when it is set.
         double delay = 0;
         VisionSignalContext Open(int id, int start)
@@ -410,7 +426,7 @@ internal static class VerifiedTimingChecks
             var press = new VisionSignalContext(default(ControllerState), At(start), 1, id, At(start), true);
             var opening = evidence.Timing.Begin(press, "key", moving: false);
             for (int frame = 0; frame < 3; frame++)
-                opening = evidence.Timing.ObserveGreen(opening, "key", minimalGreen ? 0 : .3);
+                opening = evidence.Timing.ObserveGreen(opening, minimalGreen ? 0 : .3);
             if (opening.MinimalGreen != minimalGreen) throw new Exception("Wrong backup timing group.");
             return press;
         }
@@ -457,7 +473,9 @@ internal static class VerifiedTimingChecks
                     throw new Exception($"Missing backup explanation in notification or review: {notice} / {review?.Message}.");
             }
             if (decision.ProposedCorrectionMs.HasValue) throw new Exception("Backup feedback changed live timing.");
-            if (evidence.Adjustment(false, !minimalGreen) != 0) throw new Exception("Backup timing crossed groups.");
+            var diagnostic = System.Text.Json.JsonSerializer.SerializeToElement(decision.Describe(0, decision.Message));
+            if (diagnostic.GetProperty("backupAdjustmentMs").GetDouble() != Adjustment())
+                throw new Exception("Diagnostic and active backup adjustments differ.");
         }
         Grade(2, "short", "early");
         Grade(2, "short", "early");

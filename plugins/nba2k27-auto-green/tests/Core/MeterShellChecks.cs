@@ -74,7 +74,7 @@ internal static class MeterShellChecks
         OpeningColor();
         TipRatio();
         Curves();
-        Console.WriteLine("SUCCESS Physical rim, fixed scale, fill, camera movement, marker motion and isolated shot groups.");
+        Console.WriteLine("SUCCESS Physical rim, fixed scale, fill, camera movement, marker motion and shared forecast measurements.");
     }
 
     private static void GrayStripClutter()
@@ -220,19 +220,19 @@ internal static class MeterShellChecks
         var timing = new NbaShotTiming();
         var context = new VisionSignalContext(default(ControllerState), 1, 5, 1, 1, true);
         var shot = timing.Begin(context, "key", false);
-        shot = timing.ObserveGreen(shot, "key", double.NaN);
-        shot = timing.ObserveGreen(shot, "key", .01);
-        shot = timing.ObserveGreen(shot, "key", .4);
-        if (shot.Ratios.Length != 2 || shot.GreenRatio.HasValue || shot.Offset != 0 ||
+        shot = timing.ObserveGreen(shot, double.NaN);
+        shot = timing.ObserveGreen(shot, .01);
+        shot = timing.ObserveGreen(shot, .4);
+        if (shot.Ratios.Length != 2 || shot.GreenRatio.HasValue ||
             shot.GreenEvidence != NbaShotTiming.GreenEvidence.Unknown)
             throw new Exception("Opening classified without three usable readings.");
-        shot = timing.ObserveGreen(shot, "key", 0);
-        if (!shot.MinimalGreen || shot.Offset != -2 || shot.GreenRatio != .01 ||
-            timing.ObserveGreen(shot, "key", .8) != shot)
-            throw new Exception("The first shot missed the minimal-green seed or changed groups.");
+        shot = timing.ObserveGreen(shot, 0);
+        if (!shot.MinimalGreen || shot.GreenRatio != .01 ||
+            timing.ObserveGreen(shot, .8) != shot)
+            throw new Exception("The green measurement changed after the third reading.");
         var next = timing.Begin(context with { ShotToken = 2 }, "key", false);
-        foreach (double color in new[] { .1, 0, .2, 0, 0 }) next = timing.ObserveGreen(next, "key", color);
-        if (next.MinimalGreen || !next.VisibleGreen || next.GreenRatio != .1 || next.Offset != 0 ||
+        foreach (double color in new[] { .1, 0, .2, 0, 0 }) next = timing.ObserveGreen(next, color);
+        if (next.MinimalGreen || !next.VisibleGreen || next.GreenRatio != .1 ||
             timing.Find(5, 1) != shot || timing.Find(6, 1) != null)
             throw new Exception("A prior shot, late contest or stale generation changed the meter group.");
 
@@ -241,7 +241,7 @@ internal static class MeterShellChecks
         {
             var opening = timing.Begin(context with { ShotToken = ++token }, "key", moving, scoreboard: true);
             foreach (double sample in ratios)
-                opening = timing.ObserveGreen(opening, "key", sample, .2, width, height);
+                opening = timing.ObserveGreen(opening, sample, .2, width, height);
             return opening;
         }
         // Theater opening with a one-pixel variation either side of its median.
@@ -250,26 +250,24 @@ internal static class MeterShellChecks
             var borderline = Match(false, W, H, 17d / 484, matches / 484d, 6d / 483);
             if (borderline.GreenEvidence != NbaShotTiming.GreenEvidence.Ambiguous ||
                 borderline.GreenRatio != matches / 484d || borderline.MinimalGreen || borderline.VisibleGreen ||
-                borderline.Offset != 0 || timing.ObserveGreen(borderline, "key", 0) != borderline)
-                throw new Exception("One uncertain color pixel selected a new timing group.");
+                timing.ObserveGreen(borderline, 0) != borderline)
+                throw new Exception("One uncertain color pixel changed the window label.");
         }
         var movingBorderline = Match(true, 1920, 1080, 8d / 272, 9d / 272, 3d / 272);
         if (movingBorderline.GreenEvidence != NbaShotTiming.GreenEvidence.Ambiguous ||
-            movingBorderline.Lane is not null || Match(true, W, H, 0, 0, 0).Lane is not null ||
-            Match(false, W, H, 0, .01, .2).Lane != NbaShotTiming.MatchMinimal)
-            throw new Exception("Green classification lost capture scale or unified competitive movement routing.");
+            movingBorderline.MinimalGreen || Match(true, W, H, 0, 0, 0).MinimalGreen ||
+            !Match(false, W, H, 0, .01, .2).MinimalGreen)
+            throw new Exception("Green detection lost its capture scale or movement classification.");
     }
 
     private static void Curves()
     {
         var timing = new NbaShotTiming();
         var standing = new NbaMeterSweepTiming(.75);
-        var minimal = new NbaMeterSweepTiming(.75);
         standing.StartShot(timing, new(default(ControllerState), 1, 1, 1, 1, true), true);
         for (int i = 0; i < 16; i++)
         {
-            if (i == 3) minimal.AdoptOpening(standing);
-            (i < 3 ? standing : minimal).Observe(new NbaMeterDetector.Measurement(default, .04 + .05 * i, .95, 175, 50, 50)
+            standing.Observe(new NbaMeterDetector.Measurement(default, .04 + .05 * i, .95, 175, 50, 50)
             {
                 MeasuredFill = true, InferredCap = i is > 3 and < 10,
                 Geometry = new(50, 50, 221, 21, .85, 212 - 8 * i, 70)
@@ -277,26 +275,27 @@ internal static class MeterShellChecks
         }
         timing.Confirm(new(1, 1, 1, 1, 2, 3, 54, .85, "key"));
         standing.Resolve(timing);
-        minimal.Resolve(timing);
-        if (standing.CompletedSweeps != 0 || minimal.CompletedSweeps != 1)
-            throw new Exception("A change in cap visibility lost or misclassified the sweep.");
+        if (standing.CompletedSweeps != 1)
+            throw new Exception("Changing cap visibility interrupted the current sweep.");
         var directory = Directory.CreateTempSubdirectory("nba-shell-");
         var store = new NbaMeterTimingStore(directory.FullName, Guid.NewGuid(), "shell");
         try
         {
-            store.Save(2560, 1440, [], moving: [NbaMeterSweep.FromLegacy([0, 20, 40, 70, 100, 120])], minimalGreen: minimal.Snapshot());
-            var ordinary = store.Load(2560, 1440, out _, out var moving, out var narrow);
-            if (ordinary.Length != 0 || moving.Length != 1 || narrow.Length != 1 || moving[0].Times[^1] == narrow[0].Times[^1])
-                throw new Exception("Per-group timing curves were mixed on disk.");
+            var moving = new[] { NbaMeterSweep.FromLegacy([0, 20, 40, 70, 100, 120]) };
+            var narrow = standing.Snapshot();
+            store.Save(2560, 1440, narrow);
+            var ordinary = store.Load(2560, 1440);
+            if (ordinary.Length != 1 || !ordinary[0].Times.SequenceEqual(narrow[0].Times))
+                throw new Exception("The current sweep did not round-trip.");
             var file = Directory.EnumerateFiles(directory.FullName, "*.json", SearchOption.AllDirectories).Single();
             File.WriteAllBytes(file, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
             {
                 version = 4, contextKey = "shell", width = 2560, height = 1440,
                 references = moving, moving, deep = narrow, rails = new NbaMeterRails(175, 17)
             }, NbaMeterSettings.Json));
-            ordinary = store.Load(2560, 1440, out var rails, out moving, out narrow);
-            if (ordinary.Length != 1 || moving.Length != 1 || narrow.Length != 0 || rails?.HeightPx != 175)
-                throw new Exception("Legacy timing lost usable curves or seeded minimal green with distance data.");
+            ordinary = store.Load(2560, 1440, out var rails);
+            if (ordinary.Length != 1 || !ordinary[0].Times.SequenceEqual(moving[0].Times) || rails?.HeightPx != 175)
+                throw new Exception("Saved timing lost its shared curves or rails.");
         }
         finally { directory.Delete(true); }
     }

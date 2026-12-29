@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using System.Diagnostics;
 using AccessRelayStudio.Core;
 
@@ -25,7 +26,7 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
 
     public VisionMovementDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
     {
-        int? magazine = new Magazine(frame, scene.SourceWidth, scene.SourceHeight, stride).Read();
+        int? magazine = new AimHud(frame, scene.SourceWidth, scene.SourceHeight, stride).ReadMagazine();
         return Track(scene.Sample.People, scene.Sample.CaptureTicks, (double)scene.SourceWidth / scene.SourceHeight,
             magazine, scene.LastRightTriggerPulse, scene.HorizontalFlicks);
     }
@@ -37,15 +38,7 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
         foreach (var pose in poses)
         {
             if (LegPose.Locate(pose) is not { } leg) continue;
-            int duplicate = -1;
-            for (int i = 0; i < _visible.Count; i++)
-            {
-                var old = _visible[i];
-                if (LegPose.Distance(old.X - leg.X, old.Y - leg.Y, aspect) < .012)
-                { duplicate = i; break; }
-            }
-            if (duplicate < 0) _visible.Add(leg);
-            else if (_visible[duplicate].Quality < leg.Quality) _visible[duplicate] = leg;
+            Targeting.AddDistinct(_visible, leg, aspect);
         }
 
         // Match the closest pair first, independent of model output order.
@@ -64,7 +57,7 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
                     var leg = _visible[i];
                     double ratio = leg.Height / old.Height;
                     if (ratio is < .55 or > 1.8) continue;
-                    double distance = LegPose.Distance(leg.X - old.X, leg.Y - old.Y, aspect);
+                    double distance = Targeting.Distance(leg.X - old.X, leg.Y - old.Y, aspect);
                     if (distance > .022 + Math.Min(.045, Ms(now, person.Seen) * .00055)) continue;
                     double cost = distance + Math.Abs(Math.Log(ratio)) * .035;
                     if (cost >= best) continue;
@@ -153,7 +146,7 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
             foreach (var candidate in _available)
             {
                 var p = candidate.Pose.Aim;
-                double d = LegPose.Distance(p.X - .5, p.Y - .5, aspect);
+                double d = Targeting.Distance(p.X - .5, p.Y - .5, aspect);
                 if (d > best) continue;
                 best = d;
                 _target = candidate;
@@ -166,17 +159,13 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
         if (flicks != 0 && !_waiting && _available.Count > 1)
         {
             int n = _available.Count;
-            _target = _available[(_available.IndexOf(_target) + flicks % n + n) % n];
+            _target = _available[Targeting.Cycle(_available.IndexOf(_target), flicks, n)];
             _aligned = 0;
         }
 
         var leg = _target.Pose;
-        double dx = leg.Aim.X - .5, dy = (.5 - leg.Aim.Y) / aspect;
-        double error = Math.Sqrt(dx * dx + dy * dy);
         double tolerance = Math.Clamp(leg.Height / aspect * .045, .0025, .009);
-        bool centered = error <= tolerance;
-        double speed = centered ? 0 : Math.Min(.85, .125 + settings.Strength / 100d * Math.Min(1, error * 6));
-        double scale = speed / Math.Max(.0001, error);
+        var (dx, dy, centered) = Targeting.Steer(leg.Aim, aspect, settings.Strength, tolerance, .125, .85);
         if (!centered || _waiting || _stable < 2) _aligned = 0;
         else if (_aligned == 0) _aligned = now;
         int request = 0;
@@ -188,6 +177,6 @@ internal sealed class LegTracker(LegSettings settings) : IVisionMovementTracker
         }
         string status = _waiting ? "Checking ammunition" : centered ? "On target" : "Aiming";
         return new($"{status} · Target {_target.Id} · {_target.Shots}/{settings.ShotsPerTarget} rounds · {_completed} complete",
-            dx * scale, dy * scale, Tracked: true) { Target = leg.Aim, RightTriggerPulse = request };
+            dx, dy, Tracked: true) { Target = leg.Aim, RightTriggerPulse = request };
     }
 }

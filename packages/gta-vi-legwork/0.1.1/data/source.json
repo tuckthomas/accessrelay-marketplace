@@ -1,0 +1,23 @@
+{
+  "plugin": "plugins/gta-vi-legwork",
+  "contractVersion": 32,
+  "sources": {
+    "plugins/gta-vi-legwork/accessrelay.gta-vi-legwork.csproj": "dff4a5eafbc717b315d76dc022aea84cdbb14013ca79df2adea2131c350553e2",
+    "plugins/gta-vi-legwork/build-ui.mjs": "ab95c547903f3b2b5f9d2ba21b71d3c639ca3be48d4267813754737ef501352f",
+    "plugins/gta-vi-legwork/package.json": "a89cdba53c7ee8f95f45c380d504c6481f94e904285f44c727379c2031006a88",
+    "plugins/gta-vi-legwork/src/GtaViLegworkFactory.cs": "53285e490cdcd37ae5aff9c34f21bdc6fc7c174b27f5a051751ec06b3271f642",
+    "plugins/gta-vi-legwork/src/GtaViLegworkPlugin.cs": "81e45a79f693ddadc1549667101b5d264b3cfb201f90011d520bba0061b31571",
+    "plugins/gta-vi-legwork/src/GtaViLegworkSettings.cs": "87c94aa5eacb0aa77d3af3839538d9b757b86cfd49f976230ab545cfaa453f49",
+    "plugins/gta-vi-legwork/src/LegPose.cs": "187505b513a6e5cca4387906b16792fb24924dde25dac50682d9c19c7212afc1",
+    "plugins/gta-vi-legwork/src/LegTracker.cs": "8ce1f506f5d40e52981581a068d48851340a3e75a94fa5b3dba1d1c304070362",
+    "plugins/gta-vi-legwork/ui/host.ts": "f485539558949bfc2766c8b88f7fc5b20655f5925f7a4961a1a083ea6f4b211b",
+    "plugins/gta-vi-legwork/ui/index.ts": "613a5dd516b8051604a36a58b09115738787a310dffbcdfc49da165a89e23888",
+    "plugins/gta-vi-legwork/ui/pluginStyles.ts": "9735466c1ea67592b68321a2fe1189604bbd75bf9d584af24b914a2ca2b61e0e",
+    "plugins/gta-vi-legwork/ui/VisionWorkspace.tsx": "1f1d66366484821136f9d381851f82cbc4736969602b73f6044a5ba11c710e92",
+    "shared/gta-vi/AimHud.cs": "a2c83c8a175300ca0e36d0c3b0af7779b1c91215b2b110edbb2d7a876bc5ff57",
+    "shared/gta-vi/AimPlugin.cs": "79078b6119e27fd159f32f2e85a4b3a346db9ade87cc20fb504d8a7f17a1c171",
+    "shared/gta-vi/Check-Plugin.py": "dc1ad4d891da3badfc5bce8c43fb23c478833c6dc4afc044c6ab8e2a1eae6db6",
+    "shared/gta-vi/Magazine.cs": "05884f80c472ed11c1008209bacae9350cc92148b8b3cd32f6234964b9422920",
+    "shared/gta-vi/Targeting.cs": "3c5c475736ff99b904d61aa23a1aa786bc99131bb2e7b4a5dcd8871eb720312b"
+  }
+}

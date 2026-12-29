@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "gta-vi-legwork",
+  "version": "0.1.1",
+  "name": "Legwork",
+  "description": "Hold LT to aim at visible legs, fire the selected number of rounds and move to the next person.",
+  "license": "0BSD; shared pose model Apache-2.0",
+  "gameId": "gta-vi-legwork",
+  "gameName": "Grand Theft Auto VI",
+  "xboxTitleId": 2035456122,
+  "trainingAdapter": "none",
+  "visionAdapter": "temporal-release-v1",
+  "runtime": {
+    "assembly": "runtime/accessrelay.gta-vi-legwork.dll",
+    "factory": "AccessRelay.GtaViLegwork.GtaViLegworkFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 32
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.gta-vi-legwork.dll",
+      "kind": "runtime",
+      "bytes": 26624,
+      "sha256": "a87928d9006781fea794675ec620a0227011155dd0085f6ed5b3f3a3f888c4db"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1700,
+      "sha256": "3b74a893eed0e08d8f04013406573e18880386c6dcebd6c327df21766734e626"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 214,
+      "sha256": "c8acf228c403aac650f07862e7fa4daa61081830c92f2a0785cb526c99d718f6"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 249,
+      "sha256": "9735466c1ea67592b68321a2fe1189604bbd75bf9d584af24b914a2ca2b61e0e"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 5099,
+      "sha256": "be5948edc50a1323571dccdef0b46c44f7f4f77e8dc528d1efe7e0c9eb1fd8ff"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 1143,
+      "sha256": "dc1ad4d891da3badfc5bce8c43fb23c478833c6dc4afc044c6ab8e2a1eae6db6"
+    },
+    {
+      "path": "data/xbox-title-ids.json",
+      "kind": "data",
+      "bytes": 3,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24",
+      "shared": true
+    },
+    {
+      "path": "data/pose-APACHE-2.0.txt",
+      "kind": "data",
+      "bytes": 11400,
+      "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9"
+    },
+    {
+      "path": "data/pose-NOTICE.txt",
+      "kind": "data",
+      "bytes": 593,
+      "sha256": "1f2ec00a98c88dbab36120410eca162374ff80cf4db94c8c17895018216a3be5"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 2009,
+      "sha256": "69e9a49b750ba026857b66a30972f2909a479c64a0d6ced5bfa24f3741b485d1"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -18,13 +18,6 @@ For the add-on handoff check, supply the same fixture and a trusted test script 
 ./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases models,addon -GamePacks "$release/InstalledPacks" -GameAddonTest $addonTest
 ```
 
-For the controller trainer, prepare a new isolated root and start the verification desktop using that root. Connect the test script to its loopback WebView2 debugging endpoint.
-
-```powershell
-dotnet run --project src/AccessRelayStudio/Verification -c Release -- --controller-trainer-fixture $fixture $package
-node "$test/Verify-ControllerTrainer.cjs" --endpoint $endpoint --data-root $fixture
-```
-
-The add-on checks verify version selection, profile editing, live capture, recovery and neutral output. The controller checks verify independent shot recordings, feedback and manual changes, baseline protection, assignment conflicts and custom Lua edit protection.
+The add-on checks verify version selection, profile editing, live capture, recovery and neutral output.
 
 The optional `probe_xinput_stroke.py` utility measures the add-on’s practice gesture on a virtual controller. Its `--validate-gesture` path only checks the recorded file. Read its usage and disconnect Remote Play before any output test. This utility ships with the test sources and is never part of a Studio install or automatic check.

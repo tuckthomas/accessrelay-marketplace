@@ -37,7 +37,7 @@ internal sealed class NbaMeterSweepTiming(double target)
     private bool _baselineSeeded;
     // Four measured post fades resampled at physical 15%, 24%, 34.5%, 48%,
     // 60% and 75% fill. The final 5% extends the last observed interval
-    // in power-curve time. New sweeps replace these provisional references.
+    // in power-curve time. These classify observed motion for diagnostics only.
     private static readonly Queue<NbaMeterSweep> PostFadeReferences = new(new[]
     {
         NbaMeterSweep.FromLegacy([0, 88.5, 166.7, 249.2, 316.3, 389.2]),
@@ -46,7 +46,6 @@ internal sealed class NbaMeterSweepTiming(double target)
         NbaMeterSweep.FromLegacy([0, 86.9, 165.2, 249.3, 314.7, 391.0])
     });
     internal const double PostFadeTarget = .75;
-    private bool _postFade;
     private const double MinPace = .92, MaxPace = 1.08;
     // Measure well past that range, so a shot outside it is recognized
     // instead of being fitted to the nearest permitted pace.
@@ -80,13 +79,6 @@ internal sealed class NbaMeterSweepTiming(double target)
             return false;
         }
     }
-    internal void SeedFrom(NbaMeterSweepTiming source)
-    {
-        var seed = source._completed.Count >= 2 ? source._completed : source._baseline;
-        if (_baseline.Count > 0 || seed.Count < 2) return;
-        foreach (var curve in seed) _baseline.Enqueue(curve);
-        _baselineSeeded = true;
-    }
     internal void SeedBaseline(IEnumerable<NbaMeterSweep> sweeps)
     {
         if (_baseline.Count > 0 || _completed.Count >= 2) return;
@@ -96,7 +88,6 @@ internal sealed class NbaMeterSweepTiming(double target)
     private Queue<NbaMeterSweep> References =>
         _gray && _graySweeps.Count >= 2 ? _graySweeps :
         _completed.Count < 2 && _baseline.Count >= 2 ? _baseline :
-        _postFade && _completed.Count < 2 ? PostFadeReferences :
         _gray && _completed.Count < 2 ? _graySweeps : _completed;
     private (long Generation, long Token)? _awaitGrade;
     private readonly record struct UngradedSweep(long Generation, long Token, NbaMeterSweep Sweep, bool Gray);
@@ -145,39 +136,6 @@ internal sealed class NbaMeterSweepTiming(double target)
         _baseline.Enqueue(pending.Sweep);
     }
 
-    // Selection can happen after a confirmed gray opening or the first
-    // landmark. Retain all of this rise without sharing either group's cache.
-    internal void AdoptOpening(NbaMeterSweepTiming source)
-    {
-        _awaitGrade = source._awaitGrade;
-        _previous = source._previous;
-        _crossingCount = source._crossingCount;
-        _nextLevel = source._nextLevel;
-        _sampleCount = source._sampleCount;
-        _readingCount = source._readingCount;
-        _finished = source._finished;
-        _canLearn = source._canLearn;
-        _useOpeningCrossing = source._useOpeningCrossing;
-        _gray = source._gray;
-        _highTime = source._highTime;
-        _highProgress = source._highProgress;
-        _lastTime = source._lastTime;
-        _openingHeight = source._openingHeight;
-        source._levels.CopyTo(_levels, 0);
-        source._crossings.CopyTo(_crossings, 0);
-        source._samples.CopyTo(_samples, 0);
-    }
-
-    internal NbaMeterForecast.Estimate? AdoptPostFade(NbaMeterSweepTiming opening,
-        NbaMeterDetector.Measurement meter, double time)
-    {
-        // The current reading is already included. Re-evaluate that sample
-        // with the new references without advancing the detector twice.
-        AdoptOpening(opening);
-        _postFade = true;
-        return Estimate(meter, time);
-    }
-
     private void Add(NbaMeterSweep sweep, bool gray)
     {
         var completed = gray ? _graySweeps : _completed;
@@ -207,7 +165,6 @@ internal sealed class NbaMeterSweepTiming(double target)
         _completed.Clear();
         _baseline.Clear();
         _baselineSeeded = false;
-        _postFade = false;
         _graySweeps.Clear();
         HasNewSweeps = false;
     }

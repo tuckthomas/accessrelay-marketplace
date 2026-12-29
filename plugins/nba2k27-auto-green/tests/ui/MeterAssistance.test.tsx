@@ -123,7 +123,7 @@ describe('live meter assistance', () => {
 
   it('saves tuning separately during a live recording and leaves assistance and feedback on', async () => {
     const command = vi.fn().mockResolvedValue(null);
-    const state = fixture({ supportsFeedbackTuning: true, assistance: { key: 'current-setup', minimalGreenSeedMs: -2 } });
+    const state = fixture({ supportsFeedbackTuning: true, assistance: { key: 'current-setup' } });
     const status = { ...state.status, session: { running: true, modelReady: true }, output: { armed: true, sessionGeneration: 3 },
       diagnosticRecording: { isRecording: true }, ocrEffectiveTimingMs: 12.625 };
     const view = renderMeter(<Workspace mode="live" state={state} status={status} command={command} />);
@@ -138,7 +138,7 @@ describe('live meter assistance', () => {
       message: 'Early. Auto-tuning is off.', autoTuneEnabled: false } }} command={command} />);
     expect(screen.getByText('Early. Auto-tuning is off.')).toBeTruthy();
     expect(screen.getByText('12.625')).toBeTruthy();
-    expect(screen.getByText('-3.375')).toBeTruthy();
+    expect(screen.queryByText('-3.375')).toBeNull();
     expect(assistanceToggle().checked).toBe(true);
     fireEvent.click(tuningToggle());
     await waitFor(() => expect(tuningToggle().checked).toBe(true));
@@ -279,7 +279,7 @@ describe('live meter assistance', () => {
     const toggle = (name: string) => card.getByRole('checkbox', { name }) as HTMLInputElement;
     const pose = toggle('Pose detection');
     const search = toggle('Use pose to find the meter');
-    const grouping = toggle('Use pose for shot timing');
+    const grouping = toggle('Identify shot type from pose');
     expect([pose.checked, search.checked, grouping.checked]).toEqual([true, true, true]);
     fireEvent.click(grouping);
     fireEvent.click(pose);
@@ -320,7 +320,7 @@ describe('live meter assistance', () => {
     expect(pose.checked).toBe(false);
     fireEvent.click(pose);
     expect((card.getByRole('checkbox', { name: 'Use pose to find the meter' }) as HTMLInputElement).checked).toBe(false);
-    expect((card.getByRole('checkbox', { name: 'Use pose for shot timing' }) as HTMLInputElement).checked).toBe(true);
+    expect((card.getByRole('checkbox', { name: 'Identify shot type from pose' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(card.getByRole('button', { name: 'Discard changes' }));
     expect(pose.checked).toBe(false);
     fireEvent.click(pose);
@@ -1039,85 +1039,80 @@ describe('live meter assistance', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('preserves eighth-millisecond normal corrections in the timing tile and visible and spoken release point', () => {
+  it('preserves eighth-millisecond mode corrections in the timing tile and visible and spoken release point', () => {
     const state = fixture();
-    Object.assign(state.assistance, { minimalGreenSeedMs: -2, stickTrajectory: {
+    Object.assign(state.assistance, { stickTrajectory: {
       durationMs: 54, fullUpHoldMs: 48, anchorFraction: .85, anchorTimeFraction: .85, smooth: false, automaticDown: true,
     } });
     const status = { ...state.status, session: { running: true, modelReady: true }, ocrEffectiveTimingMs: 12.125 };
     renderMeter(<Workspace mode="live" state={state} status={status} command={vi.fn()} />);
-    expect(screen.getByText('Normal timing').closest('.ui-metric-tile')!.textContent).toContain('12.125 ms');
+    expect(screen.getByText('Mode timing').closest('.ui-metric-tile')!.textContent).toContain('12.125 ms');
     go('Diagnostics');
     expect(screen.getByText('Release point 12.125 ms')).toBeTruthy();
     expect(screen.getByRole('img', { name: /release point is 12\.125 ms/ })).toBeTruthy();
   });
 
-  it('keeps both corrections and pending counts visible during the next press and shows only actual changes in this session', () => {
+  it('shares one correction and pending count across shot types and filters history to the active session', () => {
     const state = fixture(), command = vi.fn();
-    Object.assign(state.assistance, { minimalGreenSeedMs: -2 });
     const active = { ...state.status, session: { running: true, modelReady: true },
       output: { sessionGeneration: 7, armed: true, shotToken: 14 }, ocrEffectiveTimingMs: -1.5 };
     const view = renderMeter(<Workspace mode="live" state={state} status={active} command={command} />);
     const tile = (label: string) => screen.getByText(label).closest('.ui-metric-tile')!.textContent!;
-    expect(tile('Normal timing')).toContain('-1.5 ms');
-    expect(tile('Minimal-green timing')).toContain('-3.5 ms');
+    expect(tile('Mode timing')).toContain('-1.5 ms');
+    expect(screen.queryByText('Minimal-green timing')).toBeNull();
     const change = { receiptId: 11, shotToken: 11, runId: 'run', profileId: 'shot-profile', sessionGeneration: 7,
       configurationKey: 'current-setup', timingGroup: 'stationary', effectiveTiming: 'early', adjustedTiming: true,
       effectiveCorrectionMs: -3.5, nextCorrectionMs: -1.5 };
     const deep = { ...change, receiptId: 12, shotToken: 12, timingGroup: 'minimalGreen', effectiveTiming: 'late',
-      effectiveCorrectionMs: -4.5, nextMinimalGreenCorrectionMs: -6.5 };
+      effectiveCorrectionMs: -1.5, nextCorrectionMs: -6.5 };
     const pending = { pendingCount: 1, requiredCount: 2 };
     const latest = { ...change, receiptId: 13, shotToken: 13, adjustedTiming: false, message: 'Previous timing held.',
-      normalTiming: { ...pending, correctionMs: -1.5, pendingDirection: 'early' },
-      minimalGreenTiming: { ...pending, correctionMs: -6.5, pendingDirection: 'late' } };
-    const status = { ...active, ocrFeedback: latest, ocrHistory: [
+      normalTiming: { ...pending, correctionMs: -6.5, pendingDirection: 'early' } };
+    const status = { ...active, ocrEffectiveTimingMs: -6.5, ocrFeedback: latest, ocrHistory: [
       { ...deep, sessionGeneration: 6 }, { ...deep, profileId: 'other' }, { ...deep, runId: 'other' },
-      { ...deep, configurationKey: 'other' }, { ...deep, timingGroup: 'moving' }, change, deep, latest,
+      { ...deep, configurationKey: 'other' }, { ...deep, timingGroup: 'moving', nextCorrectionMs: -1.5 }, change, deep, latest,
     ] };
     view.rerender(<Workspace mode="live" state={state} status={status} command={command} />);
     expect(screen.queryByText('Previous timing held.')).toBeNull();
-    expect(tile('Normal timing')).toContain('Early · 1 of 2 confirmations');
-    expect(tile('Minimal-green timing')).toContain('-6.5 ms');
-    expect(tile('Minimal-green timing')).toContain('Late · 1 of 2 confirmations');
+    expect(tile('Mode timing')).toContain('Early · 1 of 2 confirmations');
+    expect(tile('Mode timing')).toContain('-6.5 ms');
     fireEvent.click(screen.getByText('Timing adjustments (2)'));
     const table = screen.getByRole('table', { name: /Timing changes this session/ });
     const rows = table.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain('#12Minimal greenLate-4.5 → -6.5 ms');
+    expect(rows[0].textContent).toContain('#12Minimal greenLate-1.5 → -6.5 ms');
     expect(rows[1].textContent).toContain('#11NormalEarly-3.5 → -1.5 ms');
     const fine = { ...pending, correctionMs: -14.625, pendingDirection: 'late', pendingCount: 2, requiredCount: 5 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
-      ocrHistory: [{ ...deep, effectiveCorrectionMs: -14.75, nextMinimalGreenCorrectionMs: -14.625,
+      ocrHistory: [{ ...deep, effectiveCorrectionMs: -14.75, nextCorrectionMs: -14.625,
         poseGroup: 'minimalGreen.pullUp.contest' }, { ...change, timingGroup: 'pose', poseGroup: 'fadeaway.catch',
-        nextMovingCorrectionMs: -2.5 }],
-      ocrFeedback: { ...latest, minimalGreenTiming: fine } }} command={command} />);
-    expect(tile('Minimal-green timing')).toContain('-14.625 ms');
-    expect(tile('Minimal-green timing')).toContain('Late · 2 of 5 confirmations');
+        nextCorrectionMs: -2.5 }],
+      ocrEffectiveTimingMs: fine.correctionMs, ocrFeedback: { ...latest, normalTiming: fine } }} command={command} />);
+    expect(tile('Mode timing')).toContain('-14.625 ms');
+    expect(tile('Mode timing')).toContain('Late · 2 of 5 confirmations');
     expect(screen.getByRole('table', { name: /Timing changes this session/ }).textContent).toContain('-14.75 → -14.625 ms');
     expect(screen.getByText('Minimal green · Pull-up · Possible contest')).toBeTruthy();
     expect(screen.getByText('Fadeaway · Catch').closest('tr')!.textContent).toContain('-3.5 → -2.5 ms');
-    const quick = { ...change, timingGroup: 'moving', calibrationGroup: 'match.quickStop', nextMovingCorrectionMs: 1.5 };
-    const sprint = { ...quick, receiptId: 12, shotToken: 12, calibrationGroup: 'match.sprintRelease' };
+    const quick = { ...change, timingGroup: 'moving', movement: { quickStop: true }, nextCorrectionMs: 1.5 };
+    const sprint = { ...quick, receiptId: 12, shotToken: 12, movement: { sprintReleaseMs: 100 } };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status, ocrHistory: [quick, sprint] }} command={command} />);
     expect(screen.getByText('Quick stop').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
     expect(screen.getByText('Sprint release').closest('tr')!.textContent).toContain('-3.5 → 1.5 ms');
-    const waiting = { ...pending, pendingDirection: 'early' };
     const running = { ...pending, correctionMs: -14.5, pendingCount: 0, consecutiveMisses: 4, missDirection: 'late' };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
-      ocrFeedback: { ...latest, minimalGreenTiming: running } }} command={command} />);
-    expect(tile('Minimal-green timing')).toContain('-14.5 ms');
-    expect(tile('Minimal-green timing')).toContain('4 consecutive Late grades');
-    expect(tile('Minimal-green timing')).not.toContain('Limit reached');
+      ocrEffectiveTimingMs: running.correctionMs, ocrFeedback: { ...latest, normalTiming: running } }} command={command} />);
+    expect(tile('Mode timing')).toContain('-14.5 ms');
+    expect(tile('Mode timing')).toContain('4 consecutive Late grades');
+    expect(tile('Mode timing')).not.toContain('Limit reached');
     const continued = { ...running, correctionMs: -120.125, consecutiveMisses: 26 };
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
-      ocrFeedback: { ...latest, normalTiming: waiting, minimalGreenTiming: continued } }} command={command} />);
-    expect(tile('Normal timing')).toContain('Early · 1 of 2 confirmations');
-    expect(tile('Minimal-green timing')).toContain('-120.125 ms');
-    expect(tile('Minimal-green timing')).toContain('26 consecutive Late grades');
-    expect(tile('Minimal-green timing')).not.toContain('Limit reached');
+      ocrEffectiveTimingMs: continued.correctionMs, ocrFeedback: { ...latest, normalTiming: continued } }} command={command} />);
+    expect(tile('Mode timing')).toContain('-120.125 ms');
+    expect(tile('Mode timing')).toContain('26 consecutive Late grades');
+    expect(tile('Mode timing')).not.toContain('Limit reached');
     view.rerender(<Workspace mode="live" state={state} status={{ ...status,
       output: { ...active.output, sessionGeneration: 8 } }} command={command} />);
-    expect(tile('Minimal-green timing')).toContain('-3.5 ms');
+    expect(tile('Mode timing')).toContain('-6.5 ms');
     expect(screen.queryByText(/Timing adjustments/)).toBeNull();
     expect(screen.queryByText(/of 2 confirmations/)).toBeNull();
     expect(command).not.toHaveBeenCalled();

@@ -168,11 +168,13 @@ internal static class MeterPaceChecks
             var pixels = new byte[64 * 64 * 4];
             long clock = Stopwatch.Frequency, token = 0;
 
+            double? projected = null;
             // Returns when the first forecast arrived, in ms after the rise began.
             double? Shot(NbaMeterPredictor predictor, Detector detector, double fillMs, ref int sequence, byte leftTrigger = 0, bool stroke = true)
             {
                 long press = clock += 4 * Stopwatch.Frequency;
                 token++;
+                projected = null;
                 long Ticks(double ms) => press + (long)Math.Round(ms * Stopwatch.Frequency / 1000);
                 double? first = null;
                 long anchor = 0;
@@ -186,7 +188,11 @@ internal static class MeterPaceChecks
                         new(new ControllerState { LeftTrigger = leftTrigger }, ticks, 1, token, press, true)
                         { HeldPaddles = PaddleButtons.LargeRight, MinimumStrokeLeadMs = 160, StrokeAnchorTimestamp = anchor,
                           TriggerSample = new(press, 0, 0, 0, 0) { MovementHistory = [new(press, 0, 0, leftTrigger, 0)] } });
-                    if (seen.TimeToTargetMs.HasValue) first ??= rise;
+                    if (seen.TimeToTargetMs is { } remaining)
+                    {
+                        first ??= rise;
+                        projected = rise + remaining;
+                    }
                     if (anchor > 0 && ticks > anchor) break;
                 }
                 // Physical release between shots.
@@ -208,9 +214,6 @@ internal static class MeterPaceChecks
                     cold ??= seen;
                 }
                 Check(evidence.Pace.Current is { } learned && Math.Abs(learned.Rate * FillMs - 1) < .01, $"Wrong learned speed: {evidence.Pace.Current}.");
-                // A post fade fills at another speed, and the held left trigger is the only early sign of one.
-                Shot(predictor, rises, 600, ref frame, leftTrigger: byte.MaxValue);
-                Check(evidence.Pace.Count == NbaFillPace.Required, "A possible post fade changed the usual fill speed.");
                 // A rise that never got a stroke is still a measured rise. Slow modes must be able to start learning.
                 Shot(predictor, rises, FillMs, ref frame, stroke: false);
                 Check(evidence.Pace.Count == NbaFillPace.Required + 1, "A rise without a stroke was not learned.");
@@ -226,6 +229,14 @@ internal static class MeterPaceChecks
                 Check(!ReferenceEquals(reopened.MeterEvidence, evidence) && reopened.MeterEvidence.Pace.Count > NbaFillPace.Required,
                     $"The saved fill speed was not restored: {reopened.MeterEvidence.Pace.Count}.");
                 Check(warm < cold, $"The learned speed did not bring the first forecast forward: {cold} then {warm}.");
+                int count = reopened.MeterEvidence.Pace.Count;
+                Shot(predictor, next, 600, ref frame, leftTrigger: byte.MaxValue);
+                Check(projected is { } slow && Math.Abs(slow - 600) < 5 &&
+                    reopened.MeterEvidence.Pace.Count == count + 1,
+                    $"A slower LT-held rise used the earlier shot's speed: {projected}.");
+                Shot(predictor, next, 460, ref frame);
+                Check(projected is { } fast && Math.Abs(fast - 460) < 5,
+                    $"A faster rise reused the slow shot's timing: {projected}.");
             }
             var other = reopened with { ShotSpeed = reopened.ShotSpeed - 1 };
             using (var predictor = new NbaMeterPredictor(other, config, settings, next))

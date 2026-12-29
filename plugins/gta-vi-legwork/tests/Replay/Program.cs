@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -40,7 +41,7 @@ while (ff.StandardOutput.BaseStream.ReadAtLeast(data, data.Length, false) == dat
 {
     double time = samples++ / (double)rate;
     long ticks = (long)((time + 1) * Stopwatch.Frequency);
-    int? count = new Magazine(data, width, height, width * 4).Read();
+    int? count = new AimHud(data, width, height, width * 4).ReadMagazine();
     if (count.HasValue)
     {
         valid++;

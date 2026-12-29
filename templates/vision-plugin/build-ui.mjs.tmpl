@@ -1,10 +1,16 @@
-import ts from 'typescript';
 import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const sdk = path.resolve(process.env.ACCESSRELAY_SDK_ROOT || path.join(root, '../../../AccessRelayStudio-Source'));
+let ts;
+try {
+  ({ default: ts } = await import('typescript'));
+} catch {
+  const sdkTs = path.join(sdk, 'src/AccessRelayStudio/DesktopUi/node_modules/typescript/lib/typescript.js');
+  ({ default: ts } = await import(pathToFileURL(sdkTs).href));
+}
 const ui = path.join(root, 'ui');
 const files = (await readdir(ui)).filter(name => /\.tsx?$/.test(name));
 const options = {

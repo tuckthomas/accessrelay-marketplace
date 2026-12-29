@@ -2,7 +2,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 // One track per HUD layout for the current assistance session. The host still
 // validates every change and is the only owner of the active correction.
-internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
+internal sealed class NbaLiveTiming(bool coverage)
 {
     private readonly record struct MissSize(double Widths, bool Resolved);
     internal readonly record struct FillAdjustment(double GapPx, double? TravelMs, double CalculatedDeltaMs,
@@ -118,7 +118,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         {
             if (f.InferredCap && (f.CapRetreat || f.Turn is { Reliable: true } || f.Position == "reversed")) return null;
             double gap = Math.Min(peak, f.ClosestPx);
-            return gap > tolerance ? gap / f.CapWidthPx : null;
+            // A near-rim peak alone cannot establish a shortfall. An Early
+            // grade supplies direction when the two settled readings agree.
+            return gap > tolerance ? gap / f.CapWidthPx : f.SettledShortfallPx / f.CapWidthPx;
         }
         double retreat = Math.Min(end - peak, f.StoppedPx - f.ClosestPx);
         return Math.Max(peak, f.ClosestPx) <= tolerance && retreat > tolerance ? retreat / f.CapWidthPx : null;
@@ -213,8 +215,10 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             "The fill reversed despite the Early grade.",
         { Fill: { VisibleSamples: 0, MaskedSamples: > 0 } } => "The tempo marker hid the fill.",
         _ when timing is "late" or "slightlyLate" => "The meter did not show a clear reversal at the top.",
-        { Fill: { SettledGapPx: null } } => "The fill did not settle long enough to measure.",
-        _ => "The meter did not show a clear stopping point."
+        { Fill: { SettledGapPx: null } } => "The fill scan could not confirm the meter reading.",
+        { Fill.SettledGapPx: { } end } f when Math.Abs(f.StoppedPx - end) > NbaMeterFinish.EdgeTolerance(f.CapWidthPx) =>
+            "The two readings disagree on where the fill stopped.",
+        _ => "The fill's peak was unclear."
     };
 
     internal static (double DeltaMs, string Description)? MeasureReview(string timing, NbaMeterFinish? finish, out string reason)
@@ -259,17 +263,9 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             past = f.ClosestPx <= settled && gap > settled;
         }
 
-        // A passing marker can leave the peak unresolved even with a stable tail.
-        // Only a manual review with an Early grade can use that tail for direction.
-        // Both readers already require multiple settled frames. Reject contradictory
-        // turns and take the smaller gap to avoid amplifying alignment error.
-        if (!isShort && !past && !reversal && timing is ("early" or "slightlyEarly") &&
-            f.Position == "unresolved" && !f.DiscontinuousRise &&
-            f.Fill is { VisibleSamples: >= 6, SettledGapPx: { } end, Position: "short" or "unresolved" } &&
-            Math.Abs(f.StoppedPx - end) <= NbaMeterFinish.EdgeTolerance(f.CapWidthPx) &&
-            Math.Min(f.StoppedPx, end) > settled)
+        if (!isShort && !past && timing is ("early" or "slightlyEarly") && f.SettledShortfallPx is { } shortfall)
         {
-            gap = Math.Min(f.StoppedPx, end);
+            gap = shortfall;
             isShort = true;
         }
         if (!isShort && !past) return null;
@@ -326,7 +322,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             ClearMisses(keepBounds: _excellentRun < 2);
             ExpectedCorrection = current;
             _excellent++;
-            bool eligibleShort = allowApexTrim && !minimalGreen && uncontested &&
+            bool eligibleShort = allowApexTrim && uncontested &&
                 finish is { InferredCap: false, Conflicting: false, DiscontinuousRise: false, CapRetreat: false, Samples: >= 6, CapWidthPx: >= 5, ClosestPx: >= 0 } f &&
                 f.Position == "short" && f.MeasuredPosition == "short" && f.Turn is not { Reliable: true } &&
                 !f.VerifiedTop && !f.SettledNearRim &&
@@ -389,7 +385,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         bool disputed = _pending is "early" or "slightlyEarly" or "late" or "slightlyLate" &&
             (_pending is "late" or "slightlyLate") != earlier;
         bool contradictory = disputed || (earlier ? _early : _late) == current;
-        if (!minimalGreen && response is not null && contradictory)
+        if (response is not null && contradictory)
         {
             // Opposite grades at the same release disprove this interval.
             // Keep the configured grade count and start fresh evidence in
@@ -455,7 +451,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         // A single travel estimate cannot disprove an opposing grade.
         // Retire the bound only after independent misses keep pointing
         // through a bracket too small to divide at controller resolution.
-        if (opposite is { } edge && Math.Abs(edge - current) <= Quantum && !minimalGreen)
+        if (opposite is { } edge && Math.Abs(edge - current) <= Quantum)
         {
             if (Math.Abs(FullMissRun) < 2)
             {
@@ -472,7 +468,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         const double quantum = Quantum;
         bool reversal = _lastAdjustment == -direction;
         if (_mixed || reversal) _fineStep = _fineStep == 0 ? .5 : Math.Max(quantum, _fineStep / 2);
-        else if (!minimalGreen || !opposite.HasValue) _fineStep = 0;
+        else _fineStep = 0;
         _sameDirection = _lastAdjustment == direction ? _sameDirection + 1 : 1;
         _lastAdjustment = direction;
         // Nothing has worked here yet, so repeated full misses in one direction
@@ -491,11 +487,6 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         }
         else if (measured is { } estimate)
             magnitude = estimate;
-        else if (minimalGreen)
-        {
-            magnitude = _fineStep > 0 ? _fineStep : slight || opposite.HasValue ? 1 :
-                Math.Abs(FullMissRun) switch { <= 2 => 1, 3 => 2, _ => 4 };
-        }
         else
         {
             magnitude = finish is { Position: "unresolved", CapWidthPx: > 0 } f && f.StoppedPx < f.CapWidthPx * .85
@@ -508,7 +499,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         if (Method != "recovery" && measured.HasValue) magnitude = RoundedMagnitude(magnitude);
         // If 3+ consecutive misses in the same direction still show a large shortfall (>= 8 ms)
         // after the bracket has already narrowed to <= 2 ms, the old opposite grade is stale.
-        if (!minimalGreen && _sameDirection >= 3 && opposite is { } staleBound &&
+        if (_sameDirection >= 3 && opposite is { } staleBound &&
             Math.Abs(staleBound - current) <= 2.0 && magnitude >= 8.0)
         {
             if (direction > 0) _late = null;
@@ -534,8 +525,8 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
         bool largeCrossGroupTravel = hasMeasuredTravel && !earlier && magnitude >= 4 * ShotFeedbackAnalysis.RepeatedMissMs;
         int effectiveSameDir = largeCrossGroupTravel && sessionMissStreak >= 3 ? Math.Max(_sameDirection, sessionMissStreak) : _sameDirection;
         bool unproven = _excellent < 2 && response?.IsProvenNear(current) != true;
-        bool canScaleMeasured = !minimalGreen && !slight && !_mixed && uncontested && !opposite.HasValue;
-        bool searching = !minimalGreen && !slight && !_mixed && !opposite.HasValue
+        bool canScaleMeasured = !slight && !_mixed && uncontested && !opposite.HasValue;
+        bool searching = !slight && !_mixed && !opposite.HasValue
             && ((unproven && effectiveSameDir > 1)
                 || (!unproven && _sameDirection >= 4 && hasMeasuredTravel));
         double maxStep = baseMaxStep;
@@ -557,7 +548,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
                 maxStep = hasMeasuredTravel ? baseMaxStep * 6 : 32;
             }
         }
-        else if (!minimalGreen && !slight && !_mixed && !opposite.HasValue && unproven &&
+        else if (!slight && !_mixed && !opposite.HasValue && unproven &&
             effectiveSameDir >= 2 && hasMeasuredTravel && magnitude >= 24)
         {
             magnitude = Math.Max(baseMaxStep, RoundedMagnitude(magnitude * 0.50));
@@ -569,7 +560,7 @@ internal sealed class NbaLiveTiming(bool coverage, bool minimalGreen = false)
             if (earlier || Method is "grade" or "proportional") magnitude = Math.Max(magnitude, limit / 2);
             maxStep = !earlier && hasMeasuredTravel && effectiveSameDir >= 3 ? baseMaxStep * 6 : limit;
         }
-        else if (opposite.HasValue && !minimalGreen && !slight && uncontested && hasMeasuredTravel)
+        else if (opposite.HasValue && !slight && uncontested && hasMeasuredTravel)
         {
             maxStep = 24;
         }

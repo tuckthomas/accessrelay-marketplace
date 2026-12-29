@@ -78,7 +78,7 @@ internal static class CalibrationRegressionChecks
             };
             var opening = Evidence.Timing.Begin(new(default(ControllerState), started, sessionGeneration, id, started, true),
                 key, false, scoreboard: coverage, online: Profile.IsOnline);
-            for (int i = 0; i < 3; i++) opening = Evidence.Timing.ObserveGreen(opening, key, .3);
+            for (int i = 0; i < 3; i++) opening = Evidence.Timing.ObserveGreen(opening, .3);
             double closest = position == "short" ? gapPx : 0;
             Evidence.Publish(new(sessionGeneration, id, anchor, started - 90 * _tick, position, closest, gapPx, bar, 25)
             {
@@ -149,12 +149,13 @@ internal static class CalibrationRegressionChecks
         HumanizationIsolationAndModePreservation();
         ManualReviewRespectsJitterAndOutliers();
         DynamicTempoScalingFullRange();
-        ProvenTimingProtection();
+        ConfiguredMissCount();
+        RecordedEarlyFinishes();
         TimeBetweenShotsNeverChangesTiming();
         MeasuredTravelAndStaleEpochIsolation();
         RecLargeLateAndJitterHold();
         OptionC_LargeLateJumpGuardedAfterSuccesses();
-        Console.WriteLine("SUCCESS calibration regression checks passed (all 12 scenarios).");
+        Console.WriteLine("SUCCESS calibration regression checks, including recorded Early finishes and configured grade counts.");
     }
 
     // 1. Humanization must not corrupt a calibrated baseline, and measured error subtracts applied shift.
@@ -385,8 +386,48 @@ internal static class CalibrationRegressionChecks
         }
     }
 
-    // 8. After 2+ Excellents, a single unmeasured Slight Late is held even with required=1.
-    private static void ProvenTimingProtection()
+    // Street Kings, Dec 28. Replay each decision at its original correction,
+    // independently of the timing that would have changed on the preceding shot.
+    private static void RecordedEarlyFinishes()
+    {
+        const double current = -18.59375;
+        foreach (var (id, closest, stop, peak, speed, shift, motion, expected) in new[]
+        {
+            (5, 1.288976, 6.062528, 2, .391148, -.37985, 3.18625, 8d),
+            (6, 4.546914, 5.984959, 3, .349390,  .64525, 3.00450, 8d),
+            (8, 3.641500, 5.976690, 3, .395856,  .26085, 2.22600, 7.875)
+        })
+        {
+            var finish = new NbaMeterFinish(1, id, 100, 0, "unresolved", closest, stop, 17.5, id == 5 ? 33 : 34,
+                Fill: new(peak, 91, 7, 7 - peak, 30, 5, "unresolved", false), FillSpeedPxPerMs: speed)
+                { CapContactSamples = 0 };
+            var live = new NbaLiveTiming(coverage: true);
+            var response = live.Response.Observe(current, 0, "early", finish.MeasuredPosition, finish, learn: false)
+                with { SuccessfulLowMs = -22.21875, SuccessfulHighMs = 2.875 };
+            var variation = new NbaShotVariation(shift, 0, 0, motion, false);
+            var raw = NbaLiveTiming.Measure("early", finish, out bool resolved);
+            Check(resolved && raw.HasValue && response.ReliableFinish, $"Shot {id} lost a measured stop.");
+            var hold = variation.HoldTiming("early", response.Scale(raw!.Value), response, finish);
+            int direction = 0, tempo = 0, excellent = 0;
+            var result = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(current, 0,
+                new(id, "run", "rhythm", "early", "none", "RHYTHM EARLY", 1, 1, null, "Solid Contest"),
+                false, ref direction, ref tempo, ref excellent, true, live, finish, 1, response,
+                variation: variation, timingHoldReason: hold);
+            Check(result.Timing.DeltaMs == expected && live.Method == "travel" &&
+                NbaShotNotices.Result("Early", finish).Contains("below the top", StringComparison.Ordinal),
+                $"Recorded shot {id} did not adjust on its first grade: {result.Message}");
+            if (id != 5) continue;
+            foreach (var invalid in new[] { finish with { CapRetreat = true }, finish with { CapContactSamples = 1 },
+                finish with { InferredCap = true }, finish with { DiscontinuousRise = true },
+                finish with { Fill = finish.Fill! with { SettledGapPx = 12 } },
+                finish with { Fill = finish.Fill! with { VisibleSamples = 2 } } })
+                Check(NbaLiveTiming.Measure("early", invalid, out _) is null,
+                    "An unconfirmed stop or a reversal was used as an Early shortfall.");
+        }
+    }
+
+    // Previous successes limit the step size, never the player's confirmation count.
+    private static void ConfiguredMissCount()
     {
         var meter = new NbaMeterSettings { Enabled = true, ConsecutiveMissesRequired = 1, GameMode = "theater" };
         var h = new Harness(meter);
@@ -395,22 +436,26 @@ internal static class CalibrationRegressionChecks
             h.Shot("excellent", "top");
             h.Shot("excellent", "top");
             h.Shot("slightlyLate", position: "unresolved", timingJitterMs: 0);
-            Check(h.Current == 0, $"Single unmeasured Slight Late corrupted proven baseline: {h.Current}.");
-            Check(h.Entry.GetProperty("message").GetString()?.Contains("1 of 2", StringComparison.Ordinal) == true,
-                $"Expected '1 of 2' hold message, got: {h.Entry.GetProperty("message").GetString()}");
+            Check(h.Current < 0 && h.Entry.GetProperty("normalTiming").GetProperty("requiredCount").GetInt32() == 1,
+                $"Slight Late overrode the single-grade setting: {h.Entry.GetProperty("message")}");
 
-            // After 2+ Excellents, a single contested miss with a measured gap must also hold (1 of 2).
-            foreach (string cov in new[] { "Bothered", "Light Contest" })
+            foreach (string cov in new[] { "Bothered", "Light Contest", "Solid Contest" })
+            foreach (int required in new[] { 1, 2, 3 })
             {
-                var hc = new Harness(meter);
+                var hc = new Harness(meter with { ConsecutiveMissesRequired = required });
                 try
                 {
                     hc.Shot("excellent", "top", coverageLabel: "Wide Open");
                     hc.Shot("excellent", "top", coverageLabel: "Wide Open");
-                    hc.Shot("late", position: "reversed", gapPx: 6.0, retraction: 0.4, coverageLabel: cov);
-                    Check(hc.Current == 0, $"Single {cov} miss corrupted proven baseline: {hc.Current}.");
-                    Check(hc.Entry.GetProperty("message").GetString()?.Contains("1 of 2", StringComparison.Ordinal) == true,
-                        $"Expected '1 of 2' hold for {cov}, got: {hc.Entry.GetProperty("message").GetString()}");
+                    for (int count = 1; count <= required; count++)
+                    {
+                        hc.Shot("late", position: "reversed", gapPx: 6.0, retraction: 0.4, coverageLabel: cov);
+                        var status = hc.Entry.GetProperty("normalTiming");
+                        Check(status.GetProperty("requiredCount").GetInt32() == required &&
+                            status.GetProperty("pendingCount").GetInt32() == (count < required ? count : 0) &&
+                            hc.Current == (count < required ? 0 : -8),
+                            $"{cov} did not respect {count}/{required}: {hc.Entry.GetProperty("message")}");
+                    }
                 }
                 finally { hc.Dispose(); }
             }

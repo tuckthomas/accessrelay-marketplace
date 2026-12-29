@@ -10,7 +10,7 @@ Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4
 
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
 
-Open **Lua shot trainer** for [baseline recording and assignment](docs/controller-shot-trainer.md). [Dribble Moves](../nba2k27-dribble-moves/README.md) is a separate Marketplace add-on. Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
+[Dribble Moves](../nba2k27-dribble-moves/README.md) is a separate Marketplace add-on. Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
 ## Engineering records
 
@@ -21,12 +21,10 @@ The [meter implementation](docs/history/direct-meter-assistance.md), [player tra
 At the top of **Shot meter**, check the selected profile under **Meter assistance**.
 To play with fixed timings, turn **Auto-assistance** on and **Auto-tune shot timing** off.
 With **Auto-tune shot timing** on, Studio saves every accepted adjustment
-immediately for the selected shot profile, setup and game mode. Every shot type
-shares that timing. Post fades and shots with a very small green window can
-differ from it by at most 6 ms. The saved timing changes only when a graded
-shot adjusts it or you pick another game mode. Time between shots has no
-effect. It carries over when you switch profiles or restart Studio.
-Switch tuning off to keep playing with fixed timings.
+immediately for the selected profile, setup and game mode. All shot types
+use that one correction. The forecast follows each shot's measured fill speed.
+Time between shots has no effect. The saved correction returns when you
+reopen the profile or switch back to the mode. Turn tuning off to keep it fixed.
 Auto-tuning is off whenever **Auto-assistance** is off, and no timing changes on its own.
 Your choice for the profile returns when you turn assistance back on.
 Assistance and shot feedback stay available.
@@ -40,19 +38,19 @@ are kept separate from new measurements.
 
 For **Post fade**, hold LT as you press the rhythm shot control. At a
 75% prediction target, the plugin checks how fast the meter rises.
-An ordinary jumper with LT held keeps its usual timing. A matching slower
-rise uses a separate forecast, saved correction and backup reference.
-The adjustment history lists these shots as **Post fade**.
+A slower rise can appear as **Post fade** in the adjustment history.
+The label does not change the correction, confirmation count or backup reference.
 
 The meter still determines when to release on each shot. Switching tuning back
 on starts collecting new grades from the saved timings.
 
 In **Shot meter → Plugin settings**, set **Consecutive misses required** for
 the selected profile and choose **Apply settings**. At the default of **2**,
-three eligible Early grades in the same timing group let the tuner adjust
+three eligible Early grades in the same mode let the tuner adjust
 after shot two and again after shot three. Choose **1** to adjust after the
-first eligible miss. A verified top finish clears the count. An opposite
-grade starts a new count.
+first eligible miss. Contests and prior Excellent grades do not raise your
+chosen count. A verified top finish clears the count. An opposite grade
+starts a new count.
 
 **Shot notifications** show a short message over the game in Studio's native
 player after a graded shot, such as "Excellent, 20 px short. Timing 8 ms later
@@ -62,8 +60,8 @@ The choices save as you switch them, apply to every shot profile, and stay
 after Studio closes. **Re-examine last shot** always answers in the player.
 
 **Pose detection** tracks the shooter at the start of a rhythm shot. Choose
-**Use pose to find the meter** to search near the shooter first, or **Use pose
-for shot timing** to let movement, catches and contests select a timing group.
+**Use pose to find the meter** to search near the shooter first, or
+**Identify shot type from pose** to label movement and catches in shot feedback.
 Both options can run together. Switch both off and leave detection on to
 record pose data for diagnostics only. Turning detection off preserves both
 choices. Existing profiles start with all three switches on.
@@ -86,7 +84,9 @@ Use **Open diagnostic folder** after stopping to review missed detections too.
 With fresh video, a rhythm shot can use backup timing only after its rising fill
 crosses the same point as a verified top finish. The point is 40% of the
 prediction target, or 30% fill for a 75% target. This accounts for changes in
-the time between pressing the button and the meter starting to rise.
+the time between pressing the button and the meter starting to rise. When both
+shots have clear 20% and 40% crossings, the difference in travel time adjusts
+the remaining fill forecast. Stream and controller delays stay separate.
 The live forecast takes priority until the upstroke starts.
 
 The graphic, size and captured video resolution set the meter dimensions.
@@ -108,21 +108,11 @@ Brief tracking gaps can preserve the original deadline for a confirmed
 rise for up to 70 ms, subject to the frame age limit. Missing readings
 cannot extend that deadline or make an old frame fresh.
 
-The Curve meter uses the first three clear
-fill readings to select a timing history. In competitive play, a pull-up,
-sprint release or quick stop keeps its movement timing even when the green
-area disappears. The Theater scoreboard can identify a match at the first
-press. Other layouts use the most recent Coverage banner for this setup.
-An offline profile ignores both cues when selecting timing groups.
-The plugin checks up to 500 ms of controller movement before the press.
-
-When at least two readings clearly show very little green on a standing shot, a
-separate competitive group starts at your current normal timing. It does
-not inherit timing learned on long practice shots. Borderline readings keep
-the existing shot type. Reliable signs of a
-fadeaway, a catch or a possible contest get separate session history within
-the selected group. A later contest cannot switch the selection. Distance
-remains available in the feedback log.
+The Curve meter uses the first three clear color readings to label the green
+window. It also records movement, shot type and defensive pressure for review.
+A small or hidden green window does not change the release correction.
+Eligible grades count together across standing shots, moving shots, pull-ups,
+post fades and minimal-green shots.
 
 For rhythm shots, Early delays the release and Late advances it. A short
 fill uses the remaining gap divided by the measured rise speed. A reversal
@@ -130,6 +120,11 @@ uses the distance traveled back down divided by the measured return speed.
 The tuner learns how much to adjust that estimate by comparing actual
 handoffs relative to half fill. If the speed is missing, a corroborated gap
 still sizes the adjustment in proportion to the meter width.
+
+If the marker obscures the peak but both scans agree that the fill stopped
+short, the notification shows how many pixels remained. An Early grade
+can use that distance when the closest readings agree and the meter shows
+no evidence of contact or reversal.
 
 The learned sensitivity compares settings at least 4 ms apart, starts from
 one millisecond of handoff per millisecond of travel and stays between
@@ -150,10 +145,9 @@ included.
 
 The tuner remembers which settings repeatedly produced near-top Excellent
 finishes. If subsequent misses point back toward a successful setting, it
-can return to that timing. Each profile, shot group, feedback layout and
-capture setup has separate evidence. With tuning enabled and no saved
-correction, a stationary rhythm shot with visible green can start from a
-recent sustained result for that setup. Your saved timing takes priority.
+can return to that timing. The profile, mode, feedback layout and capture
+setup identify the evidence. When no timing is saved, a recent sustained
+result for the setup can provide a starting correction before the first shot.
 
 For a near-top finish, both meter readings must agree that the fill settled
 near the rim without a clear reversal. A backup release still requires a
@@ -175,17 +169,10 @@ measurements can also retire an old boundary when the target lies beyond it.
 It rounds measured adjustments to 0.125 ms. The tuner applies no fixed
 ceiling to the total release correction for live shots or aligned backups.
 
-Outside a match, minimal-green timing starts 2 ms earlier than normal.
-At the default count, without a reliable gap measurement, two matching Late grades
-advance it by 1 ms. A third advances it another
-2 ms, then each additional Late can advance it by up to 4 ms. Early grades
-move it later by the same amounts. Repeated reversals narrow the step to
-0.5, 0.25 and 0.125 ms. Normal and moving shots keep separate corrections.
-
-During live Curve rhythm assistance, **Normal timing** and **Minimal-green
-timing** show their own corrections and pending confirmations. Expand
-**Timing adjustments** for the shot number, grade and before-and-after
-values. The most recent change stays available through the next press.
+During live Curve rhythm assistance, **Mode timing** shows the common
+correction and pending confirmations. Expand **Timing adjustments** to
+see the shot number, shot type, grade and before-and-after values.
+The most recent change stays visible through the next press.
 
 Backup shots leave live timing unchanged. Aligned backups use their own
 count and adjustment with the same confirmation setting and fill calculation.
@@ -216,7 +203,7 @@ leave timing unchanged.
 
 To close a smaller gap, use **Re-examine last shot**. Assign the script to a
 button in **Controller → Button mapping**, or choose it in the player's
-plugin controls. It corrects the last shot's group by the whole measured gap
+plugin controls. It updates the mode correction by the whole measured gap
 in one step, up to 100 ms. A shot that went past the top moves earlier.
 A second press for the same shot changes nothing. A brief touch at the top
 does not count as a full finish. For the curved meter, the detector traces

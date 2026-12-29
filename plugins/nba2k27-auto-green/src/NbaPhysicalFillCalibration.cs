@@ -45,22 +45,15 @@ internal static class NbaPhysicalFillCalibration
             meter["targetProgress"]?.GetValue<double>() != 1) return false;
 
         var corrections = data["feedbackTimingCorrections"] as JsonObject;
-        var presets = meter["timingPresets"] as JsonObject;
         bool changed = false;
         foreach (var (key, delta) in entry.ShiftsMs)
         {
             RequireShift(key, delta);
             changed |= Shift(corrections, key, delta);
-            if (presets?[key] is not JsonObject preset) continue;
-            changed |= Shift(preset, "moving", delta);
-            changed |= Shift(preset, "minimalGreen", delta);
-            if (preset["variants"] is JsonObject variants)
-                foreach (string name in variants.Select(pair => pair.Key).ToArray())
-                    changed |= Shift(variants, name, delta);
         }
 
         // Changing a copied baseline also changes its action key. Carry its
-        // tempo record unchanged. ShotGroupDeltas are already relative.
+        // tempo record unchanged.
         foreach (var (mode, move) in entry.Copies)
         {
             if (move is null || meter["baselines"]?[mode] is not JsonObject baseline ||
@@ -70,7 +63,7 @@ internal static class NbaPhysicalFillCalibration
             if (move.CopyId == Guid.Empty || move.CopyId == copy || !Shift(baseline, "timingMs", delta))
                 throw new InvalidDataException("Invalid physical fill baseline.");
             baseline["copyId"] = move.CopyId;
-            foreach (var map in new[] { corrections, presets, data["feedbackTempoCorrections"] as JsonObject })
+            foreach (var map in new[] { corrections, data["feedbackTempoCorrections"] as JsonObject })
             {
                 if (map?[move.SourceKey] is not { } value) continue;
                 map.Remove(move.SourceKey);

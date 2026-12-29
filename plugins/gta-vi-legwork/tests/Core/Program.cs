@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using System.Diagnostics;
 using System.Text.Json;
 using AccessRelay.GtaViLegwork;
@@ -74,7 +75,7 @@ Step(960,15,1,left,right);
 Check(Step(1040,15,1,left,right).RightTriggerPulse == 2, "Single retry missing.");
 Step(1080,15,2,left,right);
 Check(Step(1880,15,2,left,right).ReleaseRequired, "Unlimited dry firing.");
-Check(new Magazine([],2560,1440,10240).Read() == null, "Empty HUD read.");
+Check(new AimHud([],2560,1440,10240).ReadMagazine() == null, "Empty HUD read.");
 
 tracker = new LegTracker(new(2));
 Step(0,15,0,left,right); Step(40,15,0,left,right);
@@ -106,7 +107,7 @@ void Display(int n)
     }
     WriteDigit(2489,0); WriteDigit(2466,7);
     WriteDigit(2421,n%10); WriteDigit(2398,n>=10 ? n/10%10 : -1); WriteDigit(2375,n>=100 ? n/100 : -1);
-    Check(new Magazine(frame,width,height,stride).Read() == n, $"HUD misread at {n}.");
+    Check(new AimHud(frame,width,height,stride).ReadMagazine() == n, $"HUD misread at {n}.");
 }
 for (int n=0; n<=100; n++) Display(n);
 for (int quota = 1; quota <= 10; quota++)

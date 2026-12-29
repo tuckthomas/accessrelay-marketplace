@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import xml.etree.ElementTree as ET
+from shared_pose import ASSET, pose_asset
 from pathlib import Path
 
 
@@ -23,7 +24,7 @@ def export_index(repo: Path, dest: Path) -> None:
             continue
         header, path = record.split(b'\t', 1)
         name = path.decode('utf-8')
-        if name.startswith('packages/') and '/'.join(name.split('/')[:3]) not in releases:
+        if name.startswith('packages/') and not name.startswith('packages/.shared/vision/') and '/'.join(name.split('/')[:3]) not in releases:
             continue
         mode, _, stage = header.split()
         if mode not in (b'100644', b'100755') or stage != b'0':
@@ -66,13 +67,38 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
         require(game == folder.name and spec.get('gameName', '').strip(), 'game plugins need a matching gameId and gameName')
         source('ui/VisionWorkspace.tsx')
         require(assets['trainingGlob'] and runtime['modelDirectory'] == 'capture-models', 'missing game workflow configuration')
-        source(runtime['trainingEntry'])
+        workflow = assets['trainingGlob']
+        if workflow.startswith('../../shared/'):
+            script = (folder / workflow).resolve()
+            require(script.is_relative_to((folder.parents[1] / 'shared').resolve()) and script.is_file()
+                    and runtime['trainingEntry'] == 'training/' + script.name, 'invalid shared training entry')
+        else:
+            source(runtime['trainingEntry'])
         for key in ('auditEntry', 'experimentsEntry'):
             if runtime.get(key):
                 source(runtime[key])
     models = assets.get('captureModels', {}).get('files', {})
     if models:
         require(game and spec.get('visionAdapter') == 'temporal-release-v1', 'capture models require a supported vision adapter')
+    require(not any(name.lower() == 'pose.onnx' for name in models), 'declare assets.sharedPose instead of a private pose model')
+    if 'sharedPose' in assets:
+        require(assets['sharedPose'] is True and game and runtime['contractVersion'] >= 32, 'invalid shared pose dependency')
+    for item in project.iter():
+        if item.tag not in ('Compile', 'EmbeddedResource'):
+            continue
+        for raw_pattern in item.get('Include', '').split(';'):
+            pattern = raw_pattern.strip().replace('\\', '/')
+            if not pattern:
+                continue
+            require(not pattern.startswith('../../shared/vision/') and pattern != '../../shared/vision',
+                    'do not link ../../shared/vision/ in .csproj; use AccessRelayStudio.Core.VisionSharedModels and assets.sharedPose')
+            if pattern.startswith('../../shared/'):
+                rel = pattern.removeprefix('../../shared/')
+                require(bool(rel) and '..' not in Path(rel).parts and not Path(rel).is_absolute(),
+                        f'invalid shared include path in .csproj: {pattern}')
+            else:
+                require('..' not in Path(pattern).parts and not Path(pattern).is_absolute(),
+                        f'cross-plugin or external include path forbidden in .csproj: {pattern}')
     for name in assets.get('dataFiles', []):
         source(name)
     if spec.get('controllerTrainerFile'):
@@ -87,6 +113,9 @@ def check_plugin(folder: Path, entry: dict | None) -> None:
     packaged = {item['path']: item for item in manifest['assets']}
     for name in assets.get('dataFiles', []):
         require('data/' + Path(name).name in packaged, f'missing packaged data file {name}')
+    require((ASSET in packaged) == bool(assets.get('sharedPose')), 'shared pose dependency differs from source')
+    if assets.get('sharedPose'):
+        require(packaged[ASSET] == pose_asset(folder.parents[1]), 'incorrect shared pose model pin')
     for name, digest in models.items():
         item = packaged.get('capture-models/' + name, {})
         require(item.get('kind') == 'captureModel' and item.get('sha256') == digest, f'missing or mismatched model {name}')

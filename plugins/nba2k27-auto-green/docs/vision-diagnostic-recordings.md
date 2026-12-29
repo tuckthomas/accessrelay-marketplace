@@ -27,12 +27,12 @@ diagnostic recording** ends both. The clip report's `gameRecording` names the ga
 ## Identifying post fades
 
 `leftTriggerHeld` records whether LT was pressed at least halfway on the trigger poll.
-At the default 75% target, the plugin checks the time from 15% to 24% fill when
+At a 75% target, the plugin checks the time from 15% to 24% fill when
 available and confirms the slower rise from 24% to 34.5%. A matching attempt
 reports `postFade: true`, with `forecastGroup` and `timingGroup` set to `postFade`.
-The calibration group is `postFade` or `match.postFade`. Pose settings do not
-determine this classification. The initial curves come from four observed
-rises. Accepted sweeps for the selected setup take over once two are available.
+Four recorded rises support the post-fade label. The label does not change
+the correction or delay a live forecast. All shot types use the same
+forecast cache and the same verified backup reference for this setup.
 Cancelled attempts cannot teach a release correction or create a backup.
 
 ### Offline replay
@@ -70,25 +70,23 @@ starts cannot predict how the game would have graded a different stroke.
 ### Timing during play
 
 With **Auto-tune shot timing** on, each accepted correction is saved immediately.
-Studio restores the last normal correction and the separate absolute timings
-for moving, minimal-green, quick-stop, sprint-release and pose-specific shots
-when you return to this profile and configuration. `savedCorrectionBeforeMs`
-and `sessionOffsetMs` add up to the shared `actionCorrectionMs` used before
-the shot-specific offset. `timingSaveRequested` records a write request.
-Check the feedback message for any storage failure.
+Studio restores the saved mode correction for the selected shot profile and
+configuration. Standing shots, moving shots, minimal-green shots and post
+fades share it. `savedCorrectionBeforeMs` and `sessionOffsetMs` add up to
+`actionCorrectionMs`, which equals `effectiveCorrectionMs` on live shots.
+`timingSaveRequested` records a write request. Check the feedback message
+for any storage failure.
 
-If an older profile has no saved correction and the default is zero,
-`startingCorrectionMs` can recover a stationary visible-green timing from
-four supported finishes at one setting in the last matching history, with
-no subsequent miss. This applies only to recovery. The setup, layout,
-stroke duration and frame dimensions must match.
+When no correction is saved, the plugin can recover a recent sustained
+setting for the current mode before the first shot. The starting value
+does not depend on motion or opening color.
 
 Turn off **Auto-tune shot timing** to hold the saved values. The shot log keeps
 recording grades with `autoTuneEnabled` set to false. Assistance continues
 reading the meter. Turning tuning back on starts fresh confirmation counts.
 
-For a live prediction, `combinedCorrectionMs` includes the selected group's
-offset and the local decoder saving, less any additional measured stream
+For a live prediction, `combinedCorrectionMs` includes the shared mode
+correction and the local decoder saving, less any additional measured stream
 delay. Studio freezes that delay on the press. A positive stream delay moves
 the output earlier. While it changes, learning pauses for that shot. A backup
 already carries its own anchor and gets no second adjustment.
@@ -96,7 +94,7 @@ already carries its own anchor and gets no second adjustment.
 `openingProgress` is the first fill reading used for color sampling.
 `strokeProgress` measures the last fitted shell before stroke confirmation.
 `forecastTargetFromPressMs` gives the predicted target relative to the press,
-before group correction. `closestFromAnchorMs` gives the first closest
+before the mode correction. `closestFromAnchorMs` gives the first closest
 approach in the video relative to the scheduled anchor.
 
 Studio schedules the configured travel point separately from the regular
@@ -105,7 +103,7 @@ Studio schedules the configured travel point separately from the regular
 does not guarantee that the console observes a change of that size.
 
 **Shot meter → Plugin settings → Consecutive misses required** sets the
-number of eligible matching grades for each timing group. The saved field
+number of eligible matching grades across shot types in the current mode. The saved field
 is `consecutiveMissesRequired`. It defaults to 2 and accepts integers from 1.
 With the matching Studio update, **Apply settings** saves this field during
 play. Changing it starts fresh counts and preserves the session corrections.
@@ -198,8 +196,8 @@ begun. They do not set the target. A line covering the settled edge on three
 of five readings makes a short stop uncertain. A Late grade with a short stop
 or an Early grade with a reversal also holds the timing correction.
 
-`forecastGroup` and `timingGroup` use the same selection for prediction and
-learning. On Curve rhythm shots, even with tuning off, the plugin
+`forecastGroup` and `timingGroup` describe the observed shot for review.
+On Curve rhythm shots, even with tuning off, the plugin
 samples the cap color on the first three tracked fill readings at or above
 8% progress that pass the confidence check. A directly observed colored cap
 centers the patch even before the shell fits. Otherwise, the fitted shell
@@ -207,51 +205,26 @@ locates the patch. `greenRatioSamples` contains
 the fraction of native pixels matching the selected color in each patch.
 `greenRatio` is the median of the three fractions. A missing measurement
 is distinct from zero matching pixels. A faint green rim can fall below the
-color threshold and produce three zeros. An incomplete opening can still use
-the normal forecast. It can train a competitive moving group because that
-selection is independent of color.
+color threshold and produce three zeros. An incomplete classification
+does not block a measured release or an otherwise eligible timing grade.
 
-On online profiles the Theater scoreboard at the press or a preceding Coverage banner for
-the current configuration sets `competitive`. In a match, `calibrationGroup`
-distinguishes a moving pull-up, sprint release and quick stop. Movement
-takes priority over low green. For a stationary shot, two readings at or
-below `greenRatioThreshold - greenRatioMargin` select `match.minimalGreen`.
-Two readings above the threshold plus the margin confirm visible green.
-The margin corresponds to two matching pixels at the capture scale.
+The Theater scoreboard at the press or a preceding Coverage banner can
+set `competitive`. Two readings at or below the threshold minus the margin
+indicate minimal green. Two above the threshold plus the margin confirm
+visible green. The margin corresponds to two pixels at the capture scale.
 `greenEvidence` records `Unknown`, `Minimal`, `Ambiguous` or `Visible`.
-An ambiguous opening retains its stationary or movement group. The selection
-stays fixed through a contest, a zoom or a later change in the green zone. `movingAtPress` still gives a pull-up its
-longer acquisition window. A measured stride can also qualify a pull-up.
-The distance on the banner is diagnostic only.
+A moving shot can use a longer acquisition window. Distance stays in the log.
 
 Each new clip can store up to 500 ms of composed stick and trigger polls in
 `trigger.movementHistory`. The feedback log stores a `movement` summary.
 A quick stop requires at least 25 ms of sustained travel, reaching 75%,
-ending within 300 ms of the press. A moving shot with a sprint trigger
-release within 150 ms uses the sprint-release group. Older recordings
-lack poll history, so replay relies on the recorded press.
+ending within 300 ms of the press. The log can also record the last sprint
+release. Older recordings without poll history rely on the recorded press.
 
-Studio applies `actionCorrectionMs` once. Adding `movementOffsetMs` or
-`minimalGreenOffsetMs` gives `effectiveCorrectionMs`. Competitive movement and
-minimal-green groups start at the current normal correction. Outside a
-match the minimal-green seed remains 2 ms earlier. Offline profiles retain
-their own timing groups even when the game shows a Coverage banner.
-
-Practice and competitive stationary timing share one saved value. A measured
-competitive stationary miss moves that value and carries the change to match
-groups while preserving the offsets each has learned. For a measured miss
-in a specialized group, the full correction applies to that group. A change
-opposing its existing offset first reduces the offset. The tuner divides the
-remaining change equally between shared timing and the group's offset,
-rounding the shared part to 0.125 ms. A settled stationary finish at the
-active timing keeps the whole adjustment local to the specialized group.
-Only confirmed speed-based misses spread to other groups. Backup timing
-and confirmation counts stay specific to each shot type.
-
-The first updates to older profiles account for delay already learned by
-each independent group. As shared timing catches up, only the remaining
-difference carries over. `sharedDeltaMs` reports movement of the shared
-value. `nextGroupOffsetMs` is the shot-specific difference after applying it.
+`normalTiming` reports the shared correction and pending grades.
+`sharedDeltaMs` records its change. Each eligible grade uses the fill
+measurements for that shot. Re-examining a shot applies the measured change
+to the correction originally used on that shot.
 
 In online matches, online practice and offline play, `fillErrorPx` measures
 the closest shortfall on an Early result or travel back down from the
@@ -347,10 +320,9 @@ wait for the matching result before entering the saved set.
 
 The feedback log records `poseOptions` as they were at the press. In
 **Shot meter → Plugin settings**, **Pose detection** controls sampling,
-**Use pose to find the meter** controls search priority, and **Use pose for
-shot timing** controls movement classification and timing groups. Leave
-only detection enabled to collect `gatherPose` without changing either
-decision. Controller movement and meter measurements still apply.
+**Use pose to find the meter** controls search priority, and **Identify
+shot type from pose** labels movement and catches in feedback. Leave only
+detection enabled to collect `gatherPose` without changing either setting.
 
 For an assisted rhythm shot, the existing 17-keypoint model can supply one
 sample at a time until meter acquisition or 350 ms after the press,
@@ -369,21 +341,20 @@ Raw skeletons and other players' identities are excluded from this log.
 Use `poseLabelVerified` to select reliable gathers paired with an accepted
 rhythm grade, a measured meter and validated live controller timing. It
 validates the association, not the accuracy of an inferred movement class.
-Join on run, session generation and shot token. `poseGroup` identifies a
-separate session correction and sweep history when needed. Competitive
-pull-ups retain their movement group when the green zone disappears.
+Join on run, session generation and shot token. `poseGroup` is the observed
+motion label. It does not select a correction or a sweep history.
 The feedback log records these features without starting a video recording.
 
 ### Backup timing
 
 `usedTimingBackup` marks a completed stroke that used a verified previous
 finish. The flag stays false if a live forecast replaced that timing in time.
-Backup strokes cannot change the live correction. `backupAdjustmentMs` tracks
-the separate offset for aligned backups and `backupDeltaMs` records this
-shot's change. A positive offset delays the next aligned backup.
-Aligned backups use the same confirmation setting and fill calculation
-with an independent count. Each new verified reference starts with zero
-adjustment.
+Backup strokes cannot change the live correction. All shot types share one
+backup reference. When both rises have 20% and 40% crossings of the target,
+their travel times adjust the remaining fill prediction. A change to the
+live correction moves the verified reference by the same number of milliseconds.
+`backupAdjustmentMs` and `backupDeltaMs` track refinement of the aligned
+backup. Backup grades use the configured count independently of live grades.
 `backupOutputValidated` records the plugin's check of local event order and
 timing tolerance for that specific backup. It does not qualify a backup to
 change live timing.

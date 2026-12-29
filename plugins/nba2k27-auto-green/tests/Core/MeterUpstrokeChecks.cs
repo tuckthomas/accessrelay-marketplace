@@ -152,7 +152,7 @@ internal static class MeterUpstrokeChecks
         // is still settling. Without a scheduled stroke that must wait, as other early fits do.
         var shiftedSettings = settings with { CorrectionMs = -500 };
         string key = config.Key(profile, shiftedSettings);
-        profile.MeterEvidence.Timing.StartPredictor(key, shiftedSettings, config);
+        profile.MeterEvidence.Timing.StartPredictor(config);
         using (var live = new NbaMeterPredictor(profile, config, shiftedSettings, detector))
         {
             long start = Stopwatch.Frequency * 5;
@@ -172,7 +172,7 @@ internal static class MeterUpstrokeChecks
                 if (signal.InvalidateAttempt || signal.TimeToTargetMs.HasValue)
                     throw new Exception($"An early shot was cancelled or released before any forecast: {signal.Message}");
             }
-            if (!past || profile.MeterEvidence.Timing.Find(1, 9) is not { Offset: 0 })
+            if (!past || profile.MeterEvidence.Timing.Find(1, 9) is null)
                 throw new Exception("The early shot did not stay unified with shared mode timing.");
         }
         Console.WriteLine("SUCCESS practice timing persisted across predictor disposal with its profile, source and capture size.");

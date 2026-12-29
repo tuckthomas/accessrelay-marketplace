@@ -5,7 +5,7 @@
   "description": "Create mid-range or three-point shots in offline Street Kings. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
   "author": "AccessRelay",
   "kind": "plugin",
-  "license": "0BSD",
+  "license": "0BSD; shared pose model Apache-2.0",
   "gameId": "nba2k27-autopilot",
   "gameName": "NBA 2K27",
   "xboxTitleId": 1731722945,
@@ -35,10 +35,11 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Plugin.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 31
+    "contractVersion": 32
   },
   "assets": {
     "uiDir": "dist/ui",
-    "trainingGlob": "training/*.py"
+    "trainingGlob": "training/*.py",
+    "sharedPose": true
   }
 }

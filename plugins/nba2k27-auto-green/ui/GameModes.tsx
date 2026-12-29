@@ -4,8 +4,6 @@ import { GAME_MODES } from './ShotProfile.js';
 
 type Timing = {
   id: string; correction?: number; tempo?: number; measured?: number; start?: number; baseline?: number; copied?: boolean;
-  moving?: number; minimalGreen?: number;
-  variants?: Record<string, number>;
 };
 type Report = { id: string; inputMode: string; variedStroke: boolean; modes: Timing[] };
 const present = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -145,9 +143,6 @@ export function GameModes(props: PageProps) {
                 { label: 'Clean release timing', value: ms(t?.measured) },
                 { label: 'Starting correction', value: ms(t?.start) },
                 { label: 'Tempo correction', value: ms(t?.tempo) },
-                { label: 'Moving shot', value: ms(t?.moving) },
-                { label: 'Minimal green', value: ms(t?.minimalGreen) },
-                ...Object.entries(t?.variants ?? {}).map(([key, value]) => ({ label: key, value: ms(value) })),
               ]} />
             </div>
           </Card>;

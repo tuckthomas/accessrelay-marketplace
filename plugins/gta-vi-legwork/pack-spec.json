@@ -5,7 +5,7 @@
   "description": "Hold LT to aim at visible legs, fire the selected number of rounds and move to the next person.",
   "author": "AccessRelay",
   "kind": "plugin",
-  "license": "0BSD",
+  "license": "0BSD; shared pose model Apache-2.0",
   "gameId": "gta-vi-legwork",
   "tags": [
     "gta-vi",
@@ -24,20 +24,15 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Plugin.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 30
+    "contractVersion": 32
   },
   "assets": {
     "uiDir": "dist/ui",
-    "trainingGlob": "training/*.py",
+    "trainingGlob": "../../shared/gta-vi/Check-Plugin.py",
     "dataFiles": [
       "xbox-title-ids.json"
     ],
-    "captureModels": {
-      "files": {
-        "pose.onnx": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24"
-      },
-      "installHint": "Place Studio's shared 17-keypoint pose.onnx in artifacts/AutoCaptureModels."
-    }
+    "sharedPose": true
   },
   "xboxTitleId": 2035456122,
   "gameName": "Grand Theft Auto VI"

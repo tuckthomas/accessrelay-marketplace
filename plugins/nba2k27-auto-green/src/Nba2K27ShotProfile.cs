@@ -130,9 +130,13 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             return InitialCorrectionForMode(clean, settings, cleanKey, shared);
         }
         string modeId = Nba2K27GameModes.Normalize(meter.GameMode) ?? "";
-        // An estimate from two saved differences can exceed the range of either.
-        return modeId.Length != 0 && shared()?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
-            Math.Abs(start) <= 1000 ? start : null;
+        if (modeId.Length != 0 && shared()?.StartingCorrection(modeId, meter.ShotGroupKey(this, settings)) is { } start &&
+            Math.Abs(start) <= 1000) return start;
+        // Resolve a cold start once for the mode, before any shot is classified.
+        if (!meter.AutoOcrTiming || meter.InputMode != "rhythm" || settings.CorrectionMs != 0) return null;
+        bool online = Nba2K27GameModes.Find(modeId)?.IsOnline ?? IsOnline;
+        return NbaReleaseResponse.StartingCorrection(this, actionKey, online ? "coverage" : "distance",
+            meter.CalibratedWidth, meter.CalibratedHeight);
     }
     internal NbaMeterSettings ResolveMeter(VisionSettings settings)
     {
@@ -173,7 +177,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var meter = ResolveMeter(settings);
         if (!meter.Enabled) return null;
         if (!UsesShotMeter) throw new InvalidDataException("Choose a meter-on shot profile and enable the shot meter in NBA 2K27.");
-        MeterEvidence.Timing.StartPredictor(meter.Key(this, settings), settings, meter, this);
+        MeterEvidence.Timing.StartPredictor(meter);
         return new NbaMeterPredictor(this, meter, settings);
     }
     void IVisionCaptureProfile.ValidateLiveAssistance(VisionSettings settings) => ResolveMeter(settings);
@@ -211,8 +215,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
             RecordedFlicks = Has("recordedFlicks") ? edited.RecordedFlicks : previous.RecordedFlicks,
         };
         // Preserve historical shot data without treating it as a prerequisite for live assistance.
-        edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed, TimingPresets = previous.TimingPresets,
-            ShotGroupDeltas = previous.ShotGroupDeltas,
+        edited = edited with { Results = previous.Results, Confirmed = previous.Confirmed,
             GameMode = Has("gameMode") ? (Nba2K27GameModes.Normalize(edited.GameMode) ?? "") : previous.GameMode,
             CalibratedWidth = previous.CalibratedWidth, CalibratedHeight = previous.CalibratedHeight };
         if (edited.Policy?.Locked == true) edited = edited with { AutoOcrTiming = false };
@@ -248,9 +251,6 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         var baselines = meter.Baselines is null ? new Dictionary<string, NbaModeBaseline>() : new(meter.Baselines);
         baselines[to] = new(release, offset) { CopyId = Guid.NewGuid() };
         var updated = meter with { Baselines = baselines };
-        var preset = meter.TimingPresets?.GetValueOrDefault(timing ? sourceKey : destinationKey);
-        if (preset is not null)
-            updated = updated.WithTimingPreset((updated with { GameMode = to }).Key(this, current), preset);
         updated.Validate();
         return updated.Export();
     }
@@ -320,11 +320,6 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
     public JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation)
     {
         var meter = ResolveMeter(current);
-        string key = meter.Key(this, current);
-        double shared = InitialCorrectionForMode(meter, current, key) ?? current.FeedbackCorrection(key, true);
-        if (!enabled && generation.HasValue &&
-            MeterEvidence.Timing.Snapshot(key, generation.Value, shared) is { } live)
-            meter = meter.WithTimingPreset(key, live);
         if (enabled && meter.Policy.Locked) throw new InvalidOperationException("Unlock this shot profile before enabling Auto-Tune.");
         return (meter with { AutoOcrTiming = enabled }).LogControlChanges(meter).Export();
     }
@@ -337,7 +332,7 @@ internal sealed record Nba2K27ShotProfile(Guid Id, string Name, int HeightInches
         if (shared is not null) Gamertags?.CheckActive(Id, shared.Gamertag, settings);
         string gameMode = Nba2K27GameModes.Normalize(meter.GameMode)
             ?? Nba2K27GameModes.DefaultFor(IsOnline);
-        return new { key, startingCorrectionMs = InitialCorrectionForMode(meter, settings, key), minimalGreenSeedMs = NbaShotTiming.MinimalGreenSeedMs,
+        return new { key, startingCorrectionMs = InitialCorrectionForMode(meter, settings, key),
             gameSettings = new { gamertag = meter.Gamertag, shotMeterGraphic = meter.ShotMeterGraphic,
                 shotMeterSize = meter.ShotMeterSize, shotMeterPlacement = meter.ShotMeterPlacement,
                 gameMode, modeLocked = meter.ModeLocked ?? (!string.IsNullOrEmpty(shared?.GameMode) || !string.IsNullOrEmpty(meter.GameMode)),

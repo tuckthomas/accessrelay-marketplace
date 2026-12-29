@@ -25,7 +25,7 @@ internal sealed partial class NbaMeterDetector
         };
     }
 
-    // Only the timing group uses color. Measure native pixels in a patch
+    // Only the window label uses color. Measure native pixels in a patch
     // tangent to the fitted tip, scaled with the shell, on either meter side.
     internal double? OpeningGreen(MeterPixels pixels, int width, int height, int stride, Measurement meter)
     {

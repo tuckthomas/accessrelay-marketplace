@@ -46,12 +46,10 @@ internal sealed class NbaModeReport(Func<Nba2K27ShotProfile[]> profiles, string?
                     string key = config.Key(profile, settings);
                     double? correction = settings.FeedbackTimingCorrections?.TryGetValue(key, out var timing) == true ? timing : null;
                     double tempo = settings.FeedbackTempoCorrection(key, true) + (config.Baseline?.TempoMs ?? 0);
-                    var preset = config.TimingPresets?.GetValueOrDefault(key);
                     double? measured = shared?.ModeShotTimings?.GetValueOrDefault(mode.Id)?.TryGetValue(group, out var saved) == true ? saved : null;
                     double? start = profile.InitialCorrectionForMode(config, settings, key, () => shared);
                     return new { mode.Id, correction, tempo, measured, start, baseline = config.Baseline?.TimingMs,
-                        copied = config.Baseline?.CopyId is not null,
-                        moving = preset?.Moving, minimalGreen = preset?.MinimalGreen, variants = preset?.Variants };
+                        copied = config.Baseline?.CopyId is not null };
                 }).ToArray();
                 rows.Add(new { profile.Id, meter.InputMode, meter.VariedStroke, modes });
             }

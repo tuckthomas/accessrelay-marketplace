@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using AccessRelay.GtaViDeadeye;
 using AccessRelayStudio.Core;
 using System.Diagnostics;
@@ -52,8 +53,8 @@ Array.Clear(hidden.Keypoints,0,5);
 Check(HeadTracker.Locate(hidden) is null,"Invisible head matched.");
 Check(HeadTracker.Locate(Person(.49,.5) with { Keypoints=[] }) is null,"Malformed landmarks.");
 var data = new byte[1280 * 720 * 4];
-bool Visible() => AimHud.Visible(data,1280,720,1280 * 4);
-Check(!Visible() && !AimHud.Visible([],1280,720,5120), "Empty frame activated.");
+bool Visible() => new AimHud(data,1280,720,1280 * 4).Visible();
+Check(!Visible() && !new AimHud([],1280,720,5120).Visible(), "Empty frame activated.");
 var live=plugin.CreateMovementTracker(settings);
 VisionMovementDecision Sample(int flick = 0) =>
     live.Analyze(new VisionSceneInput(new(0,0,ticks+=Stopwatch.Frequency/30,[mid,right,left],0,"test"),

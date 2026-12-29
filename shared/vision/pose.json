@@ -1,0 +1,10 @@
+{
+  "name": "RTMO-t body7",
+  "inputSize": 416,
+  "keypoints": 17,
+  "bytes": 27342008,
+  "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24",
+  "source": "https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/rtmo-t_8xb32-600e_body7-416x416-f48f75cb_20231219.zip",
+  "archiveEntry": "end2end.onnx",
+  "license": "Apache-2.0"
+}

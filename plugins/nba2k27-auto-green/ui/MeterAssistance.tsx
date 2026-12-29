@@ -112,7 +112,6 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const tuningActive = !!profile?.usesShotMeter && !!output.armed && tuning;
   const liveTuning = !!state.supportsFeedbackTuning && !!saved.pluginAssistance?.enabled;
   const livePreferences = !!state.supportsFeedbackPreferences && !!saved.pluginAssistance?.enabled && !!calibration.key;
-  const preset = saved.pluginAssistance?.timingPresets?.[calibration.key];
   const tracking = Number(output.shotToken) > 0;
   const lastAttempt = tracking ? undefined : s.lastAttempt;
   const receipt = tracking ? undefined : lastAttempt ?? s.lastAction;
@@ -447,12 +446,10 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               )}
               {direct && session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
               {session.running && profile?.usesShotMeter &&
-                config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' &&
-                Number.isFinite(calibration.minimalGreenSeedMs) && (
+                config.inputMode === 'rhythm' && config.shotMeterGraphic === 'Curve' && (
                 <TimingFeedback latest={s.ocrFeedback} history={s.ocrHistory} profileId={profile.id}
                   configurationKey={calibration.key} generation={output.sessionGeneration}
-                  normalMs={strokeCorrection} seedMs={calibration.minimalGreenSeedMs}
-                  tuning={tuningActive} savedMinimalMs={preset?.minimalGreen} />
+                  correctionMs={strokeCorrection} tuning={tuningActive} />
               )}
               {ocr?.message && !backupMessage && <div className="meter-ocr-box">
                 {ocr?.message && (ocr.autoTuneEnabled ?? true) === tuning && (
@@ -512,7 +509,7 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
       <Card title="Plugin settings" description={preferencesBlocked || 'Changes apply to this profile starting with the next shot.'}>
         <div className="stack">
           <Field label="Consecutive misses required" className="meter-miss-count"
-            info="Auto-tuning counts consecutive Early or Late results separately for each timing group in this profile."
+            info="Consecutive Early or Late grades count together across shot types in this game mode."
             hint={missCount > maxMissCount ? 'Enter a value no higher than 2,147,483,647.'
               : !validCount ? 'Enter a whole number of at least 1.'
               : 'Set to 1 to adjust on the first eligible miss. Once the count is reached, each matching miss can adjust timing until the fill stops at the top or the direction changes.'}>
@@ -530,9 +527,9 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               disabled={preferencesDisabled || !poseDetection}
               description="Search near the shooter first, then widen the search if the meter is missing."
               onChange={value => editPreference('poseMeterSearch', value)} />
-            <Toggle label="Use pose for shot timing" checked={poseDetection && poseShotGrouping}
+            <Toggle label="Identify shot type from pose" checked={poseDetection && poseShotGrouping}
               disabled={preferencesDisabled || !poseDetection}
-              description="Use movement, catches and defensive pressure to choose the shot’s timing group."
+              description="Label movement and catches in shot feedback. All shot types share the mode correction."
               onChange={value => editPreference('poseShotGrouping', value)} />
           </div>
         </div>

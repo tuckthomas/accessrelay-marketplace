@@ -53,6 +53,7 @@ internal sealed record NbaShotNotices(bool Enabled = true, bool MissAdjusted = t
             "reversed" when retreat > 0 => $"{grade}, dropped {Pixels(retreat)} px after the top",
             "short" when f.ClosestPx > .06 * f.CapWidthPx => $"{grade}, {Pixels(f.ClosestPx)} px short",
             "top" or "short" => $"{grade}, at the top",
+            _ when f.SettledShortfallPx is { } stop => $"{grade}, stopped {Pixels(stop)} px below the top",
             _ => grade
         };
     }

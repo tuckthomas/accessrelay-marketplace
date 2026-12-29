@@ -5,7 +5,7 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-// The feedback worker owns one response per timing group and HUD layout.
+// The feedback worker owns one response per mode configuration and HUD layout.
 // Signed finish error is positive for a short fill and negative for a reversal.
 // Fit signed travel times separately from the normalized width fallback.
 internal sealed record NbaReleaseEstimate(double UncertaintyPx, bool WithinUncertainty, bool ExcellentGrade,
@@ -56,9 +56,9 @@ internal sealed class NbaReleaseResponse
     private long _generation;
     private double _delay;
 
-    private static string Identity(Guid? id, string? fingerprint, string action, string group,
+    private static string Identity(Guid? id, string? fingerprint, string action,
         string layout, double stroke, int width, int height) => FormattableString.Invariant(
-        $"{id:N}|{fingerprint}|{action}|{group}|{layout}|{stroke:R}|{width}x{height}");
+        $"{id:N}|{fingerprint}|{action}|{layout}|{stroke:R}|{width}x{height}");
 
     private static string CachePath(string root, Guid id, string key)
     {
@@ -85,10 +85,10 @@ internal sealed class NbaReleaseResponse
     // Read once when the predictor is created. A cold start can reuse the
     // most recent sustained setting, never an isolated maximum win rate.
     internal static double? StartingCorrection(Nba2K27ShotProfile profile, string action, string layout,
-        double stroke, int width, int height)
+        int width, int height)
     {
         if (profile.MeterTimingDirectory is not { } root || width <= 0 || height <= 0) return null;
-        var key = Identity(profile.Id, profile.ConfigurationFingerprint, action, "stationary", layout, stroke, width, height);
+        var key = Identity(profile.Id, profile.ConfigurationFingerprint, action, layout, 0, width, height);
         var saved = Load(CachePath(root, profile.Id, key));
         if (saved.Length < HistoryRecoveryCount || !saved[^1].Success) return null;
         var latest = saved[^1];
@@ -107,14 +107,14 @@ internal sealed class NbaReleaseResponse
     // Never pool two action configurations, jumpers, layouts, picture sizes
     // or controller stroke durations. Pending grades are never persisted.
     internal bool Bind(Nba2K27ShotProfile? profile, string? fingerprint, FeedbackContext context,
-        string group, string layout, NbaMeterFinish finish)
+        string layout, NbaMeterFinish finish)
     {
         var receipt = context.Receipt;
         double delay = receipt.DecoderRecoveryMs - receipt.StreamDelayAdjustmentMs;
         // Base StrokeDurationMs is already hashed in ConfigurationKey; pooling across
         // dynamic velocity scaling and auto-tuned tempo prevents wiping response pairs.
         const double nominalStroke = 0;
-        string key = Identity(context.ProfileId, fingerprint, receipt.ConfigurationKey, group,
+        string key = Identity(context.ProfileId, fingerprint, receipt.ConfigurationKey,
             layout, nominalStroke, finish.SourceWidth, finish.SourceHeight);
         if (_key == key)
         {

@@ -298,7 +298,6 @@ internal static class MeterForecastChecks
     private static void CheckMinimalGreenStart()
     {
         var normal = new NbaMeterSweepTiming(.75);
-        var minimal = new NbaMeterSweepTiming(.75);
         var reference = NbaMeterSweep.FromLegacy(NbaMeterSweep.StandardLevels.ToArray().Select(p => (p - .2) * 250).ToArray());
         normal.Restore([reference, reference]);
         var ordinary = new NbaMeterSweepTiming(.75);
@@ -307,15 +306,10 @@ internal static class MeterForecastChecks
         {
             var meter = new NbaMeterDetector.Measurement(default, .75 * (.24 + ms / 250d), .95, 175, 50, 50)
                 { MeasuredFill = true, InferredCap = true, Geometry = new(50, 50, 221, 21, .85, 180, 70) };
-            if (ms == 32)
-            {
-                minimal.SeedFrom(normal);
-                minimal.AdoptOpening(normal);
-            }
             var expected = ordinary.Observe(meter, false, ms, true);
-            var actual = (ms < 32 ? normal : minimal).Observe(meter, false, ms, true);
-            if (expected != actual || minimal.Snapshot().Length != 0 || normal.Snapshot().Length != 2)
-                throw new Exception("The first minimal-green forecast differed from its seed or saved borrowed curves.");
+            var actual = normal.Observe(meter, false, ms, true);
+            if (expected != actual || normal.Snapshot().Length != 2)
+                throw new Exception("An inferred cap replaced the shared forecast references.");
             if (actual is { Uncertainty: <= 8.5 } && Math.Abs(ms + actual.Tau - 190) <= actual.Uncertainty) return;
         }
         throw new Exception("The first minimal-green shot did not forecast the known target.");

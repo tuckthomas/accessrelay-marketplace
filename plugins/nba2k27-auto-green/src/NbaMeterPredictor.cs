@@ -13,12 +13,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     internal const string LostMatch = "Could not confirm the shot meter's position. Return to neutral.";
     private readonly NbaMeterEndpoint _endpoint = new(profile.MeterEvidence);
     private long _landmark, _earlyLandmark, _halfLandmark, _lastSequence;
-    private readonly NbaMeterSweepTiming _standingSweeps = new(configuration.TargetProgress);
-    private readonly NbaMeterSweepTiming _movingSweeps = new(configuration.TargetProgress);
-    private readonly NbaMeterSweepTiming _minimalGreenSweeps = new(configuration.TargetProgress);
-    private readonly NbaMeterSweepTiming _postFadeSweeps = new(configuration.TargetProgress);
-    private readonly NbaMeterSweepTiming _matchPostFadeSweeps = new(configuration.TargetProgress);
-    private readonly Dictionary<string, NbaMeterSweepTiming> _groupSweeps = [];
+    private readonly NbaMeterSweepTiming _sweepTiming = new(configuration.TargetProgress);
     private readonly NbaPoseGather _gather = new();
     private readonly NbaPoseOptions _initialPose = configuration.PoseOptions;
     private NbaPoseOptions NextPose => profile.MeterEvidence.Timing.PoseOptions ?? _initialPose;
@@ -26,19 +21,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
     public VisionCaptureModelSet PoseModels => Nba2K27AutomaticCapture.Models;
     public VisionPoseRequest? PoseRequest { get; private set; }
     public VisionPoseRequest? SceneFocus { get; private set; }
-    private NbaMeterSweepTiming _sweepTiming
-    {
-        get
-        {
-            if (_opening is { PostFade: true } fade)
-                return fade.Competitive ? _matchPostFadeSweeps : _postFadeSweeps;
-            if (_opening?.Lane is not { } lane)
-                return _opening?.MinimalGreen == true ? _minimalGreenSweeps : _moving ? _movingSweeps : _standingSweeps;
-            if (!_groupSweeps.TryGetValue(lane, out var timing))
-                _groupSweeps[lane] = timing = new(configuration.TargetProgress);
-            return timing;
-        }
-    }
     private static INbaMeterDetector FollowName(INbaMeterDetector detector, Nba2K27ShotProfile profile, VisionSettings settings)
     {
         var names = profile.MeterEvidence.Names;
@@ -96,10 +78,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         bool sameShot = context.ShotToken == _hostShotToken;
         if (Action.Kind != VisionActionKind.RightStickStroke || !Action.UsesAssignedTrigger ||
             context.ShotToken <= 0 || sameShot && (_riseReversed || _attemptFailure is not null)) return null;
-        // Do not start a normal backup while the LT-held rise is unresolved,
-        // including a capture gap before the first frame for this press.
-        if (sameShot ? _checkingPostFade : configuration.TargetProgress == NbaMeterSweepTiming.PostFadeTarget &&
-            NbaShotTiming.LeftTriggerAtPress(context)) return null;
         return profile.MeterEvidence.Backup(context, Action.ConfigurationKey,
             sameShot ? _landmark : 0, sameShot ? _earlyLandmark : 0, out aligned);
     }
@@ -141,16 +119,9 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             profile.MeterEvidence.Pace.Open(profile.MeterTimingDirectory, profile.Id, _paceKey);
             if (_timingStore is not null)
             {
-                _standingSweeps.Restore(_timingStore.Load(width, height, out var rails, out var moving, out var minimalGreen,
-                    out var postFade, out var matchPostFade));
-                if (_standingSweeps.CompletedSweeps < 2)
-                    _standingSweeps.SeedBaseline(_timingStore.LoadBaseline(width, height, profile, configuration, settings));
-                _movingSweeps.Restore(moving);
-                _minimalGreenSweeps.Restore(minimalGreen);
-                _postFadeSweeps.Restore(postFade);
-                _matchPostFadeSweeps.Restore(matchPostFade);
-                foreach (var (name, curves) in _timingStore.LoadGroups(width, height))
-                    (_groupSweeps[name] = new(configuration.TargetProgress)).Restore(curves);
+                _sweepTiming.Restore(_timingStore.Load(width, height, out var rails));
+                if (_sweepTiming.CompletedSweeps < 2)
+                    _sweepTiming.SeedBaseline(_timingStore.LoadBaseline(width, height, profile, configuration, settings));
                 _detector.RestoreRails(rails);
             }
         }
@@ -226,7 +197,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             _moving = _opening.Moving;
             _checkingPostFade = _opening.LeftTriggerHeld && Action.Kind == VisionActionKind.RightStickStroke &&
                 assigned && configuration.TargetProgress == NbaMeterSweepTiming.PostFadeTarget;
-            if (_moving) _sweepTiming.SeedFrom(_standingSweeps);
             // Even with tuning off, wait for explicit approval before
             // admitting a completed sweep into the learned forecast.
             _sweepTiming.StartShot(timing, context, context.Armed && Action.UsesAssignedTrigger &&
@@ -403,13 +373,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             meter.MeasuredFill && meter.Progress >= .08 && meter.Score >= Math.Max(.65, settings.MinimumConfidence) &&
             _detector is NbaMeterDetector curve && curve.OpeningGreen(bgra, width, height, stride, meter) is { } ratio)
         {
-            var currentSweep = _sweepTiming;
-            _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, Action.ConfigurationKey, ratio, meter.Progress, width, height);
-            if (!ReferenceEquals(currentSweep, _sweepTiming))
-            {
-                _sweepTiming.SeedFrom(_standingSweeps);
-                _sweepTiming.AdoptOpening(currentSweep);
-            }
+            _opening = profile.MeterEvidence.Timing.ObserveGreen(shot, ratio, meter.Progress, width, height);
         }
         // A gray meter requires confirmation on a second frame. Keep the
         // first sample in the fit once it has passed that check.
@@ -450,18 +414,16 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 if (_halfLandmark > 0) _endpoint.ObserveHalf(context, _halfLandmark);
             }
         }
-        var activeSweep = _sweepTiming;
-        var sweep = activeSweep.Observe(meter, false, sampleMs, true, canRestartRise: !_forecasted && context.StrokeAnchorTimestamp == 0);
-        if (_checkingPostFade && _opening is { } candidate && !_forecasted && !_backupOffered &&
+        var sweep = _sweepTiming.Observe(meter, false, sampleMs, true, canRestartRise: !_forecasted && context.StrokeAnchorTimestamp == 0);
+        if (_checkingPostFade && _opening is { } candidate &&
             context.StrokeAnchorTimestamp == 0 && meter.MeasuredFill && meter.Score >= Math.Max(.65, settings.MinimumConfidence) &&
-            activeSweep.IsPostFadeOpening(meter.Progress) is { } fade)
+            _sweepTiming.IsPostFadeOpening(meter.Progress) is { } fade)
         {
             _checkingPostFade = false;
             if (fade)
             {
-                _opening = profile.MeterEvidence.Timing.LockPostFade(candidate, Action.ConfigurationKey);
+                _opening = profile.MeterEvidence.Timing.LockPostFade(candidate);
                 _moving = _opening.Moving;
-                sweep = _sweepTiming.AdoptPostFade(activeSweep, meter, sampleMs);
             }
         }
         // A tap owns down even if the user has already released the control. Once two
@@ -523,10 +485,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _history[_count] = (historyTime, meter.Progress);
         _clockOffsets[_count] = _usingSourcePts ? captureSampleMs - ptsMs!.Value : 0;
         _count++;
-        if (_curvedMeter && !UseSweepTemplates && !_strokeAnchored && meter.MeasuredFill && meter.Progress <= .85 &&
-            _opening is { LeftTriggerHeld: false })
+        if (_curvedMeter && !UseSweepTemplates && !_strokeAnchored && meter.MeasuredFill && meter.Progress <= .85)
             _riseRate = NbaMeterForecast.MeasureRate(_history.AsSpan(0, _count), meter.TravelPx) ?? _riseRate;
-        if (_checkingPostFade) return Observation("Measuring the opening rise for a possible post fade.", meter);
         if (!UseSweepTemplates) sweep = null;
         double span = Recent[^1].Time - Recent[0].Time;
         bool canFitVelocity = _count >= 4 && span >= MinimumVelocityWindowMs;
@@ -535,7 +495,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         bool unscheduled = !_forecasted && beforeStroke;
         var forecast = canFitVelocity ? NbaMeterForecast.Predict(Recent, RecentCount, configuration.TargetProgress,
             _curvedMeter ? meter.TravelPx : meter.Height, _curvedMeter,
-            pace: UseSweepTemplates || _opening is not { LeftTriggerHeld: false } ? null : profile.MeterEvidence.Pace.Current) : null;
+            pace: UseSweepTemplates ? null : profile.MeterEvidence.Pace.Current) : null;
         // Scheduled strokes still need a fresh forecast at motion start. On a
         // continuous rise, retry a noisy short fit against the longer measured
         // history. ExtendRise requires both estimates to agree within uncertainty.
@@ -563,13 +523,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             tau -= Math.Clamp(_clockOffsets[_count - 1] - medianOffset, -12, 12);
         }
         double confidence = Math.Clamp(meter.Score, 0, 1);
-        // A rising fill can pass the raw target while a previously qualified
-        // shot still has time left on its group-specific release.
-        double groupOffset = _opening?.Offset ?? 0;
-        bool pendingRelease = _forecasted && measuredRise && adjacent &&
-            Action.Kind == VisionActionKind.RightStickStroke && tau + groupOffset > 0 &&
-            (captureTicks - _lastForecast) * 1000d / Stopwatch.Frequency <= Math.Min(IdentityGraceMs, settings.MaximumFrameAgeMs);
-        if (tau < 0 && !pendingRelease)
+        // Forecast only the observed rise. Studio adds the shared mode correction once.
+        if (tau < 0)
         {
             if (_forecasted) return Fail("The forecast target passed without a validated completion. Return to neutral.", meter, velocity);
             if (meter.Progress >= configuration.TargetProgress && double.IsFinite(_bestUncertainty)) return UnforecastedCompletion(meter, velocity);
@@ -593,7 +548,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         {
             // The stroke must start before either the corrected live deadline
             // or a reserved backup. The latter already includes its correction.
-            double remaining = tau + groupOffset - minimumLead;
+            double remaining = tau - minimumLead;
             if (unscheduled && _landmark > 0 && Backup(context, out bool aligned) is { } anchor && aligned)
             {
                 double toStart = ToStrokeStart(anchor);
@@ -623,13 +578,6 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
                 : reason;
             return Observation(message, meter, velocity, confidence, uncertainty, limit: effectiveMaxUncertainty, backupReason: reason);
         }
-        // The host adds the shared saved correction once. Apply only the learned
-        // difference for the group selected before the first forecast. A
-        // backup already includes the correction of its verified reference.
-        tau += groupOffset;
-        // Before the first forecast, only the lead check below decides
-        // whether to keep waiting. A settling fit must not cancel the hold.
-        if (tau < 0 && !unscheduled) return Fail("The corrected target has already passed. Return to neutral.", meter, velocity);
         if (forecast.NormalizedRate > 0)
             profile.MeterEvidence.NoteForecastRate(context.SessionGeneration, context.ShotToken, forecast.NormalizedRate);
         // An accelerating fit can briefly put the target in the past while the fill
@@ -662,14 +610,8 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             PoseRequest = null;
             var gather = _gather.Lock(captureTicks, _detector.PlayerIndicator, _opening?.MovingAtPress ?? _moving);
             if (gather is null || _opening is null) return;
-            var previousSweep = _sweepTiming;
-            _opening = profile.MeterEvidence.Timing.LockGather(_opening, Action.ConfigurationKey, gather);
+            _opening = profile.MeterEvidence.Timing.LockGather(_opening, gather);
             _moving = _opening.Moving;
-            if (!ReferenceEquals(_sweepTiming, previousSweep))
-            {
-                _sweepTiming.SeedFrom(_standingSweeps);
-                _sweepTiming.AdoptOpening(previousSweep);
-            }
         }
 
         VisionSignalObservation ContinueStroke(string message, NbaMeterDetector.Measurement? current = null)
@@ -691,7 +633,7 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
             - Action.AnchorTimeFraction * configuration.EffectiveStrokeMs(settings);
 
         bool CanReserve(NbaMeterDetector.Measurement? found, double toStart) =>
-            _opening?.AwaitingGreen != true && toStart is > 0 and <= IdentityGraceMs && _acquired && _count >= 2 &&
+            toStart is > 0 and <= IdentityGraceMs && _acquired && _count >= 2 &&
             found is { MeasuredFill: true } rising && rising.Score >= settings.MinimumConfidence &&
             rising.Progress < MissedTargetProgress &&
             rising.Progress - _history[_count - 2].Progress >= 1 / rising.TravelPx;
@@ -796,35 +738,17 @@ internal sealed class NbaMeterPredictor(Nba2K27ShotProfile profile, NbaMeterSett
         _bestUncertainty = double.PositiveInfinity;
         _detector.Reset();
     }
-    private void ResolveSweeps()
-    {
-        var timing = profile.MeterEvidence.Timing;
-        _standingSweeps.Resolve(timing);
-        _movingSweeps.Resolve(timing);
-        _minimalGreenSweeps.Resolve(timing);
-        _postFadeSweeps.Resolve(timing);
-        _matchPostFadeSweeps.Resolve(timing);
-        foreach (var group in _groupSweeps.Values) group.Resolve(timing);
-    }
+    private void ResolveSweeps() => _sweepTiming.Resolve(profile.MeterEvidence.Timing);
 
     public void Reset()
     {
         _endpoint.Reset();
         ResolveSweeps();
-        if (_standingSweeps.HasNewSweeps || _movingSweeps.HasNewSweeps || _minimalGreenSweeps.HasNewSweeps ||
-            _postFadeSweeps.HasNewSweeps || _matchPostFadeSweeps.HasNewSweeps ||
-            _groupSweeps.Values.Any(group => group.HasNewSweeps) || _detector.RailsChanged)
-            _timingStore?.Save(_width, _height, _standingSweeps.Snapshot(), _detector.Rails,
-                _movingSweeps.Snapshot(), _minimalGreenSweeps.Snapshot(), _postFadeSweeps.Snapshot(), _matchPostFadeSweeps.Snapshot(),
-                _groupSweeps.ToDictionary(group => group.Key, group => group.Value.Snapshot()));
+        if (_sweepTiming.HasNewSweeps || _detector.RailsChanged)
+            _timingStore?.Save(_width, _height, _sweepTiming.Snapshot(), _detector.Rails);
         ClearAttempt();
         profile.MeterEvidence.Pace.Save();
-        _standingSweeps.Reset();
-        _movingSweeps.Reset();
-        _minimalGreenSweeps.Reset();
-        _postFadeSweeps.Reset();
-        _matchPostFadeSweeps.Reset();
-        _groupSweeps.Clear();
+        _sweepTiming.Reset();
         _held = false;
         _holdStart = _hostHoldStart = 0;
         _generation = -1;

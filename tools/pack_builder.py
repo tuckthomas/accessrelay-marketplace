@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from package_sources import implementation_files
+from shared_pose import stage_pose
 
 MARKETPLACE_ROOT = Path(__file__).resolve().parents[1]
 SPEC_FILENAME = 'pack-spec.json'
@@ -33,6 +34,21 @@ def discover_plugin_specs(marketplace_root: Path = MARKETPLACE_ROOT) -> dict[str
             raise SystemExit(f'Plugin spec id {pack_id!r} in {spec_path} must match folder name {plugin_dir.name!r}.')
         found[pack_id] = (plugin_dir, spec)
     return dict(sorted(found.items()))
+
+
+def load_standalone_plugin_spec(plugin_dir: Path) -> tuple[Path, dict[str, Any]]:
+    """Load and validate pack-spec.json for a standalone plugin folder outside Marketplace."""
+    resolved = plugin_dir.resolve()
+    spec_path = resolved / SPEC_FILENAME
+    if not spec_path.is_file():
+        raise SystemExit(f'Missing {SPEC_FILENAME} in standalone plugin directory: {resolved}')
+    spec = json.loads(spec_path.read_text(encoding='utf-8'))
+    if spec.get('schemaVersion') != 1:
+        raise SystemExit(f'Unsupported schemaVersion in {spec_path}: {spec.get("schemaVersion")!r}')
+    pack_id = spec.get('id')
+    if not isinstance(pack_id, str) or pack_id != resolved.name:
+        raise SystemExit(f'Plugin spec id {pack_id!r} in {spec_path} must match folder name {resolved.name!r}.')
+    return resolved, spec
 
 
 def load_plugin_spec(pack_id: str, marketplace_root: Path = MARKETPLACE_ROOT) -> tuple[Path, dict[str, Any]]:
@@ -194,7 +210,16 @@ def stage_plugin_package(
         if cover_source is not None:
             cover_entry = add(cover_source, 'data/cover' + cover_source.suffix.lower(), 'data')
 
-    # 7. Capture models
+    # 7. Publish the dependency descriptor, never a per-plugin copy. Local
+    # installs and standalone artifact libraries materialize their store once.
+    if assets_cfg.get('sharedPose'):
+        if not spec.get('gameId') or runtime_cfg['contractVersion'] < 32:
+            raise ValueError('Shared pose requires a contract 32 game plugin.')
+        assets.append(stage_pose(marketplace_root, installed_library or target.parents[1]))
+        for filename in ('APACHE-2.0.txt', 'NOTICE.txt'):
+            add(marketplace_root / 'shared/vision' / filename, 'data/pose-' + filename, 'data')
+
+    # Game-specific capture models
     capture_cfg = assets_cfg.get('captureModels')
     if isinstance(capture_cfg, dict):
         expected_files: dict[str, str] = capture_cfg.get('files', {})
@@ -212,6 +237,8 @@ def stage_plugin_package(
             candidates.append(marketplace_root / str(legacy_cache))
 
         for name, digest in expected_files.items():
+            if name.lower() == 'pose.onnx':
+                raise ValueError('Use assets.sharedPose instead of packaging pose.onnx.')
             source = next(
                 (
                     candidate / name
@@ -227,13 +254,16 @@ def stage_plugin_package(
     # 8. Source provenance
     contract_version = int(runtime_cfg['contractVersion'])
     sources = implementation_files(plugin_dir)
+    resolved_root = marketplace_root.resolve()
+    resolved_plugin = plugin_dir.resolve()
+    in_marketplace = resolved_plugin.is_relative_to(resolved_root)
     provenance_path = target / 'data/source.json'
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance = {
-        'plugin': f'plugins/{plugin_dir.name}',
+        'plugin': f'plugins/{plugin_dir.name}' if in_marketplace else pack_id,
         'contractVersion': contract_version,
         'sources': {
-            file.relative_to(marketplace_root).as_posix(): hashlib.sha256(
+            (file.relative_to(resolved_root) if in_marketplace else file.relative_to(resolved_plugin)).as_posix(): hashlib.sha256(
                 file.read_bytes().replace(b'\r\n', b'\n')
             ).hexdigest()
             for file in sources
@@ -268,8 +298,10 @@ def stage_plugin_package(
 
 
 def publish_plugin_package(
-    pack_id: str,
+    pack_id: str | None = None,
     *,
+    plugin_dir: Path | None = None,
+    output_root: Path | None = None,
     marketplace_root: Path = MARKETPLACE_ROOT,
     sdk: Path,
     skip_build: bool = False,
@@ -277,12 +309,25 @@ def publish_plugin_package(
     model_cache: Path | None = None,
     publish: bool = True,
 ) -> Path:
-    """Build and package a plugin into packages/ (updating catalog.json) or artifacts/packages/."""
+    """Build and package a plugin into packages/ (updating catalog.json) or an artifacts directory."""
     if runtime_override is not None and not skip_build:
         raise SystemExit('--runtime requires --skip-build.')
-    plugin_dir, spec = load_plugin_spec(pack_id, marketplace_root)
-    version = read_plugin_version(plugin_dir, spec)
-    base_dir = (marketplace_root if publish else marketplace_root / 'artifacts') / 'packages'
+    if plugin_dir is not None:
+        if publish:
+            raise SystemExit('Standalone --plugin-dir packaging requires --artifacts-only (publish=False).')
+        resolved_plugin_dir, spec = load_standalone_plugin_spec(plugin_dir)
+        pack_id = str(spec['id'])
+        in_marketplace = resolved_plugin_dir.is_relative_to(marketplace_root.resolve())
+        base_dir = (output_root.resolve() if output_root is not None else (resolved_plugin_dir / 'artifacts/packages'))
+        if not in_marketplace:
+            # Verify standalone plugin projects do not escape outside their own directory.
+            _ = implementation_files(resolved_plugin_dir)
+    else:
+        if not pack_id:
+            raise SystemExit('pack_id is required when --plugin-dir is not provided.')
+        resolved_plugin_dir, spec = load_plugin_spec(pack_id, marketplace_root)
+        base_dir = output_root.resolve() if output_root is not None else ((marketplace_root if publish else marketplace_root / 'artifacts') / 'packages')
+    version = read_plugin_version(resolved_plugin_dir, spec)
     target = base_dir / pack_id / version
     assert target.resolve().is_relative_to(base_dir.resolve())
 
@@ -300,12 +345,12 @@ def publish_plugin_package(
         shutil.rmtree(target)
 
     if not skip_build:
-        build_plugin_artifacts(plugin_dir, spec, sdk)
+        build_plugin_artifacts(resolved_plugin_dir, spec, sdk)
 
     target.mkdir(parents=True, exist_ok=True)
     manifest, cover_entry = stage_plugin_package(
         marketplace_root,
-        plugin_dir,
+        resolved_plugin_dir,
         spec,
         target,
         sdk=sdk,
@@ -351,7 +396,10 @@ def publish_plugin_package(
             entries.append(catalog_entry)
         catalog_file.write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8', newline='\n')
 
-    total_bytes = sum(int(asset['bytes']) for asset in manifest['assets'])
+    private = [a for a in manifest['assets'] if not a.get('shared')]
+    total_bytes = sum(int(asset['bytes']) for asset in private)
+    shared = ' plus the shared pose model' if len(private) != len(manifest['assets']) else ''
     suffix = ' (listed in catalog.json)' if publish else ' (not published)'
-    print(f'SUCCESS {pack_id}@{version}: {len(manifest["assets"])} checked implementation assets, {total_bytes / 1024**2:.1f} MiB.{suffix}')
+    size = f'{total_bytes / 1024:.1f} KiB' if total_bytes < 1024**2 else f'{total_bytes / 1024**2:.1f} MiB'
+    print(f'SUCCESS {pack_id}@{version}: {len(private)} package assets, {size}{shared}.{suffix}')
     return target

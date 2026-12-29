@@ -24,7 +24,7 @@ internal static class Nba2K27ShotProfileVerification
     {
         IVisionGamePlugin plugin = new Nba2K27VisionPlugin(directory);
         Equal("nba2k27-auto-green", plugin.Id);
-        Check(plugin.ReplayPractice is NbaReplayPractice, "The installed game did not supply its practice policy.");
+        Check(plugin.ReplayPractice is null, "Replay practice should not be exposed.");
         Equal("feedback", ((IGameControllerPlugin)plugin).ResolveLegacyControllerAction("nbaFeedback"));
         Check(((IGameControllerPlugin)plugin).ResolveLegacyControllerAction("other") is null, "An unrecognized controller command was accepted.");
         ShotFeedbackVerification.CheckPolicy(plugin);

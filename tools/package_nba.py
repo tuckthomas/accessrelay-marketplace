@@ -5,8 +5,6 @@ from pathlib import Path
 
 from pack_builder import MARKETPLACE_ROOT, publish_plugin_package
 
-RUNTIME_CONTRACT = 23
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)

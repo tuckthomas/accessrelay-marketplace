@@ -49,6 +49,23 @@ jobs:
       - run: pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir plugins/nba2k27-auto-green build
+      - name: Verify modularity and Studio shared pose pin parity
+        run: python tools/check_modularity.py --sdk ../AccessRelayStudio-Source
+      - name: Smoke-test standalone external plugin scaffold, build, package, and Studio load
+        run: |
+          $temp = Join-Path ([IO.Path]::GetTempPath()) ("accessrelay-standalone-" + [Guid]::NewGuid().ToString("N"))
+          try {
+            $ext = Join-Path $temp "standalone-smoke"
+            $out = Join-Path $temp "packages"
+            python tools/new_plugin.py standalone-smoke --name "Smoke" --game-name "Smoke Game" --output-dir $ext
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python tools/package_plugin.py --plugin-dir $ext --sdk ../AccessRelayStudio-Source --artifacts-only --out $out
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            dotnet run --project ../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --installed-plugin "$out/standalone-smoke/0.1.0/pack.json" "$temp/loader"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - run: python tools/validate.py --catalog-only
       - run: dotnet run --project plugins/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release
       - run: pnpm --dir plugins/nba2k27-auto-green test
@@ -73,6 +90,21 @@ jobs:
               }
               if ($LASTEXITCODE) { throw "Studio could not load $($entry.id)." }
           }
+      - name: Verify one shared pose dependency across all consumers
+        run: |
+          $verify = '../AccessRelayStudio-Source/src/AccessRelayStudio/Verification/bin/Release/net10.0/Verification.dll'
+          $entries = (Get-Content -LiteralPath catalog.json -Raw | ConvertFrom-Json).entries
+          $consumers = @($entries | Where-Object {
+            $manifest = Get-Content -LiteralPath $_.manifestPath -Raw | ConvertFrom-Json
+            $manifest.assets.shared -contains $true
+          } | ForEach-Object { $_.manifestPath })
+          if ($consumers.Count -lt 2) { throw 'Missing shared pose consumers.' }
+          dotnet $verify --shared-pose @consumers
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($id in 'gta-vi-deadeye','gta-vi-legwork') {
+            dotnet run --project "plugins/$id/tests/Core/PluginVerification.csproj" -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Build and import this checkout's add-on
         id: package
         run: |
@@ -91,11 +123,18 @@ jobs:
             dotnet run --project plugins/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release -- --check-upgrade packages/nba2k27-auto-green/2.1.68/pack.json "$pack/pack.json" $fixture
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          "directory=$pack" >> $env:GITHUB_OUTPUT
+          $sha = (Get-Content shared/vision/pose.json -Raw | ConvertFrom-Json).sha256
+          $export = "artifacts/export"
+          foreach ($dir in @($pack, "packages/.shared/vision/$sha")) {
+            New-Item -ItemType Directory -Path "$export/$(Split-Path $dir)" -Force | Out-Null
+            Copy-Item -LiteralPath $dir -Destination "$export/$dir" -Recurse
+          }
+          "directory=$export" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: nba2k27-auto-green-package
           path: AccessRelayMarketplace-Source/${{ steps.package.outputs.directory }}/
+          include-hidden-files: true
           if-no-files-found: error
       - run: python -S -m unittest discover -s plugins/nba2k27-auto-green/tests/python -p 'test_*.py' -v
       - name: Verify capture, preparation and dataset compatibility

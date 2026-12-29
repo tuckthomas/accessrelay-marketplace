@@ -60,7 +60,6 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
         var meter = _selected.ResolveMeter(settings);
         return _selected.InitialCorrectionForMode(meter, settings, actionKey);
     }
-    public IReplayPractice ReplayPractice => NbaReplayPractice.Instance;
     private Nba2K27GameMode? ResolveActiveMode(VisionSettings settings)
     {
         var meter = _selected?.ResolveMeter(settings) ?? NbaMeterSettings.Read(settings);
@@ -97,7 +96,7 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
             new("poseMeterSearch", "Use pose to find meter", VisionPlayerControlKind.Toggle,
                 Enabled: hasProfile,
                 BoolValue: meter.PoseDetection && meter.PoseMeterSearch),
-            new("poseShotGrouping", "Use pose for shot timing", VisionPlayerControlKind.Toggle,
+            new("poseShotGrouping", "Identify shot type from pose", VisionPlayerControlKind.Toggle,
                 Enabled: hasProfile,
                 BoolValue: meter.PoseDetection && meter.PoseShotGrouping),
             new("consecutiveMisses", "Consecutive misses required", VisionPlayerControlKind.Stepper,

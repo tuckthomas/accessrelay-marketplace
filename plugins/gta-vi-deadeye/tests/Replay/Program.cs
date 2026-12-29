@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Vision;
 using AccessRelay.GtaViDeadeye;
@@ -88,7 +89,7 @@ foreach (int i in frames)
     if (arbiter.Movement.Active is { } hold)
     {
         active++;
-        bool visible = AimHud.Visible(data,width,height,frame.Stride);
+        bool visible = new AimHud(data,width,height,frame.Stride).Visible();
         if (visible) hud++;
         hold.Observe(scene,data,frame.Stride);
         var decision = hold.Latest!.Decision;

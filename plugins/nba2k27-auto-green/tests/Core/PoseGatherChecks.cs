@@ -123,7 +123,7 @@ internal static class PoseGatherChecks
                 { PoseDetection = enabled, PoseMeterSearch = search, PoseShotGrouping = grouping }.PoseOptions;
             var shot = timing.Begin(Shot(0), "key", false);
             timing.PoseOptions = new(!enabled, !search, !grouping);
-            var result = timing.LockGather(shot, "key", fade);
+            var result = timing.LockGather(shot, fade);
             if (result.Pose.MeterSearch != (enabled && search) || result.Moving != (enabled && grouping) ||
                 (result.Variant != null) != (enabled && grouping) || (result.Gather != null) != enabled)
                 throw new Exception("Pose settings changed the wrong part of an in-flight shot.");

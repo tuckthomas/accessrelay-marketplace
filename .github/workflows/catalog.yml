@@ -10,7 +10,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - name: Test plugin structure checks
+      - name: Test plugin structure and modularity checks
         run: python -m unittest discover -s tools -p 'test_*.py'
+      - name: Enforce plugin modularity
+        run: python tools/check_modularity.py
       - name: Validate all plugin sources, catalog entries and packages
         run: python tools/validate.py

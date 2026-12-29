@@ -125,22 +125,6 @@ internal sealed record NbaMeterSettings
     public bool PoseMeterSearch { get; init; } = true;
     public bool PoseShotGrouping { get; init; } = true;
     internal NbaPoseOptions PoseOptions => new(PoseDetection, PoseDetection && PoseMeterSearch, PoseDetection && PoseShotGrouping);
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Dictionary<string, NbaTimingPreset>? TimingPresets { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Dictionary<string, Dictionary<string, double>>? ShotGroupDeltas { get; init; }
-    internal NbaMeterSettings WithTimingPreset(string key, NbaTimingPreset preset)
-    {
-        Dictionary<string, NbaTimingPreset> presets = TimingPresets is null ? [] : new(TimingPresets);
-        presets[key] = preset;
-        return this with { TimingPresets = presets };
-    }
-    internal NbaMeterSettings WithShotGroupDeltas(string groupKey, Dictionary<string, double> deltas)
-    {
-        Dictionary<string, Dictionary<string, double>> map = ShotGroupDeltas is null ? [] : new(ShotGroupDeltas);
-        map[groupKey] = new(deltas);
-        return this with { ShotGroupDeltas = map };
-    }
     // Preserve previous results and metadata when editing an existing preset.
     public bool Confirmed { get; init; }
     public string GameBuild { get; init; } = "";
@@ -171,12 +155,6 @@ internal sealed record NbaMeterSettings
         Viewport.Validate();
         if (ConsecutiveMissesRequired < 1)
             throw new InvalidDataException("Choose at least one consecutive miss for automatic timing adjustments.");
-        if (TimingPresets?.Any(p => p.Key.Length != 64 || !p.Key.All(char.IsAsciiHexDigit) ||
-            p.Value is null || !p.Value.Valid) == true)
-            throw new InvalidDataException("The saved shot timing values are invalid.");
-        if (ShotGroupDeltas?.Any(entry => entry.Key.Length != 64 || !entry.Key.All(char.IsAsciiHexDigit) ||
-            entry.Value is null || entry.Value.Any(v => v.Key.Length is 0 or > 128 || !double.IsFinite(v.Value) || Math.Abs(v.Value) > 1000)) == true)
-            throw new InvalidDataException("The saved shot-type timing deltas are invalid.");
         if (!string.IsNullOrWhiteSpace(GameMode) && Nba2K27GameModes.Find(GameMode) is null)
             throw new InvalidDataException("Choose a supported NBA 2K27 game mode.");
         if (Version != 1 || InputMode is not ("button" or "rhythm") || Activation is not ("tap" or "hold")
@@ -222,7 +200,7 @@ internal sealed record NbaMeterSettings
         }
     }
     // An unvaried profile keeps its existing key. A varied shot can only
-    // update its own timing, tempo, group trims and response observations.
+    // update its own timing, tempo and response observations.
     internal bool VariedStroke => HumanizationEnabled && InputMode == "rhythm";
     private void IncludeVariation(System.Text.Json.Nodes.JsonObject identity)
     {

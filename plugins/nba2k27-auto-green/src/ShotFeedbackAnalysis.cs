@@ -11,7 +11,7 @@ internal sealed record OcrFeedbackRead(long ReceiptId, string RunId, string Shot
 internal sealed record AdaptiveTimingStep(double PreviousCorrectionMs, double NextCorrectionMs, double DeltaMs, string Reason);
 
 internal sealed record AdaptiveFeedbackResult(AdaptiveTimingStep Timing, AdaptiveTimingStep Tempo, bool TimingClampedSkipped,
-    bool Changed, string Message, double? SuggestedPracticeTempoMs, int? PendingRequired);
+    bool Changed, string Message, double? SuggestedPracticeTempoMs);
 
 internal static class ShotFeedbackAnalysis
 {
@@ -176,7 +176,6 @@ internal static class ShotFeedbackAnalysis
         bool uncontested = true, bool allowApexTrim = false)
     {
         bool timingAdjusted = false;
-        int? pendingRequired = null;
         bool shotUncontested = uncontested && read.Coverage is null or "Wide Open" or "Open" or "Semi Open";
         AdaptiveTimingStep timingStep;
         if (strokeClamped && read.Timing != "excellent")
@@ -200,27 +199,14 @@ internal static class ShotFeedbackAnalysis
         else
         {
             var candidateStep = ComputeAdaptiveStep(currentCorrectionMs, read.Timing, ref consecutiveTimingDir);
+            // Eligibility is decided before this point. Only the profile chooses
+            // how many eligible live misses to count, regardless of shot context.
             int required = liveAssistance ? consecutiveMissesRequired : excellentStreak >= 2 ? 2 : 1;
-            if (liveAssistance)
-            {
-                var rawMeasurement = NbaLiveTiming.Measure(read.Timing, finish, out bool rawResolved);
-                bool hasResolvedMeasurement = response is { ReliableFinish: true } && rawResolved && rawMeasurement is not null;
-                bool hasReliableMeasuredTravel = hasResolvedMeasurement && rawMeasurement!.Value.TravelMs is > 0;
-                bool noisy = variation is { Noisy: true };
-                bool proven = excellentStreak >= 2 || response?.IsProvenNear(currentCorrectionMs) == true;
-                bool slight = read.Timing is "slightlyEarly" or "slightlyLate";
-                bool contested = !shotUncontested;
-                if (noisy && !hasReliableMeasuredTravel) required = Math.Max(required, 2);
-                if (proven && (noisy || slight || contested || !hasResolvedMeasurement)) required = Math.Max(required, 2);
-            }
             int count = Math.Abs(consecutiveTimingDir);
             if (count < required && candidateStep.DeltaMs != 0)
             {
-                pendingRequired = required;
-                string evidence = liveAssistance && required > consecutiveMissesRequired && finish?.MeasuredPosition is null or "unresolved"
-                    ? NbaLiveTiming.FinishIssue(read.Timing, finish) + " " : "";
                 timingStep = new(currentCorrectionMs, currentCorrectionMs, 0,
-                    $"{evidence}Holding timing at {FormatMs(currentCorrectionMs)} ms. {count} of {required} matching " +
+                    $"Holding timing at {FormatMs(currentCorrectionMs)} ms. {count} of {required} matching " +
                     $"{(consecutiveTimingDir > 0 ? "Early" : "Late")} grades.");
             }
             else
@@ -303,7 +289,7 @@ internal static class ShotFeedbackAnalysis
         // Applying a correction preserves the direction. The next matching
         // grade qualifies immediately. A verified top or direction change resets it.
         return new(timingStep, tempoStep, strokeClamped && read.Timing != "excellent", timingMoved || tempoMoved, summary,
-            suggestedPracticeTempoMs, pendingRequired);
+            suggestedPracticeTempoMs);
     }
 
     internal static int NextStreak(int current, int direction) =>

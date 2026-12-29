@@ -33,6 +33,9 @@
   },
   "assets": {
     "uiDir": "dist/ui",
-    "trainingGlob": "training/*.py"
+    "trainingGlob": "training/*.py",
+    "sourceGlobs": [
+      "dribble-moves/builder/combo.lua"
+    ]
   }
 }

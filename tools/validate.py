@@ -5,8 +5,10 @@ import json
 import re
 import tempfile
 from pathlib import Path
+from check_modularity import check_modularity
 from package_sources import implementation_files, shared_sources
 from plugin_structure import check_structure, export_index
+from shared_pose import model_path, pose_asset
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--catalog-only', action='store_true', help='Validate immutable package assets without comparing historical source hashes to the working tree.')
@@ -30,6 +32,7 @@ assert not {item['id'] for item in catalog['entries']} & {item['id'] for item in
 catalog_ids = {item['id'] for item in catalog['entries']}
 if not args.catalog_only:
     check_structure(root, catalog['entries'], args.package)
+    check_modularity(root)
 seen = set()
 for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version'):
@@ -104,14 +107,23 @@ for item in catalog['entries'] + themes['entries']:
         assert not Path(asset['path']).is_absolute() and '..' not in parts and ':' not in asset['path']
         assert asset['kind'] in ('lua', 'model', 'visionManifest', 'runtime', 'ui', 'workflow', 'captureModel', 'data', 'theme')
         if manifest['schemaVersion'] == 1: assert asset['kind'] in ('lua', 'model', 'visionManifest', 'theme')
-        resource = path.parent / asset['path']
-        assert resource.resolve().is_relative_to(path.parent.resolve()) and not resource.is_symlink()
+        if asset.get('shared'):
+            assert manifest.get('gameId') and manifest['runtime']['contractVersion'] >= 32
+            assert asset['shared'] is True and asset == pose_asset(root)
+            assert all(any(a['kind'] == 'data' and a['path'] == 'data/pose-' + name
+                           and a['sha256'] == hashlib.sha256((root / 'shared/vision' / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+                           for a in manifest['assets']) for name in ('APACHE-2.0.txt', 'NOTICE.txt'))
+            resource = model_path(root / 'packages', asset)
+            assert not (path.parent / asset['path']).exists(), 'Shared pose must not have a private copy.'
+        else:
+            resource = path.parent / asset['path']
+            assert resource.resolve().is_relative_to(path.parent.resolve()) and not resource.is_symlink()
         data = resource.read_bytes()
         assert len(data) == asset['bytes']
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 33)
+        assert runtime['contractVersion'] in range(1, 34)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -164,7 +176,7 @@ for item in catalog['entries'] + themes['entries']:
             text = file.read_text(encoding='utf-8')
             assert not re.search(r"from\s+['\"]react(?:/|['\"])", text), file
         files = {str(f.relative_to(path.parent)).replace('\\','/') for f in path.parent.rglob('*') if f.is_file()}
-        assert files == set(declared) | {'pack.json'}, 'Unlisted package resources'
+        assert files == {a['path'] for a in manifest['assets'] if not a.get('shared')} | {'pack.json'}, 'Unlisted package resources'
 scope = "catalog assets" if args.catalog_only else "catalog assets and current source hashes"
 # Verify prerequisite graph across catalog entries is acyclic.
 deps = {item['id']: item.get('prerequisites', []) for item in catalog['entries']}

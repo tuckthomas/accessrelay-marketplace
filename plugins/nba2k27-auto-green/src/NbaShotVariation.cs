@@ -20,7 +20,7 @@ internal readonly record struct NbaShotVariation(double TimingMs, double? TempoM
         double timing = r.AppliedTimingJitterMs;
         if (r.ForecastTargetTimestamp is { } forecast && r.AnchorTimestamp > 0)
         {
-            // The forecast includes the group trim. Studio subtracts both
+            // Studio takes the uncorrected fill forecast, subtracts both
             // delays, adds the shared correction and may enforce minimum lead.
             var settings = context.Settings;
             double video = Math.Max(0, settings.EstimatedVideoDelayMs - r.DecoderRecoveryMs + r.StreamDelayAdjustmentMs);

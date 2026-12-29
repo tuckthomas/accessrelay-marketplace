@@ -18,6 +18,12 @@ internal static class NbaMeterForecast
     private static double Derivative(double p, bool curved) => curved
         ? CurvedExponent * Math.Pow(Phase(p), CurvedExponent - 1.0) / (1 - Onset) : 1.0;
 
+    internal static double RemainingScale(double target, bool curved)
+    {
+        double first = Transform(.20 * target, curved), second = Transform(.40 * target, curved);
+        return (Transform(target, curved) - second) / (second - first);
+    }
+
     // With ample time left, wait for a precise fit. Near the last chance to
     // start the stroke, use the full configured limit. With 50 ms available
     // there is time for three more 60 Hz samples. At 25 ms only one is likely.

@@ -1,3 +1,4 @@
+using AccessRelay.GtaVi;
 using AccessRelayStudio.Core;
 using System.Diagnostics;
 
@@ -5,7 +6,7 @@ namespace AccessRelay.GtaViDeadeye;
 
 internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
 {
-    internal readonly record struct Head(double X, double Y, double Height, double Score);
+    internal readonly record struct Head(double X, double Y, double Height, double Score) : ITarget;
     private Head? _locked;
     private long _lastSeen;
     private double _vx, _vy;
@@ -13,7 +14,7 @@ internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
 
     public VisionMovementDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
     {
-        if (!AimHud.Visible(frame, scene.SourceWidth, scene.SourceHeight, stride))
+        if (!new AimHud(frame, scene.SourceWidth, scene.SourceHeight, stride).Visible())
         {
             Reset();
             return new("Waiting for an aiming reticle or ammunition display.");
@@ -35,9 +36,7 @@ internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
     {
         var b = pose.Bounds;
         var k = pose.Keypoints;
-        if (k.Length < 17 || !(pose.Confidence >= .30) || !(b.Height is >= .052 and <= .63) ||
-            !(b.Width is >= .012 and <= .28) || b.Width > b.Height * .95) return null;
-        if (b.Top + b.Height >= .83 && b.Height > .35 && b.Left < .49) return null;
+        if (!Targeting.Candidate(pose, .30, .052, .83)) return null;
         // Tiny faces printed on signs can score highly. For uncertain boxes
         // require corroborating landmarks beyond the shoulders.
         if (pose.Confidence < .65 && Math.Max(k[13].Confidence, k[14].Confidence) < .70 &&
@@ -74,11 +73,7 @@ internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
         foreach (var person in people)
         {
             if (Locate(person) is not { } head) continue;
-            int duplicate = -1;
-            for (int j = 0; j < _heads.Count; j++)
-                if (Distance(_heads[j], head.X, head.Y, aspect) < .012) { duplicate = j; break; }
-            if (duplicate < 0) _heads.Add(head);
-            else if (head.Score > _heads[duplicate].Score) _heads[duplicate] = head;
+            Targeting.AddDistinct(_heads, head, aspect);
         }
         _heads.Sort(static (a, b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
         double elapsed = (ticks - _lastSeen) / (double)Stopwatch.Frequency;
@@ -112,7 +107,7 @@ internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
         }
         if (steps != 0 && _heads.Count > 0)
         {
-            index = (index + steps % _heads.Count + _heads.Count) % _heads.Count;
+            index = Targeting.Cycle(index, steps, _heads.Count);
             continuing = false;
         }
         var target = _heads[index];
@@ -124,16 +119,10 @@ internal sealed class HeadTracker(AimOptions settings) : IVisionMovementTracker
         else _vx = _vy = 0;
         _lastSeen = ticks;
         _locked = target;
-        // Positive controller Y is up. Correct from the current observation
-        // only, never integrating a prior command into a new position.
-        double dx = target.X - .5, dy = (.5 - target.Y) / aspect;
-        double error = Math.Sqrt(dx * dx + dy * dy);
-        double gain = settings.Strength / 100.0;
-        double speed = error <= .0025 ? 0 : Math.Min(.88, .135 + gain * Math.Min(1.0, error * 6));
-        double scale = speed / Math.Max(.0001, error);
-        return new($"Head {index + 1} of {_heads.Count}", dx * scale, dy * scale, Tracked: true)
-            { Target = new(target.X, target.Y) };
+        var aim = new VisionPoint(target.X, target.Y);
+        var stick = Targeting.Steer(aim, aspect, settings.Strength, .0025, .135, .88);
+        return new($"Head {index + 1} of {_heads.Count}", stick.X, stick.Y, Tracked: true) { Target = aim };
     }
     private static double Distance(Head head, double x, double y, double aspect) =>
-        Math.Sqrt(Math.Pow(head.X - x, 2) + Math.Pow((head.Y - y) / aspect, 2));
+        Targeting.Distance(head.X - x, head.Y - y, aspect);
 }

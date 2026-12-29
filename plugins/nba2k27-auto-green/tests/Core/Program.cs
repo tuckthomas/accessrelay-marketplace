@@ -3,7 +3,6 @@ using AccessRelayStudio.Core;
 if (args is ["--check-upgrade", var prior, var current, var fixture])
 { PackageUpgradeVerification.Run(prior, current, fixture); return; }
 
-if (args is ["--lua-shot-calibration"]) { LuaShotCalibrationVerification.Run(); return; }
 if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
 if (args is ["--compare-recording", var recording, var plan, var destination])
 { RecordingComparison.Run(recording, plan, destination); return; }
@@ -89,7 +88,6 @@ TuningPolicyChecks.Run();
 Nba2K27ShotProfileVerification.Run();
 FeedbackChecks.Run();
 ShotFeedbackVerification.Run();
-LuaShotCalibrationVerification.Run();
 MeterChecks.Calibration();
 MeterContinuityChecks.Run();
 MeterForecastChecks.Run();

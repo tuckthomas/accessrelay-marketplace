@@ -1,18 +1,17 @@
+using AccessRelay.GtaVi;
 using AccessRelayStudio.Core;
 
 namespace AccessRelay.GtaViLegwork;
 
 // Associate people by their pelvis. A leg becoming hidden or the other leg
 // becoming clearer must never create a second person or reset a shot count.
-internal readonly record struct LegPose(double X, double Y, double Height, VisionPoint Aim, double Quality)
+internal readonly record struct LegPose(double X, double Y, double Height, VisionPoint Aim, double Score) : ITarget
 {
     internal static LegPose? Locate(VisionPersonPose person)
     {
         var b = person.Bounds;
         var k = person.Keypoints;
-        if (k.Length < 17 || !(person.Confidence >= .35) || b.Height is not (>= .06 and <= .63) ||
-            b.Width is not (>= .012 and <= .28) || b.Width > b.Height * .95 ||
-            (b.Top + b.Height >= .82 && b.Height > .35 && b.Left < .49)) return null;
+        if (!Targeting.Candidate(person, .35, .06, .82)) return null;
 
         bool Visible(int i, double score) => k[i].Confidence >= score &&
             k[i].X >= b.Left && k[i].X <= b.Left + b.Width &&
@@ -41,7 +40,4 @@ internal readonly record struct LegPose(double X, double Y, double Height, Visio
         return new(both ? (a.X + other.X) / 2 : a.X, both ? (a.Y + other.Y) / 2 : a.Y,
             b.Height, new(a.X + .72 * (z.X - a.X), a.Y + .72 * (z.Y - a.Y)), quality * person.Confidence);
     }
-
-    internal static double Distance(double x, double y, double aspect) =>
-        Math.Sqrt(x * x + y * y / (aspect * aspect));
 }

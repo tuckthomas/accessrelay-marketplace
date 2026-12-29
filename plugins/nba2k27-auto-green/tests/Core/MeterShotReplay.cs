@@ -25,10 +25,8 @@ internal sealed class MeterShotReplay
         public string? ForecastGroup { get; set; }
         public NbaGather? GatherPose { get; set; }
         public string? PoseGroup { get; set; }
-        public string? CalibrationGroup { get; set; }
         public NbaMovement? Movement { get; set; }
         public double? AnchorLatenessMs { get; set; }
-        public double? GroupOffsetMs { get; set; }
         public double? GreenRatio { get; set; }
         public double[]? GreenRatioSamples { get; set; }
         public string? Cancellation { get; set; }
@@ -186,7 +184,6 @@ internal sealed class MeterShotReplay
         var opening = _evidence.Timing.Find(receipt.SessionGeneration, receipt.ShotToken);
         shot.GatherPose ??= opening?.Gather;
         shot.PoseGroup ??= opening?.PostFade == true ? null : opening?.Variant;
-        shot.CalibrationGroup ??= opening?.Lane;
         shot.Movement ??= opening?.Movement;
         shot.AnchorLatenessMs = receipt.AnchorLatenessMs;
         shot.GreenRatio ??= opening?.GreenRatio;
@@ -195,7 +192,6 @@ internal sealed class MeterShotReplay
         shot.StartMs = shot.Ms(receipt.StartedTimestamp);
         shot.Backup = receipt.UsedTimingBackup;
         shot.ForecastGroup ??= opening?.ForecastGroup ?? (NbaShotTiming.Moving(receipt.TriggerSample) ? "moving" : "stationary");
-        shot.GroupOffsetMs ??= opening?.Offset ?? 0;
         if (_evidence.Match(receipt) is not { } finish) return;
         shot.ObservedFinish = finish.Position;
         shot.ObservedGapPx = finish.StoppedPx;

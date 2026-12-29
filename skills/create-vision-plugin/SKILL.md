@@ -5,15 +5,17 @@ description: Scaffold, implement, verify, package, and publish a new live vision
 
 # Create a Vision Plugin for AccessRelay Studio
 
-Use this workflow to build a new schema-2 game plugin (`contractVersion: 23`) that compiles with zero warnings, reuses Studio's shared UI and React singleton, passes `validate.py`, and loads cleanly in Studio.
+Use this workflow to build a new schema-2 game plugin (runtime contracts up to `32`) that compiles with zero warnings, reuses Studio's shared UI and React singleton, passes `check_modularity.py` and `validate.py`, and loads cleanly in Studio.
 
 ## Hard Rules
 
-1. **Keep `AccessRelayStudio-Source` 100% game-neutral.** Never put game names, HUD rules, or game-specific fixtures in Studio. All game logic lives in `AccessRelayMarketplace-Source/plugins/<id>/`.
-2. **Never bundle React or raw controls in plugin UI.** Follow Studio's `GameUiHost` (`apiVersion === 1`) contract via `ui/host.ts`.
-3. **No legacy backward-compatibility shims.** Do not add deprecated field aliases or old-version migration code.
-4. **Immutable published versions.** Once `packages/<id>/<version>/pack.json` is committed to Git, bump `version` in both `package.json` and `*.csproj` before packaging again.
-5. **Zero build warnings/errors.** Keep `<Nullable>enable</Nullable>` clean on both the plugin and its Core verification test project.
+1. **Keep `AccessRelayStudio-Source` 100% game-neutral.** Never put game names, HUD rules, or game-specific fixtures in Studio. All game logic lives in `plugins/<id>/` (or a standalone plugin folder outside Marketplace).
+2. **Keep core Marketplace tooling plugin-neutral.** Never hardcode plugin IDs or asset folder names in `tools/package_sources.py`, `pack_builder.py`, `plugin_structure.py`, `package_plugin.py`, `validate.py`, or `new_plugin.py`. Declare custom source/resource folders in the plugin's own `.csproj` or `pack-spec.json`.
+3. **Never link `../../shared/vision/` or sibling plugins in `.csproj`.** Use `AccessRelayStudio.Core.VisionSharedModels` (`BodyPose`, `BodyPoseSha256`) from `AccessRelayStudio.Engine` with `assets.sharedPose: true` (`contractVersion: 32`). `shared/<group>/` is strictly opt-in for first-party sibling plugins.
+4. **Never bundle React or raw controls in plugin UI.** Follow Studio's `GameUiHost` (`apiVersion === 1`) contract via `ui/host.ts`.
+5. **No legacy backward-compatibility shims.** Do not add deprecated field aliases or old-version migration code.
+6. **Immutable published versions.** Once `packages/<id>/<version>/pack.json` is committed to Git, bump `version` in both `package.json` and `*.csproj` before packaging again.
+7. **Zero build warnings/errors.** Keep `<Nullable>enable</Nullable>` clean on both the plugin and its Core verification test project.
 
 ## Step 1 — Scaffold from the template
 
@@ -34,12 +36,13 @@ This copies `templates/vision-plugin/` into `plugins/<plugin-id>/` with:
 - `tests/ui/TestHost.tsx`, `ui-guardrails.test.tsx`, `VisionWorkspace.test.tsx`
 - `xbox-title-ids.json` (optional; enables automatic Xbox title-ID matching when unique)
 
-## Step 2 — Implement game logic against Runtime Contract 23
+## Step 2 — Implement game logic against Runtime Contracts (up to 32)
 
 Key Studio host interfaces live in `../AccessRelayStudio-Source/src/AccessRelayStudio/Core/`:
 - `VisionGamePlugin.cs`: `IGamePluginFactory`, `IVisionGamePlugin`, `IVisionCaptureProfile`, `GamePluginContext`, `IGameControllerPlugin`
 - `VisionLivePredictor.cs`: `IVisionLivePredictor`, `IVisionClassifiedPredictor`, `IVisionPosePredictor`, `IVisionCaptureGapTiming`, `VisionControllerAction`, `VisionSignalObservation`, `VisionActionReceipt`
-- `GamePluginPolicy.cs`: `IVisionFeedbackSession`, `IVisionEnvironmentMonitor`, `IReplayPractice`, `FeedbackContext`, `FeedbackDecision`
+- `VisionRegionTracking.cs`: `VisionSharedModels` (`BodyPose`, `BodyPoseSha256`) for shared 17-keypoint body pose without linking `../../shared/vision/`
+- `GamePluginPolicy.cs`: `IVisionFeedbackSession`, `IVisionEnvironmentMonitor`, `FeedbackContext`, `FeedbackDecision`
 
 ### Live predictor essentials (`*Predictor.cs`)
 - `Observe(ReadOnlySpan<byte> bgra, int width, int height, int stride, long sequence, long generation, long captureTicks, VisionSignalContext context)` runs inside Studio's capture worker. Keep it **allocation-free** (no LINQ/heap arrays per frame) and guard `stride >= width * 4` and `bgra.Length >= stride * height`.
@@ -80,8 +83,9 @@ Key Studio host interfaces live in `../AccessRelayStudio-Source/src/AccessRelayS
 
 ## Step 4 — Packaging & validation gotchas
 
-- **Source hash allowlist (`tools/package_sources.py`):** Only `package.json`, `build-ui.mjs`, `*.csproj`, `controller-trainer.json`, and files inside `src/*.cs`, `ui/*.{ts,tsx}`, `icons/*.png`, `dribble-moves/*.{lua,json}`, `training/*.py` are hashed into `data/source.json`. If you add a new asset folder whose sources should be verified, update `tools/package_sources.py` too.
-- **Asset limits:** Max 40 declared assets per package; `data/source.json` and `pack.json` are generated by `tools/package_plugin.py`.
+- **Source hash discovery (`tools/package_sources.py`):** Automatically hashes `package.json`, `build-ui.mjs`, `*.csproj`, `ui/*.{ts,tsx}`, every `<Compile>` / `<EmbeddedResource>` path declared in `*.csproj`, `assets.trainingGlob` and `assets.sourceGlobs` from `pack-spec.json`, and an optional `controllerTrainerFile`. Do **not** edit `tools/package_sources.py` when adding custom folders.
+- **Asset limits:** Max 128 declared assets per package; `data/source.json` and `pack.json` are generated by `tools/package_plugin.py`.
+- **Modularity & standalone builds:** Verify with `python tools/check_modularity.py --sdk ../AccessRelayStudio-Source`. External plugins outside `AccessRelayMarketplace-Source` can scaffold with `new_plugin.py --output-dir <dir>` and package with `python tools/package_plugin.py --plugin-dir <dir> --sdk ../AccessRelayStudio-Source --artifacts-only [--out <dir>]`.
 - **`pack-spec.json` folder rule:** `spec.id` must exactly match the directory name `plugins/<id>`.
 - **Keep version synced:** `package.json` `version` and `*.csproj` `<Version>` must match.
 - **Never run `vitest` and `package_plugin.py` in parallel** (`build-ui.mjs` wipes and rewrites `dist/ui/*.js` while Vitest imports it).

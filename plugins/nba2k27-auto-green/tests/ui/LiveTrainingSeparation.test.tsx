@@ -55,13 +55,3 @@ it('does not expose the trainer or animation pages when a trainer is installed',
   expect(screen.queryByRole('tab', { name: 'Animation model' })).toBeNull();
   expect(controllerCommand).not.toHaveBeenCalled();
 });
-
-it('explains unavailable practice on an older trainer and clears the notice after an upgrade', () => {
-  const page = (replayPracticeAvailable: boolean) => <GameAddonPage state={state} status={{}} command={vi.fn()}
-    gameDescriptors={[{ id: 'nba2k27-auto-green', replayPracticeAvailable }]}
-    addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={vi.fn()} />;
-  const view = render(page(false));
-  expect(screen.getByText(/Check Marketplace for an update/)).toBeTruthy();
-  view.rerender(page(true));
-  expect(screen.queryByText(/Check Marketplace for an update/)).toBeNull();
-});

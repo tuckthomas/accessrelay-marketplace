@@ -2,21 +2,9 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-// Studio stores one normal timing per mode/action. Only minimalGreen and postFade
-// keep a bounded relative trim (±MaxGroupTrimMs) attached to that shared timing.
-internal sealed record NbaTimingPreset(double? Moving, double? MinimalGreen, Dictionary<string, double>? Variants)
-{
-    private static bool ValidTime(double? value) => value is null ||
-        double.IsFinite(value.Value) && Math.Abs(value.Value) * System.Diagnostics.Stopwatch.Frequency / 1000 < long.MaxValue;
-    internal bool Valid => ValidTime(Moving) && ValidTime(MinimalGreen) &&
-        Variants?.Any(v => v.Key.Length is 0 or > 128 || !ValidTime(v.Value)) != true;
-}
-
+// Records what was observed for each shot. Studio owns the mode correction.
 internal sealed class NbaShotTiming
 {
-    internal const double MaxGroupTrimMs = 6.0;
-    internal static double ClampTrim(double delta) => Math.Clamp(delta, -MaxGroupTrimMs, MaxGroupTrimMs);
-    internal static bool IsTrimVariant(string name) => name is "postFade" or MatchMinimal;
     // The composed axes describe what the game saw on the trigger poll.
     // Compare radial travel in 64 bits, including the full negative diagonal.
     internal static bool Moving(VisionTriggerSample? sample) =>
@@ -44,12 +32,10 @@ internal sealed class NbaShotTiming
         return Math.Min(GreenThreshold, 2d / (GreenPatchPixels * scale * scale));
     }
 
-    internal const double MinimalGreenSeedMs = -2;
-    internal sealed record Attempt(long Generation, long Token, double Offset, bool MeasureGreen, double[] Ratios, double? GreenRatio = null,
+    internal sealed record Attempt(long Generation, long Token, bool MeasureGreen, double[] Ratios, double? GreenRatio = null,
         double? OpeningProgress = null)
     {
         internal bool AwaitingGreen => !PostFade && MeasureGreen && !GreenRatio.HasValue;
-        internal double? StartingCorrectionMs { get; init; }
         internal bool Competitive { get; init; }
         internal NbaMovement? Movement { get; init; }
         internal GreenEvidence GreenEvidence { get; init; }
@@ -67,111 +53,24 @@ internal sealed class NbaShotTiming
             Pose.ShotGrouping && Gather?.Motion is "pullUp" or "fadeaway");
         internal string? Variant => PostFade ? "postFade" :
             Pose.ShotGrouping ? Gather?.Variant(Moving, MinimalGreen) : null;
-        internal string? Lane => PostFade ? "postFade" :
-            MinimalGreen && Competitive ? MatchMinimal : null;
     }
 
     // A late banner must describe its own opening even after the next press.
     // Only the capture worker writes an attempt, and each snapshot is immutable.
     private const int HistorySize = 8;
     private readonly Attempt?[] _attempts = new Attempt?[HistorySize];
-    private sealed record Calibration(long Generation, string Key, double Shared, NbaTimingPreset Preset);
-    internal const string MatchMinimal = "match.minimalGreen";
     private sealed record Layout(long Generation, string Key, long Token, bool Coverage);
     private volatile Layout? _layout;
-    private volatile Calibration? _calibration;
-    private sealed record StartingValues(double Shared, double? Distance, double? Coverage, int Width, int Height);
-    private volatile StartingValues? _starting;
-    internal void ClearStartingValues() => _starting = null;
-    private string? _predictorKey;
-    private bool _modeActive;
-    private Dictionary<string, double>? _seedDeltas;
     private volatile (long Generation, long Token)[] _confirmed = [];
     internal volatile NbaPoseOptions? PoseOptions;
 
-    internal void StartPredictor(string key, VisionSettings settings, NbaMeterSettings meter, Nba2K27ShotProfile? profile = null)
+    internal void StartPredictor(NbaMeterSettings meter)
     {
-        _predictorKey = key;
-        _modeActive = Nba2K27GameModes.Find(meter.GameMode) is not null;
         PoseOptions = meter.PoseOptions;
         _confirmed = [];
         _layout = null;
         Array.Clear(_attempts);
-        double shared = (profile is not null ? profile.InitialCorrectionForMode(meter, settings, key) : null)
-            ?? settings.FeedbackCorrection(key, true);
-        string? groupKey = profile is not null ? meter.ShotGroupKey(profile, settings) : null;
-        _seedDeltas = groupKey is not null && meter.ShotGroupDeltas?.TryGetValue(groupKey, out var savedDeltas) == true && savedDeltas is { Count: > 0 }
-            ? new Dictionary<string, double>(savedDeltas, StringComparer.Ordinal)
-            : null;
-        var preset = meter.TimingPresets?.GetValueOrDefault(key);
-        if (_modeActive && _seedDeltas is not null)
-        {
-            preset = SeedPresetFromDeltas(preset, shared, _seedDeltas);
-        }
-        _calibration = preset is not null ? new(0, key, shared, preset) : null;
-        _starting = null;
-        if (profile is null || !meter.AutoOcrTiming || meter.InputMode != "rhythm" ||
-            settings.FeedbackTimingCorrections?.ContainsKey(key) == true || settings.CorrectionMs != 0 ||
-            (_modeActive && shared != 0)) return;
-        int width = meter.CalibratedWidth, height = meter.CalibratedHeight;
-        double? Start(string layout) => NbaReleaseResponse.StartingCorrection(profile, key, layout,
-            meter.EffectiveStrokeMs(settings), width, height);
-        bool isOnline = Nba2K27GameModes.Find(meter.GameMode)?.IsOnline ?? profile.IsOnline;
-        _starting = new(shared, Start("distance"),
-            isOnline ? Start("coverage") : null, width, height);
     }
-
-    private static NbaTimingPreset? SeedPresetFromDeltas(NbaTimingPreset? existing, double shared, Dictionary<string, double> deltas)
-    {
-        double? minimalGreen = existing?.MinimalGreen is { } exMin
-            ? shared + ClampTrim(exMin - shared)
-            : deltas.TryGetValue("minimalGreen", out double mg) ? shared + ClampTrim(mg) : null;
-        Dictionary<string, double>? variants = null;
-        if (existing?.Variants is not null)
-        {
-            foreach (var (name, absolute) in existing.Variants)
-            {
-                if (!IsTrimVariant(name)) continue;
-                variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-                variants[name] = shared + ClampTrim(absolute - shared);
-            }
-        }
-        foreach (var (name, delta) in deltas)
-        {
-            if (!IsTrimVariant(name)) continue;
-            variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-            variants.TryAdd(name, shared + ClampTrim(delta));
-        }
-        if (minimalGreen is null && (variants is null || variants.Count == 0))
-            return null;
-        return new NbaTimingPreset(null, minimalGreen, variants);
-    }
-
-    // Only minimalGreen and postFade retain a bounded trim relative to the shared mode timing.
-    internal static Dictionary<string, double> ExtractGroupDeltas(NbaTimingPreset preset, double shared,
-        Dictionary<string, double>? prior = null)
-    {
-        var deltas = new Dictionary<string, double>(StringComparer.Ordinal);
-        if (prior is not null)
-        {
-            foreach (var (name, delta) in prior)
-                if (name == "minimalGreen" || IsTrimVariant(name))
-                    deltas[name] = ClampTrim(delta);
-        }
-        if (preset.MinimalGreen is { } minimal) deltas["minimalGreen"] = ClampTrim(minimal - shared);
-        if (preset.Variants is not null)
-        {
-            foreach (var (name, absolute) in preset.Variants)
-                if (IsTrimVariant(name))
-                    deltas[name] = ClampTrim(absolute - shared);
-        }
-        return deltas;
-    }
-
-    internal NbaTimingPreset? Snapshot(string key, long generation, double shared) =>
-        _calibration is { } live && live.Key == key && live.Shared == shared &&
-            (live.Generation == generation || _predictorKey == key && live.Generation < generation)
-            ? live.Preset : null;
 
     internal Attempt? Find(long generation, long token)
     {
@@ -185,18 +84,6 @@ internal sealed class NbaShotTiming
         return shot;
     }
 
-    internal double MovingOffset(long generation, string key) => 0;
-
-    // Studio applies the normal mode timing once. Keep minimal-green trim
-    // strictly bounded within ±MaxGroupTrimMs around that shared value.
-    internal double MinimalGreenOffset(long generation, string key)
-    {
-        if (_calibration is { Preset.MinimalGreen: { } minimal } c && c.Generation == generation && c.Key == key)
-            return ClampTrim(minimal - c.Shared);
-        return _modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue("minimalGreen", out double delta)
-            ? ClampTrim(delta) : MinimalGreenSeedMs;
-    }
-
     internal void ObserveLayout(VisionActionReceipt receipt, bool coverage)
     {
         if (_layout is { } prior && (prior.Generation > receipt.SessionGeneration ||
@@ -207,59 +94,29 @@ internal sealed class NbaShotTiming
     internal Attempt Begin(VisionSignalContext context, string key, bool moving, bool measureGreen = true,
         bool scoreboard = false, bool online = true, NbaPoseOptions? pose = null)
     {
-        // Pause/resume advances the controller generation within a single
-        // predictor. Carry corrections only, never pending grades or backups.
-        if (_predictorKey == key && _calibration is { } current && current.Key == key &&
-            current.Generation < context.SessionGeneration)
-            _calibration = current with { Generation = context.SessionGeneration };
         bool match = online && measureGreen && (scoreboard || _layout is { Coverage: true } layout &&
             layout.Generation == context.SessionGeneration && layout.Key == key && layout.Token < context.ShotToken);
-        var shot = new Attempt(context.SessionGeneration, context.ShotToken, 0, measureGreen, [])
+        var shot = new Attempt(context.SessionGeneration, context.ShotToken, measureGreen, [])
         {
             LeftTriggerHeld = LeftTriggerAtPress(context),
             MovingAtPress = moving, Competitive = match, Pose = pose ?? PoseOptions ?? new(),
             Movement = match ? NbaMovement.Read(context.TriggerSample) : null
         };
-        return Publish(shot with { Offset = Offset(shot, key) });
+        return Publish(shot);
     }
 
-    internal double LaneOffset(long generation, string key, string lane, double seed = 0)
-    {
-        if (!IsTrimVariant(lane)) return 0;
-        if (_calibration is { Preset.Variants: { } learned } c && c.Generation == generation && c.Key == key &&
-            learned.TryGetValue(lane, out double correction))
-            return ClampTrim(correction - c.Shared);
-        if (_modeActive && _seedDeltas is not null && _seedDeltas.TryGetValue(lane, out double exact))
-            return ClampTrim(exact);
-        return ClampTrim(seed);
-    }
+    internal Attempt LockPostFade(Attempt shot) =>
+        shot.PostFade ? shot : Publish(shot with { PostFade = true });
 
-    internal double Offset(Attempt shot, string key)
-    {
-        if (shot.Lane is { } lane)
-            return LaneOffset(shot.Generation, key, lane, 0);
-        return shot.MinimalGreen ? MinimalGreenOffset(shot.Generation, key) : 0;
-    }
-
-    // LT alone can accompany an ordinary jumper. The predictor confirms
-    // the slower rise before switching away from the provisional timing.
-    internal Attempt LockPostFade(Attempt shot, string key)
-    {
-        if (shot.PostFade) return shot;
-        shot = shot with { PostFade = true, StartingCorrectionMs = null };
-        return Publish(shot with { Offset = Offset(shot, key) });
-    }
-
-    internal Attempt LockGather(Attempt shot, string key, NbaGather gather)
+    internal Attempt LockGather(Attempt shot, NbaGather gather)
     {
         if (!shot.Pose.Enabled || shot.Gather is not null || shot.Ratios.Length != 0) return shot;
-        shot = shot with { Gather = gather };
-        return Publish(shot with { Offset = Offset(shot, key) });
+        return Publish(shot with { Gather = gather });
     }
 
     internal Attempt RestartOpening(Attempt shot) => shot.AwaitingGreen ? Publish(shot with { Ratios = [], OpeningProgress = null }) : shot;
 
-    internal Attempt ObserveGreen(Attempt shot, string key, double ratio, double? progress = null,
+    internal Attempt ObserveGreen(Attempt shot, double ratio, double? progress = null,
         int width = 0, int height = 0)
     {
         if (!shot.AwaitingGreen || !double.IsFinite(ratio) || ratio is < 0 or > 1) return shot;
@@ -267,68 +124,14 @@ internal sealed class NbaShotTiming
         if (samples.Length == 1) shot = shot with { OpeningProgress = progress };
         if (samples.Length < 3) return Publish(shot with { Ratios = samples });
 
-        // The median must clear the uncertainty band for two of the three
-        // readings to support the same conclusion. An ambiguous opening
-        // keeps the existing movement or stationary timing for this shot.
+        // Classify the observed window without changing the release target.
         double a = samples[0], b = samples[1];
         double median = Math.Clamp(ratio, Math.Min(a, b), Math.Max(a, b));
         double margin = GreenUncertainty(width, height);
         var evidence = median <= GreenThreshold - margin ? GreenEvidence.Minimal
             : median > GreenThreshold + margin ? GreenEvidence.Visible : GreenEvidence.Ambiguous;
-        shot = shot with { Ratios = samples, GreenRatio = median, GreenEvidence = evidence, GreenMargin = margin };
-        // Apply only the difference from Studio's starting correction, after
-        // movement, layout and the actual visible green window are known.
-        if (shot.VisibleGreen && !shot.Moving && shot.Lane is null && key == _predictorKey &&
-            _starting is { } start && start.Width == width && start.Height == height &&
-            (shot.Competitive ? start.Coverage : start.Distance) is { } value && value != start.Shared)
-            return Publish(shot with { StartingCorrectionMs = value, Offset = value - start.Shared });
-        return Publish(shot.MinimalGreen ? shot with { Offset = Offset(shot, key) } : shot);
+        return Publish(shot with { Ratios = samples, GreenRatio = median, GreenEvidence = evidence, GreenMargin = margin });
     }
-
-    // Prepare a single profile snapshot without publishing an unaccepted host
-    // change to the capture worker. Carry bounded trims along with shared timing.
-    internal NbaTimingPreset Project(VisionActionReceipt receipt, double shared, double? moving,
-        double? minimalGreen, bool shareMatch)
-    {
-        var old = Snapshot(receipt.ConfigurationKey, receipt.SessionGeneration, receipt.CorrectionMs)
-            ?? new NbaTimingPreset(null, null, null);
-        double shift = shared - receipt.CorrectionMs;
-        double? nextMinimal = old.MinimalGreen is { } oldMinimal
-            ? shared + ClampTrim(oldMinimal + shift - shared)
-            : null;
-        Dictionary<string, double>? variants = null;
-        if (old.Variants is not null)
-        {
-            foreach (var (name, absolute) in old.Variants)
-            {
-                if (!IsTrimVariant(name)) continue;
-                variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-                variants[name] = shared + ClampTrim(absolute + shift - shared);
-            }
-        }
-        if (Find(receipt.SessionGeneration, receipt.ShotToken)?.Lane is { } lane &&
-            IsTrimVariant(lane) && (minimalGreen ?? moving) is { } value)
-        {
-            variants ??= new Dictionary<string, double>(StringComparer.Ordinal);
-            variants[lane] = shared + ClampTrim(value - shared);
-        }
-        else if (minimalGreen is { } mg)
-        {
-            nextMinimal = shared + ClampTrim(mg - shared);
-        }
-        return new(null, nextMinimal, variants);
-    }
-
-    internal void PublishTiming(VisionActionReceipt receipt, double shared, NbaTimingPreset preset)
-    {
-        if (_predictorKey == receipt.ConfigurationKey && (shared != receipt.CorrectionMs ||
-            Find(receipt.SessionGeneration, receipt.ShotToken)?.StartingCorrectionMs.HasValue == true))
-            ClearStartingValues();
-        _calibration = new(receipt.SessionGeneration, receipt.ConfigurationKey, shared, preset);
-    }
-
-    internal void Applied(VisionActionReceipt receipt, double shared, double? moving, double? minimalGreen = null) =>
-        PublishTiming(receipt, shared, Project(receipt, shared, moving, minimalGreen, shareMatch: false));
 
     // Two grades can be read before the next press asks for them.
     internal void Confirm(VisionActionReceipt receipt) =>

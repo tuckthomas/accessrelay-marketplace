@@ -19,7 +19,7 @@ internal static class MeterLearningChecks
         CheckBaselineTracking();
         CheckSampling();
         CheckOfflineColdStartAndBaselineSeed();
-        CheckGroupSweepsPersist();
+        CheckSharedSweepsPersist();
         string directory = Directory.CreateTempSubdirectory("nba-meter-learning-").FullName;
         try
         {
@@ -119,10 +119,9 @@ internal static class MeterLearningChecks
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    // Pose and match shot types keep their own meter speeds across sessions.
-    private static void CheckGroupSweepsPersist()
+    // Shot labels must not select a separate cached forecast.
+    private static void CheckSharedSweepsPersist()
     {
-        // Cold-start persistence check: groups save/load cleanly and tolerate damaged entries.
         string directory = Directory.CreateTempSubdirectory("nba-group-sweeps-").FullName;
         try
         {
@@ -132,33 +131,16 @@ internal static class MeterLearningChecks
             var config = new NbaMeterSettings { Enabled = true, GameBuild = "fixture", HoldMs = 0, TargetProgress = Target };
             var store = new NbaMeterTimingStore(directory, profile.Id, config.TuningContextKey(profile, settings));
             var pose = NbaMeterSweep.FromLegacy([0, 30, 60, 90, 120, 150]);
-            const string lane = "match.minimalGreen";
-            store.Save(Width, Height, [], groups: new() { ["postFade"] = [pose], [lane] = [pose] });
-            var loaded = store.LoadGroups(Width, Height);
-            if (loaded.GetValueOrDefault(lane) is not [var keptLane] || !keptLane.Times.SequenceEqual(pose.Times) ||
-                loaded.GetValueOrDefault("postFade") is not [var keptFade] || !keptFade.Times.SequenceEqual(pose.Times))
-                throw new Exception("Saved group sweeps did not survive reopening.");
-
-            // Every pose and match group together must still fit in a readable cache.
-            var full = Enumerable.Range(0, NbaMeterTimingStore.MaximumGroups).ToDictionary(i => $"match.minimalGreen.stationary.catch.contest.{i}",
-                _ => Enumerable.Repeat(new NbaMeterSweep([.2012345678901234, .32, .46, .64, .8, 1],
-                    [0, 81.12345678901234, 156.12345678901234, 237.12345678901234, 292.12345678901234, 367.12345678901234]), NbaMeterSweepTiming.Capacity).ToArray());
-            store.Save(Width, Height, [pose], groups: full);
-            if (store.LoadGroups(Width, Height).Count != full.Count || store.Load(Width, Height).Length != 1)
-                throw new Exception("A full set of shot types made the timing cache unreadable.");
-
-            // One damaged group cannot discard the others.
+            store.Save(Width, Height, [pose]);
             string file = Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Single();
-            var damaged = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
-            damaged["groups"] = new System.Text.Json.Nodes.JsonObject
-            {
-                ["empty"] = null, ["broken"] = System.Text.Json.Nodes.JsonNode.Parse("[{\"levels\":[1],\"times\":[0]}]"),
-                [lane] = System.Text.Json.JsonSerializer.SerializeToNode(new[] { pose }, NbaMeterSettings.Json)
-            };
-            File.WriteAllText(file, damaged.ToJsonString());
-            if (store.LoadGroups(Width, Height) is not { Count: 1 } valid || !valid.ContainsKey(lane) || store.Load(Width, Height).Length != 1)
-                throw new Exception("A damaged group affected the other saved sweeps.");
-            Console.WriteLine("SUCCESS group sweeps survive reopening, stay separate and tolerate a damaged group.");
+            var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            if (saved["groups"] is not null || saved["moving"] is not null || saved["postFade"] is not null)
+                throw new Exception("The forecast cache still writes shot-type references.");
+            saved["groups"] = new System.Text.Json.Nodes.JsonObject { ["postFade"] = null };
+            File.WriteAllText(file, saved.ToJsonString());
+            if (store.Load(Width, Height) is not [var kept] || !kept.Times.SequenceEqual(pose.Times))
+                throw new Exception("Old shot-type data affected the shared forecast cache.");
+            Console.WriteLine("SUCCESS shared forecast survives reopening with old shot-type data.");
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

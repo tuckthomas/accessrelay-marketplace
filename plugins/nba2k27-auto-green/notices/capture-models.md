@@ -23,13 +23,11 @@ https://github.com/Tau-J/rtmlib/blob/main/LICENSE,
 https://github.com/RapidAI/RapidOCR/blob/main/LICENSE and
 https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE.
 
-All three hash-verified ONNX files ship in the Marketplace training implementation
-package, under `capture-models/`, alongside the runtime, interface and workflows.
+The hand and two text models ship in the Auto-Green package under `capture-models/`, alongside the runtime, interface and workflows.
 The package includes the upstream Apache license and notices under `data/`.
-They are versioned in the separate Marketplace repository, not bundled in Studio.
-Installing the training plugin installs these files; no separate model installer is
-needed. They add approximately 35.7 MiB. These are capture models, not a trained
-shot-release timing model.
+Studio resolves the pose model from the shared library by SHA-256. All games
+use one copy of the same model. Installing a dependent plugin automatically
+installs the model if needed. Shot-release timing uses a separate model.
 The native loader verifies each file again before inference. The installed training
 adapter owns identity association, meter proposals, floor estimation and HUD rules.
 

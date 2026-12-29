@@ -16,12 +16,7 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
 {
     private sealed record Document(int Version, string ContextKey, int Width, int Height,
         double[][]? Sweeps = null, NbaMeterSweep[]? References = null, NbaMeterRails? Rails = null,
-        NbaMeterSweep[]? Moving = null, NbaMeterSweep[]? MinimalGreen = null,
-        string? Graphic = null, string? Size = null, string? Placement = null, string? Camera = null,
-        NbaMeterSweep[]? PostFade = null, NbaMeterSweep[]? MatchPostFade = null,
-        Dictionary<string, NbaMeterSweep[]?>? Groups = null);
-    // Room for every pose and match shot type with a full set of sweeps.
-    internal const int MaximumGroups = 64;
+        string? Graphic = null, string? Size = null, string? Placement = null, string? Camera = null);
     private const int MaximumBytes = 256 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -31,41 +26,13 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
     internal NbaMeterSweep[] Load(int width, int height) => Load(width, height, out _);
 
     internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails)
-        => Load(width, height, out rails, out _, out _);
-
-    internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
-        out NbaMeterSweep[] moving, out NbaMeterSweep[] minimalGreen)
-        => Load(width, height, out rails, out moving, out minimalGreen, out _, out _);
-
-    internal NbaMeterSweep[] Load(int width, int height, out NbaMeterRails? rails,
-        out NbaMeterSweep[] moving, out NbaMeterSweep[] minimalGreen,
-        out NbaMeterSweep[] postFade, out NbaMeterSweep[] matchPostFade)
     {
         rails = null;
-        moving = minimalGreen = postFade = matchPostFade = [];
         if (Read(width, height) is not { } doc) return [];
         var references = ExtractReferences(doc);
         if (doc.Version is 3 or 4 or 5 && doc.Rails is { } saved && saved.ValidFor(height)) rails = saved;
-        if (doc.Version is 4 or 5 && Valid(doc.Moving)) moving = doc.Moving!;
-        if (doc.Version == 5)
-        {
-            if (Valid(doc.MinimalGreen)) minimalGreen = doc.MinimalGreen!;
-            if (Valid(doc.PostFade)) postFade = doc.PostFade!;
-            if (Valid(doc.MatchPostFade)) matchPostFade = doc.MatchPostFade!;
-        }
         return references.All(NbaMeterSweep.IsValid) ? references : [];
     }
-
-    // Sweeps for pose and match shot types, by group name.
-    internal Dictionary<string, NbaMeterSweep[]> LoadGroups(int width, int height) =>
-        Read(width, height) is { Version: 5, Groups: { } groups } ? Usable(groups) : [];
-
-    private static bool IsUsableGroup(string key, NbaMeterSweep[]? sweeps) =>
-        key.Length is > 0 and <= 128 && sweeps is { Length: > 0 } && Valid(sweeps);
-
-    private static Dictionary<string, NbaMeterSweep[]> Usable(Dictionary<string, NbaMeterSweep[]?> groups) =>
-        groups.Where(static group => IsUsableGroup(group.Key, group.Value))
-            .Take(MaximumGroups).ToDictionary(static group => group.Key, static group => group.Value!, StringComparer.Ordinal);
 
     private Document? Read(int width, int height)
     {
@@ -169,29 +136,16 @@ internal sealed class NbaMeterTimingStore(string profileDirectory, Guid profileI
     private static bool Valid(NbaMeterSweep[]? curves) =>
         curves is { Length: <= NbaMeterSweepTiming.Capacity } && curves.All(NbaMeterSweep.IsValid);
 
-    internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null,
-        NbaMeterSweep[]? moving = null, NbaMeterSweep[]? minimalGreen = null,
-        NbaMeterSweep[]? postFade = null, NbaMeterSweep[]? matchPostFade = null,
-        Dictionary<string, NbaMeterSweep[]>? groups = null)
+    internal void Save(int width, int height, NbaMeterSweep[] sweeps, NbaMeterRails? rails = null)
     {
         if (rails is { } saved && !saved.ValidFor(height)) rails = null;
-        moving ??= [];
-        minimalGreen ??= [];
-        postFade ??= [];
-        matchPostFade ??= [];
-        var named = groups is null ? null : groups
-            .Where(static group => IsUsableGroup(group.Key, group.Value))
-            .Take(MaximumGroups)
-            .ToDictionary(static group => group.Key, static group => (NbaMeterSweep[]?)group.Value, StringComparer.Ordinal);
-        if ((named?.Count ?? 0) + sweeps.Length + moving.Length + minimalGreen.Length + postFade.Length + matchPostFade.Length == 0 && rails is null ||
-            !Valid(sweeps) || !Valid(moving) || !Valid(minimalGreen) || !Valid(postFade) || !Valid(matchPostFade)) return;
+        if ((sweeps.Length == 0 && rails is null) || !Valid(sweeps)) return;
         try
         {
             string path = PathFor(width, height);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails, Moving: moving,
-                MinimalGreen: minimalGreen, Graphic: graphic, Size: size, Placement: placement, Camera: camera,
-                PostFade: postFade, MatchPostFade: matchPostFade, Groups: named is { Count: > 0 } ? named : null);
+            var document = new Document(5, contextKey, width, height, References: sweeps, Rails: rails,
+                Graphic: graphic, Size: size, Placement: placement, Camera: camera);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
             Nba2K27ShotProfileStore.WriteAtomically(path, bytes);
         }

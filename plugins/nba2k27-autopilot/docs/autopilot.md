@@ -23,11 +23,11 @@ Autopilot samples each boundary in floor coordinates. It favors spots halfway fr
 Installing **Autopilot** from Marketplace automatically prompts to install any missing required add-ons
 in dependency order first:
 
-- `nba2k27-auto-green` — supplies the shared `pose.onnx`, `hand.onnx`, `text-det.onnx`, and `text-rec.onnx` models plus shot-meter execution (`VirtualTriggerHeld`).
+- `nba2k27-auto-green` — supplies `hand.onnx`, `text-det.onnx`, and `text-rec.onnx` models plus shot-meter execution (`VirtualTriggerHeld`).
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
 
-Autopilot 0.3.15 requires Studio runtime contract 31. Update Studio and the required add-ons before starting a session.
+Autopilot 0.3.16 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
 
 Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 

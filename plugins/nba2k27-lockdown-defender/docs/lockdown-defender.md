@@ -7,8 +7,8 @@ the camera and matchup before relying on it.
 ## Live defense
 
 1. Start Auto-Green for combined use, or start capture from Lockdown Defender.
-   Connect controller output. Live analysis needs Studio contract 25 and the matching
-   pose.onnx from an installed model provider or CaptureModels/nba2k27-automatic-v1.
+   Connect controller output. Live analysis needs Studio contract 32. Installing Lockdown
+   also installs the shared pose model if it is missing.
 2. Choose an unassigned hold control, distance in feet, aggression, prediction time
    and movement smoothing. Settings persist locally. Enabling never persists.
 3. For modes without defensive three seconds, such as Street Kings, turn on
