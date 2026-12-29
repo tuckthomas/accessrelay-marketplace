@@ -10,6 +10,19 @@ Autopilot supports three shooting modes in offline Street Kings and in MyCAREER 
 
 Change **Shot selection** while Autopilot is stopped. Both counters survive mode changes. An expiring clock can relax the separation requirement, but the selected zone still applies. The planner reports rejected releases through `planningErrors` and `lastPlanningError`.
 
+## Game modes
+
+The Autopilot page starts with **Auto-restart**. Below it, a tab selects the game mode: **Street Kings** or **Open Court Athletics**. Autopilot starts with the settings of the selected tab. It does not check which mode the game is in. Studio remembers the tab, and it cannot change during a run.
+
+| Setting | Kept for |
+| --- | --- |
+| Shot selection, Don't pass, Seconds between calls for the ball | Each game mode |
+| Shot creation | Each game mode and controller profile |
+| Shooting goals: counts and targets | Both modes together |
+| Auto-restart, Court overlay | Both modes together |
+
+A mode that has never been edited starts from the settings saved before the modes were separate. Editing one mode leaves the other as it was.
+
 ## Court overlay
 
 In **Autopilot → Court overlay**, enable **Paint boundary**, **Three-point line**, or **Mid-range area**. The Autopilot icon in the player opens the same switches and a separate Start or Stop action. Changes persist during manual play and automation. Capture must be running. With no live court, the settings page shows a labeled diagram.
@@ -49,12 +62,13 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | `src/NbaOpenCourtClock.cs` | Reads the Open Run scoreboard and works out which team has the ball. |
 | `src/NbaShootingGoals.cs` | Coordinates possession, inbounds, camera transitions, shooting goals and delegated movement. |
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
+| `src/AutopilotGameMode.cs` | Names the game modes and the settings each one keeps for itself. |
 
 ## Shot creation
 
 Install **Dribble Moves 2.0.2** to enable individual dribbles. Without that optional add-on, Autopilot explains the missing actions and continues to position for legal pull-ups. Quick Stop and Auto-Green remain independent.
 
-Studio saves **Shot creation** settings with the active controller profile. Goal counters survive switching profiles. Stop Autopilot to change the settings.
+Studio saves **Shot creation** settings for each game mode with the active controller profile. Goal counters survive switching profiles. Stop Autopilot to change the settings.
 
 | Shot limit | Default | Range |
 | --- | --- | --- |
@@ -90,7 +104,7 @@ Run `tests/Core/Compare-Planners.ps1 -Trace <trace.json> -Output <comparison.jso
 
 ## Gameplay switches
 
-Change these settings while Autopilot is stopped. Studio saves each change for the next run.
+Change these settings while Autopilot is stopped. Studio saves each change for the next run. The restart switches are at the top of the page.
 
 | Switch | Default | Behavior |
 | --- | --- | --- |

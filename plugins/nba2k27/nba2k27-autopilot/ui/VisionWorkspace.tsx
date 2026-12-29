@@ -4,11 +4,13 @@ import {
 } from './host.js';
 import { ShotCreation, creationDefaults } from './ShotCreation.js';
 import { CourtOverlay, type CourtOptions } from './CourtOverlay.js';
+import { GameModeTabs, gameModes, modePanelId, modeTabId, type GameModeId } from './GameModeTabs.js';
 import { pluginStyles } from './pluginStyles.js';
 
 const id = 'nba2k27-autopilot';
 
 type AutopilotSettings = CourtOptions & {
+  gameMode: GameModeId;
   creation: typeof creationDefaults;
   shotSelection: 'midRangeOnly' | 'threePointOnly' | 'sequential';
   midRangeDone: number;
@@ -26,6 +28,7 @@ const defaults: AutopilotSettings = {
   showPaint: false,
   showThreePoint: false,
   showMidRange: false,
+  gameMode: 'street-kings',
   creation: creationDefaults,
   shotSelection: 'midRangeOnly',
   midRangeDone: 0,
@@ -45,6 +48,7 @@ function parseState(raw: any): AutopilotSettings | null {
     showPaint: raw.showPaint === true,
     showThreePoint: raw.showThreePoint === true,
     showMidRange: raw.showMidRange === true,
+    gameMode: gameModes.find(mode => mode.id === raw.gameMode)?.id ?? defaults.gameMode,
     creation: { ...creationDefaults, ...raw.creation },
     shotSelection: raw.shotSelection === 'threePointOnly' || raw.shotSelection === 'midRangeOnly' ? raw.shotSelection : 'sequential',
     midRangeDone: Math.max(0, Number(raw.midRangeDone) || 0),
@@ -71,6 +75,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
   const running = !!status?.session?.running;
   const connected = !!status?.controllerConnection?.connected;
   const locked = active || busy || loading;
+  const mode = gameModes.find(item => item.id === settings.gameMode)!;
 
   const midDone = details ? Math.max(0, Number(details.midRangeDone) || 0) : settings.midRangeDone;
   const threeDone = details ? Math.max(0, Number(details.threePointDone) || 0) : settings.threePointDone;
@@ -141,80 +146,96 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
 
   return <div className="page-stack">
     <style>{pluginStyles}</style>
-    <Card
-      title="Live Autopilot (offline only)"
-      description="Starting Autopilot enables Auto-Green and Lockdown Defender for offline Street Kings and Open Run. Use the controller or press F9 to stop."
-    >
+    <Card title="Auto-restart" description={active ? 'Stop Autopilot to change these settings.' : 'Keep playing after a game ends, until your shooting goals are done.'}>
       <div className="stack">
-        <div className="row">
-          <Button
-            variant={active ? 'danger' : 'primary'}
-            active={active}
-            disabled={!active && (busy || loading || !connected)}
-            onClick={() => void run('autopilotSet', { id, enabled: !active })}
-          >
-            {active ? 'Stop Autopilot' : 'Start Autopilot'}
-          </Button>
-          {!running && <Button disabled={busy} onClick={() => void run('start', { loadModel: false })}>Start capture</Button>}
-          {!connected && <Button disabled={busy} onClick={() => void run('connectOutput')}>Connect controller output</Button>}
-        </div>
-        <p role="status">{active ? (live?.message ?? 'Autopilot active.') : (live?.message ?? 'Off. You have manual control.')}</p>
-        {details && (
+        <Toggle label="Advance post-game rematch prompts automatically" info="Press A when a post-game rematch prompt appears and the selected goals are unfinished." checked={settings.autoRematch}
+          disabled={locked} onChange={autoRematch => void save({ autoRematch })} />
+        <Toggle label="Street Kings – King of Court" description="Auto-start a new game after a loss. Choose Buckets, your player, and Walls in that order."
+          info="While goals remain, Autopilot checks the loss recap, opens the single-player court menu and presses Start once the lineup is ready."
+          checked={settings.autoStartKingOfCourt} disabled={locked}
+          onChange={autoStartKingOfCourt => void save({ autoStartKingOfCourt })} />
+        <Toggle label="Open Court Athletics – Play again" description="Auto-start the next Open Run after a game ends."
+          info="While goals remain, Autopilot presses A on both recap pages, A again at the blackboard and then Start."
+          checked={settings.autoStartOpenRun} disabled={locked}
+          onChange={autoStartOpenRun => void save({ autoStartOpenRun })} />
+      </div>
+    </Card>
+
+    <GameModeTabs value={mode.id} locked={active || loading} onChange={gameMode => void save({ gameMode })} />
+
+    <div className="page-stack" role="tabpanel" id={modePanelId} aria-labelledby={modeTabId(mode.id)}>
+      <Card
+        title="Live Autopilot (offline only)"
+        description={`Plays ${mode.label} with the settings in this tab. Starting also enables Auto-Green and Lockdown Defender. Use the controller or press F9 to stop.`}
+      >
+        <div className="stack">
           <div className="row">
-            <Badge tone="neutral">{String(details.phase ?? 'Unknown')}</Badge>
-            <Badge tone="neutral">{String(details.action ?? 'Wait')}</Badge>
-            {(details.phase === 'TheirBall' || details.phase === 'OurBall') && details.clock !== 24 && (
-              <Badge tone={details.across == null ? 'neutral' : 'success'}>
-                {details.across == null ? 'Locating player' : 'Player tracked'}
-              </Badge>
-            )}
-            {details.points != null && <Badge tone="neutral">{'PTS ' + details.points}</Badge>}
-            {details.zone && <Badge tone="neutral">{({
-              Post: 'Post (key)', MidRange: 'Mid-range', ThreePoint: '3-point', OutsideCourt: 'Outside court', Backcourt: 'Backcourt',
-            } as Record<string, string>)[details.zone]}</Badge>}
-            {details.clock != null && <Badge tone="neutral">{'SC ' + details.clock}</Badge>}
+            <Button
+              variant={active ? 'danger' : 'primary'}
+              active={active}
+              disabled={!active && (busy || loading || !connected)}
+              onClick={() => void run('autopilotSet', { id, enabled: !active })}
+            >
+              {active ? 'Stop Autopilot' : 'Start Autopilot'}
+            </Button>
+            {!running && <Button disabled={busy} onClick={() => void run('start', { loadModel: false })}>Start capture</Button>}
+            {!connected && <Button disabled={busy} onClick={() => void run('connectOutput')}>Connect controller output</Button>}
           </div>
-        )}
-        {details?.actionNotice && <Notice tone="info">{String(details.actionNotice)}</Notice>}
-        {error && <Notice tone="danger">{error}</Notice>}
-      </div>
-    </Card>
+          <p role="status">{active ? (live?.message ?? 'Autopilot active.') : (live?.message ?? 'Off. You have manual control.')}</p>
+          {details && (
+            <div className="row">
+              <Badge tone="neutral">{String(details.phase ?? 'Unknown')}</Badge>
+              <Badge tone="neutral">{String(details.action ?? 'Wait')}</Badge>
+              {(details.phase === 'TheirBall' || details.phase === 'OurBall') && details.clock !== 24 && (
+                <Badge tone={details.across == null ? 'neutral' : 'success'}>
+                  {details.across == null ? 'Locating player' : 'Player tracked'}
+                </Badge>
+              )}
+              {details.points != null && <Badge tone="neutral">{'PTS ' + details.points}</Badge>}
+              {details.zone && <Badge tone="neutral">{({
+                Post: 'Post (key)', MidRange: 'Mid-range', ThreePoint: '3-point', OutsideCourt: 'Outside court', Backcourt: 'Backcourt',
+              } as Record<string, string>)[details.zone]}</Badge>}
+              {details.clock != null && <Badge tone="neutral">{'SC ' + details.clock}</Badge>}
+            </div>
+          )}
+          {details?.actionNotice && <Notice tone="info">{String(details.actionNotice)}</Notice>}
+          {error && <Notice tone="danger">{error}</Notice>}
+        </div>
+      </Card>
 
-    <CourtOverlay value={settings} disabled={loading || busy} save={patch => void save(patch)}
-      running={running} guides={status?.guides} preview={status?.preview?.url} />
+      <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : `Saved for ${mode.label}. Changes apply to the next run.`}>
+        <div className="stack">
+          <Field label="Shot selection" info="Single goals stop at the target. Sequential goals finish mid-range first, then threes.">
+            <Select value={settings.shotSelection} disabled={locked}
+              onValueChange={shotSelection => void save({ shotSelection: shotSelection as AutopilotSettings['shotSelection'] })}>
+              <SelectOption value="midRangeOnly">Mid-range only</SelectOption>
+              <SelectOption value="threePointOnly">Three-point only</SelectOption>
+              <SelectOption value="sequential">Sequential goals</SelectOption>
+            </Select>
+          </Field>
+          <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
+            info="Repeat A while a teammate’s ball-handler indicator is visible. Pause immediately when it disappears or the ball reaches your hands. A confirmed catch stops calls for this possession."
+            onChange={dontPass => void save({ dontPass })} />
+          <Field label="Seconds between calls for the ball"
+            info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">
+            <Select value={String(settings.callForPassIntervalSeconds)} disabled={locked}
+              onValueChange={value => void save({ callForPassIntervalSeconds: Number(value) })}>
+              {Array.from({ length: 20 }, (_, i) => (i + 1) / 2).map(seconds =>
+                <SelectOption key={seconds} value={String(seconds)}>{seconds.toFixed(1)} s</SelectOption>)}
+            </Select>
+          </Field>
+        </div>
+      </Card>
 
-    <ShotCreation key={controller?.state?.activeProfile?.id} value={settings.creation} locked={locked}
-      save={creation => void save({ creation })} />
-
-    <Card title="Gameplay" description={active ? 'Stop Autopilot to change these settings.' : 'Changes are saved for the next run.'}>
-      <div className="stack">
-        <Toggle label="Don't pass" checked={settings.dontPass} disabled={locked}
-          info="Repeat A while a teammate’s ball-handler indicator is visible. Pause immediately when it disappears or the ball reaches your hands. A confirmed catch stops calls for this possession."
-          onChange={dontPass => void save({ dontPass })} />
-        <Field label="Seconds between calls for the ball"
-          info="The first call is queued with the inbound sprint. Forward and RT stay held as A releases and presses again. This interval controls repeat calls while a teammate has the ball.">
-          <Select value={String(settings.callForPassIntervalSeconds)} disabled={locked}
-            onValueChange={value => void save({ callForPassIntervalSeconds: Number(value) })}>
-            {Array.from({ length: 20 }, (_, i) => (i + 1) / 2).map(seconds =>
-              <SelectOption key={seconds} value={String(seconds)}>{seconds.toFixed(1)} s</SelectOption>)}
-          </Select>
-        </Field>
-      </div>
-    </Card>
+      <ShotCreation key={controller?.state?.activeProfile?.id + mode.id} mode={mode.label} value={settings.creation} locked={locked}
+        save={creation => void save({ creation })} />
+    </div>
 
     <Card
-      title="Autopilot shooting goals"
-      description="Progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal."
+      title="Shooting goals"
+      description="Both game modes count toward the same goals, and progress carries across games. Post shots and shots inside the key do not count toward the mid-range goal."
     >
       <div className="stack">
-        <Field label="Shot selection" info="Single goals stop at the target. Sequential goals finish mid-range first, then threes.">
-          <Select value={settings.shotSelection} disabled={locked}
-            onValueChange={shotSelection => void save({ shotSelection: shotSelection as AutopilotSettings['shotSelection'] })}>
-            <SelectOption value="midRangeOnly">Mid-range only</SelectOption>
-            <SelectOption value="threePointOnly">Three-point only</SelectOption>
-            <SelectOption value="sequential">Sequential goals</SelectOption>
-          </Select>
-        </Field>
         <MetricGrid columns={2}>
           <MetricTile label="Mid-range" value={midDone} unit={'/ ' + midTarget} detail="Outside the key and inside the arc.">
             <Meter value={midDone} max={midTarget} label="Mid-range progress" />
@@ -248,16 +269,6 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
             onChange={event => void save({ threePointTarget: Math.max(1, Number(event.target.value) || 600) })}
           />
         </Field>
-        <Toggle label="Advance post-game rematch prompts automatically" info="Press A when a post-game rematch prompt appears and the selected goals are unfinished." checked={settings.autoRematch}
-          disabled={locked} onChange={autoRematch => void save({ autoRematch })} />
-        <Toggle label="Street Kings – King of Court" description="Auto-start a new game after a loss. Choose Buckets, your player, and Walls in that order."
-          info="While goals remain, Autopilot checks the loss recap, opens the single-player court menu and presses Start once the lineup is ready."
-          checked={settings.autoStartKingOfCourt} disabled={locked}
-          onChange={autoStartKingOfCourt => void save({ autoStartKingOfCourt })} />
-        <Toggle label="Open Court Athletics – Play again" description="Auto-start the next Open Run after a game ends."
-          info="While goals remain, Autopilot presses A on both recap pages, A again at the blackboard and then Start."
-          checked={settings.autoStartOpenRun} disabled={locked}
-          onChange={autoStartOpenRun => void save({ autoStartOpenRun })} />
         <StatusText>
           Marketplace installs these required add-ons automatically.
         </StatusText>
@@ -269,5 +280,8 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
         </div>
       </div>
     </Card>
+
+    <CourtOverlay value={settings} disabled={loading || busy} save={patch => void save(patch)}
+      running={running} guides={status?.guides} preview={status?.preview?.url} />
   </div>;
 }

@@ -74,6 +74,7 @@ internal static class AutopilotChecks
         GoatSkillChecks.Run();
         OpenCourtClockChecks.Run();
         ProgressPersistence();
+        GameModeChecks.Run(Lockdown);
         LiveSessionAndOnlineGuard();
         PluginPersistenceLifecycle();
         CourtCalibrationAndFloorGuard();
@@ -936,7 +937,7 @@ internal static class AutopilotChecks
             var saved = new NbaAutopilotState(142, 37, 600, 600, NbaAutopilotDefenseMode.BallHandler, AutoRematch: false);
             store.Save(saved);
             var loaded = store.Load();
-            Check(loaded == (saved with { DefenseMode = NbaAutopilotDefenseMode.SagZone }), $"Persisted state mismatch: {loaded} vs {saved}.");
+            Check(loaded with { OtherModes = saved.OtherModes } == (saved with { DefenseMode = NbaAutopilotDefenseMode.SagZone }), $"Persisted state mismatch: {loaded} vs {saved}.");
         }
         finally { dir.Delete(recursive: true); }
     }
