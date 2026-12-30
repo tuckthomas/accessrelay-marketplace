@@ -15,7 +15,7 @@ static class OfflineWorkflowChecks
             string train = MakeSession(root, "train", 20), validation = MakeSession(root, "validation", 120);
             string thresholds = Path.Combine(root, "thresholds.json");
             File.WriteAllText(thresholds, JsonSerializer.Serialize(new { schemaVersion = 1, animationProfile = "nba2k27:" + new string('a',64), cameraConfiguration = "2K", executionProvider = "CPUExecutionProvider" }));
-            await using var jobs = new OfflineJobManager(access, Path.GetFullPath("plugins/nba2k27-auto-green/training"));
+            await using var jobs = new OfflineJobManager(access, Path.GetFullPath("plugins/nba2k27/nba2k27-auto-green/training"));
             jobs.Register("python", python); jobs.Register("workspace", root); jobs.Register("dataset", train); jobs.Register("dataset", validation); jobs.Register("thresholds", thresholds);
             var registration = JsonSerializer.SerializeToElement(jobs.RegistrationState(), AssistantJson.Options);
             var inputs = registration.GetProperty("inputs").EnumerateArray().ToArray();
