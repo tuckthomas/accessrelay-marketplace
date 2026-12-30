@@ -30,14 +30,15 @@ const defaults: Record<string, number> = Object.fromEntries(settings.map(item =>
 const prefix = 'Dribble Moves · ';
 const normalWait = defaults['gap-ms'];
 const groups = [
-  { title: 'Paddles', controls: ['smallLeft', 'smallRight', 'largeLeft', 'largeRight'] },
+  { title: 'Paddles', controls: ['smallRight', 'largeRight', 'smallLeft', 'largeLeft'] },
   { title: 'Buttons & bumpers', controls: ['a', 'b', 'x', 'y', 'leftBumper', 'rightBumper', 'leftTrigger', 'rightTrigger'] },
   { title: 'Sticks & navigation', controls: ['leftStick', 'rightStick', 'dPadUp', 'dPadDown', 'dPadLeft', 'dPadRight', 'menu', 'view'] },
 ];
 const controlGlyph = (control: string) => ({
   a: 'A', b: 'B', x: 'X', y: 'Y', leftBumper: 'LB', rightBumper: 'RB',
   leftTrigger: 'LT', rightTrigger: 'RT', leftStick: 'LS', rightStick: 'RS',
-  smallLeft: 'P1', smallRight: 'P2', largeLeft: 'P3', largeRight: 'P4',
+  // As printed on the Elite: P1 and P2 are under the right hand.
+  smallRight: 'P1', largeRight: 'P2', smallLeft: 'P3', largeLeft: 'P4',
   dPadUp: '↑', dPadDown: '↓', dPadLeft: '←', dPadRight: '→', menu: 'M', view: 'V',
 } as Record<string, string>)[control] || control.slice(0, 2).toUpperCase();
 const moveLabel = (file: string) => moves.find(move => move.file === file)?.label ?? file;

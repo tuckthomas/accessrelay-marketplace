@@ -281,7 +281,7 @@ export const meterDefaults = {
   poseDetection: true, poseMeterSearch: true, poseShotGrouping: true,
 };
 
-export const paddleTriggers = ['largeRight', 'largeLeft', 'smallRight', 'smallLeft'];
+export const paddleTriggers = ['smallRight', 'largeRight', 'smallLeft', 'largeLeft'];
 export const shootButtons: readonly [string, string][] = [
   ['x', 'X'], ['y', 'Y'], ['a', 'A'], ['b', 'B'], ['leftBumper', 'LB'], ['rightBumper', 'RB'],
 ];
@@ -291,8 +291,9 @@ export const triggerLabels: Record<string, string> = {
   leftStick: 'Left stick click', rightStick: 'Right stick click', menu: 'Menu', view: 'View',
   leftUp: 'Left stick up', leftDown: 'Left stick down', leftLeft: 'Left stick left', leftRight: 'Left stick right',
   rightUp: 'Right stick up', rightDown: 'Right stick down', rightLeft: 'Right stick left', rightRight: 'Right stick right',
-  largeRight: 'P4 · Large right paddle', largeLeft: 'P3 · Large left paddle',
-  smallRight: 'P2 · Small right paddle', smallLeft: 'P1 · Small left paddle', physicalStick: 'Physical right-stick down',
+  // As printed on the Elite: P1 and P2 are under the right hand.
+  smallRight: 'P1 · Upper right paddle', largeRight: 'P2 · Lower right paddle',
+  smallLeft: 'P3 · Upper left paddle', largeLeft: 'P4 · Lower left paddle', physicalStick: 'Physical right-stick down',
 };
 
 export function isDirectionalTrigger(inputMode: string, trigger: string) {

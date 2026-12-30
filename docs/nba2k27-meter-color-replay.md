@@ -4,6 +4,9 @@ The Windows verifier compares CPU and D3D12 color conversion on the same H.264
 gameplay frames. Both paths decode on D3D12 and give the NBA meter a complete BGRA
 image. The command runs locally with the installed Studio runtime and NBA OCR models.
 
+P4 below is the lower right paddle. The controller and current versions of Studio
+call it P2.
+
 ## Windows measurements on November 18, 2026
 
 On a GeForce RTX 2070 with driver 610.88, GPU conversion delivered the image to

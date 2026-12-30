@@ -8,7 +8,7 @@ When you first open an older profile, the plugin keeps a backup beside the origi
 
 Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4"`), wingspan (player height through `+6"`), shooting controls, three-point rating, base and both upper releases, meter-specific visual cue, five release speeds from 0/4 to 4/4, a linked 100% release blend and camera view (**2K**, **2K Low**, **2K Legacy**) and **Last Name**, while **Game settings** owns shared game and player options (**Shot Meter Graphic**, **Shot Meter Size**, **Shot Meter Placement**, **Gamertag**). Changing the camera invalidates the prior model and calibration match. Review the selected profile and capture source before starting assistance.
 
-For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P4 · Large right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P4 through the stroke and release it between attempts.
+For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P2 · Lower right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P2 through the stroke and release it between attempts.
 
 [Dribble Moves](../nba2k27-dribble-moves/README.md) is a separate Marketplace add-on. Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
 
@@ -225,7 +225,7 @@ While assistance is on, Studio checks for a stable gold indicator beneath the pl
 The timing cache also saves measured rail height and thickness after multiple consistent readings on a rising fill. Geometry is specific to the shot profile, camera, capture source and resolution. Older sweep caches remain readable. A saved shape helps the detector recognize the meter on the next shot.
 
 The [Windows shot meter replay](../../docs/nba2k27-meter-color-replay.md) measures full-frame
-delivery and compares P4 upstroke timing with CPU and GPU color conversion.
+delivery and compares P2 upstroke timing with CPU and GPU color conversion.
 
 NBA 2K shows one shot meter. Studio measures the bright fill against its gray
 sides and uses the rails to rule out false matches in the background.
@@ -279,7 +279,7 @@ profiles for different contexts. Tempo changes require practice revalidation.
 
 ### Rhythm shot controls
 
-Choose **Shooting input → Rhythm** and then **Shot trigger**. A face button, bumper, trigger, D-pad direction, stick click, Menu, View, Elite paddle or stick direction can start the automatic downstroke and upstroke. The manual right-stick hold is also available. A left-stick direction assigned as the trigger still steers the player. Existing P4 and manual-stick profiles keep their bindings.
+Choose **Shooting input → Rhythm** and then **Shot trigger**. A face button, bumper, trigger, D-pad direction, stick click, Menu, View, Elite paddle or stick direction can start the automatic downstroke and upstroke. The manual right-stick hold is also available. A left-stick direction assigned as the trigger still steers the player. Existing lower right paddle and manual-stick profiles keep their bindings.
 
 New attempt records and graded feedback include the physical and composed left-stick values from the trigger press. Graded feedback also includes the elapsed time to the submitted upstroke start when available. The training clip’s shot category is a user-supplied label.
 
