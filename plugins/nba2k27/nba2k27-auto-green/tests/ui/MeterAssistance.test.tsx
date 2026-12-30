@@ -1230,7 +1230,7 @@ describe('live meter assistance', () => {
     expect(screen.getByText(/2–6%/)).toBeTruthy();
   });
 
-  it('loads logs via feedbackHistoryRead and renders shot distribution histogram diagnostics', async () => {
+  it('queries saved grades separately from the live controller histogram without reading the old log tail', async () => {
     const uniformEntries = Array.from({ length: 24 }, (_, i) => ({
       runId: 'stored',
       receiptId: i + 1,
@@ -1242,22 +1242,23 @@ describe('live meter assistance', () => {
       appliedAxisDrift: 0.04,
       outcome: 'Completed',
     }));
-    const command = vi.fn().mockImplementation((action: string) =>
-      action === 'feedbackHistoryRead'
-        ? Promise.resolve({ entries: uniformEntries, total: 24, path: 'C:/data/ShotFeedbackHistory.jsonl' })
-        : Promise.resolve(null),
-    );
+    const command = vi.fn(async (action: string) => action === 'historyAggregate'
+      ? {state:'ready',buckets:[]} : {state:'ready',items:[],total:0});
     const state = fixture({
       supportsFeedbackHistory: true,
       status: {
         ...fixture().status,
-        ocrHistory: [uniformEntries[0]],
-        ocrHistoryPath: 'C:/data/ShotFeedbackHistory.jsonl',
+        history: {state:'ready'},
+        ocrHistory: uniformEntries,
       },
     });
     renderMeter(<Workspace mode="live" state={state} status={state.status} command={command} />);
     go('Analytics');
-    await waitFor(() => expect(command).toHaveBeenCalledWith('feedbackHistoryRead', { limit: 5000 }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('historyAggregate',expect.objectContaining({
+      table:'ShotAttempts', group:'totals'
+    })));
+    expect(command).not.toHaveBeenCalledWith('feedbackHistoryRead',expect.anything());
+    fireEvent.click(screen.getByText('Live controller measurements'));
     const histCard = within(screen.getByRole('heading', { name: 'Shot distribution histogram' }).closest('section')!);
     expect(await histCard.findByText('Flat / Uniform-like')).toBeTruthy();
     expect(histCard.getByRole('img', { name: /Histogram of 24 shots/ })).toBeTruthy();

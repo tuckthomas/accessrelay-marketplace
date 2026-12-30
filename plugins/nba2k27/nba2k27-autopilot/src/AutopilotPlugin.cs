@@ -10,8 +10,10 @@ public sealed class Nba2k27AutopilotFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new AutopilotWorkspace(context);
 }
 
-internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot, IVisionGuideProvider
+internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot, IVisionGuideProvider, IHistoryPlugin
 {
+    private readonly IPluginHistory _history;
+    public HistorySchema History => AutopilotHistory.Schema;
     private readonly NbaCourtOverlay _overlay;
     private readonly NbaLineTracker _manual = new();
     private readonly NbaAutopilotProgressStore _store;
@@ -43,6 +45,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     internal AutopilotWorkspace(GamePluginContext context)
     {
         _movement = context.ResolveMovement;
+        _history = context.History;
         string dir = string.IsNullOrWhiteSpace(context.DataDirectory)
             ? Path.Combine(context.PackageDirectory, "data")
             : context.DataDirectory;
@@ -186,6 +189,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             };
         }
         return new NbaLiveAutopilotSession(state, _store.Save, provider,
-            new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json"))) { Overlay = _overlay };
+            new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")))
+            { Overlay = _overlay, Observations = new(_history, _controllerProfile, state.GameMode) };
     }
 }

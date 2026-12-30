@@ -3,7 +3,7 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Packs.Nba2K27;
 
-internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPlugin
+internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPlugin, IHistoryPlugin
 {
     private readonly Nba2K27ShotProfileStore _store;
     private Nba2K27ShotProfile[] _profiles = [];
@@ -31,6 +31,8 @@ internal sealed class Nba2K27VisionPlugin : IVisionGamePlugin, IGameControllerPl
 
     public string Id => "nba2k27-auto-green";
     public string Name => "Auto-Green";
+    public HistorySchema History => NbaHistorySchema.Current;
+    public string? HistoryMode(VisionSettings settings) => ResolveActiveMode(settings)?.Id;
     public IReadOnlyList<PluginControllerAction> ControllerActions { get; } =
     [
         new("auto-green-shot", "Auto-Green Shot", PluginControllerActionKind.VisionTrigger,

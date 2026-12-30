@@ -45,6 +45,7 @@ internal static class AutopilotChecks
             return;
         }
         ActionChecks.Run(Lockdown);
+        ObservationChecks.Run();
         ShotCreationChecks.Run();
         GoalTransition();
         ShotZones();

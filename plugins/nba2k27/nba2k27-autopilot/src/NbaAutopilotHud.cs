@@ -27,8 +27,14 @@ internal sealed record NbaAutopilotHudRead(
     bool OnlineModeDetected = false,
     bool PostShot = false,
     bool OwnHasBall = false,
-    VisionPoint? HandlerFoot = null, string? HandlerName = null)
+    VisionPoint? HandlerFoot = null, string? HandlerName = null, bool TurnoverNotice = false, int? EarnedVc = null)
 {
+    internal static int? ReadEarnedVc(string text)
+    {
+        var match = Regex.Match(text, @"\b(?:VC\s+EARNED|EARNED\s+VC)\s*[:+]?\s*([1-9][0-9]{0,4})(?![0-9,.])\b",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+    }
     private static readonly string[] OnlineVenueMarkers =
     [
         "THE REC", "PRO-AM", "THEATER", "STARTING 5", "ANTE-UP", "PROVING GROUNDS", "CITY SLAM",
@@ -71,7 +77,8 @@ internal sealed record NbaAutopilotHudRead(
                 || menuText.Contains("REMATCH", StringComparison.Ordinal)
                 || menuText.Contains("CONTINUE", StringComparison.Ordinal)
                 || menuText.Contains("NEXT", StringComparison.Ordinal);
-            return new(false, RematchPromptVisible: rematch, OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, menuRegions));
+            return new(false, RematchPromptVisible: rematch, OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, menuRegions),
+                EarnedVc: ReadEarnedVc(menuText + " " + string.Join(" ", bannerLines.Select(b => b.Text))));
         }
 
         var rebounds = stats.FirstOrDefault(t => string.Equals(t.Text, "REB", StringComparison.OrdinalIgnoreCase));
@@ -128,6 +135,7 @@ internal sealed record NbaAutopilotHudRead(
             OwnHasBall: mine && !handler.HasValue,
             HandlerFoot: ambiguous ? null : handler,
             HandlerName: ambiguous ? null : handlerName,
+            TurnoverNotice: bannerLines.Any(b => string.Equals(b.Text.Trim(), "TURNOVER", StringComparison.OrdinalIgnoreCase)),
             RematchPromptVisible: false,
             OnlineModeDetected: ContainsOnlineMarker(stats, bannerLines, clocks, floor),
             PostShot: Regex.IsMatch(string.Join(" ", bannerLines.Concat(stats).Select(r => r.Text)),

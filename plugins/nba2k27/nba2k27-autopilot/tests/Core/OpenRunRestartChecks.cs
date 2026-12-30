@@ -17,6 +17,7 @@ internal static class OpenRunRestartChecks
         PressesNothingElse();
         TriesAgain();
         ReadsScreens();
+        HistoryBoundary();
     }
 
     private sealed class Game
@@ -134,8 +135,46 @@ internal static class OpenRunRestartChecks
         }
     }
 
-    private static NbaLiveAutopilotSession Session(bool enabled, bool king = true) =>
-        new(new() { AutoStartOpenRun = enabled, AutoStartKingOfCourt = king, ShotSelection = ShotSelection.MidRange }, _ => { }, AutopilotChecks.Lockdown);
+    private static void HistoryBoundary()
+    {
+        var sink = new ObservationChecks();
+        var session = Session(true, true, sink);
+        double now = 10;
+        void Picture(byte[] frame, int w) => Show(session, frame, w, now += .1);
+        void Clock(int points)
+        {
+            foreach (int c in new[] { 18, 17 })
+            {
+                var frame = OpenCourtClockChecks.Draw(10, points, c, true);
+                for (int i=0; i<5; i++) Picture(frame,2560);
+            }
+        }
+        ObservationChecks.Hud(session, 1, "18"); ObservationChecks.Hud(session, 2, "18");
+        Clock(18);
+        ObservationChecks.Hud(session, now, "21", true);
+        ObservationChecks.Hud(session, now+.1, "21", true);
+        now += 2;
+        foreach (var screen in new[] { OpenRunScreen.FirstPage, OpenRunScreen.SecondPage, OpenRunScreen.Board, OpenRunScreen.Matchup })
+        {
+            var frame = Draw(screen, 1280);
+            for (int j=0; j<48; j++) Picture(frame,1280);
+            ObservationChecks.Hud(session, now, null);
+        }
+        if (sink.Rows("gameStart").Length != 1 || sink.Rows("gameEnd").Length != 1)
+            throw new Exception("Menu retries created a phantom game.");
+        Clock(3);
+        for (int i=0; i<6; i++) ObservationChecks.Hud(session, now + i, "3");
+        sink.CheckBoundary("openRunRecap");
+        if (sink.Rows("make").Length != 1 || sink.Rows("make")[0].GetProperty("gameId").GetString() !=
+            sink.Rows("gameEnd")[0].GetProperty("gameId").GetString() ||
+            sink.Rows("gameEnd")[0].GetProperty("spanSeconds").GetDouble() > 11)
+            throw new Exception("Last three did not stay with the completed Open Run.");
+    }
+
+    private static NbaLiveAutopilotSession Session(bool enabled, bool king = true, ObservationChecks? sink = null) =>
+        new(new() { AutoStartOpenRun = enabled, AutoStartKingOfCourt = king, ShotSelection = ShotSelection.MidRange },
+            _ => { }, AutopilotChecks.Lockdown)
+        { Observations = sink == null ? null : new(sink, Guid.NewGuid(), AutopilotGameMode.OpenCourtAthletics) };
 
     private static VisionAutopilotDecision Show(NbaLiveAutopilotSession session, byte[] frame, int w, double now) =>
         session.Analyze(new(new(0, 0, (long)(now * Stopwatch.Frequency), [], 0, "test"), new(0, 0, 1, 1), w, w * 9 / 16), frame, w * 4);
@@ -171,7 +210,10 @@ internal static class OpenRunRestartChecks
             "-vf", $"fps={rate},scale={width}:{height}", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1" }) info.ArgumentList.Add(a);
         using var decoder = Process.Start(info)!;
         bool responds = mode == "responds", king = mode == "king";
-        var session = Session(!king, king);
+        // "history" checks the two games around a recorded automated restart. Supply only
+        // HUD presence, so neither text matching nor a personal score reset can mask a miss.
+        var sink = mode == "history" ? new ObservationChecks() : null;
+        var session = Session(!king, king || sink != null, sink);
         var frame = new byte[width * height * 4];
         double from = double.Parse(start, CultureInfo.InvariantCulture);
         var taps = new List<ControlId>();
@@ -184,7 +226,10 @@ internal static class OpenRunRestartChecks
             var screen = new KingOfCourtScreens(frame, width, height, width * 4).ReadOpenRun();
             if (screen != last) Console.WriteLine($"{time:F2} screen {last = screen}");
             if (responds && screen != OpenRunScreen.None && screen == pressed && ++since > rate / 2) continue;
-            var d = Show(session, frame, width, 100 + shown++ / (double)rate);
+            double now = 100 + shown++ / (double)rate;
+            var d = Show(session, frame, width, now);
+            if (sink != null && i % Math.Max(1, rate / 2) == 0)
+                ObservationChecks.Hud(session, now, OpenCourtBoard.Read(frame, width, height, width * 4) != null ? "0" : null);
             Check(!d.StopRequired, d.Status);
             if (d.TapButton == 0) continue;
             if (session.ExportStatus().GetProperty("action").GetString() != "AdvanceMenu")
@@ -199,6 +244,11 @@ internal static class OpenRunRestartChecks
         }
         decoder.WaitForExit();
         Check(decoder.ExitCode == 0 && shown > 0, "The recording did not play.");
+        if (sink != null)
+        {
+            sink.CheckBoundary("openRunRecap");
+            Console.WriteLine("PASS Open Run history: two game IDs, one recap end, no inferred reward.");
+        }
         Check(expected == 0 ? taps.Count == 0 : taps.SequenceEqual(Expected), $"Expected {expected} presses, got {string.Join(", ", taps)}.");
         Console.WriteLine($"SUCCESS {shown} pictures, {taps.Count} presses.");
     }

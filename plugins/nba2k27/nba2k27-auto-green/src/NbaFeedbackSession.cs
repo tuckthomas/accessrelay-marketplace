@@ -243,8 +243,11 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         if (autoAdjust && policy.Rollback && clean &&
             _guard.Observe(read.Timing == "excellent" && read.Tempo is "excellent" or "none",
                 currentTiming, active.TempoCorrectionMs) is { } restore)
+        {
+            adjustmentMethod = "rollback";
             return Plan(restore.Timing, "Regression across two sets of ten clean shots. Restoring the earlier timing.",
                 proposedTempo: context.CanAdjustTempo(restore.Tempo) ? restore.Tempo : null);
+        }
         if (!autoAdjust)
         {
             // Keep the last verified release available for a capture gap,
@@ -482,12 +485,13 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
                 bool timingChanged = applied != currentTiming;
                 if (timingChanged && !review && appliedMissDirection != 0)
                     _sessionMissDirection = ShotFeedbackAnalysis.NextStreak(_sessionMissDirection, appliedMissDirection);
-                double appliedTempo = proposedTempo is { } nextT && status == message ? nextT : active.TempoCorrectionMs;
+                string? outcome = saveTiming ? SaveOutcome(message, status) : null;
+                double appliedTempo = proposedTempo is { } nextT && outcome != "rejected" ? nextT : active.TempoCorrectionMs;
                 return BuildOcrEntry(context, read, latestReceipt,
                     expectedPreAnchorMs, actualPreAnchorMs, strokeClamped, currentTiming, applied,
                     active.TempoCorrectionMs, appliedTempo, status, finish, calculation, observations, adjustmentMethod, effectiveTiming,
                     evidence?.BackupAdjustmentMs ?? 0, backupDelta, moving, opening,
-                    learningBlocked is null, suggestedTempo, savedTiming, saveTiming, history.VerifiedTops, timingChanged, autoAdjust,
+                    learningBlocked is null, suggestedTempo, savedTiming, saveTiming, proposed, proposedTempo, outcome, history.VerifiedTops, timingChanged, autoAdjust,
                     history.Snapshot(latestReceipt.SessionGeneration, applied, required), response, confirmedMagnitude,
                     history.BaselineFinishes, bracketDecision, review, variation, activeModeId, opening?.Gather?.Contest == true,
                     backupReason);
@@ -518,13 +522,19 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         }
     }
 
+    // Studio keeps the message when a proposed change is in use and saved, adds the reason when it could not be saved,
+    // and replaces it when nothing was applied. These are the names Studio's timing history uses.
+    private static string SaveOutcome(string message, string status) => status == message ? "persisted"
+        : status.StartsWith(message, StringComparison.Ordinal) ? "saveFailed" : "rejected";
+
     private static object BuildOcrEntry(FeedbackContext context, OcrFeedbackRead read, VisionActionReceipt receipt,
         double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
         double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message,
         NbaMeterFinish? finish, NbaLiveTiming.FillAdjustment? calculation, NbaLiveTiming.Evidence observations,
         string? adjustmentMethod, string effectiveTiming, double backupAdjustmentMs, double backupDeltaMs,
         bool moving, NbaShotTiming.Attempt? opening,
-        bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested, int verifiedTops,
+        bool qualified, double? suggestedPracticeTempoMs, double savedTiming, bool timingSaveRequested,
+        double? proposedCorrectionMs, double? proposedTempoCorrectionMs, string? saveOutcome, int verifiedTops,
         bool timingChanged, bool autoTuneEnabled, TimingStatus normalTiming,
         NbaReleaseEstimate? releaseResponse, double? confirmedMagnitude, int baselineFinishes, string? bracketDecision, bool manualReview,
         NbaShotVariation variation, string? gameMode, bool contested, NbaBackupReason? backupReason) => new
@@ -626,6 +636,8 @@ internal sealed class NbaFeedbackSession(VisionSettings settings, NbaMeterEviden
         adjustedTempo = nextTempo != prevTempo,
         previousCorrectionMs = prevCorr, nextCorrectionMs = nextCorr, deltaMs = nextCorr - prevCorr,
         previousTempoCorrectionMs = prevTempo, nextTempoCorrectionMs = nextTempo, tempoDeltaMs = nextTempo - prevTempo,
+        // What was asked for and how it ended. The values above are the ones in use.
+        proposedCorrectionMs, proposedTempoCorrectionMs, saveOutcome,
         suggestedPracticeTempoMs, message
     };
 }

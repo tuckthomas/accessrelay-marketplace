@@ -1,6 +1,8 @@
 import {React, useState, useEffect, useRef, Button, Card, Disclosure, Field, Input, MetricGrid, MetricTile, Notice,
   Select, SelectOption, StatusText, type VisionWorkspaceProps} from './host.js';
 import {ShotDistribution} from './ShotDistribution.js';
+import {HistoryAnalytics} from './HistoryAnalytics.js';
+import {graded,green,clean,historyEnabled,identity,reportedFields,attempts,useRead,verify,eq,combine,percentage,counts,type Rule} from './History.js';
 import {initialConfig, initialTiming, meterArguments, findGameMode} from './ShotProfile.js';
 
 
@@ -9,14 +11,10 @@ export const finite = (n: unknown): n is number => typeof n === 'number' && Numb
 export const ms = (n: unknown) => finite(n) ? n.toFixed(2) + ' ms' : '—';
 export const stamp = (s: Shot) => Date.parse(s.timestampUtc) || 0;
 export const date = (s: Shot) => stamp(s) ? new Date(stamp(s)).toLocaleString() : 'Unknown date';
-export const session = (s: Shot) => s.runId ? String(s.runId) + '/' + (s.sessionGeneration ?? '') : 'Unknown session';
+export const session = (s: Shot) => s.sessionId ?? (s.runId ? String(s.runId) + '/' + (s.sessionGeneration ?? '') : 'Unknown session');
 export const modeName = (s: Shot) => findGameMode(s.gameMode)?.label || 'Unclassified';
-export const ping = (s: Shot) => s.streamTelemetry?.latest?.pingMs ?? s.streamTelemetry?.direct?.rttMs;
-export const graded = (s: Shot) => /^(early|slightlyEarly|excellent|slightlyLate|late)$/.test(s.timing) && !s.cancellationReason && !s.disposition;
-export const green = (s: Shot) => graded(s) && s.timing === 'excellent' && (!s.tempo || ['none','excellent'].includes(s.tempo));
-export const clean = (s: Shot) => graded(s) && s.feedbackEligible === true && !s.contested && !s.strokeClamped &&
-  !s.usedTimingBackup && !s.usedCaptureGapTiming && !s.streamDelayChanging && s.streamTelemetry?.canAdapt !== false &&
-  (!s.coverage || /^(wide )?open$/i.test(s.coverage)) && (s.shotType !== 'rhythm' || /^(none|excellent|fast|slow|slightlyFast|slightlySlow)$/.test(s.tempo));
+export const ping = (s: Shot) => s.pingMs ?? s.streamTelemetry?.latest?.pingMs ?? s.streamTelemetry?.direct?.rttMs;
+export {graded,green,clean} from './History.js';
 export function rate(shots: Shot[]) {
   const valid = shots.filter(graded);
   return valid.length ? Math.round(valid.filter(green).length * 100 / valid.length) + '%' : '—';
@@ -34,36 +32,35 @@ export function unify(entries: Shot[]) {
   const ids = new Set<string>();
   return entries.filter(s => {
     if (!s || s.manualReview || (!s.timing && !s.cancellationReason && !s.message)) return false;
-    const key = s.runId && s.receiptId != null ? session(s) + '/' + s.receiptId :
-      JSON.stringify([s.timestampUtc,s.profileId,s.receiptId,s.shotToken,s.captureTicks]);
+    const key = identity(s);
     if (ids.has(key)) return false;
     ids.add(key); return true;
-  }).sort((a,b) => stamp(b) - stamp(a));
+  }).sort((a,b) => stamp(b) - stamp(a) || (b.sequence ?? Number.MAX_SAFE_INTEGER) - (a.sequence ?? Number.MAX_SAFE_INTEGER));
 }
 
-export function useShots({ state = {}, status, command }: VisionWorkspaceProps) {
-  const s = status ?? state.status ?? {};
-  const [stored, set] = useState<Shot[]>([]);
-  const [error, fail] = useState('');
-  const [revision, refresh] = useState(0);
-  const run = useRef(command);
-  run.current = command;
-  useEffect(() => {
-    if (!state.supportsFeedbackHistory) return;
-    let active = true;
-    run.current('feedbackHistoryRead', {limit:5000}).then(result => {
-      if (active) { set(Array.isArray(result?.entries) ? result.entries : []); fail(''); }
-    }).catch(e => { if (active) fail(String(e)); });
-    return () => { active = false; };
-  }, [revision, state.supportsFeedbackHistory]);
-  const data = React.useMemo(() => {
-    const live = [...(Array.isArray(s.ocrHistory) ? s.ocrHistory : [])];
-    if (s.ocrFeedback && !live.some(entry=>entry?.runId===s.ocrFeedback.runId && entry?.receiptId===s.ocrFeedback.receiptId)) live.push(s.ocrFeedback);
-    live.reverse();
-    const entries = [...live,...stored];
-    return { shots: unify(entries), reviews: entries.filter(s => s?.manualReview) };
-  }, [stored,s.ocrHistory,s.ocrFeedback]);
-  return {...data, error, refresh: () => refresh(n=>n+1) };
+export function useShots(props:VisionWorkspaceProps, where?:Rule, limit=50) {
+  const s=props.status??props.state?.status??{};
+  const query={table:attempts,where,fields:reportedFields,limit};
+  const read=useRead(props, JSON.stringify(query), async command=>
+    verify(await command('historyPage',{...query,group:'recentShots'})));
+  const [more, setMore]=useState<{page:any; rows:Shot[]; after?:string}>();
+  const [busy, setBusy]=useState(false);
+  const [error, warn]=useState('');
+  const page=read.data, current=more && more.page===page?more:null;
+  const next=current?current.after:page?.next;
+  const shots=React.useMemo(()=>{
+    const live=Array.isArray(s.ocrHistory)?s.ocrHistory:[];
+    return unify([...(page?.items??[]), ...(current?.rows??[]),s.ocrFeedback,...live.slice().reverse()]);
+  },[page,current,s.ocrHistory,s.ocrFeedback]);
+  async function loadOlder() {
+    if (!next || busy) return;
+    setBusy(true);
+    try {
+      const result=verify(await props.command('historyPage',{...query,after:next}));
+      setMore({page,rows:[...(current?.rows??[]),...result.items],after:result.next}); warn('');
+    } catch(e){warn(String(e));} finally {setBusy(false);}
+  }
+  return {shots,error:read.error||error,refresh:read.refresh,next,loadOlder,busy};
 }
 
 export function recommend(shots: Shot[], axis: 'timing'|'tempo') {
@@ -85,7 +82,10 @@ export function csv(shots:Shot[]) {
   const keys=['timestampUtc','profileName','profileId','gameMode','venue','teamSize','configurationKey','runId','sessionGeneration','receiptId',
     'timing','tempo','coverage','distance','pingMs','pingSource','streamJitterMs','streamDecodeMs','streamDelayAdjustmentMs',
     'sessionOffsetMs','actualReleaseFromPressMs','forecastTargetFromPressMs','previousCorrectionMs',
-    'nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message'];
+    'nextCorrectionMs','previousTempoCorrectionMs','nextTempoCorrectionMs','feedbackEligible','message',
+    'id','sequence','sessionId','shotType','movingAtPress','actionCorrectionMs','actionTempoCorrectionMs','fillSpeedPxPerMs',
+    'streamJoin','streamInterval','contested','strokeClamped','usedTimingBackup','usedCaptureGapTiming','streamCanAdapt',
+    'streamDelayChanging','cancellationReason','disposition','adjustmentMethod','backupReason','strokeDurationMs'];
   const cell=(v:any)=> {
     const raw=String(v??'');
     const safe=typeof v==='string' && /^\s*[=+@-]/.test(raw) ? "'"+raw : raw;
@@ -96,8 +96,8 @@ export function csv(shots:Shot[]) {
     const direct = s.streamTelemetry?.direct;
     const row: Shot = { ...s, venue: s.venue ?? mode?.venue ?? s.gameMode,
       teamSize: s.teamSize ?? mode?.teamSize, pingMs: ping(s),
-      pingSource: finite(s.streamTelemetry?.latest?.pingMs) ? 'Stream telemetry' : direct?.rttSource,
-      streamJitterMs: direct?.jitterMs, streamDecodeMs: direct?.decodeMs };
+      pingSource: s.pingSource ?? (finite(s.streamTelemetry?.latest?.pingMs) ? 'Stream telemetry' : direct?.rttSource),
+      streamJitterMs: s.streamJitterMs ?? direct?.jitterMs, streamDecodeMs: s.streamDecodeMs ?? direct?.decodeMs };
     return keys.map(k=>cell(row[k])).join(',');
   })].join('\r\n');
 }
@@ -105,18 +105,26 @@ export function csv(shots:Shot[]) {
 export function Dashboard(props:VisionWorkspaceProps & {checks:[string,boolean][]}) {
   const {state={},status,checks}=props;
   const s=status??state.status??{}, profile=state.selectedProfile, cfg=initialConfig(state.settings,state.assistance);
-  const {shots,error}=useShots(props);
-  const matching=shots.filter(r=>r.profileId===profile?.id && (r.gameMode===cfg.gameMode || (!r.gameMode && r.configurationKey && r.configurationKey===state.assistance?.key)));
+  const scope=combine(profile?.id?eq('profileId',profile.id):undefined,cfg.gameMode?eq('gameMode',cfg.gameMode):undefined);
+  const {shots,error}=useShots(props,combine(scope,{segment:'graded'}));
+  const matching=shots.filter(r=>r.profileId===profile?.id && r.gameMode===cfg.gameMode && graded(r));
   const runId=s.lastAction?.runId??s.ocrFeedback?.runId??s.ocrHistory?.at(-1)?.runId;
   const recent=matching.filter(r=>runId && r.runId===runId && s.session?.running && (s.output?.sessionGeneration==null||r.sessionGeneration===s.output.sessionGeneration));
+  const liveWhere=combine(scope,runId?eq('runId',runId):undefined);
+  const sessionSummary=useRead(props,JSON.stringify([liveWhere,s.output?.sessionGeneration]),async command=>{
+    const result=verify(await command('historyAggregate',{table:attempts,group:'currentSession',where:liveWhere,
+      groupBy:'sessionGeneration',measures:counts}));
+    return result.buckets.find((b:any)=>b.group===s.output?.sessionGeneration)?.values;
+  },!!runId && !!profile && !!s.session?.running);
+  const tally=sessionSummary.data;
   const telemetry=s.streamTelemetry??s.lastAction?.streamTelemetry;
   return <>
     <Card title="Session overview" description={[profile?.name,findGameMode(cfg.gameMode)?.label].filter(Boolean).join(' · ') || 'Choose a shot profile.'}>
       <MetricGrid>
         <MetricTile label="Assistance" value={s.output?.armed?'On':'Off'}/>
         <MetricTile label="Auto-Tune" value={cfg.policy?.locked?'Locked':s.output?.armed && cfg.autoOcrTiming?'On':'Off'}/>
-        <MetricTile label="Session greens" value={rate(recent)}/>
-        <MetricTile label="Graded shots" value={String(recent.filter(graded).length)}/>
+        <MetricTile label="Session greens" value={tally?percentage(tally.green,tally.graded):rate(recent)}/>
+        <MetricTile label="Graded shots" value={String(tally?.graded??recent.filter(graded).length)}/>
         <MetricTile label="Timing" value={ms(s.ocrEffectiveTimingMs??state.assistance?.startingCorrectionMs??state.settings?.correctionMs)}/>
         <MetricTile label="Tempo correction" value={ms(state.settings?.tempoCorrectionMs)}/>
         <MetricTile label="Meter confidence" value={finite(s.signal?.confidence)?Math.round(s.signal.confidence*100)+'%':'—'}/>
@@ -129,7 +137,7 @@ export function Dashboard(props:VisionWorkspaceProps & {checks:[string,boolean][
       <div className="ag-checks">{checks.map(([name,ok])=><span key={name}><strong>{ok?'Ready':'Check'}</strong> · {name}</span>)}</div>
     </Card>
     <Card title="Recent results" description="Graded shots for this profile and mode across sessions. A green requires excellent timing and, when graded, excellent tempo.">
-      {error && <Notice tone="danger">{error}</Notice>}
+      {(error||sessionSummary.error) && <Notice tone="danger">{error||sessionSummary.error}</Notice>}
       <MetricGrid>{[10,25,50].map(n=><MetricTile key={n} label={'Last '+n} value={rate(matching.filter(graded).slice(0,n))}/>)}</MetricGrid>
       {matching.slice(0,5).map((r,i)=><StatusText key={i}>{date(r)} · {r.timing || 'Ungraded'} · {r.tempo || '—'} · {ms(r.actionCorrectionMs)}</StatusText>)}
     </Card>
@@ -171,13 +179,19 @@ function Breakdown({title,rows,by}:{title:string;rows:Shot[];by:(r:Shot)=>string
   </Disclosure>;
 }
 export function Analytics(props:VisionWorkspaceProps){
-  const {shots, reviews, error, refresh}=useShots(props);
+  if (historyEnabled(props)) return <HistoryAnalytics {...props}/>;
+  return <LiveAnalytics {...props}/>;
+}
+
+function LiveAnalytics(props:VisionWorkspaceProps){
+  const {shots,error}=useShots(props);
+  const reviews=(props.status?.ocrHistory??[]).filter((s:Shot)=>s.manualReview);
   const [start,from]=useState(''),[end,to]=useState(''),[profile,choose]=useState(''),[mode,venue]=useState(''),[run,select]=useState('');
   const filter=(s:Shot)=>(!start||stamp(s)>=+new Date(start+'T00:00:00'))&&(!end||stamp(s)<=+new Date(end+'T23:59:59.999'))&&(!profile||s.profileId===profile)&&(!mode||modeName(s)===mode);
   const all=shots.filter(filter), rows=all.filter(s=>!run||session(s)===run), valid=rows.filter(graded);
-  const changes=unifiedChanges([...rows,...reviews.filter(s=>filter(s)&&(!run||session(s)===run))]);
+  const changes=unifiedChanges([...rows,...reviews.filter((s:Shot)=>filter(s)&&(!run||session(s)===run))]);
   const s=props.status??props.state?.status??{};
-  return <><Card title="Shot analytics" description="Up to 5,000 saved records plus live feedback. Reviews and unreadable results do not count toward percentages. Timing σ shows correction spread and tempo σ shows stroke duration spread.">
+  return <><Card title="Shot analytics" description="Saved history is unavailable. Showing live feedback only. Reviews and unreadable results do not count toward percentages. Timing σ shows correction spread and tempo σ shows stroke duration spread.">
     <div className="meter-game-grid">
       <Field label="From"><Input type="date" value={start} onChange={e=>{from(e.target.value);select('');}}/></Field>
       <Field label="Through"><Input type="date" value={end} onChange={e=>{to(e.target.value);select('');}}/></Field>
@@ -189,7 +203,7 @@ export function Analytics(props:VisionWorkspaceProps){
         {group(all,session).map(([id,list])=><SelectOption key={id} value={id}>{date(list.at(-1)!)} · {list.length} shots</SelectOption>)}</Select></Field>
     </div>
     {error && <Notice tone="danger">{error}</Notice>}
-    <div className="button-group"><Button onClick={refresh}>Refresh history</Button><Button disabled={!rows.length} onClick={()=>download('Auto-Green.csv',csv(rows),'text/csv')}>Export CSV</Button></div>
+    <div className="button-group"><Button disabled={!rows.length} onClick={()=>download('Auto-Green.csv',csv(rows),'text/csv')}>Export CSV</Button></div>
     {!rows.length ? <StatusText>No shots in this selection.</StatusText> : <>
       <MetricGrid>
         <MetricTile label="Graded" value={String(valid.length)}/><MetricTile label="Green rate" value={rate(rows)}/>
@@ -219,10 +233,13 @@ function unifiedChanges(shots: Shot[]) {
 }
 
 export function Calibration(props:VisionWorkspaceProps) {
-  const {state={},command,status}=props, {shots,error,refresh}=useShots(props);
+  const {state={},command,status}=props;
   const s=status??state.status??{}, profile=state.selectedProfile, cfg=initialConfig(state.settings,state.assistance);
   const key=[profile?.id,cfg.gameMode,state.assistance?.key,cfg.autoOcrTiming].join('/');
   const [target,count]=useState(10),[start,begin]=useState(0),[busy,setBusy]=useState(false),[message,notify]=useState('');
+  const {shots,error,refresh}=useShots(props,combine(profile?.id?eq('profileId',profile.id):undefined,
+    cfg.gameMode?eq('gameMode',cfg.gameMode):undefined,state.assistance?.key?eq('configurationKey',state.assistance.key):undefined,
+    start?{field:'timestampUtc',op:'gte',value:new Date(start).toISOString()}:undefined),100);
   useEffect(()=>{begin(0);notify('');},[key]);
   const attempts=start?shots.filter(x=>stamp(x)>=start && x.profileId===profile?.id && x.gameMode===cfg.gameMode &&
     (!state.assistance?.key||x.configurationKey===state.assistance.key)):[];

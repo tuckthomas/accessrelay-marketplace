@@ -35,7 +35,7 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Plugin.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 32
+    "contractVersion": 34
   },
   "assets": {
     "uiDir": "dist/ui",

@@ -125,7 +125,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 34)
+        assert runtime['contractVersion'] in range(1, 35)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):

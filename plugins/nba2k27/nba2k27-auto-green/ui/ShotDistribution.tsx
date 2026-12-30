@@ -283,7 +283,7 @@ export function ShotDistribution({ history = [], historyPath, profileId, shots }
         <EmptyState
           icon="activity"
           title="No samples for this metric yet"
-          description="Complete a few shots with assistance or observation active. Completed records saved to ShotFeedbackHistory.jsonl appear here automatically."
+          description="Complete a few shots with assistance or observation active. Only attempts with this measurement appear here."
         />
       ) : (
         <>

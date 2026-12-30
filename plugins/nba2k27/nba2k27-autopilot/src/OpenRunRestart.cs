@@ -4,7 +4,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Starts the next Open Run after a finished one: Continue on both recap pages, Open Court
 // Menu at the blackboard, then Start. Each press needs its own screen in the current picture.
-internal sealed class OpenRunRestart
+internal sealed class OpenRunRestart(Action<double>? onRecap = null)
 {
     private const double Settle = .25, Repeat = 4;
     private OpenRunScreen _last, _candidate;
@@ -76,7 +76,12 @@ internal sealed class OpenRunRestart
                 _ => _last == OpenRunScreen.Board
             };
             if (!follows) return wait;
-            if (_last == OpenRunScreen.None) _started = now;
+            if (_last == OpenRunScreen.None)
+            {
+                _started = now;
+                // Either recap page can be the first one observed. Menu retries are the same game.
+                onRecap?.Invoke(now);
+            }
             _retries = 0;
         }
         _last = screen;

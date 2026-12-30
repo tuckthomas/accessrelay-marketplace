@@ -6,6 +6,9 @@ if (args is ["--check-upgrade", var prior, var current, var fixture])
 if (args is ["--game-meter-replay", var game, var chosen, var player, var trace, .. var seconds])
 { GameMeterReplay.Run(game, chosen, player, trace, seconds); return; }
 if (args is ["--shot-feedback"]) { ShotFeedbackVerification.Run(); return; }
+if (args is ["--history"]) { HistoryChecks.Run(); return; }
+// Prints the history schema and the examples for the workspace's contract check.
+if (args is ["--history-examples"]) { HistoryChecks.Run(print: true); return; }
 if (args is ["--compare-recording", var recording, var plan, var destination])
 { RecordingComparison.Run(recording, plan, destination); return; }
 if (args is ["--meter-forecast"]) { MeterForecastChecks.Run(); return; }
@@ -96,4 +99,5 @@ MeterForecastChecks.Run();
 PlayerSceneChecks.Run();
 NameTrackingChecks.Run();
 MidRangeChecks.Run();
+HistoryChecks.Run();
 Console.WriteLine("SUCCESS NBA profile compatibility and controller feedback checks.");

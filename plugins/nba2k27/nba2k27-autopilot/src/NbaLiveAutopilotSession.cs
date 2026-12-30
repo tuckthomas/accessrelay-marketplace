@@ -12,6 +12,7 @@ namespace AccessRelay.Nba2k27Autopilot;
 internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession, IVisionGuideSession
 {
     internal NbaCourtOverlay? Overlay { get; init; }
+    internal AutopilotHistory? Observations { get; init; }
     private readonly NbaLineTracker _lines = new(), _defensiveLines = new();
     private readonly NbaBasket _basket = new();
     private NbaCourtLines _releaseLines;
@@ -85,8 +86,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         _defense = movement.CreateMovementTracker(JsonSerializer.SerializeToElement(preferences))
             as ICoordinatedMovementTracker ?? throw new InvalidOperationException("Update Lockdown Defender to use Autopilot.");
         _state = initial;
-        if (initial.AutoStartKingOfCourt) _kingRestart = new();
-        if (initial.AutoStartOpenRun) _openRunRestart = new();
+        if (initial.AutoStartKingOfCourt) _kingRestart = new(t => Observations?.OnRecap(t, "kingOfCourtLoss"));
+        if (initial.AutoStartOpenRun) _openRunRestart = new(t => Observations?.OnRecap(t, "openRunRecap"));
         _persist = persist;
         _planner = new NbaAutopilotPlanner(
             initial.MidRangeTarget,
@@ -122,6 +123,12 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         double seconds = hud.CaptureTicks / (double)Stopwatch.Frequency;
         Action? flushPerformance;
         NbaAutopilotState? updatedToPersist = null;
+        NbaAutopilotMake[] makes;
+        int? confirmedPoints;
+        int midDelta = 0, threeDelta = 0;
+        CourtPoint? location;
+        double request;
+        NbaCourtLines shotLines;
         lock (_gate)
         {
             flushPerformance = _planner.Creation.Performance.Snapshot();
@@ -131,16 +138,24 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 read.BannerFeet is > 0 and var feet && !string.IsNullOrEmpty(read.BannerKey))
                 _invalidRelease = !_planner.CheckRelease(tracked, feet, read.PostShot, _releaseLines);
             TrySelfCalibrateDistanceLocked(seconds, read);
-            var makes = _tracker.Update(seconds, read);
+            makes = _tracker.Update(seconds, read);
+            confirmedPoints = _tracker.Points;
+            request = _lastShot;
+            location = _invalidRelease ? null : _release;
+            shotLines = _releaseLines;
             if (makes.Length > 0)
             {
                 int prevMid = _planner.MidRangeDone;
                 int prevThree = _planner.ThreePointDone;
-                foreach (var make in makes)
+                for (int i = 0; i < makes.Length; i++)
                 {
+                    var make = makes[i];
                     var release = make.Seconds - _lastShot is >= 0 and <= 4 ? _release : null;
                     if (release == null || !_invalidRelease)
-                        _planner.RecordMake(make with { Release = release, Lines = _releaseLines });
+                    {
+                        makes[i] = make with { Release = release, Lines = _releaseLines };
+                        _planner.RecordMake(makes[i]);
+                    }
                     _release = null;
                 }
                 if (_planner.MidRangeDone != prevMid || _planner.ThreePointDone != prevThree)
@@ -151,10 +166,13 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                         ThreePointDone = _planner.ThreePointDone,
                     };
                     updatedToPersist = _state;
+                    midDelta = _planner.MidRangeDone - prevMid;
+                    threeDelta = _planner.ThreePointDone - prevThree;
                 }
             }
         }
         flushPerformance?.Invoke();
+        Observations?.Observe(hud.CaptureTicks, read, makes, request, location, shotLines, midDelta, threeDelta, confirmedPoints);
         if (updatedToPersist is { } toSave)
         {
             try { _persist(toSave); }
@@ -247,6 +265,12 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
 
         bool full = w >= 640 && h >= 360 && stride >= w * 4 && frame.Length >= (long)stride * h
             && scene.Region.Width >= .99 && scene.Region.Height >= .99;
+        if (full && frameClock is { Seconds: > 0 and < 24 })
+        {
+            Observations?.OnLiveClock(scene.Sample.CaptureTicks, streetClock.HasValue);
+            if (streetClock.HasValue && Observations is { } history)
+                history.OnStreetScore(scene.Sample.CaptureTicks, new KingOfCourtScreens(frame, w, h, stride));
+        }
         if (full && (_kingRestart?.Observe(seconds, frame, w, h, stride, streetClock)
             ?? _openRunRestart?.Observe(seconds, frame, w, h, stride, openClock, streetClock.HasValue)) is { } menu)
         {

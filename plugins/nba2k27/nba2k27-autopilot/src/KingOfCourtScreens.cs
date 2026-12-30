@@ -67,6 +67,21 @@ internal readonly ref partial struct KingOfCourtScreens(ReadOnlySpan<byte> pixel
     internal bool Scoreboard => Percent(Ink.Blue, 166, 406, 67, 33) >= 40 &&
         Percent(Ink.Red, 565, 407, 65, 32) >= 8;
 
+    // Street Kings centers each team score. One digit spans about eight columns and
+    // two span about sixteen. Missing, clipped and moving glyphs are unknown.
+    internal int ScoreDigits(int center)
+    {
+        int first = -1, last = -1;
+        for (int x = center - 11; x <= center + 11; x++)
+        {
+            if (Percent(Ink.White, x, 415, 1, 20) < 20) continue;
+            if (first < 0) first = x;
+            last = x;
+        }
+        if (first < 0 || Math.Abs(first + last - 2 * center) > 3) return 0;
+        return (last - first + 1) switch { >= 5 and <= 10 => 1, >= 13 and <= 20 => 2, _ => 0 };
+    }
+
     internal KingScreen Read(KingScreen previous)
     {
         // The Street Kings crown, Recap title and Continue button are common

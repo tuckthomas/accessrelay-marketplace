@@ -71,9 +71,9 @@ function Playback({clip}:{clip:Clip}){
   </div>;
 }
 export function ShotReview(props:VisionWorkspaceProps){
-  const {shots:history,error,refresh}=useShots(props);
+  const {shots:history,error,refresh,next,loadOlder,busy}=useShots(props);
   const [id,choose]=useState(''),[clips,set]=useState<Clip[]>([]),[message,warn]=useState('');
-  const withReports=(list:Clip[])=>unify([...history,...list.flatMap(c=>c.feedback?[{...c.feedback,triggerSample:{timestamp:c.press}}]:[])]);
+  const withReports=(list:Clip[])=>unify([...list.flatMap(c=>c.feedback?[{...c.feedback,triggerSample:{timestamp:c.press}}]:[]),...history]);
   const shots=React.useMemo(()=>withReports(clips),[clips,history]);
   const key=(s:Shot)=>[s.runId,s.receiptId,s.timestampUtc].join('/');
   const shot=shots.find(s=>key(s)===id)??shots[0];
@@ -92,7 +92,7 @@ export function ShotReview(props:VisionWorkspaceProps){
       <Field label="Recorded shot"><Select value={key(shot)} onValueChange={choose}>
         {shots.slice(0,Math.max(limit,shots.indexOf(shot)+1)).map(s=><SelectOption key={key(s)} value={key(s)}>{date(s)} · {s.profileName} · {modeName(s)} · {s.timing||'Ungraded'}</SelectOption>)}
       </Select></Field>
-      {shots.length>limit&&<Button onClick={()=>more(limit+100)}>Load older shots</Button>}
+      {(shots.length>limit||next)&&<Button busy={busy} onClick={()=>{more(limit+100);if(shots.length<=limit)void loadOlder();}}>Load older shots</Button>}
       <MetricGrid>{Object.entries({'Predicted target':shot.forecastTargetFromPressMs,'Controller anchor':shot.actualReleaseFromPressMs??(finite(shot.triggerToStrokeStartMs)&&finite(shot.actualPreAnchorMs)?shot.triggerToStrokeStartMs+shot.actualPreAnchorMs:null),'Timing applied':shot.actionCorrectionMs,'Tempo applied':shot.actionTempoCorrectionMs,'Anchor lateness':shot.anchorLatenessMs,'Stream adjustment':shot.streamDelayAdjustmentMs}).map(([label,value])=><MetricTile key={label} label={label} value={ms(value)}/>)}</MetricGrid>
       <StatusText>{[shot.shotType,shot.timing,shot.tempo,shot.distance,shot.coverage].filter(Boolean).join(' · ')}</StatusText>
       <StatusText>{shot.rawText}</StatusText>

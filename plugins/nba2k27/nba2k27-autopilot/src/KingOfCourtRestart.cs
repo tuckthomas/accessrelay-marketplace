@@ -4,7 +4,7 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 // One run per observed game. A held screen cannot advance through multiple
 // inputs, and a late OCR result cannot send an extra A during selection.
-internal sealed class KingOfCourtRestart
+internal sealed class KingOfCourtRestart(Action<double>? onLoss = null)
 {
     private KingScreen _last, _candidate;
     private double _candidateSince, _lastFrame, _started, _sentAt;
@@ -76,7 +76,11 @@ internal sealed class KingOfCourtRestart
         else
         {
             if (!Follows(_last, screen)) return wait;
-            if (screen == KingScreen.Loss) _started = now;
+            if (screen == KingScreen.Loss)
+            {
+                _started = now;
+                onLoss?.Invoke(now);
+            }
             _retries = 0;
         }
         _last = screen;

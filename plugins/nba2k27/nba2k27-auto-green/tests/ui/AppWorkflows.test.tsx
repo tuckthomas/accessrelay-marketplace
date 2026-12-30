@@ -50,7 +50,9 @@ describe('NBA workspace integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Open NBA 2K27$/ }));
     await screen.findByRole('heading', { name: /^NBA 2K27$/ });
     expect(harness.command).toHaveBeenCalledWith('vision.pluginSelect', { id: 'nba2k27-auto-green' });
-    await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', { page: 'gameAddon', visible: true }));
+    await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', {
+      page: 'gameAddon', visible: true, pluginId: 'nba2k27-auto-green'
+    }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Shot meter' }));
     expect(await screen.findByRole('heading', { name: 'Profile presets' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Back to Add-ons' })).toBeTruthy();

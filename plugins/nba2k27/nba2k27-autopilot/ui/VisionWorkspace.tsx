@@ -6,6 +6,7 @@ import { ShotCreation, creationDefaults } from './ShotCreation.js';
 import { CourtOverlay, type CourtOptions } from './CourtOverlay.js';
 import { GameModeTabs, gameModes, modePanelId, modeTabId, type GameModeId } from './GameModeTabs.js';
 import { pluginStyles } from './pluginStyles.js';
+import { ProgressHistory } from './ProgressHistory.js';
 
 const id = 'nba2k27-autopilot';
 
@@ -281,6 +282,10 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
       </div>
     </Card>
 
+    <ProgressHistory key={mode.id + '/' + controller?.state?.activeProfile?.id} command={command}
+      mode={mode.id} profile={controller?.state?.activeProfile?.id} running={active}
+      mid={midTarget-midDone} three={threeTarget-threeDone}
+      enabled={!loading && status?.history?.state==='ready'}/>
     <CourtOverlay value={settings} disabled={loading || busy} save={patch => void save(patch)}
       running={running} guides={status?.guides} preview={status?.preview?.url} />
   </div>;
