@@ -217,3 +217,119 @@ it('shows cleanup reconciliation and handles upload preview consent and cancella
     jobId: '00000000-0000-4000-8000-000000000099',
   }));
 });
+
+it('polls observeJob to completion and evaluates the isolated candidate locally without auto-promotion', async () => {
+  const host = createTestHost();
+  const { createPlugin } = await import('../../dist/ui/index.js');
+  const mod = createPlugin(host);
+  let phaseListener: ((evt: { type: string; payload: any }) => void) | null = null;
+  const candidateDir = 'C:\\data\\candidates\\candidate-00000000000040008000000000000099';
+  const command = vi.fn(async (action: string) => {
+    if (action === 'previewUpload') {
+      return {
+        recipeId: 'policy-imitation-v1',
+        workload: 'PolicyTraining',
+        auditPassed: true,
+        auditSummary: 'Policy dataset passed local audit.',
+        fileCount: 4,
+        totalBytes: 4096,
+        categories: ['Reviewed script', 'Dataset metadata/table'],
+        destinationAccount: 'user@example.invalid',
+        manifestSha256: 'b'.repeat(64),
+        epochs: 2,
+        maxDurationMinutes: 10,
+        maxComputeUnits: 1.5,
+        note: 'Candidates never activate automatically.',
+      };
+    }
+    if (action === 'submitJob') {
+      return {
+        sessionId: '00000000-0000-4000-8000-000000000010',
+        jobId: '00000000-0000-4000-8000-000000000099',
+        state: 'Running',
+        percent: 10,
+      };
+    }
+    if (action === 'observeJob') {
+      return {
+        sessionId: '00000000-0000-4000-8000-000000000010',
+        jobId: '00000000-0000-4000-8000-000000000099',
+        state: 'Completed',
+        percent: 100,
+        failure: 'None',
+        publishedDirectory: candidateDir,
+      };
+    }
+    if (action === 'evaluateCandidate') {
+      return {
+        passed: true,
+        backend: 'onnxruntime',
+        split: 'test',
+        top1Accuracy: 0.85,
+        baselineTop1Accuracy: 0.5,
+        top1AccuracyDelta: 0.35,
+        outOfZoneRequests: 0,
+        illegalMaskedRequests: 0,
+        promotionApproved: false,
+        reportPath: `${candidateDir}\\eval-test\\evaluation-report.json`,
+      };
+    }
+    return makeState({
+      settings: { localOnly: false, subscriberEmailLabel: 'user@example.invalid', includedAllowanceConfirmed: true },
+      status: {
+        state: 'Running',
+        cleanup: 'Pending',
+        failure: 'None',
+        accountUsage: { balance: 20, unitsPerHour: 2, activeAssignments: 1, observedAt: '2026-12-28T12:00:00Z' },
+        estimatedAccountHours: 10,
+      },
+    });
+  });
+
+  const Page = mod.SidebarPage!;
+  render(
+    <Page
+      pluginId="google-colab"
+      packageId="google-colab"
+      name="Google Colab ML Training"
+      version="1.0.2"
+      command={command}
+      subscribe={cb => {
+        phaseListener = cb;
+        return () => { phaseListener = null; };
+      }}
+      llmCommand={vi.fn(async () => ({}))}
+      modelCommand={vi.fn(async () => ({}))}
+      openMarketplaceCategory={vi.fn()}
+      openSettings={vi.fn()}
+    />
+  );
+
+  fireEvent.change(await screen.findByPlaceholderText('plugins/nba2k27-autopilot/...'), {
+    target: { value: 'plugins/nba2k27-autopilot/sample/dataset-manifest.json' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Audit and preview upload' }));
+  await screen.findByRole('heading', { name: 'Upload preview' });
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve uploading only this audited dataset/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Submit Colab training job' }));
+
+  await screen.findByRole('button', { name: 'Cancel job' });
+  phaseListener?.({ type: 'colab.phase', payload: { phase: 'Completed', percent: 100, message: 'Done.' } });
+
+  const evalBtn = await screen.findByRole('button', { name: 'Evaluate candidate locally' });
+  expect(command).toHaveBeenCalledWith('observeJob', {
+    sessionId: '00000000-0000-4000-8000-000000000010',
+    jobId: '00000000-0000-4000-8000-000000000099',
+  });
+  expect(screen.getByText(candidateDir)).toBeTruthy();
+
+  fireEvent.click(evalBtn);
+  await waitFor(() => expect(command).toHaveBeenCalledWith('evaluateCandidate', {
+    candidateDirectory: candidateDir,
+    datasetPath: 'plugins/nba2k27-autopilot/sample/dataset-manifest.json',
+    split: 'test',
+  }));
+  expect(await screen.findByText('No — explicit promotion required')).toBeTruthy();
+  expect(screen.getByText('85.0%')).toBeTruthy();
+  expect(screen.getByText('50.0%')).toBeTruthy();
+});

@@ -575,6 +575,8 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                     var u = await _manager.CancelAsync(sid, jid).ConfigureAwait(false);
                     return new { jobId = u.JobId, sessionId = sid, state = u.State.ToString(), failure = u.Failure.ToString() };
                 }
+                case "evaluateCandidate":
+                    return await EvaluateCandidateAsync(args, cancellationToken).ConfigureAwait(false);
                 default:
                     throw new InvalidDataException($"Unknown Google Colab action: {action}");
             }
@@ -664,15 +666,101 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
             finally { try { if (File.Exists(report)) File.Delete(report); } catch (IOException) { } }
         }
 
-        if (File.Exists(datasetPath) && datasetPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        if (recipe.Workload is ColabWorkload.VisionTraining or ColabWorkload.VisionExperiment)
         {
-            using var _ = JsonDocument.Parse(await File.ReadAllBytesAsync(datasetPath, ct).ConfigureAwait(false));
-            return (true, "Vision dataset manifest parsed locally.");
+            var sessionDirs = FindVisionSessionDirs(datasetPath);
+            if (sessionDirs.Count == 0)
+                return (false, "Vision datasets require at least one train and one validation session folder containing session.json and labels.json.");
+
+            int trainCount = 0, valCount = 0;
+            foreach (string dir in sessionDirs)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(dir, "labels.json"), ct).ConfigureAwait(false));
+                    if (doc.RootElement.TryGetProperty("split", out var sp) && sp.ValueKind == JsonValueKind.String)
+                    {
+                        if (sp.GetString() == "train") trainCount++;
+                        else if (sp.GetString() == "validation") valCount++;
+                    }
+                }
+                catch (Exception e) when (e is IOException or JsonException)
+                {
+                    return (false, $"Failed reading labels.json in {Path.GetFileName(dir)}: {e.Message}");
+                }
+            }
+            if (trainCount == 0 || valCount == 0)
+                return (false, "Vision datasets require both 'train' and 'validation' session folders.");
+
+            if (recipe.Workload == ColabWorkload.VisionExperiment)
+            {
+                bool hasThresholds = Directory.Exists(datasetPath) &&
+                    Directory.EnumerateFiles(datasetPath, "locked-thresholds.json", SearchOption.AllDirectories).Any();
+                if (!hasThresholds)
+                    return (false, "Vision experiments require a locked-thresholds.json file inside the dataset folder.");
+            }
+
+            string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+            string reportDir = Path.Combine(Path.GetTempPath(), $"ar-colab-vision-audit-{Guid.NewGuid():N}");
+            try
+            {
+                var info = new ProcessStartInfo(python)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = trainingDir,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                info.ArgumentList.Add(auditScript);
+                info.ArgumentList.Add("--sessions");
+                foreach (string dir in sessionDirs) info.ArgumentList.Add(dir);
+                info.ArgumentList.Add("--out");
+                info.ArgumentList.Add(reportDir);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromMinutes(2));
+                using var proc = Process.Start(info) ?? throw new IOException("Could not run local vision dataset audit.");
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(deadline.Token);
+                var stderrTask = proc.StandardError.ReadToEndAsync(deadline.Token);
+                await proc.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+                if (proc.ExitCode != 0)
+                {
+                    string stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+                    string stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
+                    string detail = !string.IsNullOrWhiteSpace(stderr) ? stderr : stdout;
+                    return (false, string.IsNullOrWhiteSpace(detail)
+                        ? "Local vision dataset audit failed (overlapping splits or invalid provenance)."
+                        : detail);
+                }
+                return (true, $"Vision dataset passed local audit ({trainCount} train, {valCount} validation).");
+            }
+            finally { ColabStaging.TryDeleteDirectory(reportDir); }
         }
-        return (true, "Vision dataset folder verified locally.");
+
+        return (false, $"Unsupported workload for local audit: {recipe.Workload}");
     }
 
-    private Dictionary<string, string> CollectStageMap(ColabRecipeDefinition recipe, string datasetPath)
+    private static List<string> FindVisionSessionDirs(string datasetPath)
+    {
+        var dirs = new List<string>();
+        if (!Directory.Exists(datasetPath)) return dirs;
+        if (File.Exists(Path.Combine(datasetPath, "session.json")) && File.Exists(Path.Combine(datasetPath, "labels.json")))
+            dirs.Add(Path.GetFullPath(datasetPath));
+        foreach (var labelsFile in Directory.EnumerateFiles(datasetPath, "labels.json", SearchOption.AllDirectories)
+                     .OrderBy(p => p, StringComparer.Ordinal))
+        {
+            string? parent = Path.GetDirectoryName(labelsFile);
+            if (parent is not null && File.Exists(Path.Combine(parent, "session.json")))
+            {
+                string full = Path.GetFullPath(parent);
+                if (!dirs.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    dirs.Add(full);
+            }
+        }
+        return dirs;
+    }
+
+    internal Dictionary<string, string> CollectStageMap(ColabRecipeDefinition recipe, string datasetPath)
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         string trainingDir = ResolveTrainingDir(recipe.PluginId);
@@ -682,13 +770,161 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                 map[Path.GetFileName(py)] = py;
         }
         if (File.Exists(datasetPath))
-            map["dataset/" + Path.GetFileName(datasetPath)] = datasetPath;
+        {
+            string fullManifest = Path.GetFullPath(datasetPath);
+            map["dataset/" + Path.GetFileName(fullManifest)] = fullManifest;
+            if (fullManifest.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                string parentDir = Path.GetDirectoryName(fullManifest)!;
+                string parentPrefix = parentDir.EndsWith(Path.DirectorySeparatorChar)
+                    ? parentDir : parentDir + Path.DirectorySeparatorChar;
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(fullManifest));
+                if (doc.RootElement.TryGetProperty("splits", out var splits) && splits.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var splitProp in splits.EnumerateObject())
+                    {
+                        if (splitProp.Value.ValueKind == JsonValueKind.Object &&
+                            splitProp.Value.TryGetProperty("file", out var fileProp) &&
+                            fileProp.ValueKind == JsonValueKind.String)
+                        {
+                            string rel = ColabStaging.NormalizeSafeRelativePath(fileProp.GetString()!);
+                            string resolvedSplit = Path.GetFullPath(Path.Combine(parentDir, rel.Replace('/', Path.DirectorySeparatorChar)));
+                            if (!resolvedSplit.StartsWith(parentPrefix, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException($"Dataset split file '{rel}' escapes the manifest directory.");
+                            if (!File.Exists(resolvedSplit))
+                                throw new InvalidDataException($"Dataset split file '{rel}' referenced by manifest was not found.");
+                            map["dataset/" + rel] = resolvedSplit;
+                        }
+                    }
+                }
+            }
+        }
         else if (Directory.Exists(datasetPath))
         {
-            foreach (var f in Directory.EnumerateFiles(datasetPath, "*", SearchOption.TopDirectoryOnly))
-                map["dataset/" + Path.GetFileName(f)] = f;
+            foreach (var f in Directory.EnumerateFiles(datasetPath, "*", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(datasetPath, f).Replace('\\', '/');
+                map["dataset/" + rel] = f;
+            }
         }
         return map;
+    }
+
+    private async Task<object> EvaluateCandidateAsync(JsonElement args, CancellationToken ct)
+    {
+        string rawCandidate = Str(args, "candidateDirectory");
+        if (string.IsNullOrWhiteSpace(rawCandidate))
+            throw new InvalidDataException("Provide the candidate output directory to evaluate.");
+        string outputRootFull = Path.GetFullPath(_outputDir);
+        string outputRootPrefix = outputRootFull.EndsWith(Path.DirectorySeparatorChar)
+            ? outputRootFull : outputRootFull + Path.DirectorySeparatorChar;
+        string candidateFull = Path.GetFullPath(rawCandidate);
+        if (!candidateFull.StartsWith(outputRootPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Candidate directory must be inside the Colab candidate output folder.");
+        if (!Directory.Exists(candidateFull))
+            throw new InvalidDataException("The selected candidate directory does not exist.");
+
+        string modelManifest = Path.Combine(candidateFull, "manifest.json");
+        if (!File.Exists(modelManifest))
+            throw new InvalidDataException("Candidate directory is missing manifest.json.");
+
+        string split = Str(args, "split", "test");
+        if (split is not ("test" or "validation"))
+            throw new InvalidDataException("Evaluation split must be 'test' or 'validation'.");
+
+        string rawDataset = Str(args, "datasetPath");
+        if (string.IsNullOrWhiteSpace(rawDataset))
+            throw new InvalidDataException("Provide the reviewed dataset path for local evaluation.");
+        string resolvedDataset = Path.IsPathFullyQualified(rawDataset)
+            ? Path.GetFullPath(rawDataset)
+            : !string.IsNullOrWhiteSpace(Settings.MarketplaceRoot)
+                ? Path.GetFullPath(Path.Combine(Settings.MarketplaceRoot, rawDataset))
+                : throw new InvalidDataException("Provide a full dataset path or configure Marketplace root.");
+        string dsManifest = Directory.Exists(resolvedDataset)
+            ? Path.Combine(resolvedDataset, "dataset-manifest.json")
+            : resolvedDataset;
+        if (!File.Exists(dsManifest))
+            throw new InvalidDataException("Policy evaluation requires dataset-manifest.json.");
+
+        string trainingDir = ResolveTrainingDir("nba2k27-autopilot");
+        if (trainingDir.Length == 0)
+            throw new InvalidDataException("Could not locate nba2k27-autopilot training scripts. Set Marketplace root in Settings.");
+        string evalScript = Path.Combine(trainingDir, "Evaluate-AutopilotPolicy.py");
+        if (!File.Exists(evalScript))
+            throw new InvalidDataException("Missing local evaluation script: Evaluate-AutopilotPolicy.py");
+
+        string evalOutDir = Path.Combine(candidateFull, $"eval-{split}-{Guid.NewGuid():N}");
+        string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+        var info = new ProcessStartInfo(python)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = trainingDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        info.ArgumentList.Add(evalScript);
+        info.ArgumentList.Add("--manifest");
+        info.ArgumentList.Add(modelManifest);
+        info.ArgumentList.Add("--dataset-manifest");
+        info.ArgumentList.Add(dsManifest);
+        info.ArgumentList.Add("--split");
+        info.ArgumentList.Add(split);
+        info.ArgumentList.Add("--out");
+        info.ArgumentList.Add(evalOutDir);
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using var proc = Process.Start(info) ?? throw new IOException("Could not run local candidate evaluation.");
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(deadline.Token);
+        var stderrTask = proc.StandardError.ReadToEndAsync(deadline.Token);
+        await proc.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        string stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+        _ = await stdoutTask.ConfigureAwait(false);
+
+        string reportPath = Path.Combine(evalOutDir, "evaluation-report.json");
+        if (File.Exists(reportPath))
+        {
+            using var doc = JsonDocument.Parse(await File.ReadAllBytesAsync(reportPath, ct).ConfigureAwait(false));
+            var root = doc.RootElement;
+            double? top1 = root.TryGetProperty("top1Accuracy", out var t1) && t1.TryGetDouble(out var t1v) ? t1v : null;
+            double? baseTop1 = root.TryGetProperty("baseline", out var bl) && bl.ValueKind == JsonValueKind.Object &&
+                bl.TryGetProperty("top1Accuracy", out var bt1) && bt1.TryGetDouble(out var bt1v) ? bt1v : null;
+            double? deltaTop1 = root.TryGetProperty("deltaVsBaseline", out var dv) && dv.ValueKind == JsonValueKind.Object &&
+                dv.TryGetProperty("top1AccuracyDelta", out var dt1) && dt1.TryGetDouble(out var dt1v) ? dt1v : null;
+            int? ooz = root.TryGetProperty("outOfZoneRequests", out var oz) && oz.TryGetInt32(out var ozv) ? ozv : null;
+            int? illegal = root.TryGetProperty("illegalMaskedRequests", out var im) && im.TryGetInt32(out var imv) ? imv : null;
+            string backend = root.TryGetProperty("backend", out var bk) && bk.ValueKind == JsonValueKind.String ? bk.GetString()! : "";
+            return new
+            {
+                passed = proc.ExitCode == 0 && (ooz ?? 0) == 0 && (illegal ?? 0) == 0,
+                backend,
+                split,
+                top1Accuracy = top1,
+                baselineTop1Accuracy = baseTop1,
+                top1AccuracyDelta = deltaTop1,
+                outOfZoneRequests = ooz,
+                illegalMaskedRequests = illegal,
+                promotionApproved = false,
+                reportPath,
+                error = proc.ExitCode == 0 ? null : (string.IsNullOrWhiteSpace(stderr) ? "Local evaluation failed safety checks." : stderr)
+            };
+        }
+
+        return new
+        {
+            passed = false,
+            backend = "",
+            split,
+            top1Accuracy = (double?)null,
+            baselineTop1Accuracy = (double?)null,
+            top1AccuracyDelta = (double?)null,
+            outOfZoneRequests = (int?)null,
+            illegalMaskedRequests = (int?)null,
+            promotionApproved = false,
+            reportPath = (string?)null,
+            error = string.IsNullOrWhiteSpace(stderr) ? "Local candidate evaluation did not produce evaluation-report.json." : stderr
+        };
     }
 
     private async Task<object> PreviewUploadAsync(JsonElement args, CancellationToken ct)

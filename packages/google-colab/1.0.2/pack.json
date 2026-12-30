@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "google-colab",
+  "version": "1.0.2",
+  "name": "Google Colab ML Training",
+  "description": "Adds a Colab training page to Studio's sidebar for optional native-Windows GPU offloading of reviewed Autopilot ML and vision training jobs using your existing Google AI subscription units only.",
+  "license": "0BSD",
+  "runtime": {
+    "assembly": "runtime/accessrelay.google-colab.dll",
+    "factory": "AccessRelay.GoogleColab.GoogleColabFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 24,
+    "sidebarPage": {
+      "id": "colab",
+      "label": "Colab training",
+      "icon": "zap",
+      "order": 85
+    }
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.google-colab.dll",
+      "kind": "runtime",
+      "bytes": 263168,
+      "sha256": "152e9f1d56e4b5637da44b6dbe286b44cc9cb00119deb20411737c515d005d82"
+    },
+    {
+      "path": "ui/ColabWorkspace.js",
+      "kind": "ui",
+      "bytes": 28353,
+      "sha256": "5cdfd3116c74f19e8cf96085748b15df9b778acf75fa892fa9f1f361db199cbe"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 838,
+      "sha256": "b75a9af0d2aa0c51cfbd37342cc30ac5863d04d2706f9c78bd14774f3dfb48c7"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 208,
+      "sha256": "451de970333ea409d2209dd9fe176a0a61c66cf0956045c8248a71082ed4def8"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 837,
+      "sha256": "5f71881d9038992c3eaea6e3ba51a85a6089b358eb1ada38e8a470da90105ee7"
+    },
+    {
+      "path": "data/NOTICES.md",
+      "kind": "data",
+      "bytes": 893,
+      "sha256": "0c619bba1251d80db1109e20ba2a7e50fc2a47001bdc494cc52cb864008ab85e"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 2183,
+      "sha256": "f4d548ee56f8b65b0f0efe84d3fe9d46041209bbcabc098369eb5b19b086e873"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

@@ -100,7 +100,6 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         {
             if (_exit.IsCancellationRequested || _ledger.Pending != null || _session.Status.SessionId != null)
                 return Snapshot();
-            if (!_subscription.Confirmed) return Snapshot() with { Failure = ColabFailure.NotApproved };
             _usage = null;
             _lastFailure = ColabFailure.None;
             using var refresh = CancellationTokenSource.CreateLinkedTokenSource(token, _exit.Token);

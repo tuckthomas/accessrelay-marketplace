@@ -223,7 +223,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         """;
 
     private static readonly Regex SafeRemotePath = new(
-        @"\A/content/ar-[a-f0-9]{32}/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?\z",
+        @"\A/content/ar-[a-f0-9]{32}(?:-job-[a-f0-9]{32}-[a-zA-Z0-9._-]+|/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?)\z",
         RegexOptions.Compiled);
 
     internal enum Command { Version, Identity, Usage, Sessions, New, Device, Stop, Upload, Download, ExecFile, Remove, Logout }
@@ -264,7 +264,8 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
 
     internal static bool ValidRemotePath(Guid id, string? path) =>
         id != Guid.Empty && !string.IsNullOrWhiteSpace(path) && SafeRemotePath.IsMatch(path) &&
-        path.StartsWith("/content/" + Name(id) + "/", StringComparison.Ordinal);
+        (path.StartsWith("/content/" + Name(id) + "-job-", StringComparison.Ordinal) ||
+         path.StartsWith("/content/" + Name(id) + "/", StringComparison.Ordinal));
 
     internal static string[] Arguments(
         Command command,
@@ -523,13 +524,41 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
 
     internal static string? ExtractIdentityEmail(string output)
     {
-        var lines = output.ReplaceLineEndings("\n").Split('\n');
+        const string promptPrefix = "Enter the authorization code:";
+        var lines = output.ReplaceLineEndings("\n").Split('\n')
+            .Select(line => line.StartsWith(promptPrefix, StringComparison.Ordinal)
+                ? line[promptPrefix.Length..].TrimStart()
+                : line)
+            .ToArray();
         string[] Values(string key) => lines.Where(s => s.StartsWith(key, StringComparison.Ordinal))
             .Select(s => s[key.Length..].Trim()).ToArray();
-        return Values("Auth provider:") is ["oauth2"] && Values("Email:") is [var email] && email.Contains('@')
+        return Values("Auth provider:") is ["oauth2"] && Values("Email:") is [var email] &&
+               email.Contains('@') && !email.Any(char.IsWhiteSpace)
             ? email
             : null;
     }
+
+    internal static string[] FilterAdvisoryLines(string text)
+    {
+        var kept = new List<string>();
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0) continue;
+            if (Regex.IsMatch(line, @"\A\[colab\] Pruned [0-9]+ stale local session\(s\)\.\z") ||
+                line.StartsWith("[colab] A new version of Colab CLI is available:", StringComparison.Ordinal) ||
+                line == "[colab] You can run 'colab update --install' to upgrade in place." ||
+                Regex.IsMatch(line, @"\A\[colab\] Run '.+' to update\.\z") ||
+                line.StartsWith("[colab] Notice:", StringComparison.Ordinal) ||
+                line.StartsWith("[colab] To silence this check,", StringComparison.Ordinal))
+                continue;
+            kept.Add(line);
+        }
+        return kept.ToArray();
+    }
+
+    internal static bool IsAllocationReady(string output) =>
+        FilterAdvisoryLines(output).Any(line => line == "[colab] Session READY.");
 
     internal static bool MatchesIdentity(string output, string subscriber) =>
         ExtractIdentityEmail(output) is { } email &&
@@ -576,7 +605,8 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
 
     internal static ColabAccountUsage ParseUsage(string text, DateTimeOffset now)
     {
-        var match = Regex.Match(text.Trim().ReplaceLineEndings("\n"),
+        string filtered = string.Join('\n', FilterAdvisoryLines(text));
+        var match = Regex.Match(filtered,
             @"\ACurrent balance: ([0-9]{1,12}(?:\.[0-9]{1,8})?) compute units\nUsage rate: ([0-9]{1,12}(?:\.[0-9]{1,8})?)/hr\nActive assignments: ([0-9]{1,7})\z");
         if (!match.Success) throw new ColabException(ColabFailure.UsageUnknown);
         return new(decimal.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
@@ -589,12 +619,12 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
 
     internal static ColabAssignment[] ParseSessions(string text)
     {
-        string trimmed = text.Trim();
+        var lines = FilterAdvisoryLines(text);
         // Observed verbatim strings in google-colab-cli 0.8.1 session.py.
-        if (trimmed is "[colab] No active sessions found on server." or "[colab] No active sessions.")
+        if (lines is ["[colab] No active sessions found on server."] or ["[colab] No active sessions."])
             return [];
         var sessions = new List<ColabAssignment>();
-        foreach (var line in trimmed.ReplaceLineEndings("\n").Split('\n'))
+        foreach (var line in lines)
         {
             var match = Regex.Match(line,
                 @"\A\[([^\]\r\n]+)\] ([^|\s]+) \| Hardware: ([^|\r\n]+) \| Shape: [^|\r\n]+ \| Variant: (GPU|TPU|DEFAULT)\z");
@@ -603,15 +633,15 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
                 throw new ColabException(ColabFailure.UsageUnknown);
             sessions.Add(new(match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value));
         }
-        if (sessions.DistinctBy(a => a.Endpoint).Count() != sessions.Count)
+        if (sessions.Count == 0 || sessions.DistinctBy(a => a.Endpoint).Count() != sessions.Count)
             throw new ColabException(ColabFailure.UsageUnknown);
         return sessions.ToArray();
     }
 
     public async Task AllocateAsync(Guid id, ColabAccelerator accelerator, CancellationToken token)
     {
-        if (!(await RunAsync(Command.New, token, id, accelerator).ConfigureAwait(false))
-            .EndsWith("[colab] Session READY.", StringComparison.Ordinal))
+        string output = await RunAsync(Command.New, token, id, accelerator).ConfigureAwait(false);
+        if (!IsAllocationReady(output))
             throw new ColabException(ColabFailure.Unavailable);
     }
 

@@ -77,7 +77,7 @@ internal sealed class ColabRecipeCatalog
             MaxFileCount: 512,
             MaxTotalBytes: 2L * 1024 * 1024 * 1024,
             MaxOutputBytes: 512L * 1024 * 1024,
-            AllowedInputExtensions: [".json", ".jsonl", ".csv", ".npy", ".npz", ".png", ".jpg", ".jpeg", ".py", ".yaml", ".yml"],
+            AllowedInputExtensions: [".json", ".jsonl", ".csv", ".npy", ".npz", ".png", ".jpg", ".jpeg", ".bgra", ".py", ".yaml", ".yml"],
             ExpectedOutputFiles: ["manifest.json", "training-run.json"],
             License: "MIT/Apache-2.0 compatible dependencies (PyTorch, ONNX)"),
         new(
@@ -94,8 +94,8 @@ internal sealed class ColabRecipeCatalog
             MaxFileCount: 512,
             MaxTotalBytes: 2L * 1024 * 1024 * 1024,
             MaxOutputBytes: 512L * 1024 * 1024,
-            AllowedInputExtensions: [".json", ".jsonl", ".csv", ".npy", ".npz", ".png", ".jpg", ".jpeg", ".py", ".yaml", ".yml"],
-            ExpectedOutputFiles: ["experiment-metrics.json"],
+            AllowedInputExtensions: [".json", ".jsonl", ".csv", ".npy", ".npz", ".png", ".jpg", ".jpeg", ".bgra", ".py", ".yaml", ".yml"],
+            ExpectedOutputFiles: ["experiment-results.json"],
             License: "MIT/Apache-2.0 compatible dependencies (PyTorch, ONNX)")
     ]);
 
@@ -471,6 +471,7 @@ internal static class ColabQuarantine
                     ?? verified.FirstOrDefault(v => Path.GetFileName(v).Equals("manifest.json", StringComparison.OrdinalIgnoreCase)),
                 ColabArtifactKind.Metrics => verified.FirstOrDefault(v =>
                         Path.GetFileName(v).Contains("metrics", StringComparison.OrdinalIgnoreCase) ||
+                        Path.GetFileName(v).Equals("experiment-results.json", StringComparison.OrdinalIgnoreCase) ||
                         Path.GetFileName(v).Equals("training-run.json", StringComparison.OrdinalIgnoreCase))
                     ?? verified.FirstOrDefault(v => v.EndsWith(".json", StringComparison.OrdinalIgnoreCase)),
                 _ => verified.FirstOrDefault()

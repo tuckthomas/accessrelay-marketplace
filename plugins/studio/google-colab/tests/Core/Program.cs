@@ -25,6 +25,7 @@ try
         Check(!cliArgs.Contains("pay") && !cliArgs.Contains("--all") && !cliArgs.Contains("drivemount"), "Forbidden CLI arg.");
     }
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: user@example.invalid") == "user@example.invalid", "ExtractIdentityEmail valid.");
+    Check(ColabNativeCli.ExtractIdentityEmail("Enter the authorization code: Auth provider: oauth2\nEmail: user@example.invalid") == "user@example.invalid", "ExtractIdentityEmail handles piped prompt prefix.");
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: adc\nEmail: user@example.invalid") is null, "ExtractIdentityEmail rejects ADC.");
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: a@x.io\nEmail: b@x.io") is null, "ExtractIdentityEmail rejects duplicates.");
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: invalid") is null, "ExtractIdentityEmail rejects invalid email.");
@@ -34,10 +35,25 @@ try
     Check(inv.ArgumentList.Contains("--auth") && inv.ArgumentList.Contains("oauth2"), "Must pin oauth2.");
     Check(ColabNativeCli.ParseSessions("[colab] No active sessions found on server.").Length == 0, "Empty sessions v1.");
     Check(ColabNativeCli.ParseSessions("[colab] No active sessions.").Length == 0, "Empty sessions v2 (0.8.1).");
+    string advisory = "[colab] Pruned 1 stale local session(s).\n" +
+                      "[colab] A new version of Colab CLI is available: 0.9.0 (current: 0.8.1)\n" +
+                      "[colab] You can run 'colab update --install' to upgrade in place.\n" +
+                      "[colab] Run 'pip install --upgrade google-colab-cli' to update.\n" +
+                      "[colab] Notice: Minor fix available.\n" +
+                      "[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n";
+    Check(ColabNativeCli.ParseSessions(advisory + "[colab] No active sessions found on server.").Length == 0, "Empty sessions with advisory banners.");
+    Check(ColabNativeCli.ParseSessions(advisory + "[personal] ep-1 | Hardware: L4 | Shape: Standard | Variant: GPU").Length == 1, "Session parse with advisory banners.");
+    Check(ColabNativeCli.ParseUsage(advisory + "Current balance: 600 compute units\nUsage rate: 0/hr\nActive assignments: 0", clock.GetUtcNow()).Balance == 600m, "Usage parse with advisory banners.");
+    Check(ColabNativeCli.IsAllocationReady(advisory + "[colab] Creating session 'ar-1'...\n[colab] Session READY.\n" + advisory), "Allocation READY with advisory banners.");
+    Throws(() => ColabNativeCli.ParseUsage("Current balance: 600 compute units\nUnexpected line\nUsage rate: 0/hr\nActive assignments: 0", clock.GetUtcNow()), "malformed usage line");
+    Throws(() => ColabNativeCli.ParseSessions("[colab] Unknown extra warning"), "malformed sessions line");
     Check(ColabNativeCli.ParseSessions("[personal] ep-1 | Hardware: L4 | Shape: Standard | Variant: GPU").Length == 1, "Session parse.");
     Check(ColabNativeCli.ParseUsage("Current balance: 600 compute units\nUsage rate: 0/hr\nActive assignments: 0", clock.GetUtcNow()).Balance == 600m, "Usage parse.");
     Check(ColabNativeCli.MatchesIdentity("Auth provider: oauth2\nEmail: user@example.invalid", "user@example.invalid"), "Identity match.");
     Check(!ColabNativeCli.MatchesIdentity("Auth provider: adc\nEmail: user@example.invalid", "user@example.invalid"), "Reject ADC.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-inputs.zip"), "Flat remote path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-config.json"), "Flat config path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-outputs.zip"), "Flat outputs path allowed.");
     Check(!ColabNativeCli.ValidRemotePath(id, "/content/drive/MyDrive/secret"), "Reject Drive mount.");
     Check(!ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}/../other"), "Reject traversal.");
 
@@ -92,7 +108,12 @@ try
     consent.Grant(id, policyJob.JobId, bundle.Preview.ManifestSha256, recipe.RecipeId);
     Check(worker.Approved(policyJob, new(ColabAccelerator.T4, 8192)), "Consented job approved.");
     var outputs = await worker.RunAsync(policyJob, ColabNativeCli.Name(id), (_, _) => { }, default);
-    Check(outputs.Length == 2 && transfer.RemovedPaths.Count == 1 && !Directory.Exists(bundle.StagingDirectory), "Round trip & cleanup.");
+    string expectedPrefix = $"/content/{ColabNativeCli.Name(id)}-job-{policyJob.JobId:N}";
+    Check(outputs.Length == 2 && transfer.RemovedPaths.Count == 3 &&
+          transfer.RemovedPaths.Contains(expectedPrefix + "-inputs.zip") &&
+          transfer.RemovedPaths.Contains(expectedPrefix + "-config.json") &&
+          transfer.RemovedPaths.Contains(expectedPrefix + "-outputs.zip") &&
+          !Directory.Exists(bundle.StagingDirectory), "Round trip & 3 flat-file cleanups.");
 
     // Tampered hash & OOM no-retry.
     foreach (var (mode, expected) in new[] { ("tamper", ColabFailure.TransferFailed), ("exe", ColabFailure.TransferFailed), ("oom", ColabFailure.AcceleratorUnavailable) })
@@ -205,6 +226,88 @@ try
         Check(fakeRt!.Allocations == 1, "Explicit start allocates once.");
         await plugin.InvokeAsync("localOnly", JsonSerializer.SerializeToElement(new { enabled = true }), default);
         Check(fakeRt.Stops == 1 && fakeRt.Sessions.Count == 1 && fakeRt.Sessions[0].Name == "personal", "Rollback preserves personal session.");
+
+        // CollectStageMap stages split files referenced by dataset-manifest.json and Vision .bgra folders.
+        string splitDsDir = Path.Combine(mp, "split-ds");
+        Directory.CreateDirectory(splitDsDir);
+        string splitManifest = Path.Combine(splitDsDir, "dataset-manifest.json");
+        File.WriteAllText(Path.Combine(splitDsDir, "train.jsonl"), "{}\n");
+        File.WriteAllText(Path.Combine(splitDsDir, "validation.jsonl"), "{}\n");
+        File.WriteAllText(Path.Combine(splitDsDir, "test.jsonl"), "{}\n");
+        File.WriteAllText(splitManifest, """
+            {"schemaVersion":1,"splits":{"train":{"file":"train.jsonl"},"validation":{"file":"validation.jsonl"},"test":{"file":"test.jsonl"}}}
+            """);
+        var stagedPolicyMap = plugin.CollectStageMap(ColabRecipeCatalog.Default.Find("policy-imitation-v1")!, splitManifest);
+        Check(stagedPolicyMap.ContainsKey("dataset/dataset-manifest.json") &&
+              stagedPolicyMap.ContainsKey("dataset/train.jsonl") &&
+              stagedPolicyMap.ContainsKey("dataset/validation.jsonl") &&
+              stagedPolicyMap.ContainsKey("dataset/test.jsonl"), "CollectStageMap must stage referenced split JSONL files.");
+
+        // Vision .bgra staging + local Audit-VisionDataset.py check.
+        string visDir = Path.Combine(mp, "plugins", "nba2k27-auto-green", "training");
+        Directory.CreateDirectory(visDir);
+        File.WriteAllText(Path.Combine(visDir, "Audit-VisionDataset.py"),
+            "import argparse, json, pathlib\n" +
+            "p = argparse.ArgumentParser(); p.add_argument('--sessions', nargs='+'); p.add_argument('--out')\n" +
+            "a = p.parse_args(); pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)\n" +
+            "(pathlib.Path(a.out) / 'audit.json').write_text(json.dumps({'passed': True}))\n");
+        File.WriteAllText(Path.Combine(visDir, "Train-VisionModel.py"), "print('ok')\n");
+        string visDs = Path.Combine(mp, "vision-ds");
+        string visTrain = Path.Combine(visDs, "s1");
+        string visVal = Path.Combine(visDs, "s2");
+        Directory.CreateDirectory(visTrain);
+        Directory.CreateDirectory(visVal);
+        File.WriteAllText(Path.Combine(visTrain, "session.json"), """{"schemaVersion":1}""");
+        File.WriteAllText(Path.Combine(visTrain, "labels.json"), """{"schemaVersion":1,"split":"train"}""");
+        File.WriteAllBytes(Path.Combine(visTrain, "frames.bgra"), [1, 2, 3, 4]);
+        File.WriteAllText(Path.Combine(visVal, "session.json"), """{"schemaVersion":1}""");
+        File.WriteAllText(Path.Combine(visVal, "labels.json"), """{"schemaVersion":1,"split":"validation"}""");
+        File.WriteAllBytes(Path.Combine(visVal, "frames.bgra"), [5, 6, 7, 8]);
+        var stagedVisMap = plugin.CollectStageMap(ColabRecipeCatalog.Default.Find("vision-train-v1")!, visDs);
+        Check(stagedVisMap.ContainsKey("dataset/s1/frames.bgra") && stagedVisMap.ContainsKey("dataset/s2/frames.bgra"),
+            "CollectStageMap must include nested Vision .bgra files.");
+        var visPrevJson = JsonSerializer.Serialize(await plugin.InvokeAsync("previewUpload", JsonSerializer.SerializeToElement(new
+        {
+            recipeId = "vision-train-v1",
+            datasetPath = visDs,
+            epochs = 2,
+            maxDurationMinutes = 10,
+            maxComputeUnits = 1.5
+        }), default));
+        Check(visPrevJson.Contains("\"auditPassed\":true") && visPrevJson.Contains("frames.bgra") == false,
+            "Vision local audit preview passed without leaking file names.");
+
+        // evaluateCandidate rejects path outside candidate folder and parses evaluation report with promotionApproved=false.
+        bool blockedOutside = false;
+        try
+        {
+            await plugin.InvokeAsync("evaluateCandidate", JsonSerializer.SerializeToElement(new
+            {
+                candidateDirectory = mp,
+                datasetPath = cleanDs,
+                split = "test"
+            }), default);
+        }
+        catch (InvalidDataException) { blockedOutside = true; }
+        Check(blockedOutside, "evaluateCandidate must reject paths outside candidate output directory.");
+
+        File.WriteAllText(Path.Combine(apDir, "Evaluate-AutopilotPolicy.py"),
+            "import argparse, json, pathlib\n" +
+            "p = argparse.ArgumentParser(); p.add_argument('--manifest'); p.add_argument('--dataset-manifest'); p.add_argument('--split'); p.add_argument('--out')\n" +
+            "a = p.parse_args(); out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)\n" +
+            "(out / 'evaluation-report.json').write_text(json.dumps({'backend':'onnxruntime','split':a.split,'top1Accuracy':0.85,'baseline':{'top1Accuracy':0.5},'deltaVsBaseline':{'top1AccuracyDelta':0.35},'outOfZoneRequests':0,'illegalMaskedRequests':0,'promotionApproved':False}))\n");
+        string fakeCandidate = Path.Combine(temp, "data", "candidates", "candidate-test");
+        Directory.CreateDirectory(fakeCandidate);
+        File.WriteAllText(Path.Combine(fakeCandidate, "manifest.json"), """{"schemaVersion":1}""");
+        var evalJson = JsonSerializer.Serialize(await plugin.InvokeAsync("evaluateCandidate", JsonSerializer.SerializeToElement(new
+        {
+            candidateDirectory = fakeCandidate,
+            datasetPath = cleanDs,
+            split = "test"
+        }), default));
+        Check(evalJson.Contains("\"passed\":true") && evalJson.Contains("\"promotionApproved\":false") &&
+              evalJson.Contains("\"top1Accuracy\":0.85") && evalJson.Contains("\"outOfZoneRequests\":0"),
+            "evaluateCandidate must return parsed metrics with promotionApproved=false.");
     }
 
     // 5. One-button in-app Google sign-in & sign-out (zero PowerShell, auto-provision, no code leaked, zero GPU allocated).
@@ -233,6 +336,14 @@ try
         Check(signInRt is not null && signInRt.Allocations == 0,
             "completeSignIn must never allocate a GPU.");
 
+        // Read-only balance refresh succeeds BEFORE includedAllowanceConfirmed is true, while start remains blocked.
+        var preConfirmRefresh = JsonSerializer.Serialize(await plugin.InvokeAsync("refresh", default, default));
+        Check(preConfirmRefresh.Contains("\"balance\":25") && signInRt is { RefreshCalls: >= 1, Allocations: 0 },
+            "Read-only refresh must report balance before allowance confirmation without allocating a GPU.");
+        var blockedStart = JsonSerializer.Serialize(await plugin.InvokeAsync("start", default, default));
+        Check(blockedStart.Contains("\"failure\":\"NotApproved\"") && signInRt is { Allocations: 0 },
+            "start must remain blocked (NotApproved) until includedAllowanceConfirmed is true.");
+
         // Confirming included allowance allows read-only balance refresh with zero GPU allocation.
         await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
         {
@@ -241,7 +352,7 @@ try
             includedUnitsAllowance = 20
         }), default);
         await plugin.InvokeAsync("refresh", default, default);
-        Check(signInRt.RefreshCalls >= 1 && signInRt.Allocations == 0,
+        Check(signInRt is { RefreshCalls: >= 1, Allocations: 0 },
             "refresh reads balance without allocating a GPU.");
 
         var stateAfter = JsonSerializer.Serialize(await plugin.InvokeAsync("getState", default, default));

@@ -96,10 +96,11 @@ internal sealed class ColabWorker : IColabWorker
         if (!_consent.IsGranted(job.SessionId, job.JobId, request.Bundle.Preview.ManifestSha256, job.RecipeId))
             throw new ColabException(ColabFailure.NotApproved);
 
+        string remotePrefix = $"/content/{ownedName}-job-{job.JobId:N}";
+        string remoteInputs = remotePrefix + "-inputs.zip";
+        string remoteConfig = remotePrefix + "-config.json";
+        string remoteOutputs = remotePrefix + "-outputs.zip";
         string remoteBase = $"/content/{ownedName}/job-{job.JobId:N}";
-        string remoteInputs = remoteBase + "/inputs.zip";
-        string remoteConfig = remoteBase + "/job-config.json";
-        string remoteOutputs = remoteBase + "/outputs.zip";
         string localJobDir = Path.Combine(request.Bundle.StagingDirectory, "run-" + job.JobId.ToString("N"));
         string localConfig = Path.Combine(localJobDir, "job-config.json");
         string localRunner = Path.Combine(localJobDir, "bootstrap_runner.py");
@@ -132,12 +133,15 @@ internal sealed class ColabWorker : IColabWorker
                 StringComparison.OrdinalIgnoreCase))
                 throw new ColabException(ColabFailure.TransferFailed);
 
+            int maxDurationSeconds = (int)Math.Clamp(job.Limits.MaxDuration.TotalSeconds - 60, 30, 7200);
             var configPayload = new
             {
                 schemaVersion = 1,
                 recipeId = recipe.RecipeId,
+                workload = recipe.Workload.ToString(),
                 entryScript = recipe.EntryScript,
                 requiresCuda = recipe.RequiresCuda,
+                maxDurationSeconds,
                 remoteBase,
                 inputArchive = remoteInputs,
                 outputArchive = remoteOutputs,
@@ -199,9 +203,12 @@ internal sealed class ColabWorker : IColabWorker
         }
         finally
         {
-            Emit(job.JobId, ColabTransferPhase.CleaningUp, lastPercent, "Cleaning temporary staging and remote directory.");
-            try { await _transfer.RemoveRemoteAsync(job.SessionId, remoteBase, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception) { Log($"job={job.JobId:N} remote-cleanup-unconfirmed"); }
+            Emit(job.JobId, ColabTransferPhase.CleaningUp, lastPercent, "Cleaning temporary staging and remote files.");
+            foreach (string remotePath in new[] { remoteInputs, remoteConfig, remoteOutputs })
+            {
+                try { await _transfer.RemoveRemoteAsync(job.SessionId, remotePath, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception) { Log($"job={job.JobId:N} remote-cleanup-unconfirmed file={Path.GetFileName(remotePath)}"); }
+            }
             ColabStaging.TryDeleteDirectory(localJobDir);
             ColabStaging.TryDeleteDirectory(request.Bundle.StagingDirectory);
             _consent.Revoke(job.SessionId, job.JobId);
@@ -230,10 +237,11 @@ internal sealed class ColabWorker : IColabWorker
 
     private static string BuildBootstrapScript(string remoteConfigPath)
     {
-        if (!Regex.IsMatch(remoteConfigPath, @"\A/content/ar-[a-f0-9]{32}/job-[a-f0-9]{32}/job-config\.json\z"))
+        if (!Regex.IsMatch(remoteConfigPath, @"\A/content/ar-[a-f0-9]{32}-job-[a-f0-9]{32}-config\.json\z"))
             throw new ColabException(ColabFailure.InvalidRequest);
         return $$"""
             import hashlib
+            import importlib.util
             import json
             import pathlib
             import shutil
@@ -272,53 +280,135 @@ internal sealed class ColabWorker : IColabWorker
                             with zf.open(info, "r") as src, open(target, "wb") as dst:
                                 shutil.copyfileobj(src, dst)
 
+            def discover_vision_sessions(dataset_root):
+                train_dirs = []
+                val_dirs = []
+                candidates = []
+                if (dataset_root / "session.json").is_file() and (dataset_root / "labels.json").is_file():
+                    candidates.append(dataset_root)
+                for labels_path in sorted(dataset_root.rglob("labels.json")):
+                    parent = labels_path.parent
+                    if (parent / "session.json").is_file() and parent not in candidates:
+                        candidates.append(parent)
+                for folder in candidates:
+                    labels = json.loads((folder / "labels.json").read_text(encoding="utf-8-sig"))
+                    split = labels.get("split")
+                    if split == "train":
+                        train_dirs.append(str(folder.resolve()))
+                    elif split == "validation":
+                        val_dirs.append(str(folder.resolve()))
+                return train_dirs, val_dirs
+
             def main():
                 cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 base = pathlib.Path(cfg["remoteBase"])
                 work_in = base / "work_in"
                 work_out = base / "work_out"
-                work_out.mkdir(parents=True, exist_ok=True)
-                safe_extract(pathlib.Path(cfg["inputArchive"]), work_in)
+                try:
+                    work_out.mkdir(parents=True, exist_ok=True)
+                    safe_extract(pathlib.Path(cfg["inputArchive"]), work_in)
 
-                if cfg.get("requiresCuda", True):
-                    import torch
-                    if not torch.cuda.is_available():
-                        raise RuntimeError("CUDA_UNAVAILABLE")
+                    requires_cuda = bool(cfg.get("requiresCuda", True))
+                    if requires_cuda:
+                        import torch
+                        if not torch.cuda.is_available():
+                            raise RuntimeError("CUDA_UNAVAILABLE")
 
-                entry = work_in / cfg["entryScript"]
-                if not entry.is_file():
-                    entry = next(work_in.rglob(cfg["entryScript"]), None)
-                if entry is None:
-                    raise RuntimeError("RECIPE_SCRIPT_MISSING")
+                    entry_name = cfg["entryScript"]
+                    entry = work_in / entry_name
+                    if not entry.is_file():
+                        entry = next(work_in.rglob(entry_name), None)
+                    if entry is None:
+                        raise RuntimeError("RECIPE_SCRIPT_MISSING")
 
-                argv = [sys.executable, str(entry), "--out", str(work_out)]
-                for key, val in sorted(cfg.get("parameters", {}).items()):
-                    if key == "dataset-manifest":
-                        argv.extend(["--dataset-manifest", str((work_in / val).resolve())])
+                    params = cfg.get("parameters", {})
+                    epochs = int(params.get("epochs", 10))
+                    max_seconds = int(cfg.get("maxDurationSeconds", 1800))
+                    dataset_root = work_in / "dataset"
+
+                    argv = [sys.executable, str(entry), "--out", str(work_out)]
+                    if entry_name == "Train-AutopilotPolicy.py":
+                        manifest_rel = params.get("dataset-manifest", "dataset/dataset-manifest.json")
+                        manifest_path = (work_in / manifest_rel).resolve()
+                        argv.extend([
+                            "--dataset-manifest", str(manifest_path),
+                            "--epochs", str(epochs),
+                            "--max-seconds", str(max_seconds),
+                        ])
+                        if requires_cuda:
+                            argv.extend(["--device", "cuda"])
+                        if importlib.util.find_spec("onnx") is None:
+                            argv.append("--allow-no-onnx")
+                    elif entry_name in ("Train-VisionModel.py", "Run-VisionExperiments.py"):
+                        train_dirs, val_dirs = discover_vision_sessions(dataset_root)
+                        if not train_dirs or not val_dirs:
+                            raise RuntimeError("VISION_SPLITS_MISSING")
+                        argv.extend(["--train", *train_dirs, "--validation", *val_dirs, "--epochs", str(epochs)])
+                        if requires_cuda:
+                            argv.extend(["--device", "cuda"])
+                        if entry_name == "Run-VisionExperiments.py":
+                            thresholds = next(dataset_root.rglob("locked-thresholds.json"), None)
+                            if thresholds is None:
+                                raise RuntimeError("LOCKED_THRESHOLDS_MISSING")
+                            argv.extend([
+                                "--locked-thresholds", str(thresholds.resolve()),
+                                "--max-run-seconds", str(max(60, max_seconds)),
+                            ])
                     else:
-                        argv.extend([f"--{key}", str(val)])
+                        raise RuntimeError("UNSUPPORTED_RECIPE_SCRIPT")
 
-                result = subprocess.run(argv, check=False)
-                error = None
-                status = "ok" if result.returncode == 0 else "failed"
-                if result.returncode == 3:
-                    error = "OUT_OF_MEMORY"
+                    saw_oom = False
+                    proc = subprocess.Popen(
+                        argv,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                    )
+                    assert proc.stdout is not None
+                    for raw_line in proc.stdout:
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        if "out of memory" in line.lower():
+                            saw_oom = True
+                        if line.startswith("PROGRESS "):
+                            print(line, flush=True)
+                        elif line.startswith("{") and '"epoch"' in line:
+                            try:
+                                parsed = json.loads(line)
+                                ep = int(parsed.get("epoch", 0))
+                                if epochs > 0 and ep >= 1:
+                                    pct = min(100, int(round((ep / epochs) * 100.0)))
+                                    print(f"PROGRESS {pct}", flush=True)
+                            except (ValueError, TypeError):
+                                pass
+                    returncode = proc.wait()
 
-                files = []
-                for item in sorted(work_out.rglob("*")):
-                    if item.is_file() and item.suffix.lower() in ALLOWED_OUT_EXTS:
-                        rel = item.relative_to(work_out).as_posix()
-                        files.append({"path": rel, "bytes": item.stat().st_size, "sha256": sha256_file(item)})
+                    error = None
+                    status = "ok" if returncode == 0 else "failed"
+                    if returncode == 3 or (returncode != 0 and saw_oom):
+                        error = "OUT_OF_MEMORY"
 
-                manifest = {"schemaVersion": 1, "recipeId": cfg["recipeId"], "status": status, "error": error, "files": files}
-                manifest_path = work_out / "outputs-manifest.json"
-                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    files = []
+                    for item in sorted(work_out.rglob("*")):
+                        if item.is_file() and item.suffix.lower() in ALLOWED_OUT_EXTS:
+                            rel = item.relative_to(work_out).as_posix()
+                            files.append({"path": rel, "bytes": item.stat().st_size, "sha256": sha256_file(item)})
 
-                out_zip = pathlib.Path(cfg["outputArchive"])
-                with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for f in files:
-                        zf.write(work_out / f["path"], arcname=f["path"])
-                    zf.write(manifest_path, arcname="outputs-manifest.json")
+                    manifest = {"schemaVersion": 1, "recipeId": cfg["recipeId"], "status": status, "error": error, "files": files}
+                    manifest_path = work_out / "outputs-manifest.json"
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+                    out_zip = pathlib.Path(cfg["outputArchive"])
+                    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        for f in files:
+                            zf.write(work_out / f["path"], arcname=f["path"])
+                        zf.write(manifest_path, arcname="outputs-manifest.json")
+                finally:
+                    shutil.rmtree(base, ignore_errors=True)
 
             if __name__ == "__main__":
                 main()
