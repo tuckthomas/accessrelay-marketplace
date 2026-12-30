@@ -27,17 +27,19 @@
       "name": "YouTube links for Voice",
       "description": "Paste a YouTube link to use its audio for a voice. Use your own videos or ones you have permission to use. YouTube's terms restrict downloading. The first use downloads yt-dlp and Deno (68 MB). Needs a Studio version newer than 1.9.0-beta.63. Not affiliated with YouTube.",
       "author": "AccessRelay",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/youtube-audio/1.0.1/pack.json",
-      "manifestSha256": "1b8b32d816204525c93a0f1f4213b84816f6b2f6db75515ccb3221bd480b1c2f",
+      "manifestPath": "packages/youtube-audio/1.0.2/pack.json",
+      "manifestSha256": "a8edbf2a88b672951343414d524b780ec1e3b0bf0a0fe22b5146e025875803d5",
       "tags": [
         "voice",
         "youtube",
         "audio"
       ],
-      "nativeCode": true
+      "nativeCode": true,
+      "coverPath": "packages/youtube-audio/1.0.2/data/cover.webp",
+      "coverSha256": "6ece2b9bc0ea406fd7969ec3e2995ca823656ec03f95fb7b9588a12f7c542a4c"
     },
     {
       "id": "nba2k27-dribble-moves",
@@ -66,11 +68,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.3",
+      "version": "1.0.5",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.3/pack.json",
-      "manifestSha256": "f2d8f32fe2c4d200e58920fc112c5f3592c44d92784b4f1c30db0d9fd0e17c2d",
+      "manifestPath": "packages/development-workshop/1.0.5/pack.json",
+      "manifestSha256": "4dcf2d5b151a715f138303c02424bbe62e4c710b609820fc1d74976af8c2c21d",
       "tags": [
         "development",
         "ai",
@@ -78,7 +80,9 @@
         "plugins",
         "training"
       ],
-      "nativeCode": true
+      "nativeCode": true,
+      "coverPath": "packages/development-workshop/1.0.5/data/cover.webp",
+      "coverSha256": "72e96cbee7f611ce57bd895d7b4a84138de90e882e2acfaf2cbf5f848cd1dae9"
     },
     {
       "id": "nba2k27-lockdown-defender",
@@ -194,22 +198,25 @@
     {
       "id": "google-colab",
       "name": "Google Colab ML Training",
-      "description": "Adds a Colab training page to Studio's sidebar for optional native-Windows GPU offloading of reviewed Autopilot ML and vision training jobs using your existing Google AI subscription units only.",
+      "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.2",
+      "version": "1.0.4",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.2/pack.json",
-      "manifestSha256": "f179b5791d0f42b5c5d3f831c2c330646da353053170daf8d30b6c177828a433",
+      "manifestPath": "packages/google-colab/1.0.4/pack.json",
+      "manifestSha256": "98bfeab56b53a877a7cb6dad526cf0981f9557d7c667b73c4bfe93b88d776640",
       "tags": [
         "colab",
         "ml",
         "training",
         "gpu",
         "autopilot",
-        "vision"
+        "vision",
+        "ai-provider"
       ],
-      "nativeCode": true
+      "nativeCode": true,
+      "coverPath": "packages/google-colab/1.0.4/data/cover.webp",
+      "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]
 }

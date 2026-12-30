@@ -125,7 +125,7 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 35)
+        assert runtime['contractVersion'] in range(1, 36)
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):
@@ -133,7 +133,13 @@ for item in catalog['entries'] + themes['entries']:
                 if key in ('auditEntry', 'experimentsEntry') and not runtime.get(key): continue
                 assert declared[runtime[key]] == kind
             assert runtime['modelDirectory'] == 'capture-models'
-            assert 'sidebarPage' not in runtime
+            assert 'sidebarPage' not in runtime and not runtime.get('aiProvider')
+        elif runtime.get('aiProvider') is True:
+            # Non-game AI provider plugin (contract 35+).
+            assert runtime['contractVersion'] >= 35 and item['kind'] == 'plugin'
+            assert 'sidebarPage' not in runtime or runtime['sidebarPage'] is None
+            assert all(runtime.get(key, '') == '' for key in ('uiEntry', 'trainingEntry', 'auditEntry', 'experimentsEntry', 'modelDirectory'))
+            assert set(declared.values()) <= {'runtime', 'data'} and not manifest['bindings']
         elif 'sidebarPage' in runtime and runtime['sidebarPage'] is not None:
             # Non-game sidebar workspace plugin (contract 24+).
             page = runtime['sidebarPage']

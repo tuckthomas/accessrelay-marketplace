@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "google-colab",
+  "version": "1.0.4",
+  "name": "Google Colab ML Training",
+  "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
+  "license": "0BSD",
+  "runtime": {
+    "assembly": "runtime/accessrelay.google-colab.dll",
+    "factory": "AccessRelay.GoogleColab.GoogleColabFactory",
+    "uiEntry": "",
+    "trainingEntry": "",
+    "modelDirectory": "",
+    "contractVersion": 35,
+    "aiProvider": true
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.google-colab.dll",
+      "kind": "runtime",
+      "bytes": 280064,
+      "sha256": "e9eda8f60f805a936098e221b242587037f8032ebacb9a0cf67d26daae87bb01"
+    },
+    {
+      "path": "data/NOTICES.md",
+      "kind": "data",
+      "bytes": 893,
+      "sha256": "0c619bba1251d80db1109e20ba2a7e50fc2a47001bdc494cc52cb864008ab85e"
+    },
+    {
+      "path": "data/cover.webp",
+      "kind": "data",
+      "bytes": 27232,
+      "sha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 1475,
+      "sha256": "d7f7791fe605fb5e58f6b83c1f7ec29a2700da2878dd53845ea832c228c3f4ea"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

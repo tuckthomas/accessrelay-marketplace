@@ -54,6 +54,8 @@ try
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-inputs.zip"), "Flat remote path allowed.");
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-config.json"), "Flat config path allowed.");
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-outputs.zip"), "Flat outputs path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-chat-{id:N}-in.json"), "Flat chat input path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-chat-{id:N}-out.json"), "Flat chat output path allowed.");
     Check(!ColabNativeCli.ValidRemotePath(id, "/content/drive/MyDrive/secret"), "Reject Drive mount.");
     Check(!ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}/../other"), "Reject traversal.");
 
@@ -364,7 +366,62 @@ try
             "signOut clears account, calls logout, and restores LocalOnly.");
     }
 
-    Console.WriteLine("SUCCESS Google Colab add-on Core verification passed (native Windows CLI, in-app sign-in, zero WSL).");
+    // 6. IAiProviderPlugin contract: status, read-only TestConnectionAsync, ListModelsAsync, StreamChatAsync safety + round trip.
+    var aiCtx = new GamePluginContext(temp, Path.Combine(temp, "ai-data")) { DataDirectory = Path.Combine(temp, "ai-data") };
+    FakeRuntime? aiRt = null;
+    using (var plugin = new GoogleColabPlugin(
+        aiCtx,
+        clock,
+        ColabRecipeCatalog.Default,
+        (_, acc) => { aiRt = new FakeRuntime(clock, acc); return (aiRt, aiRt); },
+        ensureCli: (_, _) => Task.FromResult(new ColabCliCheckResult(true, "colab.exe", "Version: 0.8.1"))))
+    {
+        IAiProviderPlugin provider = plugin;
+        Check(provider.Id == "google-colab" && provider.Name == "Google Colab", "AI provider identity.");
+        var models = await provider.ListModelsAsync();
+        Check(models.Contains(provider.DefaultModel), "Allowlisted models include default model.");
+
+        var initialStatus = await provider.GetStatusAsync();
+        Check(!initialStatus.Available && initialStatus.StatusMessage.Contains("Sign in", StringComparison.OrdinalIgnoreCase),
+            "Unsigned status asks user to sign in inside Development.");
+
+        // StreamChatAsync refuses when stopped with zero GPU allocation.
+        bool refusedStopped = false;
+        try
+        {
+            await foreach (var _ in provider.StreamChatAsync(new LlmChatRequest([new LlmMessage("user", "hi")]))) { }
+        }
+        catch (InvalidOperationException) { refusedStopped = true; }
+        Check(refusedStopped && (aiRt is null || aiRt.Allocations == 0), "StreamChatAsync must never allocate a GPU.");
+
+        await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
+        {
+            localOnly = false,
+            subscriberEmailLabel = "subscriber@example.invalid",
+            includedAllowanceConfirmed = true,
+            includedUnitsAllowance = 20,
+            sessionUnitCeiling = 4,
+            reserveUnits = 5,
+            maxDurationMinutes = 15,
+            accelerator = "T4",
+            chatModel = "unapproved/paid-model"
+        }), default);
+        Check(plugin.Settings.ChatModel == GoogleColabPlugin.DefaultChatModel, "Unapproved chat model falls back to allowlist default.");
+
+        var testRes = await provider.TestConnectionAsync();
+        Check(testRes.Ok && aiRt is { Allocations: 0 }, "TestConnectionAsync checks balance read-only with zero GPU allocation.");
+
+        await plugin.InvokeAsync("start", default, default);
+        var chunks = new List<LlmStreamChunk>();
+        await foreach (var chunk in provider.StreamChatAsync(new LlmChatRequest([new LlmMessage("user", "hello colab")])))
+            chunks.Add(chunk);
+        Check(chunks.Any(c => c.Kind == "text" && c.Text == "synthetic colab reply") &&
+              chunks.Any(c => c.Kind == "done") &&
+              aiRt!.RemovedChatPaths.Count == 2,
+            "StreamChatAsync round-trips reply and cleans up both flat remote chat files.");
+    }
+
+    Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, zero WSL).");
 }
 finally
 {
@@ -446,6 +503,7 @@ sealed class FakeRuntime(TestClock clock, Guid account) : IColabRuntime, IColabT
 {
     internal int Allocations, Stops, RefreshCalls;
     internal List<ColabAssignment> Sessions = [new("personal", "unrelated", "L4")];
+    internal List<string> RemovedChatPaths = [];
 
     public Task<Guid> IdentityAsync(CancellationToken token) => Task.FromResult(account);
     public Task<ColabAccountUsage> UsageAsync(CancellationToken token)
@@ -468,9 +526,21 @@ sealed class FakeRuntime(TestClock clock, Guid account) : IColabRuntime, IColabT
         return Task.CompletedTask;
     }
     public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token) => Task.CompletedTask;
-    public Task DownloadAsync(Guid id, string remotePath, string localPath, CancellationToken token) => Task.CompletedTask;
+    public Task DownloadAsync(Guid id, string remotePath, string localPath, CancellationToken token)
+    {
+        if (remotePath.Contains("-chat-", StringComparison.Ordinal))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
+            File.WriteAllText(localPath, """{"reply":"synthetic colab reply"}""");
+        }
+        return Task.CompletedTask;
+    }
     public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token) => Task.CompletedTask;
-    public Task RemoveRemoteAsync(Guid id, string remotePath, CancellationToken token) => Task.CompletedTask;
+    public Task RemoveRemoteAsync(Guid id, string remotePath, CancellationToken token)
+    {
+        if (remotePath.Contains("-chat-", StringComparison.Ordinal)) RemovedChatPaths.Add(remotePath);
+        return Task.CompletedTask;
+    }
 }
 
 sealed class FakeSignInFlow(string email, string expectedCode, Action onDispose) : IColabSignInFlow

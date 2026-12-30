@@ -223,7 +223,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         """;
 
     private static readonly Regex SafeRemotePath = new(
-        @"\A/content/ar-[a-f0-9]{32}(?:-job-[a-f0-9]{32}-[a-zA-Z0-9._-]+|/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?)\z",
+        @"\A/content/ar-[a-f0-9]{32}(?:-(?:job|chat)-[a-f0-9]{32}-[a-zA-Z0-9._-]+|/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?)\z",
         RegexOptions.Compiled);
 
     internal enum Command { Version, Identity, Usage, Sessions, New, Device, Stop, Upload, Download, ExecFile, Remove, Logout }
@@ -265,6 +265,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
     internal static bool ValidRemotePath(Guid id, string? path) =>
         id != Guid.Empty && !string.IsNullOrWhiteSpace(path) && SafeRemotePath.IsMatch(path) &&
         (path.StartsWith("/content/" + Name(id) + "-job-", StringComparison.Ordinal) ||
+         path.StartsWith("/content/" + Name(id) + "-chat-", StringComparison.Ordinal) ||
          path.StartsWith("/content/" + Name(id) + "/", StringComparison.Ordinal));
 
     internal static string[] Arguments(

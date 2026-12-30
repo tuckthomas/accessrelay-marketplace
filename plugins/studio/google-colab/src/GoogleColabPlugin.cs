@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,11 +21,20 @@ internal sealed record ColabPluginSettings(
     int MaxDurationMinutes = 30,
     int ReuseIdleMinutes = 0,
     string Accelerator = "T4",
-    string[]? EnabledWorkloads = null);
+    string[]? EnabledWorkloads = null,
+    string ChatModel = GoogleColabPlugin.DefaultChatModel);
 
-public sealed class GoogleColabPlugin : IWorkspacePlugin
+public sealed class GoogleColabPlugin : IAiProviderPlugin
 {
     public const string PluginId = "google-colab";
+    internal const string DefaultChatModel = "Qwen/Qwen2.5-3B-Instruct";
+    internal static readonly string[] AllowlistedChatModels =
+    [
+        "Qwen/Qwen2.5-3B-Instruct",
+        "Qwen/Qwen2.5-7B-Instruct",
+        "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "Qwen/Qwen2.5-1.5B-Instruct"
+    ];
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly GamePluginContext _context;
@@ -44,6 +54,7 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
     private readonly ColabConsentRegistry _consent = new();
     private ColabPluginSettings _settings;
     private ColabSessionManager? _manager;
+    private IColabTransferRuntime? _activeTransfer;
     private ColabLedger? _ledger;
     private ColabWorker? _worker;
     private IColabSignInFlow? _signInFlow;
@@ -56,6 +67,9 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
     private bool _disposed;
 
     public string Id => PluginId;
+    public string Name => "Google Colab";
+    public string DefaultModel => DefaultChatModel;
+    public int DefaultContextLength => 8192;
 
     public GoogleColabPlugin(GamePluginContext context)
         : this(context, TimeProvider.System, ColabRecipeCatalog.Default, null, null, null, null) { }
@@ -135,6 +149,8 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
             ? a.ToString() : "T4";
         string venv = string.IsNullOrWhiteSpace(raw.VenvDirectory) ? DefaultVenvDir : raw.VenvDirectory.Trim();
         string mp = string.IsNullOrWhiteSpace(raw.MarketplaceRoot) ? DetectMarketplaceRoot() : raw.MarketplaceRoot.Trim();
+        string chatModel = AllowlistedChatModels.Contains(raw.ChatModel ?? "", StringComparer.Ordinal)
+            ? raw.ChatModel! : DefaultChatModel;
         return raw with
         {
             SubscriberEmailLabel = (raw.SubscriberEmailLabel ?? "").Trim(),
@@ -147,7 +163,8 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
             MaxDurationMinutes = Math.Clamp(raw.MaxDurationMinutes, 1, 1440),
             ReuseIdleMinutes = Math.Clamp(raw.ReuseIdleMinutes, 0, 10),
             Accelerator = accel,
-            EnabledWorkloads = workloads
+            EnabledWorkloads = workloads,
+            ChatModel = chatModel
         };
     }
 
@@ -198,6 +215,7 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                 transfer = cli;
             }
 
+            _activeTransfer = transfer;
             _ledger ??= new ColabLedger(_ledgerDir);
             _worker = new ColabWorker(transfer, _catalog, _consent, _clock, update =>
             {
@@ -224,7 +242,7 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
     private async Task ResetManagerAsync()
     {
         ColabSessionManager? old;
-        lock (_gate) { old = _manager; _manager = null; _worker = null; _ledger = null; }
+        lock (_gate) { old = _manager; _manager = null; _activeTransfer = null; _worker = null; _ledger = null; }
         if (old is not null) await old.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -322,6 +340,7 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                 message = signInMsg
             },
             settings = s,
+            allowlistedChatModels = AllowlistedChatModels,
             status = new
             {
                 state = status.State.ToString(),
@@ -423,7 +442,7 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                     lock (_gate)
                     {
                         _signInFlow = flow;
-                        _signInMessage = "Browser opened for Google sign-in. Paste the one-time code shown by Google below.";
+                        _signInMessage = "Google sign-in opened in your browser (check your taskbar if it opened behind Studio). Paste the one-time code below.";
                     }
                     return BuildStateView();
                 }
@@ -489,7 +508,8 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
                         Accelerator: Str(args, "accelerator", cur.Accelerator),
                         EnabledWorkloads: args.ValueKind == JsonValueKind.Object && args.TryGetProperty("enabledWorkloads", out var ew) && ew.ValueKind == JsonValueKind.Array
                             ? ew.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray()
-                            : cur.EnabledWorkloads);
+                            : cur.EnabledWorkloads,
+                        ChatModel: Str(args, "chatModel", cur.ChatModel));
                     SaveSettings(next);
                     await ResetManagerAsync().ConfigureAwait(false);
                     return BuildStateView();
@@ -1015,6 +1035,163 @@ public sealed class GoogleColabPlugin : IWorkspacePlugin
             throw new InvalidDataException("A valid jobId is required.");
         return (sid, jid);
     }
+
+    public Task<AiProviderPluginStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+    {
+        ColabPluginSettings s;
+        ColabSessionManager? mgr;
+        lock (_gate) { s = _settings; mgr = _manager; }
+        var st = mgr?.GetStatus();
+        bool signedIn = !string.IsNullOrWhiteSpace(s.SubscriberEmailLabel);
+        bool running = st?.State == ColabSessionState.Running;
+        string msg;
+        if (!signedIn)
+            msg = "Sign in with Google in Development to connect.";
+        else if (s.LocalOnly)
+            msg = "Local-only mode — unlock remote in Development.";
+        else if (running && st is not null)
+            msg = $"Running ({s.Accelerator})" + (st.AccountUsage is { } u ? $" · {u.Balance} CU" : "");
+        else if (st?.State == ColabSessionState.CleanupUnconfirmed || st?.Cleanup == ColabCleanup.Unconfirmed)
+            msg = "Cleanup unconfirmed — reconcile in Development.";
+        else
+            msg = "Signed in — start a Colab GPU session in Development.";
+        return Task.FromResult(new AiProviderPluginStatus(s.ChatModel, DefaultContextLength, running, msg));
+    }
+
+    public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>(AllowlistedChatModels);
+
+    public async Task<LlmConnectionTestResult> TestConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var s = Settings;
+            ColabCliCheckResult cliCheck = _ensureCli is not null
+                ? await _ensureCli(s, cancellationToken).ConfigureAwait(false)
+                : await ColabNativeCli.CheckInstalledAsync(s.VenvDirectory, cancellationToken).ConfigureAwait(false);
+            lock (_gate) _lastCliCheck = cliCheck;
+            if (!cliCheck.Installed)
+                return new LlmConnectionTestResult(false, cliCheck.Error ?? "Pinned Colab CLI is not installed.", sw.ElapsedMilliseconds, AllowlistedChatModels);
+            if (string.IsNullOrWhiteSpace(s.SubscriberEmailLabel))
+                return new LlmConnectionTestResult(false, "Sign in with Google in Development first.", sw.ElapsedMilliseconds, AllowlistedChatModels);
+            if (s.LocalOnly)
+                return new LlmConnectionTestResult(true, $"Signed in as {s.SubscriberEmailLabel} (local-only mode active; no GPU started).", sw.ElapsedMilliseconds, AllowlistedChatModels);
+            var mgr = EnsureManager();
+            var st = await mgr.RefreshAsync(cancellationToken).ConfigureAwait(false);
+            lock (_gate) _lastRefreshedAt = _clock.GetUtcNow();
+            if (st.AccountUsage is { } u)
+                return new LlmConnectionTestResult(true, $"Connected as {s.SubscriberEmailLabel} · {u.Balance} CU balance (no GPU allocated).", sw.ElapsedMilliseconds, AllowlistedChatModels);
+            return new LlmConnectionTestResult(false, $"Balance check returned {st.Failure}.", sw.ElapsedMilliseconds, AllowlistedChatModels);
+        }
+        catch (Exception ex)
+        {
+            return new LlmConnectionTestResult(false, ex.Message, sw.ElapsedMilliseconds, AllowlistedChatModels);
+        }
+    }
+
+    public async IAsyncEnumerable<LlmStreamChunk> StreamChatAsync(
+        LlmChatRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ColabSessionManager? mgr;
+        IColabTransferRuntime? transfer;
+        ColabPluginSettings s;
+        lock (_gate) { mgr = _manager; transfer = _activeTransfer; s = _settings; }
+        var st = mgr?.GetStatus();
+        if (st?.State != ColabSessionState.Running || st.SessionId is not Guid sid || transfer is null)
+            throw new InvalidOperationException("Start a Google Colab GPU session in Development before sending chat requests.");
+
+        string model = !string.IsNullOrWhiteSpace(request.ModelOverride) ? request.ModelOverride.Trim() : s.ChatModel;
+        if (!AllowlistedChatModels.Contains(model, StringComparer.Ordinal))
+            throw new InvalidOperationException($"Model '{model}' is not in the approved free open-weight model allowlist.");
+
+        string chatId = Guid.NewGuid().ToString("N");
+        string remotePrefix = $"/content/{ColabNativeCli.Name(sid)}-chat-{chatId}";
+        string remoteIn = remotePrefix + "-in.json";
+        string remoteOut = remotePrefix + "-out.json";
+        string localDir = Path.Combine(_stagingDir, "chat-" + chatId);
+        string localIn = Path.Combine(localDir, "in.json");
+        string localOut = Path.Combine(localDir, "out.json");
+        string localRunner = Path.Combine(localDir, "colab_chat_runner.py");
+        string reply;
+        try
+        {
+            Directory.CreateDirectory(localDir);
+            var payload = new
+            {
+                model,
+                messages = request.Messages.Select(m => new { role = m.Role, content = m.Content }).ToArray(),
+                maxTokens = Math.Clamp(request.MaxTokens ?? 1024, 16, 4096),
+                temperature = Math.Clamp(request.Temperature ?? 0.2, 0.0, 2.0)
+            };
+            await File.WriteAllTextAsync(localIn, JsonSerializer.Serialize(payload, Json), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localRunner, BuildChatRunnerScript(remoteIn, remoteOut), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+
+            await transfer.UploadAsync(sid, localIn, remoteIn, cancellationToken).ConfigureAwait(false);
+            await transfer.ExecuteFileAsync(sid, localRunner, TimeSpan.FromMinutes(5), null, cancellationToken).ConfigureAwait(false);
+            await transfer.DownloadAsync(sid, remoteOut, localOut, cancellationToken).ConfigureAwait(false);
+
+            using var doc = JsonDocument.Parse(await File.ReadAllBytesAsync(localOut, cancellationToken).ConfigureAwait(false));
+            reply = doc.RootElement.TryGetProperty("reply", out var r) && r.ValueKind == JsonValueKind.String
+                ? r.GetString()!
+                : throw new InvalidDataException("Colab chat runner did not return a reply field.");
+        }
+        finally
+        {
+            try { await transfer.RemoveRemoteAsync(sid, remoteIn, CancellationToken.None).ConfigureAwait(false); } catch (Exception) { }
+            try { await transfer.RemoveRemoteAsync(sid, remoteOut, CancellationToken.None).ConfigureAwait(false); } catch (Exception) { }
+            ColabStaging.TryDeleteDirectory(localDir);
+        }
+
+        yield return new LlmStreamChunk("text", Text: reply);
+        yield return new LlmStreamChunk("done", FinishReason: "stop");
+    }
+
+    private static string BuildChatRunnerScript(string remoteIn, string remoteOut) => $$"""
+        import json
+        import pathlib
+        import torch
+
+        IN_PATH = pathlib.Path("{{remoteIn}}")
+        OUT_PATH = pathlib.Path("{{remoteOut}}")
+
+        if "_AR_CHAT_MODELS" not in globals():
+            _AR_CHAT_MODELS = {}
+
+        def main():
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+            req = json.loads(IN_PATH.read_text(encoding="utf-8"))
+            model_id = req["model"]
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA_UNAVAILABLE")
+            if model_id not in _AR_CHAT_MODELS:
+                tok = AutoTokenizer.from_pretrained(model_id)
+                mod = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float16, device_map="auto")
+                mod.eval()
+                _AR_CHAT_MODELS[model_id] = (tok, mod)
+            tok, mod = _AR_CHAT_MODELS[model_id]
+            prompt = tok.apply_chat_template(req["messages"], tokenize=False, add_generation_prompt=True)
+            inputs = tok(prompt, return_tensors="pt").to(mod.device)
+            max_new = int(req.get("maxTokens", 1024))
+            temp = float(req.get("temperature", 0.2))
+            do_sample = temp > 0.0
+            with torch.inference_mode():
+                out = mod.generate(
+                    **inputs,
+                    max_new_tokens=max_new,
+                    do_sample=do_sample,
+                    temperature=temp if do_sample else None,
+                    pad_token_id=tok.eos_token_id,
+                )
+            gen = out[0][inputs["input_ids"].shape[1]:]
+            reply = tok.decode(gen, skip_special_tokens=True).strip()
+            OUT_PATH.write_text(json.dumps({"reply": reply}), encoding="utf-8")
+
+        if __name__ == "__main__":
+            main()
+        """;
 
     public void Dispose()
     {

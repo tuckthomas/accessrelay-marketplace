@@ -75,6 +75,15 @@ export const pluginStyles = `
   flex-direction: column;
   gap: 12px;
 }
+.dw-muted {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0;
+}
+.dw-colab-panel {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
 @media (max-width: 880px) {
   .dw-grid-2, .dw-grid-3 {
     grid-template-columns: 1fr;

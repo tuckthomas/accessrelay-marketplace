@@ -133,3 +133,105 @@ it('disables Start and calls unloadLocal when Stop is clicked while a local mode
   fireEvent.click(stopButton);
   await waitFor(() => expect(llmCommand).toHaveBeenCalledWith('unloadLocal'));
 });
+
+it('renders inline Google Colab controls inside Development and offers Local PC vs Colab GPU in Vision training', async () => {
+  const host = createTestHost();
+  const { createPlugin } = await import('../../dist/ui/index.js');
+  const mod = createPlugin(host);
+  const llmCommand = vi.fn(async (action: string, args?: any) => {
+    if (action === 'providerAction' && args?.id === 'google-colab' && args?.action === 'getState') {
+      return {
+        nativeWindows: true,
+        cliPin: '0.8.1',
+        cli: null,
+        signIn: { signedIn: false, pending: false, message: null },
+        settings: {
+          localOnly: true, subscriberEmailLabel: '', venvDirectory: '', marketplaceRoot: 'C:\\Marketplace',
+          pythonExecutable: '', includedAllowanceConfirmed: false, includedUnitsAllowance: 0,
+          sessionUnitCeiling: 5, reserveUnits: 10, maxDurationMinutes: 30, reuseIdleMinutes: 0,
+          accelerator: 'T4', enabledWorkloads: [], chatModel: 'Qwen/Qwen2.5-3B-Instruct',
+        },
+        allowlistedChatModels: ['Qwen/Qwen2.5-3B-Instruct'],
+        status: {
+          state: 'Disconnected', sessionId: null, activeJobId: null, cleanup: 'None', failure: 'NotEnabled',
+          accountUsage: null, estimatedAccountHours: null, cleanupInstructions: null, lastRefreshedAt: null,
+          phase: 'Idle', phaseMessage: '', lastError: null,
+        },
+        recipes: [{
+          recipeId: 'policy-imitation-v1', pluginId: 'nba2k27-autopilot',
+          title: 'Autopilot ML imitation policy training', workload: 'PolicyTraining',
+          description: 'Behavioral cloning.', maxEpochs: 200, minimumFreeMiB: 2048, available: true,
+        }],
+      };
+    }
+    if (action === 'providerAction' && args?.id === 'google-colab' && args?.action === 'beginSignIn') {
+      return {
+        nativeWindows: true,
+        cliPin: '0.8.1',
+        cli: { installed: true, executablePath: 'colab.exe', versionOutput: 'Version: 0.8.1' },
+        signIn: { signedIn: false, pending: true, message: 'Google sign-in opened in your browser (check your taskbar if it opened behind Studio). Paste the one-time code below.' },
+        settings: {
+          localOnly: true, subscriberEmailLabel: '', venvDirectory: '', marketplaceRoot: 'C:\\Marketplace',
+          pythonExecutable: '', includedAllowanceConfirmed: false, includedUnitsAllowance: 0,
+          sessionUnitCeiling: 5, reserveUnits: 10, maxDurationMinutes: 30, reuseIdleMinutes: 0,
+          accelerator: 'T4', enabledWorkloads: [], chatModel: 'Qwen/Qwen2.5-3B-Instruct',
+        },
+        status: {
+          state: 'Disconnected', sessionId: null, activeJobId: null, cleanup: 'None', failure: 'NotEnabled',
+          accountUsage: null, estimatedAccountHours: null, cleanupInstructions: null, lastRefreshedAt: null,
+          phase: 'Idle', phaseMessage: '', lastError: null,
+        },
+      };
+    }
+    return {};
+  });
+  const command = vi.fn(async (action: string) => {
+    if (action === 'getState') {
+      return {
+        settings: { studioRoot: 'C:\\Studio', marketplaceRoot: 'C:\\Marketplace', pythonExecutable: '', approvalMode: 'review' },
+        paths: {
+          studioValid: true, marketplaceValid: true, studioRoot: 'C:\\Studio', marketplaceRoot: 'C:\\Marketplace',
+          pythonExecutable: 'python', skillLoaded: true, studioAgentsLoaded: true, marketplaceAgentsLoaded: true,
+        },
+        llm: {
+          activeProviderId: 'google-colab',
+          providers: [
+            { id: 'local-gguf', name: 'Local GGUF', kind: 'localGguf', model: '', localModelId: '', contextLength: 8192, isActive: false, available: true, statusMessage: 'Ready' },
+            { id: 'google-colab', name: 'Google Colab', kind: 'plugin', model: 'Qwen/Qwen2.5-3B-Instruct', localModelId: '', contextLength: 8192, isActive: true, available: false, statusMessage: 'Sign in with Google in Development to connect.' },
+          ],
+          localModels: [],
+        },
+        transcript: [],
+        pendingApproval: null,
+        plugins: [],
+      };
+    }
+    if (action === 'visionDiscover') return { workflows: [] };
+    return {};
+  });
+
+  const Page = mod.SidebarPage!;
+  render(
+    <Page
+      pluginId="development-workshop"
+      packageId="development-workshop"
+      name="Development Workshop"
+      version="1.0.5"
+      command={command}
+      subscribe={() => () => {}}
+      llmCommand={llmCommand}
+      modelCommand={vi.fn(async () => ({}))}
+      openMarketplaceCategory={vi.fn()}
+      openSettings={vi.fn()}
+    />
+  );
+
+  expect(await screen.findByText(/Uses existing Colab units only/i)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+  expect(await screen.findByText(/check your taskbar if it opened behind Studio/i)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Vision training' }));
+  const targetSelect = await screen.findByRole('combobox', { name: 'Execution target' });
+  fireEvent.change(targetSelect, { target: { value: 'colab' } });
+  expect(await screen.findByRole('combobox', { name: 'Typed ML recipe' })).toBeTruthy();
+});

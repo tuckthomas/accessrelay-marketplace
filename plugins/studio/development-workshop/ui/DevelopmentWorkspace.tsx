@@ -5,6 +5,7 @@ import {
 import type { SidebarPageProps } from './host.js';
 import { pluginStyles } from './pluginStyles.js';
 import { AgentChatPanel, type ApprovalItem, type ChatItem } from './AgentChatPanel.js';
+import { ColabProviderPanel } from './ColabProviderPanel.js';
 import { VisionTrainingPanel } from './VisionTrainingPanel.js';
 import { PluginBuilderPanel, type MarketplacePluginSummary } from './PluginBuilderPanel.js';
 import { WorkbenchPanel } from './WorkbenchPanel.js';
@@ -223,6 +224,9 @@ export function DevelopmentWorkspace({
         {state && activeProvider?.kind === 'localGguf' && state.llm.vramWarning && (
           <Notice tone="warning">{state.llm.vramWarning}</Notice>
         )}
+        {state && activeProvider?.id === 'google-colab' && (
+          <ColabProviderPanel llmCommand={llmCommand} onStateChanged={load} />
+        )}
       </div>
     </Card>
 
@@ -239,7 +243,12 @@ export function DevelopmentWorkspace({
       />
     )}
     {state && tab === 'vision' && (
-      <VisionTrainingPanel command={command} subscribe={subscribe} />
+      <VisionTrainingPanel
+        command={command}
+        subscribe={subscribe}
+        colabInstalled={state.llm.providers.some(p => p.id === 'google-colab')}
+        llmCommand={llmCommand}
+      />
     )}
     {state && tab === 'plugins' && (
       <PluginBuilderPanel command={command} subscribe={subscribe} plugins={plugins} onPluginsChanged={setPlugins} />
