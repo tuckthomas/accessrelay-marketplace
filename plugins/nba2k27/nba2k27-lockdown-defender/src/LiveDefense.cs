@@ -29,10 +29,10 @@ internal sealed class LiveDefense : IVisionMovementTracker
     private double _x, _y;
     private bool _tracked, _lost;
 
-    internal LiveDefense(DefenseOptions options)
+    internal LiveDefense(DefenseOptions options, BallComparison? comparison = null)
     {
         _options = options;
-        if (options.SitPaint) _paint = new(false, options);
+        if (options.SitPaint) _paint = new(false, options, comparison);
         _defender.Toggle();
     }
 

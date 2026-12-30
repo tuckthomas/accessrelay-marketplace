@@ -1,7 +1,7 @@
 # Autopilot (Moved to Standalone Add-on)
 
 Autopilot is now its own standalone plugin: **`nba2k27-autopilot`**, which declares
-`nba2k27-auto-green`, `nba2k27-lockdown-defender`, and `nba2k27-quick-stop` as Marketplace
+`nba2k27-auto-green`, `nba2k27-lockdown-defender`, and `nba2k27-dribble-moves` as Marketplace
 prerequisites (installed automatically on confirmation).
 
 See [plugins/nba2k27-autopilot/docs/autopilot.md](../../nba2k27-autopilot/docs/autopilot.md) for the

@@ -44,17 +44,19 @@
     {
       "id": "nba2k27-dribble-moves",
       "name": "Dribble Moves",
-      "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+      "description": "Assign dribble moves and quick stops to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
-      "version": "2.0.5",
+      "version": "2.1.0",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-dribble-moves/2.0.5/pack.json",
-      "manifestSha256": "deff5aa51f2278b110deb41334cf6b2f2d0e76211cab9e95d0c059cd2a7b4d44",
+      "manifestPath": "packages/nba2k27-dribble-moves/2.1.0/pack.json",
+      "manifestSha256": "a06be24bfc4d0eee00cf9c10b97b2965d4823a13a5f83b1f5f5d3861868a88fe",
       "tags": [
         "nba2k27",
         "nba 2k27",
         "dribble",
+        "quick-stop",
+        "insta-stop",
         "lua",
         "controller"
       ],
@@ -89,11 +91,11 @@
       "name": "Lockdown Defender",
       "description": "Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking and movement to Autopilot.",
       "author": "AccessRelay",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "kind": "plugin",
       "license": "0BSD; shared pose model Apache-2.0",
-      "manifestPath": "packages/nba2k27-lockdown-defender/0.3.10/pack.json",
-      "manifestSha256": "69b9650a8ab36650c9b145603492edf2fdbdd0432dee1b20d177a4e9ba446ef5",
+      "manifestPath": "packages/nba2k27-lockdown-defender/0.3.11/pack.json",
+      "manifestSha256": "10ceae0a4be540f831efa30b75fff108c3a997ac6d503653e416906361d467e0",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -106,39 +108,15 @@
       "xboxTitleId": 1731722945
     },
     {
-      "id": "nba2k27-quick-stop",
-      "name": "Quick Stop",
-      "description": "Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in Script Builder or Controller. Intended for offline practice. Input scripts carry an account ban risk.",
-      "author": "AccessRelay",
-      "version": "1.0.3",
-      "kind": "plugin",
-      "license": "0BSD",
-      "manifestPath": "packages/nba2k27-quick-stop/1.0.3/pack.json",
-      "manifestSha256": "25aae07c84db9b465f490c72515eae7948989edad7c5e65d4d291ff4167fa419",
-      "tags": [
-        "nba2k27",
-        "nba 2k27",
-        "quick-stop",
-        "insta-stop",
-        "shooting",
-        "lua",
-        "controller"
-      ],
-      "nativeCode": true,
-      "gameId": "nba2k27-quick-stop",
-      "gameName": "NBA 2K27",
-      "xboxTitleId": 1731722945
-    },
-    {
       "id": "nba2k27-autopilot",
       "name": "Autopilot",
-      "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+      "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green and Dribble Moves.",
       "author": "AccessRelay",
-      "version": "0.3.28",
+      "version": "0.3.29",
       "kind": "plugin",
       "license": "0BSD; shared pose model Apache-2.0",
-      "manifestPath": "packages/nba2k27-autopilot/0.3.28/pack.json",
-      "manifestSha256": "291b7aa293c0323f56e51dc300d30a6d7456d42da473985dffb4e7ed5880a087",
+      "manifestPath": "packages/nba2k27-autopilot/0.3.29/pack.json",
+      "manifestSha256": "56a0c51931f1fcdb4b32e33147f81d27710e19d3503f3332419578808bf4075f",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -153,7 +131,6 @@
       "prerequisites": [
         "nba2k27-auto-green",
         "nba2k27-lockdown-defender",
-        "nba2k27-quick-stop",
         "nba2k27-dribble-moves"
       ]
     },
@@ -200,11 +177,11 @@
       "name": "Google Colab ML Training",
       "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.7/pack.json",
-      "manifestSha256": "024c330986ff5e231562b4ea8c1aa5b7117f5706511c7738c9d681ccff701087",
+      "manifestPath": "packages/google-colab/1.0.8/pack.json",
+      "manifestSha256": "7a8a5fc9fe15ba2cbb5c87bf761f28330f4ac09999f2aa450f34b83aff48a7e4",
       "tags": [
         "colab",
         "ml",
@@ -215,7 +192,7 @@
         "ai-provider"
       ],
       "nativeCode": true,
-      "coverPath": "packages/google-colab/1.0.7/data/cover.webp",
+      "coverPath": "packages/google-colab/1.0.8/data/cover.webp",
       "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]

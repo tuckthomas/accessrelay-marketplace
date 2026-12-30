@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>accessrelay.dribble</AssemblyName>
-    <Version>2.0.5</Version>
+    <Version>2.1.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -10,7 +10,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="dribble-moves/moves.json;dribble-moves/*.lua" LogicalName="Dribble.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="quick-stop/moves.json;quick-stop/*.lua" LogicalName="QuickStop.%(Filename)%(Extension)" />
     <Compile Include="src/*.cs" />
+    <Compile Include="../../../shared/nba2k27/tracking/NbaDetectedBall.cs" Link="Shared/NbaDetectedBall.cs" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <InternalsVisibleTo Include="AccessRelay.PluginVerification" />
   </ItemGroup>

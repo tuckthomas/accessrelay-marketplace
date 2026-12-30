@@ -15,6 +15,8 @@ internal sealed class NbaBallTrack
     private double _lastDistance = double.PositiveInfinity;
     private double _handlerAt = double.NegativeInfinity;
     private VisionPoint _handler;
+    private long _frame = -1;
+    private BallRead _last;
     private readonly record struct Candidate(VisionPoint Point, int Score);
 
     internal void Reset()
@@ -23,24 +25,47 @@ internal sealed class NbaBallTrack
         _velocity = default;
         _seen = _handlerAt = double.NegativeInfinity;
         _lastDistance = double.PositiveInfinity;
+        _frame = -1;
+        _last = default;
     }
 
+    /// <summary>Pass a detector result to use its box in place of the color search. An empty
+    /// result means that no ball is visible, so it never starts a color search.</summary>
     internal BallRead Observe(double now, ReadOnlySpan<byte> pixels, int w, int h, int stride,
-        PlayerTrack player, VisionPersonPose[] people, HandlerBadges names, bool wrist)
+        PlayerTrack player, VisionPersonPose[] people, HandlerBadges names, bool wrist, VisionObjectDetections? detected = null)
+    {
+        if (detected is not null)
+        {
+            // One box can reach two pose updates. The second one is not another contact.
+            if (detected.FrameSequence == _frame) return _last with { PlayerContact = false, HandlerContact = false };
+            _frame = detected.FrameSequence;
+            now = NbaDetectedBall.Seconds(detected);
+        }
+        else _frame = -1;
+        return _last = Update(now,pixels,w,h,stride,player,people,names,wrist,detected);
+    }
+
+    private BallRead Update(double now, ReadOnlySpan<byte> pixels, int w, int h, int stride,
+        PlayerTrack player, VisionPersonPose[] people, HandlerBadges names, bool wrist, VisionObjectDetections? detected)
     {
         double dt = now - _seen, aspect = (double)w/h;
         if (dt <= 0 || dt > .4) { _center = null; _velocity = default; _lastDistance = double.PositiveInfinity; }
         VisionPoint? predicted = _center is { } c
             ? new(c.X + _velocity.X*dt, c.Y + _velocity.Y*dt) : null;
-        var self = player.Valid ? Search(pixels,w,h,stride,player.Foot,player.Height,predicted) : default;
+        VisionPoint? box = detected is null ? null : NbaDetectedBall.Center(detected,predicted,aspect);
+        Candidate Find(ReadOnlySpan<byte> px, VisionPoint foot, double height) => detected is null
+            ? Search(px,w,h,stride,foot,height,predicted)
+            : box is { } at && Beside(at,foot,height,aspect) ? new(at,100) : default;
+        var self = player.Valid ? Find(pixels,player.Foot,player.Height) : default;
         Candidate away = default, best = self;
         if (names.OtherFoot is { } other)
         {
-            away = Search(pixels,w,h,stride,other,Math.Clamp(.31*other.Y,.09,.32),predicted);
+            away = Find(pixels,other,Math.Clamp(.31*other.Y,.09,.32));
             if (away.Score > best.Score) best = away;
         }
         // Follow a pass between players, including frames without a pose.
-        if (predicted is { } next && next.X is > .02 and < .98 && next.Y is > .12 and < .88)
+        if (detected is not null) best = box is { } seen ? new(seen,100) : default;
+        else if (predicted is { } next && next.X is > .02 and < .98 && next.Y is > .12 and < .88)
         {
             double size = Math.Clamp(.30*(next.Y+.10),.095,.32);
             var flight = Search(pixels,w,h,stride,new(next.X,next.Y+.43*size),size,predicted);
@@ -52,7 +77,7 @@ internal sealed class NbaBallTrack
             if (b.Height is < .07 or > .45 || pose.Confidence < .35) continue;
             var foot = new VisionPoint(b.Left+b.Width/2,b.Top+b.Height);
             if (player.Valid && Distance(foot,player.Foot,aspect) < .16*player.Height) continue;
-            var ball = Search(pixels,w,h,stride,foot,b.Height,predicted);
+            var ball = Find(pixels,foot,b.Height);
             if (ball.Score > best.Score) best = ball;
             if (ball.Score > away.Score && names.OtherFoot is { } from &&
                 Distance(from,foot,aspect) < .53*b.Height) away = ball;
@@ -68,8 +93,10 @@ internal sealed class NbaBallTrack
         {
             // Bridge a brief bounce behind a verified handler only while
             // the same separated handler continues to be visible.
+            // The detector also needs its last movement to keep the ball beside that handler.
             bool maintained = names.OtherFoot is { } same && !contested && !wrist &&
-                now-_handlerAt is >= 0 and <= .42 && Distance(same,_handler,aspect) < .11;
+                now-_handlerAt is >= 0 and <= .42 && Distance(same,_handler,aspect) < .11 &&
+                (detected is null || predicted is { } hidden && Distance(hidden,same,aspect) < Math.Clamp(same.Y*.32,.10,.35));
             if (wrist || contested) _handlerAt = double.NegativeInfinity;
             return new(null,wrist,maintained,false,contested,wrist && !contested,false);
         }
@@ -102,6 +129,10 @@ internal sealed class NbaBallTrack
         bool contact = !contested && !handlerContact && (wrist || self.Score > 0);
         return new(point,near,atHandler,incoming,contested,contact,handlerContact);
     }
+
+    // The same area that the color search covers around one player.
+    private static bool Beside(VisionPoint ball, VisionPoint foot, double height, double aspect) =>
+        Math.Abs(ball.X-foot.X)*aspect <= .47*height && foot.Y-ball.Y >= .1*height && foot.Y-ball.Y <= .83*height;
 
     private static double BodyDistance(VisionPoint ball, PlayerTrack player, double aspect)
     {

@@ -146,6 +146,7 @@ internal sealed class ColabWorker : IColabWorker
                 inputArchive = remoteInputs,
                 outputArchive = remoteOutputs,
                 expectedOutputFiles = recipe.ExpectedOutputFiles,
+                options = recipe.Options,
                 parameters = SanitizeParameters(request.Parameters, recipe)
             };
             await File.WriteAllTextAsync(localConfig, JsonSerializer.Serialize(configPayload), Encoding.UTF8, token).ConfigureAwait(false);
@@ -354,6 +355,18 @@ internal sealed class ColabWorker : IColabWorker
                                 "--locked-thresholds", str(thresholds.resolve()),
                                 "--max-run-seconds", str(max(60, max_seconds)),
                             ])
+                    elif entry_name == "Train-BallDetector.py":
+                        # The export is checked against PyTorch on the runtime, so both packages have to be there.
+                        for package, version in (("onnx", "1.23.2"), ("onnxruntime", "1.31.1")):
+                            if importlib.util.find_spec(package) is None:
+                                subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", f"{package}=={version}"])
+                        train_dirs, val_dirs = discover_vision_sessions(dataset_root)
+                        if not train_dirs or not val_dirs:
+                            raise RuntimeError("VISION_SPLITS_MISSING")
+                        argv.extend(["--train", *train_dirs, "--validation", *val_dirs, "--epochs", str(epochs)])
+                        argv.extend(cfg.get("options", []))
+                        if not requires_cuda:
+                            argv.append("--cpu")
                     else:
                         raise RuntimeError("UNSUPPORTED_RECIPE_SCRIPT")
 

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-dribble-moves",
   "name": "Dribble Moves",
-  "description": "Assign dribble moves to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+  "description": "Assign dribble moves and quick stops to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
   "author": "AccessRelay",
   "kind": "plugin",
   "license": "0BSD",
@@ -13,6 +13,8 @@
     "nba2k27",
     "nba 2k27",
     "dribble",
+    "quick-stop",
+    "insta-stop",
     "lua",
     "controller"
   ],
@@ -29,7 +31,7 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Moves.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 23
+    "contractVersion": 36
   },
   "assets": {
     "uiDir": "dist/ui",

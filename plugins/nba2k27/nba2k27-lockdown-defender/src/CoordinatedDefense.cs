@@ -4,7 +4,8 @@ using AccessRelayStudio.Core;
 namespace AccessRelayStudio.Packs.Nba2K27;
 
 // Runs only during live defensive possessions. Studio still owns all controller output.
-internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preferences = null) : ICoordinatedMovementTracker
+internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preferences = null, BallComparison? comparison = null)
+    : ICoordinatedMovementTracker
 {
     private readonly ControlledPlayer _player = new();
     private readonly MatchupArrows _arrows = new();
@@ -33,6 +34,8 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
     }
 
     private readonly NbaBallHandDetector _ball = new();
+    // Auto uses the first one. Shadow compare keeps its own track, so it never reaches the movement.
+    private readonly NbaBallSense _sense = new(), _candidate = new();
     private DefensiveTracking _tracking = new();
     private CourtPoint? _last;
     private readonly CourtMotion _selfMotion = new(), _opponentMotion = new();
@@ -55,6 +58,8 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
         _assignedAt = double.NegativeInfinity;
         _correction = default;
         _tracking = new();
+        _sense.Reset();
+        _candidate.Reset();
         _last = PredictedOpponent = null;
         _selfMotion.Reset();
         _opponentMotion.Reset();
@@ -121,16 +126,34 @@ internal sealed class CoordinatedDefense(bool onBall, DefenseOptions? preference
             }
             // Keep observing the opponent even when our own marker is covered.
             _assigned = _arrows.Observe(seconds, visible, frame, stride, court, foot, myPose);
+            var objects = scene.Objects;
+            VisionPersonPose? Handler(NbaBallSense sense) =>
+                sense.Observe(objects, people.Where(p => !ReferenceEquals(p, myPose)).ToArray(), w / (double)h).Handler;
+            var holder = objects.Drives ? Handler(_sense) : null;
+            bool compare = comparison is not null && objects is { Mode: VisionObjectMode.Compare, Observed: true };
+            var candidate = compare ? Handler(_candidate) : null;
             if (_options.SitPaint || (onBall && _assigned == null && seconds - _assignedAt > 1.25))
+            {
+                VisionPersonPose? seen = null;
                 foreach (var p in people)
                 {
                     if (p.Confidence < .35 || ReferenceEquals(p, myPose)) continue;
                     var atFoot = court.OnFloor(p.Bounds.Left + p.Bounds.Width * .5, p.Bounds.Top + p.Bounds.Height);
                     if (_options.SitPaint && !InLane(atFoot)) continue;
-                    if (_ball.Detect(scene, p) == 0 && StreetBall.Wrist(frame, w, h, stride, p) == 0) continue;
+                    // A current result decides alone, also when it saw no ball. Every other state uses the colors.
+                    if (objects.Drives ? !ReferenceEquals(p, holder)
+                        : _ball.Detect(scene, p) == 0 && StreetBall.Wrist(frame, w, h, stride, p) == 0) continue;
                     handler = atFoot;
+                    seen = p;
                     break;
                 }
+                if (compare)
+                {
+                    int Number(VisionPersonPose? p) => p is null || (_options.SitPaint && !InLane(court.OnFloor(p.Bounds.Left + p.Bounds.Width * .5,
+                        p.Bounds.Top + p.Bounds.Height))) ? 0 : 1 + Array.FindIndex(people, other => ReferenceEquals(other, p));
+                    comparison!.Add(objects, Number(seen), Number(candidate));
+                }
+            }
         }
         if ((marker.HasValue && !rim.HasValue) ||
             (me is { } pos && (Math.Abs(pos.Across) > 30 || pos.Out is < -11 or > 94)))

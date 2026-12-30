@@ -276,7 +276,6 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
         <div className="autopilot-prerequisites">
           <Badge tone="neutral">Auto-Green</Badge>
           <Badge tone="neutral">Lockdown Defender</Badge>
-          <Badge tone="neutral">Quick Stop</Badge>
           <Badge tone="neutral">Dribble Moves</Badge>
         </div>
       </div>

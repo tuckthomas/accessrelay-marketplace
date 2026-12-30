@@ -10,8 +10,12 @@ public sealed class Nba2k27AutopilotFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new AutopilotWorkspace(context);
 }
 
-internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot, IVisionGuideProvider, IHistoryPlugin
+internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPlugin, IProfiledAutopilot, IVisionGuideProvider, IHistoryPlugin,
+    IVisionObjectConsumer
 {
+    private readonly BallComparison _hands = new();
+    public IReadOnlyList<string> ObjectClasses => NbaDetectedBall.Classes;
+    public VisionObjectComparison? Comparison => _hands.Result;
     private readonly IPluginHistory _history;
     public HistorySchema History => AutopilotHistory.Schema;
     private readonly NbaCourtOverlay _overlay;
@@ -190,6 +194,6 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         }
         return new NbaLiveAutopilotSession(state, _store.Save, provider,
             new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")))
-            { Overlay = _overlay, Observations = new(_history, _controllerProfile, state.GameMode) };
+            { Overlay = _overlay, Observations = new(_history, _controllerProfile, state.GameMode), Shadow = new() { Hands = _hands } };
     }
 }

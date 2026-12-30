@@ -24,7 +24,11 @@ internal sealed record ColabRecipeDefinition(
     ImmutableArray<string> AllowedInputExtensions,
     ImmutableArray<string> ExpectedOutputFiles,
     string License,
-    bool RequiresCuda = true);
+    bool RequiresCuda = true)
+{
+    /// <summary>Fixed settings for the training script. They come from this reviewed list, never from a request.</summary>
+    public ImmutableArray<string> Options { get; init; } = [];
+}
 
 internal sealed class ColabRecipeCatalog
 {
@@ -96,8 +100,35 @@ internal sealed class ColabRecipeCatalog
             MaxOutputBytes: 512L * 1024 * 1024,
             AllowedInputExtensions: [".json", ".jsonl", ".csv", ".npy", ".npz", ".png", ".jpg", ".jpeg", ".bgra", ".py", ".yaml", ".yml"],
             ExpectedOutputFiles: ["experiment-results.json"],
-            License: "MIT/Apache-2.0 compatible dependencies (PyTorch, ONNX)")
+            License: "MIT/Apache-2.0 compatible dependencies (PyTorch, ONNX)"),
+        BallDetector("ball-detector-train-v1", "NBA 2K27 ball detector training",
+            "Trains the ball and rim detector on reviewed pictures. The held-out test stays on this PC."),
+        BallDetector("ball-detector-more-balls-v1", "NBA 2K27 ball detector: extra drawn balls",
+            "The same training with up to three extra balls placed in each picture. Compare both on the validation games.", "--extra-balls", "3"),
+        BallDetector("ball-detector-three-pictures-v1", "NBA 2K27 ball detector: three pictures",
+            "The same training with the two pictures before each one. Compare both on the validation games.", "--frames", "3"),
+        BallDetector("ball-detector-plain-balls-v1", "NBA 2K27 ball detector: without ball color changes",
+            "The same training without new colors and patterns on the ball. It shows whether those changes help.", "--no-local")
     ]);
+
+    private static ColabRecipeDefinition BallDetector(string id, string title, string description, params string[] options) => new(
+        id,
+        "nba2k27-dribble-moves",
+        title,
+        ColabWorkload.VisionTraining,
+        description,
+        "Audit-BallDataset.py",
+        "Train-BallDetector.py",
+        MinimumFreeMiB: 4096,
+        MaxEpochs: 200,
+        MaxDuration: TimeSpan.FromHours(2),
+        MaxFileCount: 512,
+        MaxTotalBytes: 2L * 1024 * 1024 * 1024,
+        MaxOutputBytes: 256L * 1024 * 1024,
+        AllowedInputExtensions: [".json", ".npz", ".py"],
+        ExpectedOutputFiles: ["manifest.json", "training-run.json"],
+        License: "Own network, no outside checkpoint. PyTorch BSD-3-Clause, ONNX Apache-2.0, ONNX Runtime MIT.")
+        { Options = ["--repeat", "4", .. options] };
 
     private readonly ImmutableDictionary<string, ColabRecipeDefinition> _recipes;
 

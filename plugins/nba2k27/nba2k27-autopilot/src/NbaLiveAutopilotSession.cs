@@ -40,6 +40,8 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
     private double _controllerUsed = double.NegativeInfinity;
     private readonly NbaBallHandDetector _ball = new();
     private readonly NbaRimFlight _rimFlight = new();
+    private readonly NbaBallSense _sense = new();
+    internal BallShadow Shadow { get; init; } = new();
     private readonly NbaOpenCourtClock _openCourt = new();
     private readonly Action<NbaAutopilotState> _persist;
     private readonly Queue<(double Seconds, double RawDistFt)> _recentRawDists = new();
@@ -296,6 +298,9 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             _rimHold = new();
         }
         VisionMovementDecision? movement = null;
+        // Only Auto lets the shared detector act. Any frame without a current result uses the color code below.
+        var detected = full && scene.Objects.Drives ? scene.Objects.Detections : null;
+        double aspect = w / (double)h;
         var cue = DefensiveCue.None;
         HandlerRead handler = default;
         bool watchShot = full && defend && !inboundWindow && _state.Rebound && clock is > 0 and <= 24;
@@ -312,12 +317,15 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 // Preserve the ball and the wrist separation at the far basket.
                 var courtView = new VisionSceneInput(scene.Sample with { People = movement.Value.Subjects ?? [] }, new(0, 0, 1, 1), w, h)
                     { Pixels = frame, Width = w, Height = h, Stride = stride };
-                cue = NbaDefensiveActions.Observe(courtView, foot, _ball, out handler);
+                cue = detected is null ? NbaDefensiveActions.Observe(courtView, foot, _ball, out handler)
+                    : NbaDefensiveActions.Observe(scene.Objects, _sense, courtView.Sample.People, foot, aspect, out handler);
+                Shadow.Defense(scene.Objects, courtView.Sample.People, foot, aspect, cue);
             }
             if (watchShot)
             {
-                var flight = _rimFlight.Observe(seconds, frame, w, h, stride, clock == 24);
+                var flight = _rimFlight.Observe(seconds, frame, w, h, stride, clock == 24, detected);
                 if (flight != DefensiveCue.None) cue = flight;
+                Shadow.Rim(scene.Objects, seconds, frame, w, h, stride, clock == 24, flight, _rimFlight.Hoop);
             }
         }
         else if (full)
@@ -366,8 +374,14 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
             ? _identity.Observe(seconds,frame,w,h,stride,marker,myPose,people,boundary) : default;
         if (attacking && myPose is not null)
         {
-            ballHandSignal = _ball.Detect(scene, myPose);
-            if (ballHandSignal == 0) ballHandSignal = NbaCatchGuard.Wrist(frame,w,h,stride,myPose);
+            if (detected is not null)
+                ballHandSignal = NbaDetectedBall.Hand(NbaDetectedBall.Center(detected, _ballRead.Center, aspect), myPose, aspect, oneWrist: true);
+            else
+            {
+                ballHandSignal = _ball.Detect(scene, myPose);
+                if (ballHandSignal == 0) ballHandSignal = NbaCatchGuard.Wrist(frame,w,h,stride,myPose);
+            }
+            Shadow.Hand(scene.Objects, myPose, aspect, Math.Sign(ballHandSignal));
         }
         bool wrist = ballHandSignal != 0;
         var badges = NbaCatchGuard.Classify(stars[..starCount],w,h,marker);
@@ -375,7 +389,9 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
         bool holdNotice = badges is { Own: true, Other: false } &&
             frameClock is { Ours: true, Seconds: > 0 and < 24 } && NbaCatchGuard.HoldNotice(frame,w,h,stride);
         if (!attacking) _basketball.Reset();
-        var read = attacking ? _basketball.Observe(seconds,frame,w,h,stride,subject,people,badges,wrist) : default;
+        var read = attacking ? _basketball.Observe(seconds,frame,w,h,stride,subject,people,badges,wrist,detected) : default;
+        if (attacking) Shadow.Possession(scene.Objects, seconds, frame, w, h, stride, subject, people, badges, myPose, read);
+        else Shadow.EndPossession();
         static bool AtBaseline(VisionPersonPose p) => p.Confidence >= .35 && p.Bounds.Top > .58 &&
             p.Bounds.Left + p.Bounds.Width / 2 is > .26 and < .74 &&
             p.Bounds.Top + p.Bounds.Height > .84 && p.Bounds.Height >= .13;
@@ -639,6 +655,7 @@ internal sealed partial class NbaLiveAutopilotSession : IVisionAutopilotSession,
                 frameClock = _tracker.HasFrameClock(_lastPose),
                 reboundDetected = _tracker.RecentRebound(_lastPose),
                 autopilotVersion = PluginVersion,
+                ballDetector = Shadow.Export(),
                 defender = _planner.Creation.Defender,
                 estimatedPlayerHeightFt = _planner.Creation.PlayerHeightFt,
                 tallerDefender = _planner.Creation.TallerDefender,

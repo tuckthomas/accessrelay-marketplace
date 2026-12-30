@@ -36,7 +36,7 @@ const help: Record<keyof Settings, string> = {
   allowCounters: 'Allow another move after a defender closes the opening created by the previous one.',
   allowStepbacks: 'Include stepbacks when the predicted landing stays in the selected shooting zone.',
   allowHesitations: 'Include hesitation moves when choosing how to attack a defender.',
-  quickStop: 'Use the Quick Stop add-on to slow down before shooting when momentum would carry you out of an opening.',
+  quickStop: 'Use Quick Stop from Dribble Moves to slow down before shooting when momentum would carry you out of an opening.',
   shootWhenOpen: 'Take a balanced opening outside the preferred range while respecting both maximum distances.',
   avoidContestedShots: 'Seek more separation before shooting. The final seconds of the shot clock allow an urgent attempt.',
   varyShotLocations: 'Vary the choice between similarly open spots across possessions.',

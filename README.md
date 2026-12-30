@@ -37,10 +37,9 @@ Each listing in [catalog.json](catalog.json) and [themes.json](themes.json) poin
 | Package | Game / Area | Latest | Purpose |
 | --- | --- | --- | --- |
 | [Auto-Green](plugins/nba2k27-auto-green/README.md) (`nba2k27-auto-green`) | NBA 2K27 | `2.2.13` | Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline training |
-| [Autopilot](plugins/nba2k27-autopilot/docs/autopilot.md) (`nba2k27-autopilot`) | NBA 2K27 | `0.3.16` | Offline Street Kings mid-range and three-point shot creation (requires Auto-Green, Lockdown Defender, Quick Stop and Dribble Moves) |
-| [Lockdown Defender](plugins/nba2k27-lockdown-defender/docs/lockdown-defender.md) (`nba2k27-lockdown-defender`) | NBA 2K27 | `0.3.7` | Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking to Autopilot |
-| [Dribble Moves](plugins/nba2k27-dribble-moves/README.md) (`nba2k27-dribble-moves`) | NBA 2K27 | `2.0.3` | Assign dribble moves to buttons, build combos and adjust timing independently of Auto-Green |
-| Quick Stop (`nba2k27-quick-stop`) | NBA 2K27 | `1.0.2` | Automatic ball-hand tracking, fixed right or left hand, or L2 / LT braking in Script Builder or Controls |
+| [Autopilot](plugins/nba2k27-autopilot/docs/autopilot.md) (`nba2k27-autopilot`) | NBA 2K27 | `0.3.29` | Offline Street Kings and Open Run shot creation (requires Auto-Green, Lockdown Defender and Dribble Moves) |
+| [Lockdown Defender](plugins/nba2k27-lockdown-defender/docs/lockdown-defender.md) (`nba2k27-lockdown-defender`) | NBA 2K27 | `0.3.11` | Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking to Autopilot |
+| [Dribble Moves](plugins/nba2k27-dribble-moves/README.md) (`nba2k27-dribble-moves`) | NBA 2K27 | `2.1.0` | Assign dribble moves and quick stops to buttons, build combos and adjust timing independently of Auto-Green |
 | Legwork (`gta-vi-legwork`) | Grand Theft Auto VI | `0.1.1` | Hold LT to aim at visible legs, fire the selected number of rounds and move to the next person |
 | Deadeye (`gta-vi-deadeye`) | Grand Theft Auto VI | `0.1.1` | Hold LT to track a visible head and flick the right stick left or right to change targets |
 | Development Workshop (`development-workshop`) | Studio | `1.0.2` | Sidebar AI workshop for vision training, plugin building, code editing and local verification |
@@ -57,7 +56,7 @@ If Studio reports an unsupported runtime contract, [update Studio](https://githu
 
 ## NBA 2K27
 
-Each NBA 2K27 add-on can be installed on its own, except **Autopilot**, which automatically installs the four add-ons it coordinates.
+Each NBA 2K27 add-on can be installed on its own, except **Autopilot**, which automatically installs the three add-ons it coordinates.
 
 A shot profile keeps player height, three-point rating, jump shot, release blend, speed and camera together. Choose the profile that matches the current camera before using assistance; changing cameras invalidates the previous model and calibration match.
 
@@ -65,8 +64,7 @@ A shot profile keeps player height, three-point rating, jump shot, release blend
 | --- | --- |
 | [Auto-Green](plugins/nba2k27-auto-green/README.md) | Track Curve or Arrow 2 shot meters, match in-game meter settings, read timing feedback, keep profile history and view session analytics. |
 | [Lockdown Defender](plugins/nba2k27-lockdown-defender/docs/lockdown-defender.md) | Guard a nearby matchup while holding a control, review defensive movement from recordings, or supply defense to Autopilot. |
-| [Dribble Moves](plugins/nba2k27-dribble-moves/README.md) | Assign dribble moves to controller buttons, build combos and adjust timing independently of Auto-Green. |
-| Quick Stop | Choose automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking in **Script Builder** or **Controls**. |
+| [Dribble Moves](plugins/nba2k27-dribble-moves/README.md) | Assign dribble moves to controller buttons, build combos and adjust timing independently of Auto-Green. Quick stops are here too: automatic ball-hand tracking, a fixed right or left hand, or L2 / LT braking. |
 | [Autopilot](plugins/nba2k27-autopilot/docs/autopilot.md) | Create mid-range or three-point shots in offline Street Kings and Open Run using no jersey colors and no defensive matchup arrow. Stops immediately on any physical input or if an online venue is detected. |
 | [Model Training](plugins/nba2k27-auto-green/docs/vision-model-workflow.md) | Record clips, review evidence and train a model for a specific profile and camera. |
 | [Record diagnostics](plugins/nba2k27-auto-green/docs/vision-diagnostic-recordings.md) | Save an MP4 and matching JSON report for each shot input, capturing up to 300 ms before the press even when the detector misses the meter. |
@@ -186,8 +184,7 @@ plugins/
   nba2k27-auto-green/                  Shot meter assistance, calibration, and training
   nba2k27-autopilot/                   Offline Street Kings goal-based shot creation
   nba2k27-lockdown-defender/           Defensive tracking, movement, and replay review
-  nba2k27-dribble-moves/               Dribble moves and combo builder
-  nba2k27-quick-stop/                  Quick-stop braking and ball-hand tracking
+  nba2k27-dribble-moves/               Dribble moves, quick stops, combo builder and ball detector training
   gta-vi-legwork/                      Leg targeting and burst firing
   gta-vi-deadeye/                      Head tracking and target switching
   development-workshop/                Sidebar AI workshop for plugins and training

@@ -17,6 +17,10 @@ internal sealed class NbaRimFlight
     private byte[] _mask = [];
     private readonly Queue<int> _queue = new();
     private readonly record struct Disc(double X, double Y, byte Color);
+    private const byte Detected = 3;
+    private long _frame = -1;
+    private DefensiveCue _last;
+    internal NbaHoop? Hoop => _rim;
 
     internal void Reset()
     {
@@ -24,13 +28,40 @@ internal sealed class NbaRimFlight
         _previous.Clear();
         _seen = _contact = _arcAt = _painted[1] = _painted[2] = double.NegativeInfinity;
         _current.Clear();
+        _frame = -1;
+        _last = DefensiveCue.None;
     }
 
-    internal DefensiveCue Observe(double now, ReadOnlySpan<byte> pixels, int w, int h, int stride, bool resetClock)
+    /// <summary>Pass a detector result to use its ball in place of the color search. The hoop finder stays
+    /// first, because the scale comes from the height of its ring. A detected rim only fills a gap.</summary>
+    internal DefensiveCue Observe(double now, ReadOnlySpan<byte> pixels, int w, int h, int stride, bool resetClock,
+        VisionObjectDetections? detected = null)
     {
+        // A repeated box did not move, so the answer is the same.
+        if (detected is not null && detected.FrameSequence == _frame) return _last;
+        if (detected is not null) now = NbaDetectedBall.Seconds(detected);
+        // An old hoop must not guide the search after a gap.
+        if (now - _seen is <= 0 or > .35) Reset();
+        return Follow(now, pixels, w, h, stride, resetClock, detected,
+            _basket.Find(now, pixels, w, h, stride, _rim) ?? (detected is null ? null : NbaBallSense.Rim(detected)));
+    }
+
+    /// <summary>The same decision from a hoop that is already known.</summary>
+    internal DefensiveCue Follow(double now, ReadOnlySpan<byte> pixels, int w, int h, int stride, bool resetClock,
+        VisionObjectDetections? detected, NbaHoop? rim)
+    {
+        if (detected is not null) now = NbaDetectedBall.Seconds(detected);
         double dt = now - _seen;
         if (dt is <= 0 or > .35) Reset();
-        var rim = _basket.Find(now, pixels, w, h, stride, _rim);
+        var cue = Read(now, dt, pixels, w, h, stride, resetClock, detected, rim);
+        // A reset inside the read also forgets the frame.
+        _frame = detected?.FrameSequence ?? -1;
+        return _last = cue;
+    }
+
+    private DefensiveCue Read(double now, double dt, ReadOnlySpan<byte> pixels, int w, int h, int stride, bool resetClock,
+        VisionObjectDetections? detected, NbaHoop? rim)
+    {
         if (rim is not { Y: >= .15 and <= .33 } hoop ||
             (_rim is { } last && (Math.Abs(last.X - hoop.X) > .07 || Math.Abs(last.Y - hoop.Y) > .05)))
         {
@@ -48,7 +79,13 @@ internal sealed class NbaRimFlight
             _arcAt = double.NegativeInfinity;
             return now - _contact is >= 0 and <= .42 ? DefensiveCue.Carom : DefensiveCue.None;
         }
-        Find(pixels, w, h, stride, hoop);
+        if (detected is null) Find(pixels, w, h, stride, hoop);
+        else if (NbaDetectedBall.Center(detected, null, 1) is { } at)
+        {
+            double span = .155 * hoop.Y * h;
+            var ball = new Disc((at.X - hoop.X) * w / span, (at.Y - hoop.Y) * h / span, Detected);
+            if (Math.Abs(ball.X) <= 8 && ball.Y is >= -6 and <= 1.6) _current.Add(ball);
+        }
         // Two patches of a mural look like one ball that moved. There is only one
         // ball, so a color with many ball-sized spots cannot show it.
         for (byte color = 1; color <= 2; color++)

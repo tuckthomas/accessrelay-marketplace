@@ -44,6 +44,11 @@ internal static class AutopilotChecks
             PossessionReplay.Run(input, output);
             return;
         }
+        if (args is ["--detected-ball"])
+        {
+            DetectedBallChecks.Run(Lockdown);
+            return;
+        }
         ActionChecks.Run(Lockdown);
         ObservationChecks.Run();
         ShotCreationChecks.Run();
@@ -55,6 +60,7 @@ internal static class AutopilotChecks
         GameplaySwitches();
         DefensiveCues();
         RimFlightChecks.Run();
+        DetectedBallChecks.Run(Lockdown);
         PassingLanes();
         Inbound();
         MarkerTracking();

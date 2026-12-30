@@ -21,6 +21,7 @@ internal static class DefenseChecks
         ArrowCoverage();
         SitPaint();
         Live();
+        DetectedHandler();
         Choices();
         var sag = new CoordinatedDefense(false);
         Check(sag.Move(2.2, new(8, 20), null).X < 0, "Paint coverage.");
@@ -506,6 +507,51 @@ internal static class DefenseChecks
         Check(Step(7, true).Tracked, "Did not recover the visible matchup.");
         Check(!Step(8, false).Tracked && !Step(9, true).Tracked, "Lost players moved the stick again without a new hold.");
         Console.WriteLine("SUCCESS live HUD, pose consumption, stick direction and lock loss.");
+    }
+
+    // An orange patch lies beside the wrist of the left player. The detector sees the ball at the right player.
+    private static void DetectedHandler()
+    {
+        var pixels = Blank();
+        Fill(pixels, 1200, 280, 44, 10, (210, 60, 50));
+        Fill(pixels, 1204, 290, 36, 36, (210, 210, 210));
+        var me = Pose(new(0, 12));
+        VisionPersonPose left = Pose(new(-12, 18)), right = Pose(new(12, 18));
+        int x = (int)((me.Bounds.Left + me.Bounds.Width / 2) * W), y = (int)((me.Bounds.Top + me.Bounds.Height * 1.21) * H);
+        Fill(pixels, x - 75, y, 120, 6, (220, 190, 40));
+        Fill(pixels, x + 45, y, 30, 6, (60, 170, 180));
+        var wrist = left.Keypoints[9];
+        Fill(pixels, (int)(wrist.X * W) - 9, (int)(wrist.Y * H) - 9, 18, 18, (200, 102, 32));
+        VisionPersonPose[] people = [me, left, right];
+        var hand = right.Keypoints[10];
+        (VisionMovementDecision[] Moves, VisionObjectComparison? Counts) Play(VisionObjectState state, VisionObjectMode mode, bool ball)
+        {
+            var comparison = new BallComparison();
+            var defense = new CoordinatedDefense(true, comparison: comparison);
+            var moves = Enumerable.Range(0, 6).Select(i =>
+            {
+                long tick = (long)((5 + i * .08) * Stopwatch.Frequency);
+                var objects = state == VisionObjectState.Current ? new VisionObjectDetections("test@1", tick, 1, i + 1,
+                    ball ? [new(0, "ball", .9, new(hand.X - .004, hand.Y - .007, .008, .014))] : []) : null;
+                return defense.Analyze(new(new(0, 0, tick, people, 0, "test"), new(0, 0, 1, 1), W, H)
+                    { Pixels = pixels, Width = W, Height = H, Stride = W * 4, Objects = new(state, mode, objects) }, pixels, W * 4);
+            }).ToArray();
+            return (moves, comparison.Result);
+        }
+        var color = Play(VisionObjectState.Off, VisionObjectMode.Heuristics, false);
+        // Every move carries its own list of people, so compare the printed values.
+        bool Same(VisionMovementDecision[] moves) => moves.Select(m => m.ToString()).SequenceEqual(color.Moves.Select(m => m.ToString()));
+        Check(color.Moves[^1] is { Tracked: true, X: < 0 } && color.Counts is null, $"The color search did not follow its patch: {color.Moves[^1]}");
+        Check(Play(VisionObjectState.Current, VisionObjectMode.Auto, true).Moves[^1] is { Tracked: true, X: > 0 }, "Auto did not follow the detected ball handler.");
+        Check(Play(VisionObjectState.Current, VisionObjectMode.Auto, false).Moves[^1].Status.Contains("Protecting the paint"),
+            "A result without a ball fell back to the orange patch.");
+        foreach (var state in new[] { VisionObjectState.Missing, VisionObjectState.Loading, VisionObjectState.Late, VisionObjectState.Failed })
+            Check(Same(Play(state, VisionObjectMode.Auto, false).Moves), $"The fallback changed while the detector was {state}.");
+        var shadow = Play(VisionObjectState.Current, VisionObjectMode.Compare, true);
+        Check(Same(shadow.Moves), "Shadow compare moved the defender.");
+        // The first look only proposes a handler. The five others name the other player.
+        Check(shadow.Counts is { Compared: 6, Agreed: 0, FallbackOnly: 1, DetectorOnly: 0 }, $"Wrong shadow counts: {shadow.Counts}");
+        Console.WriteLine("SUCCESS detected ball handler, fallback states and shadow comparison.");
     }
 
     private static bool Guards(NbaDefenseView view, CourtPoint who) => view is { State: "guarding", Matchup: { } m } && (m.At - who).Length < 1.5;

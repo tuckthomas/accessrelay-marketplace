@@ -1,3 +1,4 @@
+extern alias dribble;
 extern alias defender;
 using LockdownFactory = defender::AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory;
 using System.Diagnostics;
@@ -36,9 +37,18 @@ internal static class Program
                 args[6], args[0] == "--replay-threes");
             return 0;
         }
+        if (args.Length is 9 or 10 && args[0] == "--ball-log")
+        {
+            LoadOnnxRuntime(args[1]);
+            BallLog.Run(args[2], args[3], double.Parse(args[4], CultureInfo.InvariantCulture), double.Parse(args[5], CultureInfo.InvariantCulture),
+                args[6], int.Parse(args[7], CultureInfo.InvariantCulture), int.Parse(args[8], CultureInfo.InvariantCulture),
+                args.Length == 10 ? args[9] : null);
+            return 0;
+        }
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  --calibrate-shots <runtimeRoot> <modelsDir> <outputJson> <diagDir1> [diagDir2 ...]");
         Console.Error.WriteLine("  --replay-game | --replay-threes <runtimeRoot> <modelsDir> <gameMp4> <fromSec> <lengthSec> <outputJson>");
+        Console.Error.WriteLine("  --ball-log <runtimeRoot> <modelsDir> <gameMp4> <fromSec> <lengthSec> <output.jsonl> <width> <height> [detector-manifest.json]");
         return 1;
     }
 
@@ -280,11 +290,10 @@ internal static class Program
     private static AutopilotActions Prepare(NbaLiveAutopilotSession session)
     {
         var context = new GamePluginContext(".", null);
-        var moves = new AccessRelay.Dribble.DribbleFactory().Create(context);
-        var stop = new AccessRelay.QuickStop.QuickStopFactory().Create(context);
+        var moves = new dribble::AccessRelay.Dribble.DribbleFactory().Create(context);
         var cross = moves.ControllerActions.Single(a => a.Id == "crossover").Script!;
         var profile = new StudioProfile().WithLuaScript(cross with { Tuning = cross.Tuning.SetItem("flick-ms", 96) });
-        return AutopilotActions.Prepare(session, profile, [moves, stop])!;
+        return AutopilotActions.Prepare(session, profile, [moves])!;
     }
 
     private static void VerifyInstalledActions()

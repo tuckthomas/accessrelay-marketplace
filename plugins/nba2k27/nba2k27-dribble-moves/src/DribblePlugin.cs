@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.Packs.Nba2K27;
 using System.Text.Json;
 
 namespace AccessRelay.Dribble;
@@ -11,16 +12,22 @@ public sealed class DribbleFactory : IGamePluginFactory
     public IVisionGamePlugin Create(GamePluginContext context) => new DribbleWorkspace();
 }
 
-internal sealed class DribbleWorkspace : IVisionGamePlugin
+internal sealed class DribbleWorkspace : IVisionGamePlugin, IControllerPoseProvider, IVisionObjectConsumer
 {
     public string Id => "nba2k27-dribble-moves";
     public string Name => "Dribble Moves";
-    public IReadOnlyList<PluginControllerAction> ControllerActions { get; } = LoadActions();
+    public IReadOnlyList<PluginControllerAction> ControllerActions { get; } = [.. Load("Dribble"), .. Load("QuickStop", "Quick Stop · ", "nba2k27-quick-stop")];
 
-    private static IReadOnlyList<PluginControllerAction> LoadActions()
+    private readonly BallComparison _comparison = new();
+    public IReadOnlyList<string> ObjectClasses => NbaDetectedBall.Classes;
+    public VisionObjectComparison? Comparison => _comparison.Result;
+    public IControllerPoseSignal? CreateSignal(string actionId) => actionId == "auto-quick-stop" ? new BallHandSignal(_comparison) : null;
+
+    // Quick Stop was an add-on of its own. Macros saved then still name it, so its actions say where they came from.
+    private static IEnumerable<PluginControllerAction> Load(string library, string prefix = "", string? formerPluginId = null)
     {
-        static Stream Open(string file) => typeof(DribbleWorkspace).Assembly.GetManifestResourceStream("Dribble." + file)
-            ?? throw new InvalidDataException($"Missing Dribble Moves resource {file}.");
+        Stream Open(string file) => typeof(DribbleWorkspace).Assembly.GetManifestResourceStream(library + "." + file)
+            ?? throw new InvalidDataException($"Missing Dribble Moves resource {library}.{file}.");
         using var manifest = Open("moves.json");
         using var doc = JsonDocument.Parse(manifest);
         var defaults = doc.RootElement.GetProperty("settings").EnumerateArray().ToImmutableDictionary(
@@ -32,9 +39,10 @@ internal sealed class DribbleWorkspace : IVisionGamePlugin
             if (file == "combo") continue; // Custom sequences belong to the profile.
             var label = move.GetProperty("label").GetString()!;
             using var reader = new StreamReader(Open(file + ".lua"));
-            var script = new LuaControllerScript(move.GetProperty("id").GetGuid(), label, reader.ReadToEnd())
+            var script = new LuaControllerScript(move.GetProperty("id").GetGuid(), prefix + label, reader.ReadToEnd().Replace("\r\n", "\n"))
                 { Tuning = defaults };
-            actions.Add(new(file, label, PluginControllerActionKind.LuaScript, script, move.GetProperty("hint").GetString()));
+            actions.Add(new(file, label, PluginControllerActionKind.LuaScript, script, move.GetProperty("hint").GetString())
+                { FormerPluginId = formerPluginId });
         }
         return actions;
     }

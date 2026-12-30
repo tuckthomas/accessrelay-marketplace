@@ -7,7 +7,7 @@ the camera and matchup before relying on it.
 ## Live defense
 
 1. Start Auto-Green for combined use, or start capture from Lockdown Defender.
-   Connect controller output. Live analysis needs Studio contract 32. Installing Lockdown
+   Connect controller output. Live analysis needs Studio contract 36. Installing Lockdown
    also installs the shared pose model if it is missing.
 2. Choose an unassigned hold control, distance in feet, aggression, prediction time
    and movement smoothing. Settings persist locally. Enabling never persists.
@@ -32,6 +32,26 @@ when a matchup is hidden.
 The host rejects movement older than 200 ms and ignores late results after release.
 The add-on does not include its own pose model. Offline reports can still be reviewed
 without a model. Select a report under Defensive replay.
+
+## Detected ball
+
+Lockdown Defender can use Studio's shared object detector to find who has the ball. It only supplies the handler.
+Steal and jump presses stay in Autopilot, so each button has one owner. With **Heuristics only**, no detector, or a late
+result, everything works as before.
+
+`shared/nba2k27/tracking/NbaBallSense.cs` turns ball boxes and poses into one conclusion:
+
+| Value | Meaning |
+| --- | --- |
+| `Frame`, `CaptureTicks` | The picture the conclusion comes from. |
+| `Observed` / `Predicted` | Seen in that picture, or only continued from the last two. A prediction never counts as contact. |
+| `Handler` | The player with the ball. A new handler needs two pictures in which the ball stays beside that player. |
+| `HandlerChanged` | The first picture with a new handler. |
+| `Motion` | Handled, pass, shot, loose, or unknown. Unknown means that no conclusion is possible. |
+| `Contested` | Two players are equally close, so nobody is the handler. |
+
+The handler stays known behind a hidden ball for up to 0.4 seconds, and only while the same player stays where the ball
+would be.
 
 ## How it works
 

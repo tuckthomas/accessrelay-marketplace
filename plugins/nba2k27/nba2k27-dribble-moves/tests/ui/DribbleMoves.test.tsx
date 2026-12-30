@@ -50,9 +50,11 @@ function open({ scripts = [own], bindings = [], fail, live = {}, status = {}, se
   return { command, profile: () => profile, changes: () => command.mock.calls.filter(call => call[0] !== 'luaGet') };
 }
 
+// The Quick Stops section stays on the page behind its tab.
+const panel = () => within(screen.getByRole('tabpanel', { name: 'Dribble Moves' }));
 const save = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save moves' }));
-  await waitFor(() => expect(screen.getByText('All changes saved')).toBeTruthy());
+  await waitFor(() => expect(panel().getByText('All changes saved')).toBeTruthy());
 };
 const loaded = () => waitFor(() => expect(screen.getByLabelText('Flick length (ms)')).toHaveProperty('disabled', false));
 const assignmentSelect = (control: string) => screen.getByRole('combobox', { name: `${names[control]} assignment` });
@@ -87,7 +89,7 @@ it('does not take a button from another script', () => {
   open({ bindings: [binding('a', 'own')] });
   expect(assignmentSelect('a')).toHaveProperty('disabled', true);
   expect(screen.getByText('Free this button in Controller first.')).toBeTruthy();
-  expect(screen.getByText('All changes saved')).toBeTruthy();
+  expect(panel().getByText('All changes saved')).toBeTruthy();
 });
 
 it('loads saved tuning and moves an assignment to another paddle', async () => {
@@ -212,7 +214,7 @@ it('keeps the choices when Studio cannot save, and discards them on request', as
   selectValue(assignmentSelect('largeLeft'), move('crossover').id);
   fireEvent.click(screen.getByRole('button', { name: 'Save moves' }));
   await screen.findByText('Studio could not save that.');
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(panel().getByText('Unsaved changes')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Discard edits' }));
   expect(assignmentSelect('largeLeft').textContent).toContain('Normal input');
 });

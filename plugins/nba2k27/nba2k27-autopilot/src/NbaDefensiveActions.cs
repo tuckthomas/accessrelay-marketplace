@@ -4,7 +4,11 @@ namespace AccessRelayStudio.Packs.Nba2K27;
 
 internal enum DefensiveCue { None, Held, CloseDribble, RaisedBall, Flight, AtRim, Carom }
 
-internal readonly record struct HandlerRead(bool Close, int Side, double WristHeight);
+internal readonly record struct HandlerRead(bool Close, int Side, double WristHeight)
+{
+    /// <summary>The same detected box as the read before. It can keep a cue but never confirm one.</summary>
+    internal bool Repeated { get; init; }
+}
 
 /// <summary>Layer short, possession-scoped actions over Lockdown Defender steering.</summary>
 internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool smartLt = true, bool handsUp = true,
@@ -28,11 +32,7 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         var cue = DefensiveCue.None;
         foreach (var p in scene.Sample.People)
         {
-            if (p.Confidence < .45 || p.Bounds.Height < .06) continue;
-            double dx = p.Bounds.Left + p.Bounds.Width / 2 - marker.X;
-            double dy = p.Bounds.Top + p.Bounds.Height - marker.Y + .025;
-            // Ignore the controlled pose and ambiguous overlaps. Scale reach with camera zoom.
-            if (Math.Abs(dx) + Math.Abs(dy) < .035) continue;
+            if (!Opponent(p, marker)) continue;
             int side = ball.Detect(scene, p);
             if (side == 0 && scene.Width > 0 && scene.Height > 0 &&
                 scene.Region is { Width: 1, Height: 1 } && scene.Stride >= scene.Width * 4 &&
@@ -41,16 +41,39 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
             if (side == 0) continue;
             if (cue != DefensiveCue.None) { handler = default; return DefensiveCue.Held; }
             var wrist = p.Keypoints[side < 0 ? 9 : 10];
-            double height = p.Bounds.Height;
-            double lateral = Math.Abs(dx) * scene.SourceWidth / scene.SourceHeight;
-            double wristHeight = (wrist.Y - p.Bounds.Top) / height;
-            bool close = lateral <= height * .65 && Math.Abs(dy) <= height * .23;
-            handler = new(close, Math.Sign(wrist.X - p.Bounds.Left - p.Bounds.Width / 2), wristHeight);
-            cue = wristHeight <= .2 ? DefensiveCue.RaisedBall
-                : wristHeight >= .42 && close
-                    ? DefensiveCue.CloseDribble : DefensiveCue.Held;
+            cue = Classify(p, new(wrist.X, wrist.Y), marker, scene.SourceWidth / (double)scene.SourceHeight, out handler);
         }
         return cue;
+    }
+
+    /// <summary>The same cues from a detected ball. A ball on its way between the hand and the floor
+    /// belongs to the handler too, so its own height decides instead of the wrist.</summary>
+    internal static DefensiveCue Observe(VisionObjectRead read, NbaBallSense sense, VisionPersonPose[] people, VisionPoint marker,
+        double aspect, out HandlerRead handler)
+    {
+        // Leave our own player out. Tight defense would otherwise always look contested.
+        var ball = sense.Observe(read, people.Where(p => Opponent(p, marker)).ToArray(), aspect);
+        handler = new() { Repeated = ball.Repeated };
+        if (ball.Contested) return DefensiveCue.Held;
+        // A handler behind a hidden ball is only a prediction.
+        if (ball is not { Observed: { } center, Handler: { } p }) return DefensiveCue.None;
+        var cue = Classify(p, center, marker, aspect, out handler);
+        handler = handler with { Repeated = ball.Repeated };
+        return cue;
+    }
+
+    // Ignore the controlled pose and ambiguous overlaps.
+    private static bool Opponent(VisionPersonPose p, VisionPoint marker) => p.Confidence >= .45 && p.Bounds.Height >= .06 &&
+        Math.Abs(p.Bounds.Left + p.Bounds.Width / 2 - marker.X) + Math.Abs(p.Bounds.Top + p.Bounds.Height - marker.Y + .025) >= .035;
+
+    // Scale reach with camera zoom.
+    private static DefensiveCue Classify(VisionPersonPose p, VisionPoint ball, VisionPoint marker, double aspect, out HandlerRead handler)
+    {
+        double height = p.Bounds.Height, dx = p.Bounds.Left + p.Bounds.Width / 2 - marker.X, dy = p.Bounds.Top + height - marker.Y + .025;
+        double ballHeight = (ball.Y - p.Bounds.Top) / height;
+        bool close = Math.Abs(dx) * aspect <= height * .65 && Math.Abs(dy) <= height * .23;
+        handler = new(close, Math.Sign(ball.X - p.Bounds.Left - p.Bounds.Width / 2), ballHeight);
+        return ballHeight <= .2 ? DefensiveCue.RaisedBall : ballHeight >= .42 && close ? DefensiveCue.CloseDribble : DefensiveCue.Held;
     }
 
     internal void Reset()
@@ -91,12 +114,16 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         bool engaged = handler.Close && cue != DefensiveCue.None && set;
         bool consecutive = engaged && seconds - _lastClose is > 0 and <= .22;
         bool clamped = smartLt && _stance.Update(seconds, gap, speed, guard.Sprint);
+        bool fresh = !handler.Repeated;
         if (!consecutive || handler.WristHeight > .38) _contestUntil = 0;
-        else if (cue == DefensiveCue.RaisedBall && _wristHeight - handler.WristHeight >= .055)
+        else if (fresh && cue == DefensiveCue.RaisedBall && _wristHeight - handler.WristHeight >= .055)
             _contestUntil = seconds + .24;
         bool contest = engaged && seconds < _contestUntil;
-        _lastClose = engaged ? seconds : double.NegativeInfinity;
-        _wristHeight = handler.WristHeight;
+        if (fresh || !engaged)
+        {
+            _lastClose = engaged ? seconds : double.NegativeInfinity;
+            _wristHeight = handler.WristHeight;
+        }
         defense = defense with
         {
             Clamp = clamped,
@@ -125,8 +152,11 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         {
             _flightAt = double.NegativeInfinity;
             _releasedAt = double.NegativeInfinity;
-            _confirmedRaise = cue == DefensiveCue.RaisedBall && seconds - _raisedAt is > 0 and <= .3;
-            _raisedAt = cue == DefensiveCue.RaisedBall ? seconds : double.NegativeInfinity;
+            if (fresh || cue != DefensiveCue.RaisedBall)
+            {
+                _confirmedRaise = cue == DefensiveCue.RaisedBall && seconds - _raisedAt is > 0 and <= .3;
+                _raisedAt = cue == DefensiveCue.RaisedBall ? seconds : double.NegativeInfinity;
+            }
             if (seconds - _flightAt > .65) _jumped = false;
         }
         else if (rebound && _confirmedRaise && seconds - _raisedAt is >= .09 and <= .35)
@@ -142,8 +172,8 @@ internal sealed class NbaDefensiveActions(bool rebound, bool attemptSteals, bool
         }
 
         bool close = cue == DefensiveCue.CloseDribble;
-        bool confirmed = close && seconds - _dribbleAt is > 0 and <= .2;
-        _dribbleAt = close ? seconds : double.NegativeInfinity;
+        bool confirmed = close && fresh && seconds - _dribbleAt is > 0 and <= .2;
+        if (fresh || !close) _dribbleAt = close ? seconds : double.NegativeInfinity;
         if (attemptSteals && confirmed && seconds - _lastReach >= 2.5)
         {
             _lastReach = seconds;

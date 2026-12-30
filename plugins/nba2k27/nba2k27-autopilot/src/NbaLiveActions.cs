@@ -5,7 +5,7 @@ namespace AccessRelay.Nba2k27Autopilot;
 
 internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
 {
-    private const string Dribbles = "nba2k27-dribble-moves", Stop = "nba2k27-quick-stop";
+    private const string Moves = "nba2k27-dribble-moves";
     private static readonly string[] Singles =
         ["crossover", "behind-back", "between-legs", "hesitation", "in-and-out", "escape", "stepback", "size-up"];
     private NbaMoveFeedback _feedback;
@@ -48,12 +48,12 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
                 if (_state.Creation.UseDribbleMoves)
                 {
                     foreach (var file in Singles)
-                        yield return new(Key(file, hand), Dribbles, file,
+                        yield return new(Key(file, hand), Moves, file,
                             new Dictionary<string, double> { ["ball-hand"] = hand, ["use-left-stick"] = 1 },
                             file == "size-up" ? "flick-ms" : null);
                 }
                 if (_state.Creation.QuickStop)
-                    yield return new(Key("auto-quick-stop", hand), Stop, "auto-quick-stop",
+                    yield return new(Key("auto-quick-stop", hand), Moves, "auto-quick-stop",
                         new Dictionary<string, double> { ["ball-hand"] = hand });
             }
         }
@@ -69,7 +69,7 @@ internal sealed partial class NbaLiveAutopilotSession : IAutopilotActionSession
         if (_state.Creation.UseDribbleMoves && !_feedback.DribblesAvailable)
             _actionNotice = "Install or update Dribble Moves to enable individual moves. Movement and pull-ups remain available.";
         else if (_state.Creation.QuickStop && !_feedback.QuickStopAvailable)
-            _actionNotice = "Quick Stop is unavailable. Autopilot will ease off the stick to settle.";
+            _actionNotice = "Update Dribble Moves to enable Quick Stop. Autopilot will ease off the stick to settle.";
     }
 
     public void ActionFinished(AutopilotActionResult result)

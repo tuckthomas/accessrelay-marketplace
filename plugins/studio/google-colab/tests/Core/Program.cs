@@ -120,6 +120,27 @@ try
           transfer.RemovedPaths.Contains(expectedPrefix + "-outputs.zip") &&
           !Directory.Exists(bundle.StagingDirectory), "Round trip & 3 flat-file cleanups.");
 
+    // The ball detector comparisons differ only in fixed trainer settings from the reviewed catalog.
+    string ballScript = Path.Combine(src, "Train-BallDetector.py");
+    File.WriteAllText(ballScript, "print('synthetic')\n");
+    var settings = new List<string>();
+    foreach (string ballId in new[] { "ball-detector-train-v1", "ball-detector-more-balls-v1", "ball-detector-three-pictures-v1", "ball-detector-plain-balls-v1" })
+    {
+        var ball = ColabRecipeCatalog.Default.Find(ballId) ?? throw new InvalidOperationException($"Missing recipe {ballId}.");
+        var ballTransfer = new FakeTransferRuntime { RecipeId = ballId };
+        var ballWorker = new ColabWorker(ballTransfer, ColabRecipeCatalog.Default, consent, clock);
+        var ballBundle = ColabStaging.Stage(ball, new Dictionary<string, string> { ["dataset/labels.json"] = dsFile, ["Train-BallDetector.py"] = ballScript },
+            Path.Combine(temp, "stage"), "u@x.invalid");
+        var ballJob = policyJob with { JobId = Guid.NewGuid(), Workload = ColabWorkload.VisionTraining, RecipeId = ballId, Inputs = [ballBundle.Artifact] };
+        consent.Grant(id, ballJob.JobId, ballBundle.Preview.ManifestSha256, ballId);
+        ballWorker.Register(new(ballJob, ballBundle, ImmutableDictionary<string, string>.Empty.Add("epochs", "60"), Path.Combine(temp, "out"), Path.Combine(temp, "q")));
+        await ballWorker.RunAsync(ballJob, ColabNativeCli.Name(id), (_, _) => { }, default);
+        using var sent = JsonDocument.Parse(ballTransfer.Configuration!);
+        settings.Add(string.Join(' ', sent.RootElement.GetProperty("options").EnumerateArray().Select(o => o.GetString())));
+    }
+    Check(settings.SequenceEqual(["--repeat 4", "--repeat 4 --extra-balls 3", "--repeat 4 --frames 3", "--repeat 4 --no-local"]),
+        "Unexpected ball detector settings: " + string.Join(" | ", settings));
+
     // Tampered hash & OOM no-retry.
     foreach (var (mode, expected) in new[] { ("tamper", ColabFailure.TransferFailed), ("exe", ColabFailure.TransferFailed), ("oom", ColabFailure.AcceleratorUnavailable) })
     {
@@ -281,6 +302,32 @@ try
         }), default));
         Check(visPrevJson.Contains("\"auditPassed\":true") && visPrevJson.Contains("frames.bgra") == false,
             "Vision local audit preview passed without leaking file names.");
+
+        // The ball detector uses the same session layout from its own add-on, inside a game folder.
+        string ballDir = Path.Combine(mp, "plugins", "nba2k27", "nba2k27-dribble-moves", "training");
+        Directory.CreateDirectory(ballDir);
+        File.Copy(Path.Combine(visDir, "Audit-VisionDataset.py"), Path.Combine(ballDir, "Audit-BallDataset.py"));
+        File.WriteAllText(Path.Combine(ballDir, "Train-BallDetector.py"), "print('ok')\n");
+        File.WriteAllText(Path.Combine(ballDir, "ball_data.py"), "");
+        string ballDs = Path.Combine(mp, "ball-ds");
+        foreach (string split in new[] { "train", "validation" })
+        {
+            string folder = Path.Combine(ballDs, split);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "session.json"), """{"schemaVersion":1}""");
+            File.WriteAllText(Path.Combine(folder, "labels.json"), $$"""{"schemaVersion":1,"split":"{{split}}"}""");
+            File.WriteAllBytes(Path.Combine(folder, "frames.npz"), [1, 2, 3, 4]);
+        }
+        var ballRecipe = ColabRecipeCatalog.Default.Find("ball-detector-train-v1")!;
+        var ballMap = plugin.CollectStageMap(ballRecipe, ballDs);
+        Check(ballMap.ContainsKey("Train-BallDetector.py") && ballMap.ContainsKey("ball_data.py") &&
+              ballMap.ContainsKey("dataset/train/frames.npz") && ballMap.ContainsKey("dataset/validation/frames.npz"),
+            "The ball detector recipe stages its scripts, shared modules and picture archives.");
+        var ballPreview = JsonSerializer.Serialize(await plugin.InvokeAsync("previewUpload", JsonSerializer.SerializeToElement(new
+        {
+            recipeId = ballRecipe.RecipeId, datasetPath = ballDs, epochs = 2, maxDurationMinutes = 10, maxComputeUnits = 1.5
+        }), default));
+        Check(ballPreview.Contains("\"auditPassed\":true"), "The ball detector dataset passes its own local audit before an upload.");
 
         // evaluateCandidate rejects path outside candidate folder and parses evaluation report with promotionApproved=false.
         bool blockedOutside = false;
@@ -634,9 +681,14 @@ sealed class FakeTransferRuntime : IColabTransferRuntime
     internal string RecipeId = "policy-imitation-v1";
     internal bool Tamper, Exe, Oom;
     internal int ExecCount;
+    internal string? Configuration;
     internal readonly List<string> RemovedPaths = [];
 
-    public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token) => Task.CompletedTask;
+    public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token)
+    {
+        if (remotePath.EndsWith("-config.json", StringComparison.Ordinal)) Configuration = File.ReadAllText(localPath);
+        return Task.CompletedTask;
+    }
     public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token)
     {
         ExecCount++;

@@ -8,13 +8,11 @@ using AccessRelayStudio.Core;
 /// This checks what Studio sends. It cannot show how the game responds.</summary>
 internal static class DribbleMoveChecks
 {
-    public static async Task Main(string[] args)
+    internal static async Task Run(string[] args)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "catalog.json"))) root = root.Parent;
-        if (root is null) throw new Exception("Cannot locate the Marketplace folder.");
+        var root = Marketplace.Root;
         if (args is ["--packages"]) { await PackageChecks.Run(root.FullName); return; }
-        string folder = Path.Combine(root.FullName, "plugins/nba2k27-dribble-moves/dribble-moves");
+        string folder = Path.Combine(root.FullName, "plugins/nba2k27/nba2k27-dribble-moves/dribble-moves");
         var page = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "moves.json"))).RootElement;
         var sources = page.GetProperty("moves").EnumerateArray().ToDictionary(move => move.GetProperty("file").GetString()!, move =>
             new LuaControllerScript(move.GetProperty("id").GetGuid(), move.GetProperty("label").GetString()!, File.ReadAllText(Path.Combine(folder, move.GetProperty("file").GetString() + ".lua"))));
@@ -25,7 +23,7 @@ internal static class DribbleMoveChecks
             Check(script.Id == new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"nba2k27-dribble-moves:1.0.0:scripts/{file}.lua")).AsSpan(0, 16)), file + " has a different ID.");
 
         var plugin = new AccessRelay.Dribble.DribbleFactory().Create(new GamePluginContext(".", null));
-        Check(plugin.ControllerActions.Count == sources.Count - 1, "Every individual move must be installed.");
+        Check(plugin.ControllerActions.Count(a => a.FormerPluginId is null) == sources.Count - 1, "Every individual move must be installed.");
         foreach (var (name, expected) in sources.Where(kv => kv.Key != "combo"))
         {
             var action = plugin.ControllerActions.Single(a => a.Id == name);

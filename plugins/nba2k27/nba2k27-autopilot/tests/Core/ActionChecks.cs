@@ -49,12 +49,14 @@ internal static class ActionChecks
                 File.ReadAllBytes(progressFile).SequenceEqual(progress), "Overlay switches lost settings or rewrote goal progress.");
             Check(restored.MeasureGuides(new byte[640 * 360 * 4], 640, 360, 2560, 1) == null,
                 "A missing basket produced a manual overlay.");
-            Check(session.RequestedActions.Count(x => x.PluginId == "nba2k27-dribble-moves") == 16,
+            Check(session.RequestedActions.Count(x => x.PluginId == "nba2k27-dribble-moves" && x.ActionId != "auto-quick-stop") == 16,
                 "Expected eight Dribble Moves actions for both hands.");
             var footwork = (NbaLiveAutopilotSession)restarted.CreateAutopilotSession(JsonSerializer.SerializeToElement(
                 new { creation = new { useDribbleMoves = false } }));
-            Check(!footwork.RequestedActions.Any(x => x.PluginId == "nba2k27-dribble-moves")
-                && footwork.RequestedActions.Any(x => x.PluginId == "nba2k27-quick-stop"), "Disabled dribbles were still requested.");
+            // Quick Stop is part of the Dribble Moves add-on, but not one of the dribbles that this setting turns off.
+            Check(footwork.RequestedActions.All(x => x is { PluginId: "nba2k27-dribble-moves", ActionId: "auto-quick-stop" })
+                && footwork.RequestedActions.Select(x => x.Parameters["ball-hand"]).Order().SequenceEqual([-1.0, 1.0]),
+                "With dribbles off, Quick Stop for each hand must be the only request.");
             session.SetAvailableActions(new HashSet<string>());
             Check(session.ExportStatus().GetProperty("actionNotice").GetString()!.Contains("Dribble Moves"), "Missing fallback notice.");
             var path = Path.Combine(dir.FullName, "learning.json");

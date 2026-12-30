@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nba2k27-autopilot",
   "name": "Autopilot",
-  "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+  "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green and Dribble Moves.",
   "author": "AccessRelay",
   "kind": "plugin",
   "license": "0BSD; shared pose model Apache-2.0",
@@ -19,7 +19,6 @@
   "prerequisites": [
     "nba2k27-auto-green",
     "nba2k27-lockdown-defender",
-    "nba2k27-quick-stop",
     "nba2k27-dribble-moves"
   ],
   "trainingAdapter": "none",
@@ -35,7 +34,7 @@
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Check-Plugin.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 34
+    "contractVersion": 36
   },
   "assets": {
     "uiDir": "dist/ui",

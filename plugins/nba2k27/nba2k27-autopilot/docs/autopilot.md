@@ -38,9 +38,9 @@ in dependency order first:
 
 - `nba2k27-auto-green` — supplies `hand.onnx`, `text-det.onnx`, and `text-rec.onnx` models plus shot-meter execution (`VirtualTriggerHeld`).
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
-- `nba2k27-quick-stop` — `BallHandSignal` (~12–15 Hz orange-ball wrist detection) and quick-stop flick scripts.
+- `nba2k27-dribble-moves` — individual dribbles, combos and the Quick Stop scripts with the ball-hand reader.
 
-Autopilot 0.3.18 uses Studio runtime contract 32 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
+Autopilot 0.3.29 uses Studio runtime contract 36 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
 
 Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 
@@ -64,9 +64,27 @@ Autopilot asks Studio for the active Lockdown Defender prerequisite at session s
 | `src/NbaAutopilotProgressStore.cs` | Atomically saves and restores goal progress and settings across games and Studio restarts. |
 | `src/AutopilotGameMode.cs` | Names the game modes and the settings each one keeps for itself. |
 
+## Detected ball
+
+Studio can run one ball and rim detector for all NBA 2K27 add-ons. Set it under **Settings → Pose estimation → Object detection**. It starts in **Heuristics only**, where nothing changes.
+
+| Mode | Autopilot uses |
+| --- | --- |
+| **Heuristics only**, or no detector | The color search for the ball and the drawn hoop |
+| **Shadow compare** | The same. Studio counts how often the detector agrees |
+| **Auto** | The detected ball for possession, passes in flight, steals and rebounds. The color search returns for any picture without a current result |
+
+- The detector must see the ball beside a new player in two pictures before that player has it. A pass that crosses another player's wrists does not count as a catch.
+- A picture where the detector finds no ball means that the ball is hidden, not that the color search should guess.
+- The detected rim is used for rebound timing only when the drawn hoop is lost.
+- Shots keep their own timing. Detection pauses while a shot is armed.
+- The Autopilot mode also covers the Lockdown Defender tracking that runs inside it.
+
+[Train the ball detector](../../nba2k27-dribble-moves/docs/ball-detector.md) describes the dataset, the training and the limits a model must pass.
+
 ## Shot creation
 
-Install **Dribble Moves 2.0.2** to enable individual dribbles. Without that optional add-on, Autopilot explains the missing actions and continues to position for legal pull-ups. Quick Stop and Auto-Green remain independent.
+Install **Dribble Moves 2.1.0** to enable individual dribbles. Without that add-on, Autopilot explains the missing actions and continues to position for legal pull-ups. Quick Stop comes from Dribble Moves 2.1.0 and works for either hand when **Use dribble moves** is off. Auto-Green remains independent.
 
 Studio saves **Shot creation** settings for each game mode with the active controller profile. Goal counters survive switching profiles. Stop Autopilot to change the settings.
 
@@ -193,7 +211,7 @@ Two recorded endings from December 29 define these screens. Both were wins. No s
 
 ## Implementation checklist
 
-- [x] **Standalone `nba2k27-autopilot` add-on** with Marketplace `prerequisites` (`nba2k27-auto-green`, `nba2k27-lockdown-defender`, `nba2k27-quick-stop`).
+- [x] **Standalone `nba2k27-autopilot` add-on** with Marketplace `prerequisites` (`nba2k27-auto-green`, `nba2k27-lockdown-defender`, `nba2k27-dribble-moves`).
 - [x] **Marketplace prerequisites installer** in Studio (`GamePackManifest`, `MarketplaceCatalog.ResolveInstallOrder`, `DesktopMarketplaceService`, `MarketplacePage` confirmation modal) and Marketplace tooling (`pack_builder.py`, `validate.py`).
 - [x] **Sequential multi-goal planner** (`NbaMidRangeGoal` → `NbaThreePointGoal` via `GoalEngine`).
 - [x] **Possession and pass calls** use the player label, wrist detection and the configured interval between requests.

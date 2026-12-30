@@ -1,6 +1,6 @@
 # Dribble moves
 
-The **Dribble moves** page plays common NBA 2K27 dribble moves. One button plays one move, or a combo you build.
+**Dribble Moves** plays common NBA 2K27 dribble moves and quick stops. One button plays one move, or a combo you build.
 
 > **Account risk.** 2K permanently bans accounts for scripts that manipulate input, and names no exception for any mode
 > or for accessibility. These moves are made for offline modes.
@@ -61,19 +61,49 @@ which gives no timings.
 
 All moves in one controller profile share these settings.
 
+## Quick stops
+
+The **Quick Stops** tab holds what used to be a separate add-on. A quick stop ends the player's momentum before a shot.
+
+| Quick stop | What it sends |
+| --- | --- |
+| Auto Quick Stop | Releases sprint and the left stick, then flicks the right stick away from the ball |
+| Auto Quick Stop (Ball Right Hand / Ball Left Hand) | The same, for a fixed ball hand |
+| L2 / LT Quick Stop | Releases sprint and the left stick, then taps the left trigger |
+
+Assign them in **Controller**, or add them to a macro in **Script Builder**. They have their own timing settings.
+
+**If you had the separate Quick Stop add-on:** update Dribble Moves, then remove Quick Stop in Add-ons. Saved macros and
+buttons keep working, because Studio 1.9.0 with runtime contract 36 sends them to the same scripts in Dribble Moves.
+Nothing in the controller profile changes.
+
+### How Auto Quick Stop finds the ball hand
+
+It needs the same hand in two separate pictures, and uses a hand for at most 320 ms. Otherwise it uses the hand set in
+its timing settings.
+
+| Shared object detector in Studio | What decides |
+| --- | --- |
+| Heuristics only, or no detector installed | The orange search around each wrist. This is the default. |
+| Shadow compare | The orange search. The detector runs too, and Settings shows how often both agree. |
+| Auto | The detected ball box. If a result is late, missing or failed, the orange search takes over for that picture. If the detector looked and found no ball, the hand stays unknown. |
+
+The orange search fails with ball skins in other colors and with orange clothes. No ball detector is published yet.
+[Train and test a ball detector](docs/ball-detector.md) explains how to make one from your own recordings.
+
 ## Change a move
 
-Edit the Lua files or `moves.json` in [dribble-moves](dribble-moves). Never change a move's ID: saved profiles use it.
+Edit the Lua files or `moves.json` in [dribble-moves](dribble-moves) or [quick-stop](quick-stop). Never change a move's ID: saved profiles use it.
 Combos are made from `builder/combo.lua`. After a change to that file, the page treats combos saved before it as edited by
 hand, so avoid changing it.
 The page manages the scripts through Studio's ordinary Lua and button commands, so it needs nothing in Studio's own
 interface. Check a change from the repository root:
 
 ```powershell
-pnpm --dir plugins/nba2k27-dribble-moves build
-pnpm --dir plugins/nba2k27-dribble-moves test
-dotnet run --project plugins/nba2k27-dribble-moves/tests/Core -c Release
-python tools/package_dribble.py
+pnpm --dir plugins/nba2k27/nba2k27-dribble-moves build
+pnpm --dir plugins/nba2k27/nba2k27-dribble-moves test
+dotnet run --project plugins/nba2k27/nba2k27-dribble-moves/tests/Core -c Release
+python tools/package_plugin.py nba2k27-dribble-moves --sdk ../AccessRelayStudio-Source
 python tools/validate.py
-dotnet run --project plugins/nba2k27-dribble-moves/tests/Core -c Release -- --packages
+dotnet run --project plugins/nba2k27/nba2k27-dribble-moves/tests/Core -c Release -- --packages
 ```
