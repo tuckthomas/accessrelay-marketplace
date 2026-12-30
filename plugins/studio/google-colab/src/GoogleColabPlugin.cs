@@ -24,7 +24,7 @@ internal sealed record ColabPluginSettings(
     string[]? EnabledWorkloads = null,
     string ChatModel = GoogleColabPlugin.DefaultChatModel);
 
-public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVoiceOffload
+public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVoiceOffload, IAiProviderTrainingOrchestrator
 {
     public const string PluginId = "google-colab";
     internal const string DefaultChatModel = "Qwen/Qwen2.5-3B-Instruct";

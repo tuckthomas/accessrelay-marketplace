@@ -1,0 +1,19 @@
+{
+  "plugin": "plugins/studio/google-colab",
+  "contractVersion": 35,
+  "sources": {
+    "plugins/studio/google-colab/accessrelay.google-colab.csproj": "2234489d815310ee8be2934d8c02395170bce17433524e6f5e53dbda45f4bfd1",
+    "plugins/studio/google-colab/src/ColabContracts.cs": "0360f8b1644487d7b96b0ff55afc72fea086c28386076842063658c411ff9881",
+    "plugins/studio/google-colab/src/ColabLedger.cs": "9f4f81457aaa24cfad64d3e2e5e3a06abf41aaba50b8043a2bdcd29186ed566c",
+    "plugins/studio/google-colab/src/ColabNativeCli.cs": "7189b49c1d01686192de440c9f15d77d0e4bada57aa9006eda939f4eed46416e",
+    "plugins/studio/google-colab/src/ColabPolicy.cs": "f397642b5cece026c7fc3bc8d7b1e18653873170c33bd1362d9ecf195b122801",
+    "plugins/studio/google-colab/src/ColabSession.cs": "5c2e6f07ff1960edd7a56ca90ea82782e5da6f629f3ed04a4ef97a22d9a55c74",
+    "plugins/studio/google-colab/src/ColabSessionManager.cs": "842b17f486df2dd878ba0a940c07d4dcc6b41d68c2bf0ed040155086f1b205f1",
+    "plugins/studio/google-colab/src/ColabTransfer.cs": "2fd2a5f125532c3d52c5826423f0deac820771ce54ceddabb500540ebcfe3f9e",
+    "plugins/studio/google-colab/src/ColabWorker.cs": "a65beba1ada4f7e4693ca1e391a7e269321303f7856eb9a6684a4d0f72ff2484",
+    "plugins/studio/google-colab/src/GoogleColabFactory.cs": "99da2531a2b564cb08128bc8111bd67d68baace67495e1d0f1a8f9ad27d0b110",
+    "plugins/studio/google-colab/src/GoogleColabMcpOrchestrator.cs": "c3c2b0cf2ba16fa60cc8b2032a07f701c3cc9a729165b223c721cbdb87413100",
+    "plugins/studio/google-colab/src/GoogleColabPlugin.cs": "ffc2eb9a568ddbe6ec7f7716920534582af5b2e8c4b71f7c5c53eca7c665a358",
+    "plugins/studio/google-colab/src/GoogleColabVoiceOffload.cs": "7d169fd3162e1e4f583858af70f7947253deb1358f54ab14b7bf2816dbc67674"
+  }
+}

@@ -485,7 +485,128 @@ try
             "Voice offload must never allocate a GPU when stopped.");
     }
 
-    Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, voice offload, zero WSL).");
+    // 6. IAiProviderTrainingOrchestrator (Stage 11: MCP ML orchestration).
+    FakeRuntime? mcpRt = null;
+    string mcpMp = Path.Combine(temp, "mcp-mp");
+    string mcpApDir = Path.Combine(mcpMp, "plugins", "nba2k27-autopilot", "training");
+    Directory.CreateDirectory(mcpApDir);
+    File.WriteAllText(Path.Combine(mcpApDir, "Audit-AutopilotDataset.py"),
+        "import argparse, json, pathlib\n" +
+        "p = argparse.ArgumentParser(); p.add_argument('--dataset-manifest'); p.add_argument('--out')\n" +
+        "a = p.parse_args(); pathlib.Path(a.out).write_text(json.dumps({'passed': True}))\n");
+    File.WriteAllText(Path.Combine(mcpApDir, "Train-AutopilotPolicy.py"), "print('ok')\n");
+    File.WriteAllText(Path.Combine(mcpApDir, "Evaluate-AutopilotPolicy.py"),
+        "import argparse, json, pathlib\n" +
+        "p = argparse.ArgumentParser()\n" +
+        "for k in ('--manifest', '--dataset-manifest', '--split', '--out'): p.add_argument(k)\n" +
+        "a = p.parse_args(); d = pathlib.Path(a.out); d.mkdir(parents=True, exist_ok=True)\n" +
+        "(d / 'evaluation-report.json').write_text(json.dumps({'backend':'numpy','top1Accuracy':0.8,'baseline':{'top1Accuracy':0.5},'deltaVsBaseline':{'top1AccuracyDelta':0.3},'outOfZoneRequests':0,'illegalMaskedRequests':0}))\n");
+    string mcpManifest = Path.Combine(mcpMp, "dataset-manifest.json");
+    File.WriteAllText(mcpManifest, """{"schemaVersion":1}""");
+    string mcpData = Path.Combine(temp, "mcp-data");
+    var mcpCtx = new GamePluginContext(temp, mcpData) { DataDirectory = mcpData };
+    using (var plugin = new GoogleColabPlugin(mcpCtx, clock, ColabRecipeCatalog.Default,
+        (_, acc) => { mcpRt = new FakeRuntime(clock, acc); return (mcpRt, mcpRt); },
+        ensureCli: (_, _) => Task.FromResult(new ColabCliCheckResult(true, "colab.exe", "Version: 0.8.1"))))
+    {
+        IAiProviderTrainingOrchestrator orch = plugin;
+        await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
+        {
+            localOnly = false,
+            subscriberEmailLabel = "private-user@example.invalid",
+            marketplaceRoot = mcpMp,
+            includedAllowanceConfirmed = true,
+            includedUnitsAllowance = 20,
+            sessionUnitCeiling = 3,
+            reserveUnits = 5,
+            maxDurationMinutes = 15,
+            accelerator = "T4",
+            enabledWorkloads = new[] { "PolicyTraining" }
+        }), default);
+
+        // Read-only status refresh allocates zero GPUs and redacts email & local paths.
+        string statusJson = JsonSerializer.Serialize(await orch.GetComputeStatusAsync(refreshBalance: true));
+        Check(mcpRt is { Allocations: 0, RefreshCalls: >= 1 } &&
+              !statusJson.Contains("private-user@example.invalid", StringComparison.OrdinalIgnoreCase) &&
+              !statusJson.Contains("venvDirectory", StringComparison.OrdinalIgnoreCase) &&
+              !statusJson.Contains("marketplaceRoot", StringComparison.OrdinalIgnoreCase) &&
+              !statusJson.Contains("candidateDirectory", StringComparison.OrdinalIgnoreCase),
+            "GetComputeStatusAsync refreshes read-only and redacts PII/paths.");
+
+        var recipes = orch.ListTrainingRecipes();
+        Check(recipes.Count >= 4, "ListTrainingRecipes returns typed recipes.");
+
+        // Enforce user-configured CU & duration ceilings.
+        bool blockedCu = false, blockedDur = false;
+        try
+        {
+            await orch.PreviewTrainingJobAsync(JsonSerializer.SerializeToElement(new
+            {
+                recipeId = "policy-imitation-v1", datasetPath = mcpManifest, maxComputeUnits = 9, maxDurationMinutes = 10
+            }));
+        }
+        catch (InvalidDataException) { blockedCu = true; }
+        try
+        {
+            await orch.PreviewTrainingJobAsync(JsonSerializer.SerializeToElement(new
+            {
+                recipeId = "policy-imitation-v1", datasetPath = mcpManifest, maxComputeUnits = 1, maxDurationMinutes = 45
+            }));
+        }
+        catch (InvalidDataException) { blockedDur = true; }
+        Check(blockedCu && blockedDur, "MCP orchestrator must enforce configured CU and duration ceilings.");
+
+        // Start -> Preview (redacted) -> Submit (requires uploadConsent) -> Observe (redacted) -> Cancel -> Stop.
+        string startedJson = JsonSerializer.Serialize(await orch.StartComputeSessionAsync());
+        Check(mcpRt!.Allocations == 1 && startedJson.Contains("\"state\":\"Running\""), "StartComputeSessionAsync allocates once.");
+        string previewJson = JsonSerializer.Serialize(await orch.PreviewTrainingJobAsync(JsonSerializer.SerializeToElement(new
+        {
+            recipeId = "policy-imitation-v1", datasetPath = mcpManifest, epochs = 2, maxDurationMinutes = 10, maxComputeUnits = 2
+        })));
+        Check(previewJson.Contains("\"auditPassed\":true") &&
+              !previewJson.Contains("private-user@example.invalid", StringComparison.OrdinalIgnoreCase),
+            "PreviewTrainingJobAsync audits locally and redacts email.");
+
+        bool blockedNoConsent = false;
+        try
+        {
+            await orch.SubmitTrainingJobAsync(JsonSerializer.SerializeToElement(new
+            {
+                recipeId = "policy-imitation-v1", datasetPath = mcpManifest, epochs = 2, maxDurationMinutes = 10, maxComputeUnits = 2, uploadConsent = false
+            }));
+        }
+        catch (InvalidDataException) { blockedNoConsent = true; }
+        Check(blockedNoConsent, "SubmitTrainingJobAsync requires uploadConsent=true.");
+
+        using var submitDoc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(await orch.SubmitTrainingJobAsync(JsonSerializer.SerializeToElement(new
+        {
+            recipeId = "policy-imitation-v1", datasetPath = mcpManifest, epochs = 2, maxDurationMinutes = 10, maxComputeUnits = 2, uploadConsent = true
+        }))));
+        string sid = submitDoc.RootElement.GetProperty("sessionId").GetString()!;
+        string jid = submitDoc.RootElement.GetProperty("jobId").GetString()!;
+        string obsJson = JsonSerializer.Serialize(await orch.ObserveTrainingJobAsync(JsonSerializer.SerializeToElement(new { sessionId = sid, jobId = jid })));
+        Check(!obsJson.Contains("publishedDirectory", StringComparison.OrdinalIgnoreCase), "ObserveTrainingJobAsync must redact raw paths.");
+        await orch.CancelTrainingJobAsync(JsonSerializer.SerializeToElement(new { sessionId = sid, jobId = jid }));
+        await orch.StopComputeSessionAsync();
+        Check(mcpRt.Stops == 1 && mcpRt.Sessions.Count == 1 && mcpRt.Sessions[0].Name == "personal",
+            "StopComputeSessionAsync confirms teardown and preserves personal session.");
+
+        // Evaluate candidate by jobId (contained in _outputDir) with redacted reportPath & promotionApproved=false.
+        Guid evalJobId = Guid.NewGuid();
+        string candDir = Path.Combine(mcpData, "candidates", evalJobId.ToString("N"));
+        Directory.CreateDirectory(candDir);
+        File.WriteAllText(Path.Combine(candDir, "manifest.json"), """{"schemaVersion":1}""");
+        string evalJson = JsonSerializer.Serialize(await orch.EvaluateTrainingCandidateAsync(JsonSerializer.SerializeToElement(new
+        {
+            jobId = evalJobId.ToString(), datasetPath = mcpManifest, split = "test"
+        })));
+        Check(evalJson.Contains("\"passed\":true") &&
+              evalJson.Contains("\"promotionApproved\":false") &&
+              !evalJson.Contains("reportPath", StringComparison.OrdinalIgnoreCase),
+            "EvaluateTrainingCandidateAsync resolves contained candidate, sets promotionApproved=false, and redacts reportPath.");
+    }
+
+    Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, voice offload, MCP orchestrator, zero WSL).");
 }
 finally
 {
