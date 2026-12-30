@@ -16,7 +16,8 @@ internal sealed record ColabPolicy(ImmutableDictionary<ColabWorkload, ImmutableH
 
     internal static bool IsEligibleMlWorkload(ColabWorkload workload) => workload is
         ColabWorkload.VisionTraining or ColabWorkload.VisionExperiment or
-        ColabWorkload.PolicyTraining or ColabWorkload.PolicyExperiment;
+        ColabWorkload.PolicyTraining or ColabWorkload.PolicyExperiment or
+        ColabWorkload.VoiceTraining or ColabWorkload.VoiceCloning or ColabWorkload.ReferenceSpeech;
 
     internal static ColabJobUpdate Reject(ColabJob job, ColabFailure reason)
     {
@@ -55,6 +56,10 @@ internal sealed record ColabPolicy(ImmutableDictionary<ColabWorkload, ImmutableH
                 job.Outputs is [ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics],
             ColabWorkload.VisionExperiment or ColabWorkload.PolicyExperiment =>
                 job.Outputs is [ColabArtifactKind.Metrics] or [ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics],
+            ColabWorkload.VoiceTraining =>
+                job.Outputs is [ColabArtifactKind.ModelBundle] or [ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics],
+            ColabWorkload.VoiceCloning or ColabWorkload.ReferenceSpeech =>
+                job.Outputs is [ColabArtifactKind.ModelBundle] or [ColabArtifactKind.Metrics],
             _ => false
         };
         return supported ? ColabFailure.None : ColabFailure.InvalidRequest;

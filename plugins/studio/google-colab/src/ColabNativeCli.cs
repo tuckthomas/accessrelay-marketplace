@@ -266,6 +266,8 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         id != Guid.Empty && !string.IsNullOrWhiteSpace(path) && SafeRemotePath.IsMatch(path) &&
         (path.StartsWith("/content/" + Name(id) + "-job-", StringComparison.Ordinal) ||
          path.StartsWith("/content/" + Name(id) + "-chat-", StringComparison.Ordinal) ||
+         path.StartsWith("/content/" + Name(id) + "-rvc-", StringComparison.Ordinal) ||
+         path.StartsWith("/content/" + Name(id) + "-tts-", StringComparison.Ordinal) ||
          path.StartsWith("/content/" + Name(id) + "/", StringComparison.Ordinal));
 
     internal static string[] Arguments(

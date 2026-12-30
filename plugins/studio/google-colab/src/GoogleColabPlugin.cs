@@ -24,7 +24,7 @@ internal sealed record ColabPluginSettings(
     string[]? EnabledWorkloads = null,
     string ChatModel = GoogleColabPlugin.DefaultChatModel);
 
-public sealed class GoogleColabPlugin : IAiProviderPlugin
+public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVoiceOffload
 {
     public const string PluginId = "google-colab";
     internal const string DefaultChatModel = "Qwen/Qwen2.5-3B-Instruct";
@@ -368,7 +368,7 @@ public sealed class GoogleColabPlugin : IAiProviderPlugin
             {
                 usesExistingUnitsOnly = true,
                 noAutomaticPurchases = true,
-                voiceCloningLocalOnly = true,
+                voiceOffloadFollowsActiveProvider = true,
                 liveAudioLocalOnly = true,
                 liveGameplayLocalOnly = true
             }

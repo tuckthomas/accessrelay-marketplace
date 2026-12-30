@@ -259,7 +259,7 @@ export function ColabProviderPanel({
     <Disclosure title="Colab session limits, chat model & ML workloads">
       <div className="dw-stack">
         <p className="dw-muted">
-          Voice cloning, reference speech, voice training, live microphone conversion, voice commands, live gameplay inference, and Xbox audio always stay local.
+          Live gameplay inference and Xbox audio always stay local.
         </p>
         <div className="dw-grid-2">
           <Field label="Approved open-weight chat model">

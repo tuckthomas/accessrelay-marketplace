@@ -1,6 +1,6 @@
 # Google Colab ML Training — Policy, Feasibility & Architecture Reference
 
-**Updated:** 29 December 2026 · **Add-on version:** `google-colab@1.0.2` · **CLI pin:** `google-colab-cli==0.8.1`
+**Updated:** 30 December 2026 · **Add-on version:** `google-colab@1.0.6` · **CLI pin:** `google-colab-cli==0.8.1`
 
 ## Native Windows feasibility
 
@@ -21,12 +21,12 @@ Source inspection of `google-colab-cli==0.8.1` confirmed:
 - **Interactive runs only:** Explicit start, one owned named runtime (`ar-<guid>`), one active job at a time, no background servers, tunnels, proxies, schedules, keepalives, or automatic GPU reallocation.
 - **Cleanup guarantee:** Stop after completion by default; failed or unconfirmed cleanup persists the owned session reference in `colab-allowance.json`, blocks new allocations, and shows manual cleanup instructions without touching unrelated personal notebooks.
 
-## Stage 7 — Voice cloning & live audio local-only policy
+## Stage 7 — Voice training & TTS offload via active AI provider
 
-- **Strict classification:** `VoiceCloning`, `ReferenceSpeech`, `VoiceTraining`, `LiveConversion`, `VoiceCommands`, `GameplayInference`, and `XboxAudio` are permanently marked local-only in `ColabPolicy` and stripped from saved host settings — even under renamed preset recipe IDs.
-- **Service restrictions:** Consumer Colab terms restrict deepfake/synthetic impersonation and unrelated hosted inference services. **User consent alone does not resolve service restrictions.** Any future proposal to offload authorized self-voice workflows requires a separate policy review and code change.
-- **Local preservation:** Voice samples, speaker embeddings, trained RVC weights, microphone buffers, consent guidance, effects, and Xbox audio routing never enter the Colab staging or transfer pipeline.
-- **Deferred benchmark:** Live 160 ms audio block throughput/latency benchmarking remains deferred under the ML-first scope (no live audio is ever transmitted).
+- **Provider-routed offloading:** RVC voice training (`VoiceTraining`) and text-to-speech (`VoiceCloning`, `ReferenceSpeech`) follow Studio's active AI provider setting (`IAiProviderVoiceOffload`). When **Local** is selected, everything executes locally on the PC. When **Google Colab** is selected and a session is actively running, training and synthesis execute on the Colab GPU and return validated outputs (`voice-model.pth` + `voice-sounds.npy` or 16-bit PCM WAV).
+- **Local-only boundaries:** Live 160 ms microphone conversion, live gameplay inference, and Xbox audio remain strictly local so real-time audio has zero network jitter or tunnel dependency.
+- **Data handling:** Flat per-run temporary files (`/content/ar-<sessionId>-rvc-*` and `-tts-*`) are removed in `finally`, and downloaded RVC archives reject traversal, symlinks, and unexpected entries.
+- **Note on terms:** Consumer Colab terms restrict impersonation/deepfakes and hosted inference services. Only use your own voice or voices you have explicit permission to use, and keep sessions interactive (no servers, tunnels, or unattended jobs).
 
 ## Remaining live qualification steps
 

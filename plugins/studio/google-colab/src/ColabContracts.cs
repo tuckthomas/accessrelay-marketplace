@@ -9,12 +9,10 @@ internal enum ColabWorkload
     VisionExperiment,
     PolicyTraining,
     PolicyExperiment,
-    // Strictly local-only workloads (never offloaded to Colab).
+    VoiceTraining,
     VoiceCloning,
     ReferenceSpeech,
-    VoiceTraining,
-    LiveConversion,
-    VoiceCommands,
+    // Strictly local-only workloads (never offloaded to Colab).
     GameplayInference,
     XboxAudio
 }

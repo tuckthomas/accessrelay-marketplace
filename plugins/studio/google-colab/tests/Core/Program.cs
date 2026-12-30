@@ -59,7 +59,11 @@ try
     Check(!ColabNativeCli.ValidRemotePath(id, "/content/drive/MyDrive/secret"), "Reject Drive mount.");
     Check(!ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}/../other"), "Reject traversal.");
 
-    // 2. Stage 7 voice-cloning & live-audio LocalOnly guardrail.
+    // 2. Non-voice/ML workload LocalOnly guardrail + Stage 7 voice eligibility.
+    Check(ColabPolicy.IsEligibleMlWorkload(ColabWorkload.VoiceTraining) &&
+          ColabPolicy.IsEligibleMlWorkload(ColabWorkload.VoiceCloning) &&
+          ColabPolicy.IsEligibleMlWorkload(ColabWorkload.ReferenceSpeech),
+        "Stage 7 voice workloads must be eligible.");
     var policy = ColabRecipeCatalog.Default.ToPolicy([
         ColabWorkload.PolicyTraining, ColabWorkload.PolicyExperiment,
         ColabWorkload.VisionTraining, ColabWorkload.VisionExperiment
@@ -67,8 +71,7 @@ try
     var sampleInput = new ColabArtifact(Guid.NewGuid(), ColabArtifactKind.ReviewedDataset, 32, new string('a', 64));
     foreach (var restricted in new[]
     {
-        ColabWorkload.VoiceCloning, ColabWorkload.ReferenceSpeech, ColabWorkload.VoiceTraining,
-        ColabWorkload.LiveConversion, ColabWorkload.VoiceCommands, ColabWorkload.GameplayInference, ColabWorkload.XboxAudio
+        ColabWorkload.GameplayInference, ColabWorkload.XboxAudio, ColabWorkload.Unknown
     })
     {
         var job = new ColabJob(1, Guid.NewGuid(), id, restricted, "renamed-ml-preset", [sampleInput],
@@ -175,10 +178,10 @@ try
             reserveUnits = 5,
             maxDurationMinutes = 15,
             accelerator = "T4",
-            enabledWorkloads = new[] { "PolicyTraining", "VoiceCloning" }
+            enabledWorkloads = new[] { "PolicyTraining", "XboxAudio" }
         });
         await plugin.InvokeAsync("saveConfig", cfg, default);
-        Check(!plugin.Settings.EnabledWorkloads!.Contains("VoiceCloning"), "VoiceCloning must be stripped.");
+        Check(!plugin.Settings.EnabledWorkloads!.Contains("XboxAudio"), "XboxAudio must be stripped.");
         await plugin.InvokeAsync("connect", default, default);
         Check(fakeRt is not null && fakeRt.Allocations == 0 && fakeRt.RefreshCalls >= 1, "Connect must not allocate GPU.");
 
@@ -419,9 +422,70 @@ try
               chunks.Any(c => c.Kind == "done") &&
               aiRt!.RemovedChatPaths.Count == 2,
             "StreamChatAsync round-trips reply and cleans up both flat remote chat files.");
+
+        // 5. IAiProviderVoiceOffload (Stage 7: RVC training + TTS via active AI provider).
+        IAiProviderVoiceOffload voice = plugin;
+        Check(voice.SupportsVoiceTraining && voice.SupportsSpeechSynthesis, "Supports voice training & speech synthesis.");
+        var speechModels = voice.ListSpeechModels();
+        Check(speechModels.Count == 3 &&
+              speechModels.Any(m => m.Id == "colab:chatterbox") &&
+              speechModels.Any(m => m.Id == "colab:qwen3-tts-1.7b") &&
+              speechModels.Any(m => m.Id == "colab:kokoro-82m"), "3 allowlisted Colab speech models.");
+        Check(voice.GetVoiceOffloadStatus().Ready, "Voice offload ready while session is Running.");
+
+        string voiceTmp = Path.Combine(temp, "voice-offload");
+        Directory.CreateDirectory(voiceTmp);
+        string dummyWav = Path.Combine(voiceTmp, "training.wav");
+        string dummyScript = Path.Combine(voiceTmp, "studio_voice.py");
+        string rvcOut = Path.Combine(voiceTmp, "rvc-out");
+        File.WriteAllBytes(dummyWav, FakeRuntime.MakeMinimalWav(48000, 4800));
+        File.WriteAllText(dummyScript, "# synthetic studio_voice.py\n");
+
+        var seenStages = new List<AiVoiceTrainingProgress>();
+        await voice.TrainVoiceAsync(new(dummyWav, dummyScript, rvcOut, 20), seenStages.Add);
+        Check(File.Exists(Path.Combine(rvcOut, "voice-model.pth")) &&
+              File.Exists(Path.Combine(rvcOut, "voice-sounds.npy")) &&
+              seenStages.Any(p => p.Stage == "prepare") &&
+              seenStages.Any(p => p.Stage == "train") &&
+              aiRt!.RemovedRvcPaths.Count == 3,
+            "TrainVoiceAsync streams progress, extracts outputs, and removes 3 flat remote files.");
+
+        // Reject unexpected .exe inside RVC archive.
+        aiRt!.RvcInjectExe = true;
+        bool rejectedRvcExe = false;
+        try { await voice.TrainVoiceAsync(new(dummyWav, dummyScript, Path.Combine(voiceTmp, "rvc-bad"), 20), _ => { }); }
+        catch (InvalidDataException) { rejectedRvcExe = true; }
+        aiRt!.RvcInjectExe = false;
+        Check(rejectedRvcExe, "TrainVoiceAsync rejects unexpected .exe entry in output zip.");
+
+        // Reject unknown TTS model.
+        bool rejectedUnknownTts = false;
+        try { await voice.SynthesizeSpeechWavAsync(new("unapproved:tts", "hello", null, "")); }
+        catch (InvalidDataException) { rejectedUnknownTts = true; }
+        Check(rejectedUnknownTts, "SynthesizeSpeechWavAsync rejects unapproved model.");
+
+        // Synthesize with saved reference WAV.
+        byte[] synthesized = await voice.SynthesizeSpeechWavAsync(new("colab:chatterbox", "Hello from Colab", dummyWav, ""));
+        Check(synthesized.Length > 44 &&
+              Encoding.ASCII.GetString(synthesized, 0, 4) == "RIFF" &&
+              Encoding.ASCII.GetString(synthesized, 8, 4) == "WAVE" &&
+              aiRt!.RemovedTtsPaths.Count == 3,
+            "SynthesizeSpeechWavAsync returns validated RIFF/WAVE and removes 3 flat remote files.");
+
+        // Stop session and verify voice offload reports not ready and refuses without allocating a GPU.
+        int allocBefore = aiRt!.Allocations;
+        await plugin.InvokeAsync("stop", default, default);
+        Check(!voice.GetVoiceOffloadStatus().Ready, "Voice offload not ready when stopped.");
+        bool refusedTrainStopped = false, refusedTtsStopped = false;
+        try { await voice.TrainVoiceAsync(new(dummyWav, dummyScript, Path.Combine(voiceTmp, "rvc-stopped"), 20), _ => { }); }
+        catch (InvalidOperationException) { refusedTrainStopped = true; }
+        try { await voice.SynthesizeSpeechWavAsync(new("colab:kokoro-82m", "hi", null, "")); }
+        catch (InvalidOperationException) { refusedTtsStopped = true; }
+        Check(refusedTrainStopped && refusedTtsStopped && aiRt!.Allocations == allocBefore,
+            "Voice offload must never allocate a GPU when stopped.");
     }
 
-    Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, zero WSL).");
+    Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, voice offload, zero WSL).");
 }
 finally
 {
@@ -501,9 +565,33 @@ sealed class FakeTransferRuntime : IColabTransferRuntime
 
 sealed class FakeRuntime(TestClock clock, Guid account) : IColabRuntime, IColabTransferRuntime
 {
+    internal static byte[] MakeMinimalWav(int sampleRate, int sampleCount)
+    {
+        int dataBytes = sampleCount * 2;
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+        bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(36 + dataBytes);
+        bw.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+        bw.Write(16);
+        bw.Write((short)1); // PCM
+        bw.Write((short)1); // mono
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * 2);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write(Encoding.ASCII.GetBytes("data"));
+        bw.Write(dataBytes);
+        bw.Write(new byte[dataBytes]);
+        return ms.ToArray();
+    }
+
     internal int Allocations, Stops, RefreshCalls;
+    internal bool RvcInjectExe;
     internal List<ColabAssignment> Sessions = [new("personal", "unrelated", "L4")];
     internal List<string> RemovedChatPaths = [];
+    internal List<string> RemovedRvcPaths = [];
+    internal List<string> RemovedTtsPaths = [];
 
     public Task<Guid> IdentityAsync(CancellationToken token) => Task.FromResult(account);
     public Task<ColabAccountUsage> UsageAsync(CancellationToken token)
@@ -528,17 +616,45 @@ sealed class FakeRuntime(TestClock clock, Guid account) : IColabRuntime, IColabT
     public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token) => Task.CompletedTask;
     public Task DownloadAsync(Guid id, string remotePath, string localPath, CancellationToken token)
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
         if (remotePath.Contains("-chat-", StringComparison.Ordinal))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
             File.WriteAllText(localPath, """{"reply":"synthetic colab reply"}""");
+        }
+        else if (remotePath.Contains("-rvc-", StringComparison.Ordinal))
+        {
+            using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
+            if (RvcInjectExe)
+            {
+                using var bw = zip.CreateEntry("bad.exe").Open();
+                bw.WriteByte(0x4D);
+            }
+            using (var mw = zip.CreateEntry("voice-model.pth").Open())
+                mw.Write(Encoding.UTF8.GetBytes("FAKE_PTH"));
+            using (var sw = zip.CreateEntry("voice-sounds.npy").Open())
+                sw.Write(Encoding.UTF8.GetBytes("FAKE_NPY"));
+        }
+        else if (remotePath.Contains("-tts-", StringComparison.Ordinal))
+        {
+            File.WriteAllBytes(localPath, MakeMinimalWav(24000, 2400));
         }
         return Task.CompletedTask;
     }
-    public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token) => Task.CompletedTask;
+    public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token)
+    {
+        if (localScriptPath.Contains("colab_rvc_runner", StringComparison.Ordinal))
+        {
+            onProgressLine?.Invoke("""{"stage":"prepare","done":2,"total":4}""");
+            onProgressLine?.Invoke("""{"stage":"train","done":5,"total":10}""");
+        }
+        return Task.CompletedTask;
+    }
     public Task RemoveRemoteAsync(Guid id, string remotePath, CancellationToken token)
     {
         if (remotePath.Contains("-chat-", StringComparison.Ordinal)) RemovedChatPaths.Add(remotePath);
+        if (remotePath.Contains("-rvc-", StringComparison.Ordinal)) RemovedRvcPaths.Add(remotePath);
+        if (remotePath.Contains("-tts-", StringComparison.Ordinal)) RemovedTtsPaths.Add(remotePath);
         return Task.CompletedTask;
     }
 }

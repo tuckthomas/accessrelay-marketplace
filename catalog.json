@@ -68,11 +68,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.5/pack.json",
-      "manifestSha256": "4dcf2d5b151a715f138303c02424bbe62e4c710b609820fc1d74976af8c2c21d",
+      "manifestPath": "packages/development-workshop/1.0.6/pack.json",
+      "manifestSha256": "d23a36376088cd9ad2d4102354c5060fb14316f10f9eeb1345f60f806c0a3afe",
       "tags": [
         "development",
         "ai",
@@ -81,7 +81,7 @@
         "training"
       ],
       "nativeCode": true,
-      "coverPath": "packages/development-workshop/1.0.5/data/cover.webp",
+      "coverPath": "packages/development-workshop/1.0.6/data/cover.webp",
       "coverSha256": "72e96cbee7f611ce57bd895d7b4a84138de90e882e2acfaf2cbf5f848cd1dae9"
     },
     {
@@ -200,11 +200,11 @@
       "name": "Google Colab ML Training",
       "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.4",
+      "version": "1.0.6",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.4/pack.json",
-      "manifestSha256": "98bfeab56b53a877a7cb6dad526cf0981f9557d7c667b73c4bfe93b88d776640",
+      "manifestPath": "packages/google-colab/1.0.6/pack.json",
+      "manifestSha256": "5630270a2d4f7063f621377acc42cc528c7533b93406e850e0e86af61a6b411f",
       "tags": [
         "colab",
         "ml",
@@ -215,7 +215,7 @@
         "ai-provider"
       ],
       "nativeCode": true,
-      "coverPath": "packages/google-colab/1.0.4/data/cover.webp",
+      "coverPath": "packages/google-colab/1.0.6/data/cover.webp",
       "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]

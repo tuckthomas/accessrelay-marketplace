@@ -1,0 +1,23 @@
+{
+  "plugin": "plugins/studio/development-workshop",
+  "contractVersion": 24,
+  "sources": {
+    "plugins/studio/development-workshop/accessrelay.development-workshop.csproj": "7e90dbe0499a69e35941b26adbc16c2f32bbbf9d6f270ac5b6a02c75baaf52e4",
+    "plugins/studio/development-workshop/build-ui.mjs": "219e67c18d985ce063e2af2675bf04776158cb901ca1ab78c5b6d3fd51122224",
+    "plugins/studio/development-workshop/package.json": "dd79a1d6dff98eac1ef3c6022444c235bb5680cfe0791c81d8104e83aff9def4",
+    "plugins/studio/development-workshop/src/DevelopmentWorkshopFactory.cs": "b60ad38924c94ed69322f670b17ca4582535f9cce861bef4d41865de1184225e",
+    "plugins/studio/development-workshop/src/DevelopmentWorkshopPlugin.cs": "c862e3a90c40831bed4bf9b803da2ea739024f0e96840ec85168a52a0bfaf8da",
+    "plugins/studio/development-workshop/src/WorkshopAgentLoop.cs": "d65f381a6c353ce906f60bb963b68a39df48612a9fae3a096ebb727922a3787e",
+    "plugins/studio/development-workshop/src/WorkshopCommandRunner.cs": "e54466e06fc60851f320b8b00048f33a62ee0322da36be199e0be97ddc0e0513",
+    "plugins/studio/development-workshop/src/WorkshopWorkspace.cs": "229317a3c99bd82ff5c5e22d5c620d6075821296d01bca02eb07e09a9adfd39f",
+    "plugins/studio/development-workshop/ui/AgentChatPanel.tsx": "9a53183e5926c4d42176409aa27417796545d928e012129dbdee3e97912f2a09",
+    "plugins/studio/development-workshop/ui/ColabProviderPanel.tsx": "6452e4e976ae79fb6c394cd9ef701fb71ec9e8c5f66ef0590721f4f6ecbb0a7d",
+    "plugins/studio/development-workshop/ui/DevelopmentWorkspace.tsx": "7544b759c3551bd7715036d744286aa5017a231fcba63d5621982e647ea271ea",
+    "plugins/studio/development-workshop/ui/host.ts": "462784742ec36b5a8654645cb596c6f881c95eeb6516d672932be9c339f460a1",
+    "plugins/studio/development-workshop/ui/index.ts": "42a7cc2be728fe2cf72ea7199c22432088b025df52b53d45b9ab54e22cda4a9a",
+    "plugins/studio/development-workshop/ui/PluginBuilderPanel.tsx": "2bb5c6a892f05cbb8b6dfa4b93e3ad2f618cf8ff007aa95370c1fce0edf122b5",
+    "plugins/studio/development-workshop/ui/pluginStyles.ts": "96b0c4ede10d150d7602848843b154b47af92d60529acec3e6f73ed085704d14",
+    "plugins/studio/development-workshop/ui/VisionTrainingPanel.tsx": "38634fcc61d2e83a23434316a6c0ffd63e3d553ae326eab49754a0fc0213f871",
+    "plugins/studio/development-workshop/ui/WorkbenchPanel.tsx": "810f2ce85a4009a605dd54d8c62e7f05c03f5f88fcac1c680adc35f448715a3e"
+  }
+}
