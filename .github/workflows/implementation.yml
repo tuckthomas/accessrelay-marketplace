@@ -83,7 +83,7 @@ jobs:
           foreach ($entry in $entries | Where-Object { $_.kind -in 'plugin','training-plugin' }) {
               Write-Output "Checking $($entry.id) $($entry.version)"
               $manifest = Get-Content -LiteralPath $entry.manifestPath -Raw | ConvertFrom-Json
-              if (!$manifest.gameId -and !$manifest.runtime.sidebarPage) {
+              if (!$manifest.gameId -and !$manifest.runtime.sidebarPage -and !$manifest.runtime.aiProvider) {
                   dotnet $verify --installed-audio-source $entry.manifestPath
               } else {
                   dotnet $verify --installed-plugin $entry.manifestPath "artifacts/check-plugins/$($entry.id)"
