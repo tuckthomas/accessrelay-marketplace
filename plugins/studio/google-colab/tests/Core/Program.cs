@@ -96,6 +96,32 @@ try
     Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["key.pem"] = keyFile }, temp, "u@x.invalid"), "secret .pem");
     Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["../x.json"] = dsFile }, temp, "u@x.invalid"), "traversal");
 
+    if (OperatingSystem.IsWindows())
+    {
+        string junctionTarget = Path.Combine(temp, "junction-target");
+        string junctionLink = Path.Combine(temp, "junction-link");
+        string innerTarget = Path.Combine(temp, "inner-target");
+        string trustedRoot = Path.Combine(junctionLink, "training");
+        string innerLink = Path.Combine(junctionTarget, "training", "nested-link");
+        Directory.CreateDirectory(Path.Combine(junctionTarget, "training"));
+        Directory.CreateDirectory(innerTarget);
+        File.WriteAllText(Path.Combine(junctionTarget, "training", "ok.py"), "print('ok')\n");
+        File.WriteAllText(Path.Combine(innerTarget, "bad.py"), "print('bad')\n");
+        using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionLink}\" \"{junctionTarget}\"") { CreateNoWindow = true, UseShellExecute = false }))
+            p!.WaitForExit();
+        using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{innerLink}\" \"{innerTarget}\"") { CreateNoWindow = true, UseShellExecute = false }))
+            p!.WaitForExit();
+        string viaJunction = Path.Combine(trustedRoot, "ok.py");
+        Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["ok.py"] = viaJunction }, Path.Combine(temp, "j-stage-1"), "u@x.invalid"), "junction ancestor rejected without trusted root");
+        var jBundle = ColabStaging.Stage(recipe, new Dictionary<string, string> { ["ok.py"] = viaJunction }, Path.Combine(temp, "j-stage-2"), "u@x.invalid", [trustedRoot]);
+        Check(jBundle.Preview.FileCount == 1, "Trusted root beneath Windows junction should stage cleanly.");
+        ColabStaging.TryDeleteDirectory(jBundle.StagingDirectory);
+        string insideLink = Path.Combine(trustedRoot, "nested-link", "bad.py");
+        Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["bad.py"] = insideLink }, Path.Combine(temp, "j-stage-3"), "u@x.invalid", [trustedRoot]), "junction inside trusted root must still be rejected");
+        Directory.Delete(innerLink, recursive: false);
+        Directory.Delete(junctionLink, recursive: false);
+    }
+
     var consent = new ColabConsentRegistry();
     var transfer = new FakeTransferRuntime { RecipeId = recipe.RecipeId };
     var worker = new ColabWorker(transfer, ColabRecipeCatalog.Default, consent, clock);

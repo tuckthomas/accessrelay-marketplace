@@ -947,12 +947,24 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         };
     }
 
+    private string[] TrustedStagingRoots(ColabRecipeDefinition recipe, string datasetPath)
+    {
+        var roots = new List<string>(2);
+        string trainingDir = ResolveTrainingDir(recipe.PluginId);
+        if (trainingDir.Length > 0) roots.Add(trainingDir);
+        string fullDataset = Path.GetFullPath(datasetPath);
+        string? datasetRoot = File.Exists(fullDataset) ? Path.GetDirectoryName(fullDataset) : fullDataset;
+        if (!string.IsNullOrWhiteSpace(datasetRoot)) roots.Add(datasetRoot);
+        return [.. roots];
+    }
+
     private async Task<object> PreviewUploadAsync(JsonElement args, CancellationToken ct)
     {
         var (recipe, datasetPath, epochs, maxMinutes, maxUnits) = ParseJobArgs(args);
         var audit = await RunLocalAuditAsync(recipe, datasetPath, ct).ConfigureAwait(false);
         if (!audit.Passed) throw new InvalidDataException($"Local dataset audit failed: {audit.Message}");
-        var staged = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir, Settings.SubscriberEmailLabel);
+        var staged = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir,
+            Settings.SubscriberEmailLabel, TrustedStagingRoots(recipe, datasetPath));
         ColabStaging.TryDeleteDirectory(staged.StagingDirectory);
         var p = staged.Preview;
         return new
@@ -986,7 +998,8 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         var audit = await RunLocalAuditAsync(recipe, datasetPath, ct).ConfigureAwait(false);
         if (!audit.Passed) throw new InvalidDataException($"Local dataset audit blocked submission: {audit.Message}");
 
-        var bundle = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir, Settings.SubscriberEmailLabel);
+        var bundle = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir,
+            Settings.SubscriberEmailLabel, TrustedStagingRoots(recipe, datasetPath));
         var jobId = Guid.NewGuid();
         var outputs = recipe.Workload is ColabWorkload.VisionExperiment or ColabWorkload.PolicyExperiment
             ? ImmutableArray.Create(ColabArtifactKind.Metrics)

@@ -79,13 +79,17 @@ public sealed partial class GoogleColabPlugin
     public async Task<object> StartComputeSessionAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var s = Settings;
-        if (s.LocalOnly) throw new InvalidOperationException("Google Colab is in local-only mode. Enable remote use in Development first.");
-        var mgr = EnsureManager();
-        var accel = Enum.Parse<ColabAccelerator>(s.Accelerator, ignoreCase: true);
-        var req = new ColabStartRequest(accel, new(s.SessionUnitCeiling, TimeSpan.FromMinutes(s.MaxDurationMinutes)), s.ReserveUnits);
-        await mgr.StartAsync(req, cancellationToken).ConfigureAwait(false);
-        return await GetComputeStatusAsync(refreshBalance: false, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var s = Settings;
+            if (s.LocalOnly) throw new InvalidOperationException("Google Colab is in local-only mode. Enable remote use in Development first.");
+            var mgr = EnsureManager();
+            var accel = Enum.Parse<ColabAccelerator>(s.Accelerator, ignoreCase: true);
+            var req = new ColabStartRequest(accel, new(s.SessionUnitCeiling, TimeSpan.FromMinutes(s.MaxDurationMinutes)), s.ReserveUnits);
+            await mgr.StartAsync(req, cancellationToken).ConfigureAwait(false);
+            return await GetComputeStatusAsync(refreshBalance: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ColabException ex) { throw new InvalidOperationException(ex.Message, ex); }
     }
 
     public async Task<object> StopComputeSessionAsync(CancellationToken cancellationToken = default)
@@ -102,49 +106,57 @@ public sealed partial class GoogleColabPlugin
     public async Task<object> PreviewTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        EnforceConfiguredCeilings(args);
-        var raw = await PreviewUploadAsync(args, cancellationToken).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(raw, Json));
-        var r = doc.RootElement;
-        return new
+        try
         {
-            recipeId = r.GetProperty("recipeId").GetString(),
-            workload = r.GetProperty("workload").GetString(),
-            auditPassed = r.GetProperty("auditPassed").GetBoolean(),
-            auditSummary = r.GetProperty("auditSummary").GetString(),
-            fileCount = r.GetProperty("fileCount").GetInt32(),
-            totalBytes = r.GetProperty("totalBytes").GetInt64(),
-            categories = r.GetProperty("categories").Clone(),
-            signedIn = !string.IsNullOrWhiteSpace(Settings.SubscriberEmailLabel),
-            manifestSha256 = r.GetProperty("manifestSha256").GetString(),
-            epochs = r.GetProperty("epochs").GetInt32(),
-            maxDurationMinutes = r.GetProperty("maxDurationMinutes").GetInt32(),
-            maxComputeUnits = r.GetProperty("maxComputeUnits").GetDecimal(),
-            candidateOnly = true,
-            note = "Candidates download to a separate folder and never replace active models automatically."
-        };
+            EnforceConfiguredCeilings(args);
+            var raw = await PreviewUploadAsync(args, cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(raw, Json));
+            var r = doc.RootElement;
+            return new
+            {
+                recipeId = r.GetProperty("recipeId").GetString(),
+                workload = r.GetProperty("workload").GetString(),
+                auditPassed = r.GetProperty("auditPassed").GetBoolean(),
+                auditSummary = r.GetProperty("auditSummary").GetString(),
+                fileCount = r.GetProperty("fileCount").GetInt32(),
+                totalBytes = r.GetProperty("totalBytes").GetInt64(),
+                categories = r.GetProperty("categories").Clone(),
+                signedIn = !string.IsNullOrWhiteSpace(Settings.SubscriberEmailLabel),
+                manifestSha256 = r.GetProperty("manifestSha256").GetString(),
+                epochs = r.GetProperty("epochs").GetInt32(),
+                maxDurationMinutes = r.GetProperty("maxDurationMinutes").GetInt32(),
+                maxComputeUnits = r.GetProperty("maxComputeUnits").GetDecimal(),
+                candidateOnly = true,
+                note = "Candidates download to a separate folder and never replace active models automatically."
+            };
+        }
+        catch (ColabException ex) { throw new InvalidOperationException(ex.Message, ex); }
     }
 
     public async Task<object> SubmitTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!Bool(args, "uploadConsent", false))
-            throw new InvalidDataException("Set uploadConsent=true after reviewing the preview before submitting a training job.");
-        EnforceConfiguredCeilings(args);
-        var raw = await SubmitJobAsync(args, cancellationToken).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(raw, Json));
-        var r = doc.RootElement;
-        return new
+        try
         {
-            jobId = r.GetProperty("jobId").GetString(),
-            sessionId = r.GetProperty("sessionId").GetString(),
-            recipeId = r.GetProperty("recipeId").GetString(),
-            state = r.GetProperty("state").GetString(),
-            failure = r.GetProperty("failure").GetString(),
-            percent = r.GetProperty("percent").GetInt32(),
-            localOffer = r.GetProperty("localOffer").GetString(),
-            candidateOnly = true
-        };
+            if (!Bool(args, "uploadConsent", false))
+                throw new InvalidDataException("Set uploadConsent=true after reviewing the preview before submitting a training job.");
+            EnforceConfiguredCeilings(args);
+            var raw = await SubmitJobAsync(args, cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(raw, Json));
+            var r = doc.RootElement;
+            return new
+            {
+                jobId = r.GetProperty("jobId").GetString(),
+                sessionId = r.GetProperty("sessionId").GetString(),
+                recipeId = r.GetProperty("recipeId").GetString(),
+                state = r.GetProperty("state").GetString(),
+                failure = r.GetProperty("failure").GetString(),
+                percent = r.GetProperty("percent").GetInt32(),
+                localOffer = r.GetProperty("localOffer").GetString(),
+                candidateOnly = true
+            };
+        }
+        catch (ColabException ex) { throw new InvalidOperationException(ex.Message, ex); }
     }
 
     public Task<object> ObserveTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default)

@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "packages": {
+    "development-workshop": [
+      {
+        "version": "1.0.7",
+        "date": "2026-12-30",
+        "notes": "- Use Title Case for Development Workspace tab labels and enforce tab capitalization guardrails."
+      },
+      {
+        "version": "1.0.6",
+        "date": "2026-12-30",
+        "notes": "- Support routing voice offload and TTS jobs through the active Studio AI provider."
+      }
+    ],
+    "google-colab": [
+      {
+        "version": "1.0.9",
+        "date": "2026-12-30",
+        "notes": "- Allow staging training scripts and datasets when Studio is installed under a Windows directory junction while still rejecting symlinks inside dataset or training folders.\n- Surface exact Colab validation and session errors through Studio MCP instead of generic `requestFailed`."
+      },
+      {
+        "version": "1.0.8",
+        "date": "2026-12-30",
+        "notes": "- Add four ball detector training recipes for Dribble Moves and shared vision."
+      },
+      {
+        "version": "1.0.7",
+        "date": "2026-12-30",
+        "notes": "- Add MCP ML training orchestration for AI agents via `IAiProviderTrainingOrchestrator`."
+      },
+      {
+        "version": "1.0.6",
+        "date": "2026-12-30",
+        "notes": "- Enable Colab GPU offloading for RVC voice training and TTS synthesis when Google Colab is the active AI provider."
+      }
+    ],
+    "gta-vi-deadeye": [
+      {
+        "version": "0.1.2",
+        "date": "2026-12-30",
+        "notes": "- Organize under GTA VI game plugins and enforce UI tab title guardrails."
+      }
+    ],
+    "gta-vi-legwork": [
+      {
+        "version": "0.1.2",
+        "date": "2026-12-30",
+        "notes": "- Organize under GTA VI game plugins and enforce UI tab title guardrails."
+      }
+    ],
+    "nba2k27-auto-green": [
+      {
+        "version": "2.2.19",
+        "date": "2026-12-30",
+        "notes": "- Number the Elite paddles to match Studio (P1/P2 on the right, P3/P4 on the left). Assigned inputs do not move."
+      },
+      {
+        "version": "2.2.18",
+        "date": "2026-12-30",
+        "notes": "- Use Title Case for tab labels across Vision Workspace and enforce tab capitalization guardrails."
+      }
+    ],
+    "nba2k27-autopilot": [
+      {
+        "version": "0.3.29",
+        "date": "2026-12-30",
+        "notes": "- Add optional shared object-detector ball tracking with automatic color-search fallback when no detector result is available."
+      },
+      {
+        "version": "0.3.28",
+        "date": "2026-12-30",
+        "notes": "- Use media player logos for Autopilot game mode tabs."
+      }
+    ],
+    "nba2k27-dribble-moves": [
+      {
+        "version": "2.1.0",
+        "date": "2026-12-30",
+        "notes": "- Merge Quick Stop into Dribble Moves so quick stops and dribble moves share one listing (saved macros keep working through Studio contract 36).\n- Add optional shared object-detector ball tracking with automatic color-search fallback.\n- Add ball detector data collection, labeling, audit, training, and evaluation tools."
+      },
+      {
+        "version": "2.0.5",
+        "date": "2026-12-30",
+        "notes": "- Number the Elite paddles to match Studio (P1/P2 on the right, P3/P4 on the left). Assigned inputs do not move."
+      }
+    ],
+    "nba2k27-lockdown-defender": [
+      {
+        "version": "0.3.11",
+        "date": "2026-12-30",
+        "notes": "- Add optional shared object-detector ball tracking with automatic color-search fallback when no detector result is available."
+      }
+    ],
+    "sauron": [
+      {
+        "version": "1.0.0",
+        "date": "2026-12-30",
+        "notes": "- Initial release of the Sauron dark theme with molten orange buttons and dull gold accents."
+      }
+    ],
+    "youtube-audio": [
+      {
+        "version": "1.0.2",
+        "date": "2026-12-30",
+        "notes": "- Add Marketplace card cover art and organize package under studio plugins."
+      }
+    ]
+  }
+}

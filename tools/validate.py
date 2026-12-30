@@ -6,6 +6,7 @@ import re
 import tempfile
 from pathlib import Path
 from check_modularity import check_modularity
+from changelogs import validate_changelogs_catalog
 from package_sources import implementation_files, shared_sources
 from plugin_structure import check_structure, discover_plugin_dirs, export_index
 from shared_pose import model_path, pose_asset
@@ -33,6 +34,10 @@ catalog_ids = {item['id'] for item in catalog['entries']}
 if not args.catalog_only:
     check_structure(root, catalog['entries'], args.package)
     check_modularity(root)
+try:
+    validate_changelogs_catalog(root, catalog['entries'], themes['entries'], catalog_only=args.catalog_only, package_filter=args.package)
+except ValueError as error:
+    raise SystemExit(str(error)) from None
 seen = set()
 for item in catalog['entries'] + themes['entries']:
     for key in ('id', 'version'):

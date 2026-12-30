@@ -1,6 +1,7 @@
 """Regression checks for missing listings, stale manifests and staged-only validation."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -45,6 +46,22 @@ class StructureTests(unittest.TestCase):
                 self.spec_path.write_text(json.dumps({**self.spec, 'gameName': title}))
                 with self.assertRaisesRegex(SystemExit, expected):
                     check_structure(self.root, [self.entry])
+
+    def test_missing_project_version_is_rejected(self):
+        csproj = self.folder / self.spec['build']['csproj']
+        content = csproj.read_text(encoding='utf-8')
+        csproj.write_text(re.sub(r'<Version>.*?</Version>', '', content), encoding='utf-8')
+        with self.assertRaisesRegex(SystemExit, 'missing project version'):
+            check_structure(self.root, [self.entry])
+
+    def test_missing_or_stale_changelog_is_rejected(self):
+        changelog = self.folder / 'CHANGELOG.md'
+        changelog.unlink()
+        with self.assertRaisesRegex(SystemExit, 'CHANGELOG.md'):
+            check_structure(self.root, [self.entry])
+        changelog.write_text('# Changelog\n\n## 0.0.9 - 2026-12-30\n- Old notes.\n', encoding='utf-8')
+        with self.assertRaisesRegex(SystemExit, "top version is '0.0.9', expected '0.1.0'"):
+            check_structure(self.root, [self.entry])
 
     def test_unstaged_repairs_do_not_mask_missing_index_files(self):
         def git(*args):

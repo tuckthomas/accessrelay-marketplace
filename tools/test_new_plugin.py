@@ -53,6 +53,8 @@ class NewPluginTests(unittest.TestCase):
             self.assertTrue((out / "ui" / "VisionWorkspace.tsx").is_file())
             self.assertTrue((out / "tests" / "Core" / "PluginVerification.csproj").is_file())
             self.assertTrue((out / "tests" / "ui" / "ui-guardrails.test.tsx").is_file())
+            changelog_text = (out / "CHANGELOG.md").read_text(encoding="utf-8")
+            self.assertRegex(changelog_text, r"## 0\.2\.0 - \d{4}-\d{2}-\d{2}")
 
             spec = json.loads((out / "pack-spec.json").read_text(encoding="utf-8"))
             self.assertEqual(spec["id"], "madden27-kicking")

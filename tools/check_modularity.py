@@ -8,6 +8,7 @@ import re
 import xml.etree.ElementTree as ET
 
 CORE_TOOLS = (
+    "tools/changelogs.py",
     "tools/package_sources.py",
     "tools/pack_builder.py",
     "tools/plugin_structure.py",

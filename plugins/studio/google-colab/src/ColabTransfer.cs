@@ -201,10 +201,18 @@ internal static class ColabStaging
         ColabRecipeDefinition recipe,
         IReadOnlyDictionary<string, string> relativeToSourcePath,
         string stagingRoot,
-        string destinationAccountLabel)
+        string destinationAccountLabel,
+        IReadOnlyCollection<string>? trustedRoots = null)
     {
         if (relativeToSourcePath.Count == 0 || relativeToSourcePath.Count > recipe.MaxFileCount)
             throw new ColabException(ColabFailure.InvalidRequest);
+
+        var normalizedRoots = (trustedRoots ?? [])
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)))
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderByDescending(r => r.Length)
+            .ToArray();
 
         var allowed = recipe.AllowedInputExtensions.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var entries = new List<(string RelativePosix, string FullPath, long Bytes, string Sha256, string Category)>();
@@ -230,7 +238,7 @@ internal static class ColabStaging
             var info = new FileInfo(rawSource);
             if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget != null)
                 throw new ColabException(ColabFailure.NotApproved);
-            EnsureNoSymlinkAncestor(info);
+            EnsureNoSymlinkAncestor(info, normalizedRoots);
 
             long length = info.Length;
             if (length < 0 || totalBytes + length > recipe.MaxTotalBytes)
@@ -295,11 +303,26 @@ internal static class ColabStaging
         return string.Join('/', parts);
     }
 
-    private static void EnsureNoSymlinkAncestor(FileInfo info)
+    private static void EnsureNoSymlinkAncestor(FileInfo info, IReadOnlyList<string> trustedRoots)
     {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string full = info.FullName;
+        string? stopRoot = null;
+        foreach (string root in trustedRoots)
+        {
+            if (full.StartsWith(root + Path.DirectorySeparatorChar, comparison))
+            {
+                stopRoot = root;
+                break;
+            }
+        }
+
         var dir = info.Directory;
         while (dir is not null)
         {
+            if (stopRoot is not null &&
+                string.Equals(Path.TrimEndingDirectorySeparator(dir.FullName), stopRoot, comparison))
+                break;
             if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint) || dir.LinkTarget != null)
                 throw new ColabException(ColabFailure.NotApproved);
             dir = dir.Parent;

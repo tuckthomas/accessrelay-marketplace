@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import json
 import re
 import shutil
@@ -85,6 +86,7 @@ def scaffold_plugin(
         "__CLASS_PREFIX__": class_prefix,
         "__ASSEMBLY_NAME__": assembly_name,
         "__VERSION__": version,
+        "__DATE__": date.today().isoformat(),
         "__XBOX_TITLE_IDS_JSON__": json.dumps(activation_ids, indent=2),
     }
 

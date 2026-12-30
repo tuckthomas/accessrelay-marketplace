@@ -1,6 +1,7 @@
 """Build a theme package from themes/<id>. It is written to artifacts/ unless --publish is given."""
 import argparse, hashlib, json, re, shutil, subprocess
 from pathlib import Path
+from changelogs import validate_package_changelog, write_changelogs_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,8 +16,13 @@ colors = json.dumps(json.loads((source / 'theme.json').read_text(encoding='utf-8
 cover = (source / 'cover.jpg').read_bytes()
 version = listing['version']
 relative = f'packages/{args.id}/{version}'
-if args.publish and subprocess.run(['git', 'cat-file', '-e', f'HEAD:{relative}/pack.json'], cwd=ROOT, capture_output=True).returncode == 0:
-    raise SystemExit('This version is already committed. Increase the version in listing.json before packaging a change.')
+if args.publish:
+    if subprocess.run(['git', 'cat-file', '-e', f'HEAD:{relative}/pack.json'], cwd=ROOT, capture_output=True).returncode == 0:
+        raise SystemExit('This version is already committed. Increase the version in listing.json before packaging a change.')
+    try:
+        validate_package_changelog(source, args.id, version)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
 
 manifest = json.dumps({
     'schemaVersion': 1, 'apiVersion': 1, 'id': args.id, 'version': version, 'name': listing['name'],
@@ -40,4 +46,5 @@ if args.publish:
     }
     themes['entries'] = sorted([item for item in themes['entries'] if item['id'] != args.id] + [entry], key=lambda item: item['id'])
     file.write_text(json.dumps(themes, indent=2) + '\n', encoding='utf-8', newline='\n')
+    write_changelogs_catalog(ROOT)
 print(f'Packaged {listing["name"]} {version} in {target.relative_to(ROOT).as_posix()}.')

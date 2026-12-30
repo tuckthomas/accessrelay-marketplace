@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import xml.etree.ElementTree as ET
+from changelogs import CHANGELOG_FILENAME, validate_package_changelog
 from shared_pose import ASSET, pose_asset
 from pathlib import Path
 
@@ -19,7 +20,8 @@ def export_index(repo: Path, dest: Path) -> None:
         for item in json.loads(git('show', ':' + name))['entries']:
             releases.add(f"packages/{item['id']}/{item['version']}")
     paths = []
-    for record in git('ls-files', '--stage', '-z', '--', *catalogs, 'plugins', 'shared', 'themes', 'packages').split(b'\0'):
+    files_to_export = [*catalogs, 'changelogs.json', 'plugins', 'shared', 'themes', 'packages']
+    for record in git('ls-files', '--stage', '-z', '--', *files_to_export).split(b'\0'):
         if not record:
             continue
         header, path = record.split(b'\t', 1)
@@ -74,11 +76,15 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     require(spec['schemaVersion'] == 1 and spec['id'] == folder.name, 'spec ID must match the plugin folder')
     build, runtime, assets = spec['build'], spec['runtime'], spec['assets']
     project = ET.parse(source(build['csproj']))
-    version = project.findtext('PropertyGroup/Version')
+    version = (project.findtext('PropertyGroup/Version') or '').strip()
+    if not version:
+        raise ValueError('missing project version')
     assembly = project.findtext('PropertyGroup/AssemblyName')
     require(assembly and Path(build['assembly']).name == f'{assembly}.dll'
             and runtime['assembly'] == f'runtime/{assembly}.dll', 'inconsistent project and runtime assemblies')
     require(runtime['factory'] and any((folder / 'src').rglob('*.cs')), 'missing factory or C# source')
+    source(CHANGELOG_FILENAME)
+    validate_package_changelog(folder, folder.name, version)
     require(any((folder / 'tests').rglob('*.csproj')) and any((folder / 'tests').rglob('*.cs')),
             'missing verification project or tests')
     game = spec.get('gameId')

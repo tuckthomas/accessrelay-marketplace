@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from changelogs import validate_package_changelog, write_changelogs_catalog
 from package_sources import implementation_files
 from shared_pose import stage_pose
 
@@ -344,6 +345,10 @@ def publish_plugin_package(
         )
         if committed.returncode == 0:
             raise SystemExit(f'{pack_id}@{version} is already committed. Increment the plugin version before packaging a change.')
+        try:
+            validate_package_changelog(resolved_plugin_dir, pack_id, version)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
     elif target.exists():
         shutil.rmtree(target)
 
@@ -398,6 +403,7 @@ def publish_plugin_package(
         else:
             entries.append(catalog_entry)
         catalog_file.write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8', newline='\n')
+        write_changelogs_catalog(marketplace_root)
 
     private = [a for a in manifest['assets'] if not a.get('shared')]
     total_bytes = sum(int(asset['bytes']) for asset in private)
