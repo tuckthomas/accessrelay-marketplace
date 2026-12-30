@@ -21,7 +21,7 @@ const selected = (name: string) => tab(name).getAttribute('aria-selected') === '
 it('opens every tab while Auto-assistance runs, without touching it', () => {
   const { command } = open(running);
   expect(screen.queryByRole('tab', { name: 'Dribble moves' })).toBeNull();
-  for (const name of ['Game settings', 'Game modes', 'Diagnostics', 'Analytics', 'Shot profile', 'Shot meter']) {
+  for (const name of ['Game Settings', 'Game Modes', 'Diagnostics', 'Analytics', 'Shot Profile', 'Shot Meter']) {
     fireEvent.click(tab(name));
     expect(selected(name)).toBe(true);
   }
@@ -32,19 +32,19 @@ it('opens every tab while Auto-assistance runs, without touching it', () => {
 it('looks at a tab without changing the shot method, running or not', () => {
   const { command } = open({});
   fireEvent.click(tab('Diagnostics'));
-  fireEvent.click(tab('Shot meter'));
+  fireEvent.click(tab('Shot Meter'));
   expect(command).not.toHaveBeenCalled();
 });
 
 it('defaults to game settings even for an inactive profile and renders the profile inline', () => {
   const { command } = open({}, { meter: false });
   expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual([
-    'Game settings', 'Shot profile', 'Shot meter', 'Game modes', 'Dashboard', 'Calibration', 'Analytics', 'Shot review', 'Diagnostics',
+    'Game Settings', 'Shot Profile', 'Shot Meter', 'Game Modes', 'Dashboard', 'Calibration', 'Analytics', 'Shot Review', 'Diagnostics',
   ]);
-  expect(selected('Game settings')).toBe(true);
+  expect(selected('Game Settings')).toBe(true);
   expect(screen.queryByRole('tab', { name: 'Animation model' })).toBeNull();
   expect(screen.queryByRole('tab', { name: 'Lua shot trainer' })).toBeNull();
-  fireEvent.click(tab('Shot profile'));
+  fireEvent.click(tab('Shot Profile'));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByRole('button', { name: 'Save shot profile' })).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
@@ -55,7 +55,7 @@ it('lets Auto-assistance finish starting before it opens another tab', async () 
   let started!: () => void;
   const command = vi.fn((action: string) => action === 'start' ? new Promise<void>(resolve => { started = resolve; }) : Promise.resolve(null));
   open({ controllerConnection: { connected: true } }, { command: command as any });
-  fireEvent.click(tab('Shot meter'));
+  fireEvent.click(tab('Shot Meter'));
   fireEvent.click(screen.getByRole('checkbox', { name: /^Auto-assistance/ }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: true, armed: true }));
   fireEvent.click(tab('Diagnostics'));

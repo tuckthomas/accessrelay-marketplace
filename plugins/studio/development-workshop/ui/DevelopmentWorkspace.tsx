@@ -50,9 +50,9 @@ type WorkshopState = {
 };
 
 const tabs = [
-  { id: 'chat', label: 'Agent chat' },
-  { id: 'vision', label: 'Vision training' },
-  { id: 'plugins', label: 'Plugin builder' },
+  { id: 'chat', label: 'Agent Chat' },
+  { id: 'vision', label: 'Vision Training' },
+  { id: 'plugins', label: 'Plugin Builder' },
   { id: 'workbench', label: 'Workbench' },
   { id: 'setup', label: 'Setup' },
 ];

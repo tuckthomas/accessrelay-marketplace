@@ -48,6 +48,8 @@ jobs:
           python-version: '3.13'
       - run: pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
+      - name: Check plugin tab title capitalization
+        run: node tools/check-tab-titles.mjs --check
       - run: pnpm --dir plugins/nba2k27/nba2k27-auto-green build
       - name: Verify modularity and Studio shared pose pin parity
         run: python tools/check_modularity.py --sdk ../AccessRelayStudio-Source

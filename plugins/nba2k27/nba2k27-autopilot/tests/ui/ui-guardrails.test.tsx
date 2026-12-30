@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -33,5 +34,11 @@ describe('Autopilot UI guardrails', () => {
     for (const match of styles.matchAll(/font-size:\s*([0-9]+(?:\.[0-9]+)?)px/gi)) {
       expect(Number(match[1]), `pluginStyles.ts: font-size ${match[0]}`).toBeGreaterThanOrEqual(14);
     }
+  });
+
+  it('uses Title Case for all tab labels', () => {
+    const checker = resolve('../../../tools/check-tab-titles.mjs');
+    const out = execFileSync(process.execPath, [checker, '--check', '--root', uiDir], { encoding: 'utf8' });
+    expect(out).toContain('OK:');
   });
 });

@@ -28,7 +28,7 @@ describe('vision workflows', () => {
         regions: [{ name: 'player', label: 'Player' }], frames: Array.from({ length: 40 }, (_, i) => ({ ticks: 1000 + i * 100, timeMs: i * 10 })),
         labels: { split: 'train', shots: [] } };
       render(<VisionPage mode="training" state={fixture({ review })} status={null} command={vi.fn().mockResolvedValue(null)} />);
-      fireEvent.click(screen.getByRole('tab', { name: 'Clips & review' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Clips & Review' }));
       fireEvent.load(screen.getByRole('img', { name: 'player capture, frame 1' }));
       const shown = new Set<string>();
       for (let value = 1; value <= 16; value++) {
@@ -49,7 +49,7 @@ describe('vision workflows', () => {
         regions: [{ name: 'player', label: 'Player' }], frames: Array.from({ length: 40 }, (_, i) => ({ ticks: 1000 + i * 100, timeMs: i * 10 })),
         labels: { split: 'train', shots: [] } };
       render(<VisionPage mode="training" state={fixture({ review })} status={null} command={vi.fn().mockResolvedValue(null)} />);
-      fireEvent.click(screen.getByRole('tab', { name: 'Clips & review' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Clips & Review' }));
       fireEvent.load(screen.getByRole('img', { name: 'player capture, frame 1' }));
       const slider = screen.getByRole('slider', { name: 'Recorded clip frame' });
       fireEvent.change(slider, { target: { value: 3 } }); act(() => { vi.advanceTimersByTime(34); });
@@ -68,7 +68,7 @@ describe('vision workflows', () => {
   it('opens and changes workspaces without starting capture or controller output', () => {
     const command = vi.fn().mockResolvedValue(null);
     render(<VisionPage mode="training" state={fixture()} status={null} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Clips & review' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Clips & Review' }));
     expect(command).not.toHaveBeenCalled();
   });
 
@@ -367,7 +367,7 @@ describe('vision workflows', () => {
       labels: { schemaVersion: 1, sessionId: 'draft-session', split: 'train', shots: [] } };
     const state = fixture({ review }), command = vi.fn().mockResolvedValue(null);
     const view = render(<VisionPage mode="training" state={state} status={null} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Clips & review' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Clips & Review' }));
     const name = screen.getByRole('textbox', { name: 'Shot name' }) as HTMLInputElement;
     fireEvent.change(name, { target: { value: '  Needs another look  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'New interval' }));
@@ -386,7 +386,7 @@ describe('vision workflows', () => {
       labels: { schemaVersion: 1, sessionId: 'captured-session', split: 'train', shots: [] }, physicalReleaseTicks: 8888 };
     const command = vi.fn().mockResolvedValue(review);
     render(<VisionPage mode="training" state={fixture({ review })} status={null} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Clips & review' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Clips & Review' }));
     const target = screen.getByRole('button', { name: 'Mark target game phase at current frame' }) as HTMLButtonElement;
     expect(target.disabled).toBe(true);
     fireEvent.load(screen.getByRole('img', { name: 'player capture, frame 1' }));

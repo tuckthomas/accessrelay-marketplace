@@ -16,7 +16,7 @@ it('keeps NBA configuration out of Capture and hosts it on the dedicated NBA 2K2
   view.unmount();
   render(<GameAddonPage state={state} status={{}} command={command} addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={onBack} />);
   expect(screen.getByRole('heading', { name: 'NBA 2K27' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('tab', { name: 'Shot meter' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Shot Meter' }));
   expect(screen.getByRole('combobox', { name: 'Shot profile' })).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
@@ -31,7 +31,7 @@ it('keeps Model Training separated from live assistance', () => {
   render(<TrainingWorkspace state={state} status={{}} command={command} mode="training" />);
   expect(screen.getByRole('tablist', { name: 'Training workspace' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Record training clip' })).toBeTruthy();
-  expect(screen.getByRole('tab', { name: 'Clips & review' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Clips & Review' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Start practice trial' })).toBeNull();
   expect(screen.queryByRole('tablist', { name: 'NBA 2K27 tools' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Live analysis' })).toBeNull();

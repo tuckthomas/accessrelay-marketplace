@@ -75,7 +75,7 @@ it('renders the compiled Development Workshop SidebarPage and switches tabs', as
   expect(openMarketplaceCategory).toHaveBeenCalledWith('llm-models');
   fireEvent.click(screen.getByRole('button', { name: 'Provider settings' }));
   expect(openSettings).toHaveBeenCalledWith('ai');
-  fireEvent.click(screen.getByRole('tab', { name: 'Plugin builder' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Plugin Builder' }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Scaffold new vision plugin' })).toBeTruthy());
   fireEvent.click(screen.getByRole('tab', { name: 'Setup' }));
   await waitFor(() => expect(screen.getByText('create-vision-plugin SKILL.md')).toBeTruthy());
@@ -230,7 +230,7 @@ it('renders inline Google Colab controls inside Development and offers Local PC 
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
   expect(await screen.findByText(/check your taskbar if it opened behind Studio/i)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Vision training' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Vision Training' }));
   const targetSelect = await screen.findByRole('combobox', { name: 'Execution target' });
   fireEvent.change(targetSelect, { target: { value: 'colab' } });
   expect(await screen.findByRole('combobox', { name: 'Typed ML recipe' })).toBeTruthy();

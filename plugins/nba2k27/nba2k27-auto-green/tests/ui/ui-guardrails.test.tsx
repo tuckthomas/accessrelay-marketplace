@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 
 const uiDir = resolve('ui');
@@ -42,5 +43,11 @@ describe('NBA 2K27 plugin UI guardrails', () => {
       const code = readFileSync(join(uiDir, name), 'utf8');
       expect(code, `${name}: unexpected inline style={{}}`).not.toMatch(/style\s*=\s*\{\{/);
     }
+  });
+
+  it('uses Title Case for all tab labels', () => {
+    const checker = resolve('../../../tools/check-tab-titles.mjs');
+    const out = execFileSync(process.execPath, [checker, '--check', '--root', uiDir], { encoding: 'utf8' });
+    expect(out).toContain('OK:');
   });
 });

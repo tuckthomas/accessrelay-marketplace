@@ -10,6 +10,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.x'
+      - name: Check plugin tab title capitalization
+        run: node tools/check-tab-titles.mjs --check
       - name: Test plugin structure and modularity checks
         run: python -m unittest discover -s tools -p 'test_*.py'
       - name: Enforce plugin modularity

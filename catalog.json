@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline testing.",
       "author": "AccessRelay",
-      "version": "2.2.17",
+      "version": "2.2.18",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/2.2.17/pack.json",
-      "manifestSha256": "d67893717c144a551aa6292e793ddfee9a19471b47d38ab44d3af22661dedeb4",
+      "manifestPath": "packages/nba2k27-auto-green/2.2.18/pack.json",
+      "manifestSha256": "f3bfd909cfcee6310e9e75f713f5c9d0882d4c1f4dfcafe1445f4b8e66aec9a8",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -68,11 +68,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.6/pack.json",
-      "manifestSha256": "d23a36376088cd9ad2d4102354c5060fb14316f10f9eeb1345f60f806c0a3afe",
+      "manifestPath": "packages/development-workshop/1.0.7/pack.json",
+      "manifestSha256": "e73a2287ae92a9ca8a1eeebd87010c0df9cc6aa024009466bc85d0a642afad33",
       "tags": [
         "development",
         "ai",
@@ -81,7 +81,7 @@
         "training"
       ],
       "nativeCode": true,
-      "coverPath": "packages/development-workshop/1.0.6/data/cover.webp",
+      "coverPath": "packages/development-workshop/1.0.7/data/cover.webp",
       "coverSha256": "72e96cbee7f611ce57bd895d7b4a84138de90e882e2acfaf2cbf5f848cd1dae9"
     },
     {

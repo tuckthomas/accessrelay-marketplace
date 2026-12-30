@@ -64,9 +64,9 @@ it('inspects feedback and opens the new tools without changing live assistance',
   const {command,update}=setup();update(sample);
   tab('Dashboard');expect(screen.getByText('Preflight')).toBeTruthy();
   tab('Analytics');expect(screen.getByText('Daily trend')).toBeTruthy();
-  tab('Shot review');expect(screen.getByText('Controller anchor')).toBeTruthy();
+  tab('Shot Review');expect(screen.getByText('Controller anchor')).toBeTruthy();
   tab('Diagnostics');expect(screen.getByText('Replay and compare recordings')).toBeTruthy();
-  tab('Shot profile');expect(screen.getByText('Manage profiles and versions')).toBeTruthy();
+  tab('Shot Profile');expect(screen.getByText('Manage profiles and versions')).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
 });
 

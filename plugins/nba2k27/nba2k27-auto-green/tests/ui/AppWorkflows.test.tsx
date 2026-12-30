@@ -53,7 +53,7 @@ describe('NBA workspace integration', () => {
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.page', {
       page: 'gameAddon', visible: true, pluginId: 'nba2k27-auto-green'
     }));
-    fireEvent.click(await screen.findByRole('tab', { name: 'Shot meter' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Shot Meter' }));
     expect(await screen.findByRole('heading', { name: 'Profile presets' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Back to Add-ons' })).toBeTruthy();
 
@@ -86,10 +86,10 @@ describe('NBA workspace integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Add-ons$/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Open NBA 2K27$/ }));
     await screen.findByRole('heading', { name: /^NBA 2K27$/ });
-    fireEvent.click(await screen.findByRole('tab', { name: 'Shot meter' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Shot Meter' }));
     expect(await screen.findByRole('button', { name: /^Detach$/ })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Game settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Game Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Gamertag' }), { target: { value: 'Unapplied' } });
     fireEvent.click(screen.getByRole('button', { name: 'Back to Add-ons' }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));

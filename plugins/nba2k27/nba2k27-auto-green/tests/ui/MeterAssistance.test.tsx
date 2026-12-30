@@ -12,7 +12,7 @@ const Workspace = createPlugin(await loadGameUiHost()).VisionWorkspace!;
 afterEach(cleanup);
 function renderMeter(element: Parameters<typeof render>[0]) {
   const view = render(element);
-  go('Shot meter');
+  go('Shot Meter');
   return view;
 }
 it('places the Studio pose model picker with Auto Green controls without editing the shot profile', async () => {
@@ -48,7 +48,7 @@ it('inspects saved, zero and estimated mode timings without switching gameplay',
   const state = fixture({ assistance: { gameSettings: { gameMode: 'theater', modeProfiles: [{ id: 'shot-profile', modes }] } } });
   const command = vi.fn();
   render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-  go('Game modes');
+  go('Game Modes');
   expect(screen.getByText('2 of 17')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'The Theater 1v1 shot profiles' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'The Park 1v1' })).toBeNull();
@@ -69,7 +69,7 @@ it('previews and confirms a copy for the selected profile without changing modes
   const state = fixture({ assistance: { gameSettings: { gameMode: 'theater', modeProfiles: [{ id: 'shot-profile', modes }] } } });
   const command = vi.fn().mockResolvedValue(null);
   render(<Workspace mode="live" state={state} status={state.status} command={command} />);
-  go('Game modes');
+  go('Game Modes');
   await selectValue(screen.getByRole('combobox', { name: 'Copy to mode' }), 'proving-grounds');
   expect(screen.getByText('-48 ms → -21.1875 ms')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Copy calibration' }));
@@ -196,7 +196,7 @@ describe('live meter assistance', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     const status = { ...state.status, session: null };
     renderMeter(<Workspace mode="live" state={state} status={status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const card = screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!;
     expect(card.previousElementSibling).toBe(screen.getByRole('heading', { name: 'Game settings' }).closest('section'));
     const input = within(card).getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
@@ -223,7 +223,7 @@ describe('live meter assistance', () => {
     Object.assign(state.settings.pluginAssistance, { autoOcrTiming: false });
     const status = { ...state.status, output: { armed: true }, diagnosticRecording: { isRecording: true } };
     renderMeter(<Workspace mode="live" state={state} status={status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
     const input = card.getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
     expect(input.disabled).toBe(false);
@@ -236,7 +236,7 @@ describe('live meter assistance', () => {
       profileId: 'shot-profile', configurationKey: 'current-setup', preferences: { consecutiveMissesRequired: 1 },
     }]]);
     expect(input.value).toBe('1');
-    go('Shot meter');
+    go('Shot Meter');
     expect(assistanceToggle().checked).toBe(true);
     expect(tuningToggle().checked).toBe(false);
   });
@@ -246,7 +246,7 @@ describe('live meter assistance', () => {
     const state = fixture({ supportsFeedbackPreferences: true });
     const status = { ...state.status, output: { armed: true } };
     const view = renderMeter(<Workspace mode="live" state={state} status={status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const toggle = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
     const names = ['Show shot notifications', 'Missed shot, timing changed', 'Excellent shot, timing changed',
       'Missed shot, timing kept', 'Excellent shot, timing kept'];
@@ -259,14 +259,14 @@ describe('live meter assistance', () => {
     expect(toggle('Excellent shot, timing changed').disabled).toBe(true);
     expect(command.mock.calls).toEqual([{ missHeld: true }, { enabled: false }].map(shotNotices => ['feedbackTuningSet', {
       profileId: 'shot-profile', configurationKey: 'current-setup', preferences: { shotNotices } }]));
-    go('Shot meter');
+    go('Shot Meter');
     expect(assistanceToggle().checked).toBe(true);
 
     view.unmount();
     const shotNotices = { enabled: true, missAdjusted: false, excellentAdjusted: true, missHeld: false, excellentHeld: true };
     const reopened = { ...state, assistance: { ...state.assistance, gameSettings: { shotNotices } } };
     renderMeter(<Workspace mode="live" state={reopened} status={status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     expect(names.map(name => toggle(name).checked)).toEqual([true, false, true, false, true]);
   });
 
@@ -274,7 +274,7 @@ describe('live meter assistance', () => {
     const command = vi.fn().mockRejectedValue(new Error('Could not save.'));
     const state = fixture({ supportsFeedbackPreferences: true });
     const view = renderMeter(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const master = () => screen.getByRole('checkbox', { name: 'Show shot notifications' }) as HTMLInputElement;
     fireEvent.click(master());
     await screen.findByText('Could not save.');
@@ -289,7 +289,7 @@ describe('live meter assistance', () => {
     const command = vi.fn().mockResolvedValue(null);
     const active = { ...state.status, output: { armed: true }, diagnosticRecording: { isRecording: true } };
     renderMeter(<Workspace mode="live" state={state} status={active} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
     const toggle = (name: string) => card.getByRole('checkbox', { name }) as HTMLInputElement;
     const pose = toggle('Pose detection');
@@ -321,7 +321,7 @@ describe('live meter assistance', () => {
     expect(pose.checked).toBe(false);
     expect(search.disabled && grouping.disabled).toBe(true);
     await waitFor(() => expect(hasUnsavedChanges()).toBe(false));
-    go('Shot meter');
+    go('Shot Meter');
     expect(assistanceToggle().checked && tuningToggle().checked).toBe(true);
   });
 
@@ -329,7 +329,7 @@ describe('live meter assistance', () => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
     Object.assign(state.settings.pluginAssistance, { poseDetection: false, poseMeterSearch: false, poseShotGrouping: true });
     renderMeter(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const card = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
     const pose = card.getByRole('checkbox', { name: 'Pose detection' }) as HTMLInputElement;
     expect(pose.checked).toBe(false);
@@ -350,7 +350,7 @@ describe('live meter assistance', () => {
     const state = fixture({ supportsFeedbackPreferences: true });
     const command = vi.fn().mockRejectedValueOnce(new Error('Count not saved')).mockResolvedValue(null);
     renderMeter(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const plugin = within(screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!);
     const game = within(screen.getByRole('heading', { name: 'Game settings' }).closest('section')!);
     const count = plugin.getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
@@ -374,7 +374,7 @@ describe('live meter assistance', () => {
     const state = fixture(), command = vi.fn().mockResolvedValue(null);
     Object.assign(state.settings.pluginAssistance, { consecutiveMissesRequired: 5 });
     const view = renderMeter(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const card = screen.getByRole('heading', { name: 'Plugin settings' }).closest('section')!;
     const input = within(card).getByRole('spinbutton', { name: 'Consecutive misses required' }) as HTMLInputElement;
     expect(input.value).toBe('5');
@@ -396,7 +396,7 @@ describe('live meter assistance', () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ settings: { shootButton: 'x', pluginAssistance: { enabled: true, shotMeterGraphic: 'Curve', gameBuild: '2.0.0.12' }, trainingCapture: {} } });
     renderMeter(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     expect(screen.getByRole('heading', { name: 'Game settings' })).toBeTruthy();
     const gameCard = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
     const gameLabels = Array.from(gameCard.querySelectorAll('label')).map(l => l.textContent);
@@ -418,7 +418,7 @@ describe('live meter assistance', () => {
     const sentConfig = command.mock.calls.find(([action]) => action === 'signalConfigure')![1].configuration;
     expect('style' in sentConfig).toBe(false);
     await waitFor(() => expect(within(gameCard).queryByRole('button', { name: 'Apply settings' })).toBeNull());
-    go('Shot meter');
+    go('Shot Meter');
     fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
     const editModal = screen.getByRole('region', { name: 'Edit shot profile' });
     const shootingInputPicker = within(editModal).getByRole('combobox', { name: 'Shooting input' });
@@ -571,7 +571,7 @@ describe('live meter assistance', () => {
     });
     const command = vi.fn().mockResolvedValue(null);
     renderMeter(<Workspace mode="live" state={state} status={{ ...state.status, session: null }} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     const gameCard = screen.getByRole('heading', { name: 'Game settings' }).closest('section')!;
     const modeSelect = within(gameCard).getByRole('combobox', { name: 'Game mode' });
     expect(modeSelect.textContent).toContain('Theater');
@@ -652,7 +652,7 @@ describe('live meter assistance', () => {
       ocrFeedback: { message: 'Timing held.', distance: "26'7" },
       ocrReaderStatus: 'Shot feedback reader unavailable. Capture model integrity check failed: text-det.onnx' }} command={command} />);
     expect(screen.getByText(/26'7/)).toBeTruthy();
-    go('Game settings');
+    go('Game Settings');
     expect(screen.getByText(/integrity check failed: text-det.onnx/)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Feedback context' })).toBeNull();
     expect(command).not.toHaveBeenCalled();
@@ -730,7 +730,7 @@ describe('live meter assistance', () => {
     expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
     view.rerender(<Workspace mode="live" state={{ ...state, settings: { pluginAssistance: { enabled: true, strokeDurationMs: 64 }, correctionMs: -24 } }}
       status={state.status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     fireEvent.click(screen.getByText('Advanced settings'));
     expect((screen.getByRole('spinbutton', { name: 'Timing correction · ms' }) as HTMLInputElement).value).toBe('-24');
     expect((screen.getByRole('spinbutton', { name: 'Stroke duration · ms' }) as HTMLInputElement).value).toBe('64');
@@ -770,7 +770,7 @@ describe('live meter assistance', () => {
     expect(screen.getByText('2 clips saved · 80 unique frames saved · 3 frames skipped')).toBeTruthy();
     expect(screen.queryByText(/images saved/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop diagnostic recording' }).getAttribute('data-state')).toBe('on');
-    go('Shot meter');
+    go('Shot Meter');
     expect(assistanceToggle().disabled).toBe(false);
     go('Diagnostics');
     fireEvent.click(screen.getByRole('button', { name: 'Stop diagnostic recording' }));
@@ -802,7 +802,7 @@ describe('live meter assistance', () => {
       status: { session: { running: false }, controllerConnection: { connected: true, inputConnected: true }, output: { armed: false } }
     });
     renderMeter(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Consecutive misses required' }), { target: { value: '1' } });
     expect(screen.getAllByRole('button', { name: 'Apply settings' })).not.toHaveLength(0);
     go('Diagnostics');
@@ -908,7 +908,7 @@ describe('live meter assistance', () => {
     view.rerender(<Workspace mode="live" state={state} status={{ ...state.status, output: { armed: true },
       diagnosticRecording: { isRecording: true, isFinalized: false },
       lastAction: { id: 5, runId: 'native-run', configurationKey: 'current-setup' } }} command={command} />);
-    go('Shot meter');
+    go('Shot Meter');
     expect(assistanceToggle().checked).toBe(true);
     expect(command.mock.calls.map(([action]) => action)).toEqual(['armedSet', 'diagnosticStart']);
   });
@@ -1024,7 +1024,7 @@ describe('live meter assistance', () => {
       status={{ ...state.status, output: { armed: false } }} command={command} />);
     // Pausing first would hide from Studio that assistance was on.
     expect(command.mock.calls.map(([a]) => a)).toEqual(['profileSelect']);
-    go('Game settings');
+    go('Game Settings');
     fireEvent.click(screen.getByText('Advanced settings'));
     expect((screen.getByRole('spinbutton', { name: 'Timing correction · ms' }) as HTMLInputElement).value).toBe('22');
   });
@@ -1045,7 +1045,7 @@ describe('live meter assistance', () => {
   it('shows plain-English explanations on hover for advanced timing and detection settings', () => {
     const command = vi.fn().mockResolvedValue(null), state = fixture();
     renderMeter(<Workspace mode="live" state={state} status={state.status} command={command} />);
-    go('Game settings');
+    go('Game Settings');
     fireEvent.click(screen.getByText('Advanced settings'));
     const infoButton = screen.getByRole('button', { name: 'About Timing correction · ms' });
     fireEvent.mouseEnter(infoButton);
@@ -1151,7 +1151,7 @@ describe('live meter assistance', () => {
     go('Analytics');
     fireEvent.click(screen.getByText('Shot feedback log (2)'));
     expect(screen.getByText(/24 ft: 2 shots · 1 excellent · 0 early · 1 late · 1 fast · 0 slow/)).toBeTruthy();
-    go('Game settings');
+    go('Game Settings');
     fireEvent.click(screen.getByText('Advanced settings'));
     expect((screen.getByRole('spinbutton', { name: 'Tempo correction · ms' }) as HTMLInputElement).value).toBe('4');
   });

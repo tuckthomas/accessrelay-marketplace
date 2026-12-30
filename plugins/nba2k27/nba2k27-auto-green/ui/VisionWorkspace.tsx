@@ -18,14 +18,14 @@ import { ShotReview } from './Review.js';
 import { GameModes } from './GameModes.js';
 
 const tools = [
-  { id: 'settings', label: 'Game settings' },
-  { id: 'profile', label: 'Shot profile' },
-  { id: 'meter', label: 'Shot meter' },
-  { id: 'modes', label: 'Game modes' },
+  { id: 'settings', label: 'Game Settings' },
+  { id: 'profile', label: 'Shot Profile' },
+  { id: 'meter', label: 'Shot Meter' },
+  { id: 'modes', label: 'Game Modes' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'calibration', label: 'Calibration' },
   { id: 'feedback', label: 'Analytics' },
-  { id: 'review', label: 'Shot review' },
+  { id: 'review', label: 'Shot Review' },
   { id: 'diagnostics', label: 'Diagnostics' },
 ];
 
@@ -179,9 +179,9 @@ function TrainingWorkspace({ state = {}, status, command, mode, captureWindow, i
         onChange={next => { if (next !== tab) transition(() => setTab(next)); }}
         ariaLabel="Training workspace"
         items={[
-          { id: 'capture', label: 'Record clips' },
-          { id: 'clips', label: 'Clips & review' },
-          { id: 'train', label: 'Train model' },
+          { id: 'capture', label: 'Record Clips' },
+          { id: 'clips', label: 'Clips & Review' },
+          { id: 'train', label: 'Train Model' },
         ]}
       />
     )}
