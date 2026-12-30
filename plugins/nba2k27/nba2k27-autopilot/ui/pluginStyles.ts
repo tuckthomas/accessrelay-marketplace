@@ -13,14 +13,10 @@ export const pluginStyles = `
 .autopilot-modes > .button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .autopilot-modes > .button.active { background: var(--selected); color: var(--ink); }
 .autopilot-modes > .button:disabled:not(.active) { color: var(--button-disabled-text); cursor: not-allowed; }
-.autopilot-modes svg {
-  width: 2rem;
-  height: 2rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.autopilot-modes img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: contain;
 }
 .autopilot-court {
   display: grid;

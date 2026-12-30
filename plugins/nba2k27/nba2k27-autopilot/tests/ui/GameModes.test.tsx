@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
@@ -30,7 +31,7 @@ const panel = () => screen.getByRole('tabpanel');
 const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
 const ready = () => waitFor(() => expect(box("Don't pass").disabled).toBe(false));
 
-it('puts auto-restart first, then a tab with an icon above the name of each game mode, then that mode', async () => {
+it('puts auto-restart first, then each media player logo above its game mode name, then that mode', async () => {
   const { command } = backend();
   const page = render(<VisionWorkspace command={command} status={{}} />);
   await ready();
@@ -43,12 +44,15 @@ it('puts auto-restart first, then a tab with an icon above the name of each game
 
   const tabs = within(screen.getByRole('tablist', { name: 'Game mode' })).getAllByRole('tab');
   expect(tabs.map(item => item.textContent)).toEqual(['Street Kings', 'Open Court Athletics']);
-  const icons = tabs.map(item => {
-    expect(item.firstElementChild?.tagName).toBe('svg');
+  const ids = ['street-kings', 'open-court-athletics'];
+  tabs.forEach((item, index) => {
+    const logo = item.firstElementChild;
+    const png = readFileSync(`../nba2k27-auto-green/icons/${ids[index]}.png`);
+    expect(logo?.tagName).toBe('IMG');
+    expect(logo?.getAttribute('src')).toBe('data:image/png;base64,' + png.toString('base64'));
+    expect(logo?.getAttribute('alt')).toBe('');
     expect(item.lastElementChild?.textContent).toBe(item.textContent);
-    return item.querySelector('path')?.getAttribute('d');
   });
-  expect(icons.every(Boolean) && icons[0] !== icons[1]).toBe(true);
   expect(tab('Street Kings').getAttribute('aria-selected')).toBe('true');
   expect(panel().getAttribute('aria-labelledby')).toBe(tab('Street Kings').id);
   expect(tab('Street Kings').getAttribute('aria-controls')).toBe(panel().id);

@@ -51,4 +51,11 @@ for (const name of files.filter(name => !name.endsWith('.d.ts'))) {
   }
   await writeFile(path.join(outDir, name.replace(/\.tsx?$/, '.js')), result.outputText);
 }
+// Use the same artwork as Auto-Green's player menu without reading another add-on at runtime.
+const modeLogos = {};
+for (const id of ['street-kings', 'open-court-athletics']) {
+  const png = await readFile(path.join(root, '../nba2k27-auto-green/icons', id + '.png'));
+  modeLogos[id] = 'data:image/png;base64,' + png.toString('base64');
+}
+await writeFile(path.join(outDir, 'modeLogos.js'), `export const modeLogos = ${JSON.stringify(modeLogos)};\n`);
 console.log('SUCCESS nba2k27-autopilot interface compiled against Studio shared UI API; no bundled React runtime.');

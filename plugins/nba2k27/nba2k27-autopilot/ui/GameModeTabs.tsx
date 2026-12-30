@@ -1,11 +1,9 @@
 import { React, Button } from './host.js';
+import { modeLogos } from './modeLogos.js';
 
-// Ids and icons match the game modes in Auto-Green.
 export const gameModes = [
-  { id: 'street-kings', label: 'Street Kings',
-    icon: 'M6,8.5 L7.5,3.5 L12,6.5 L16.5,3.5 L18,8.5 Z M12,9 A6.5,6.5 0 1 1 11.99,9 Z M6,15.5 H18 M12,9 V22' },
-  { id: 'open-court-athletics', label: 'Open Court Athletics',
-    icon: 'M3,20 L12,4 L21,20 Z M8,14 H16' },
+  { id: 'street-kings', label: 'Street Kings' },
+  { id: 'open-court-athletics', label: 'Open Court Athletics' },
 ] as const;
 
 export type GameModeId = typeof gameModes[number]['id'];
@@ -18,7 +16,7 @@ export function GameModeTabs({ value, locked, onChange }: {
   value: GameModeId; locked: boolean; onChange: (id: GameModeId) => void;
 }) {
   return <div className="tabs autopilot-modes" role="tablist" aria-label="Game mode">
-    {gameModes.map(({ id, label, icon }, index) => <Button key={id} id={modeTabId(id)} role="tab"
+    {gameModes.map(({ id, label }, index) => <Button key={id} id={modeTabId(id)} role="tab"
       aria-selected={value === id} aria-controls={modePanelId} tabIndex={value === id ? 0 : -1}
       className={value === id ? 'active' : ''} disabled={locked}
       onClick={() => { if (value !== id) onChange(id); }}
@@ -32,7 +30,7 @@ export function GameModeTabs({ value, locked, onChange }: {
         (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
         if (gameModes[next].id !== value) onChange(gameModes[next].id);
       }}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+      <img src={modeLogos[id]} alt="" draggable={false} />
       <span data-tab-label={label}>{label}</span>
     </Button>)}
   </div>;
