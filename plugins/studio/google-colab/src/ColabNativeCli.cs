@@ -214,7 +214,7 @@ internal interface IColabTransferRuntime
 /// Native Windows adapter for official google-colab-cli==0.8.1 inside a private Python 3.12 venv.
 /// No WSL, Linux, Docker, Cloud billing, purchase commands, SSH, Drive mounts, or --all stops.
 /// </summary>
-internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
+internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime, IDisposable
 {
     internal const string Pin = "0.8.1";
     private const string ProbeScript = """
@@ -238,6 +238,15 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
     private readonly Guid _account;
     private readonly TimeProvider _clock;
     private volatile bool _versionVerified;
+    // Large transfers must never queue a budget or ownership check behind an upload.
+    private readonly ColabCliWorker _checks = new();
+    private readonly ColabCliWorker _files = new();
+
+    public void Dispose()
+    {
+        _checks.Dispose();
+        _files.Dispose();
+    }
 
     internal string ExecutablePath => _executable;
     internal string ConfigFile => _configFile;
@@ -467,7 +476,25 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         deadline.CancelAfter(maxWait);
         var ct = deadline.Token;
         ct.ThrowIfCancellationRequested();
-        using var process = Process.Start(BuildInvocation(command, id, gpu, localPath, remotePath, timeoutSeconds))
+        var invocation = BuildInvocation(command, id, gpu, localPath, remotePath, timeoutSeconds);
+        var worker = command switch
+        {
+            Command.Version or Command.Identity or Command.Usage or Command.Sessions => _checks,
+            Command.Upload or Command.Download or Command.Remove => _files,
+            _ => null
+        };
+        if (worker is not null)
+        {
+            var reply = await worker.InvokeAsync(invocation, ct).ConfigureAwait(false);
+            if (reply.Code != 0)
+            {
+                var failure = ExitFailure(command, reply.Error);
+                string? detail = SanitizeFailureDetail(reply.Error);
+                throw detail is null ? new ColabException(failure) : new ColabException(failure, detail);
+            }
+            return reply.Output.Trim();
+        }
+        using var process = Process.Start(invocation)
             ?? throw new ColabException(ColabFailure.Unavailable);
         using var registration = ct.Register(() =>
         {

@@ -215,7 +215,7 @@ internal static class ColabStaging
             .ToArray();
 
         var allowed = recipe.AllowedInputExtensions.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries = new List<(string RelativePosix, string FullPath, long Bytes, string Sha256, string Category)>();
+        var entries = new List<(string RelativePosix, string FullPath, long Bytes, string Category)>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long totalBytes = 0;
 
@@ -245,9 +245,8 @@ internal static class ColabStaging
                 throw new ColabException(ColabFailure.InvalidRequest);
             totalBytes += length;
 
-            string sha = ComputeFileSha256(info.FullName);
             string category = Categorize(ext);
-            entries.Add((relative, info.FullName, length, sha, category));
+            entries.Add((relative, info.FullName, length, category));
         }
 
         string dir = Path.Combine(stagingRoot, "stage-" + Guid.NewGuid().ToString("N"));
@@ -256,9 +255,12 @@ internal static class ColabStaging
 
         try
         {
+            var staged = ImmutableArray.CreateBuilder<ColabStagedFile>(entries.Count);
             using (var stream = new FileStream(archivePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
             {
+                byte[] buffer = new byte[64 * 1024];
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 foreach (var entry in entries)
                 {
                     string ext = Path.GetExtension(entry.RelativePosix);
@@ -269,15 +271,24 @@ internal static class ColabStaging
                     zipEntry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
                     using var input = new FileStream(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
                     using var output = zipEntry.Open();
-                    input.CopyTo(output);
+                    // Compute the manifest from exactly the bytes written into each ZIP entry.
+                    long remaining = entry.Bytes;
+                    while (remaining > 0)
+                    {
+                        int count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                        if (count == 0) throw new ColabException(ColabFailure.NotApproved);
+                        hash.AppendData(buffer, 0, count);
+                        output.Write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                    if (input.ReadByte() != -1) throw new ColabException(ColabFailure.NotApproved);
+                    staged.Add(new(entry.RelativePosix, entry.Bytes, Convert.ToHexStringLower(hash.GetHashAndReset()), entry.Category));
                 }
             }
 
             string archiveSha = ComputeFileSha256(archivePath);
             long archiveBytes = new FileInfo(archivePath).Length;
-            var stagedFiles = entries
-                .Select(e => new ColabStagedFile(e.RelativePosix, e.Bytes, e.Sha256, e.Category))
-                .ToImmutableArray();
+            var stagedFiles = staged.MoveToImmutable();
             string manifestSha = ComputeManifestDigest(recipe.RecipeId, recipe.Workload, stagedFiles);
             var categories = stagedFiles.Select(f => f.Category).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToImmutableArray();
             var preview = new ColabUploadPreview(

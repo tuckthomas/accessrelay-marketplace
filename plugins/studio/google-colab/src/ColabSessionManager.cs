@@ -19,7 +19,21 @@ internal sealed record ColabSubscription(
     int MinimumFreeMiB,
     TimeSpan ReuseIdleLimit = default);
 
-internal sealed class ColabSessionManager : IAsyncDisposable
+internal interface IColabController : IAsyncDisposable
+{
+    string? CleanupInstructions { get; }
+    decimal? EstimatedAccountHours { get; }
+    ColabStatus GetStatus();
+    ColabJobUpdate Observe(Guid sessionId, Guid jobId);
+    Task<ColabStatus> RefreshAsync(CancellationToken token = default);
+    Task<ColabStatus> StartAsync(ColabStartRequest request, CancellationToken cancellationToken = default);
+    Task<ColabJobUpdate> SubmitTrainingAsync(ColabWorkerRequest request, CancellationToken cancellationToken);
+    Task<ColabJobUpdate> CancelAsync(Guid sessionId, Guid jobId);
+    Task<ColabStatus> StopAsync(Guid sessionId);
+    Task<ColabStatus> ReconcileAsync(bool manualCleanupConfirmed = false);
+}
+
+internal sealed class ColabSessionManager : IColabController
 {
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RefreshLimit = TimeSpan.FromSeconds(60);
@@ -64,18 +78,18 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         _session = new(clock);
     }
 
-    internal string? CleanupInstructions => _ledger.Pending is { } pending &&
+    public string? CleanupInstructions => _ledger.Pending is { } pending &&
         _session.Status.State is not (ColabSessionState.Starting or ColabSessionState.Running or ColabSessionState.Stopping)
         ? $"Open Colab Manage sessions under the original account. Check {ColabNativeCli.Name(pending.Id)}. " +
           "Terminate only that runtime if identified, then reconcile here. Other notebooks may still be consuming units."
         : null;
 
-    internal decimal? EstimatedAccountHours => _usage is { UnitsPerHour: > 0 } usage && Fresh(usage)
+    public decimal? EstimatedAccountHours => _usage is { UnitsPerHour: > 0 } usage && Fresh(usage)
         ? usage.Balance / usage.UnitsPerHour
         : null;
 
-    internal ColabStatus GetStatus() => Snapshot();
-    internal ColabJobUpdate Observe(Guid sessionId, Guid jobId) => _session.Observe(sessionId, jobId);
+    public ColabStatus GetStatus() => Snapshot();
+    public ColabJobUpdate Observe(Guid sessionId, Guid jobId) => _session.Observe(sessionId, jobId);
 
     private ColabStatus Snapshot()
     {
@@ -94,7 +108,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         return age >= TimeSpan.Zero && age <= TimeSpan.FromMinutes(1);
     }
 
-    internal async Task<ColabStatus> RefreshAsync(CancellationToken token = default)
+    public async Task<ColabStatus> RefreshAsync(CancellationToken token = default)
     {
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -146,7 +160,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
     private static decimal Cost(decimal rate, TimeSpan interval) =>
         rate * interval.Ticks / TimeSpan.TicksPerHour;
 
-    internal async Task<ColabStatus> StartAsync(ColabStartRequest request, CancellationToken cancellationToken = default)
+    public async Task<ColabStatus> StartAsync(ColabStartRequest request, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -258,6 +272,21 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         return Access(remaining);
     }
 
+    public async Task<ColabJobUpdate> SubmitTrainingAsync(ColabWorkerRequest request, CancellationToken cancellationToken)
+    {
+        if (_worker is not ColabWorker worker)
+            throw new ColabException(ColabFailure.NotApproved);
+        worker.RegisterApproved(request with { EstimatedUnitsPerHour = _usage?.UnitsPerHour ?? request.EstimatedUnitsPerHour });
+        bool accepted = false;
+        try
+        {
+            var result = await SubmitAsync(request.Job, cancellationToken).ConfigureAwait(false);
+            accepted = result.State == ColabJobState.Running;
+            return result;
+        }
+        finally { if (!accepted) worker.Unregister(request.Job); }
+    }
+
     internal async Task<ColabJobUpdate> SubmitAsync(ColabJob job, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -287,7 +316,8 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             _job = job;
             _jobBase = _estimate;
             _jobStart = _clock.GetTimestamp();
-            _work = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken, _exit.Token);
+            // A submission request owns admission only. Its caller can go away after acceptance.
+            _work = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, _exit.Token);
             _ = RunJobAsync(job, _work.Token);
             return accepted;
         }
@@ -393,7 +423,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    internal async Task<ColabJobUpdate> CancelAsync(Guid sessionId, Guid jobId)
+    public async Task<ColabJobUpdate> CancelAsync(Guid sessionId, Guid jobId)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -409,7 +439,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    internal async Task<ColabStatus> StopAsync(Guid sessionId)
+    public async Task<ColabStatus> StopAsync(Guid sessionId)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -446,7 +476,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
         return Snapshot();
     }
 
-    internal async Task<ColabStatus> ReconcileAsync(bool manualCleanupConfirmed = false)
+    public async Task<ColabStatus> ReconcileAsync(bool manualCleanupConfirmed = false)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -515,6 +545,10 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             if (_session.Status.SessionId is Guid id) await StopLockedAsync(id).ConfigureAwait(false);
             _ledger.Dispose();
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (_cli is ColabNativeCli native) native.Dispose();
+            _gate.Release();
+        }
     }
 }

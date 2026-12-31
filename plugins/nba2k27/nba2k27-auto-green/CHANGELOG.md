@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1 - 2026-12-30
+- Use the game's Early or Late grade for direction. Excellent keeps timing unchanged.
+- Size adjustments from the final resting gap and fill speed. Ignore earlier peaks and reversals. Make larger corrections for clearly underfilled meters and smaller corrections for uncertain finishes.
+- Adjust Fast or Slow tempo independently using the configured confirmation count. Show tempo changes in shot notices.
+- Apply the same grade direction during manual review and aligned backup correction.
+
 ## 3.1.0 - 2026-12-30
 - Share classified pixel tiles with Studio and process meter candidates in batches on supported GPUs.
 - Accelerate full-frame color searches and keep the search near the player through brief tracking gaps.

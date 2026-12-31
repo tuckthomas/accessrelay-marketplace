@@ -10,7 +10,9 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
+import tempfile
 import time
 from pathlib import Path
 
@@ -122,6 +124,81 @@ def choose_threshold(samples, found):
     return best[1], best[2], best[0][1]
 
 
+def checkpoint_key(args, sessions, device):
+    """Bind to exact inputs and training code independently of the runtime's directory."""
+    digest = hashlib.sha256()
+    options = {k: getattr(args, k) for k in ("epochs", "batch", "repeat", "rate", "check", "width",
+                                             "frames", "seed", "extra_balls", "no_local", "person_only")}
+    digest.update(json.dumps([MODEL_ID, device.type, options], sort_keys=True).encode())
+    paths = [Path(__file__).with_name(n) for n in ("Train-BallDetector.py", "ball_data.py", "ball_metrics.py",
+                                                 "ball_model.py", "ball_augment.py")]
+    for group in sessions:
+        for s in group:
+            paths.extend((s.folder / "session.json", s.folder / "labels.json", s.frames_path))
+    for path in paths:
+        with path.open("rb") as source:
+            digest.update(hashlib.file_digest(source, "sha256").digest())
+    return digest.hexdigest()
+
+
+def save_checkpoint(path, key, epoch, step, best, history, net, average, optimizer, schedule, scaler, generator, device):
+    # Only plain values and tensors are needed by the restricted PyTorch loader.
+    algorithm, keys, position, has_gauss, gauss = np.random.get_state()
+    state = {
+        "schema": 1, "key": key, "epoch": epoch, "step": step, "best": best, "history": history,
+        "net": net.state_dict(), "average": average.state_dict(), "optimizer": optimizer.state_dict(),
+        "schedule": schedule.state_dict(), "scaler": scaler.state_dict(), "generator": generator.get_state(),
+        "python": random.getstate(), "numpy": (algorithm, keys.tolist(), position, has_gauss, gauss),
+        "torch": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temporary = Path(tmp.name)
+        try:
+            torch.save(state, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except BaseException:
+            tmp.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(f"CHECKPOINT {epoch}", flush=True)
+
+
+def restore_checkpoint(path, key, args, steps, net, average, optimizer, schedule, scaler, generator, device):
+    if not path.is_file() or path.stat().st_size > 256 * 1024 ** 2:
+        raise ValueError("Missing or oversized training checkpoint.")
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(state, dict) or state.get("schema") != 1 or state.get("key") != key:
+        raise ValueError("Checkpoint does not match these inputs, scripts or training settings.")
+    epoch, step = state["epoch"], state["step"]
+    if (type(epoch) is not int or not 1 <= epoch <= args.epochs or step != epoch * (steps // args.epochs)
+            or state["schedule"]["last_epoch"] != step or state["schedule"]["total_steps"] != steps):
+        raise ValueError("Checkpoint has inconsistent epoch or scheduler progress.")
+    checks = [e for e in range(1, epoch + 1) if e % args.check == 0 or e == args.epochs]
+    best, history = state["best"], state["history"]
+    if ([row["epoch"] for row in history] != checks or bool(checks) != (best is not None)
+            or (best is not None and best["epoch"] not in checks)):
+        raise ValueError("Checkpoint validation history is incomplete.")
+    net.load_state_dict(state["net"])
+    average.load_state_dict(state["average"])
+    optimizer.load_state_dict(state["optimizer"])
+    schedule.load_state_dict(state["schedule"])
+    scaler.load_state_dict(state["scaler"])
+    generator.set_state(state["generator"])
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if device.type == "cuda":
+        torch.cuda.set_rng_state(state["cuda"], device)
+    print(f"PROGRESS {100 * epoch // args.epochs} resumed after epoch {epoch}", flush=True)
+    return epoch, step, best, history
+
+
 def train(args, device):
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
     reviews = ("person",) if args.person_only else ("person", "assistant")
@@ -142,7 +219,12 @@ def train(args, device):
     generator = torch.Generator().manual_seed(args.seed)
     donors = cut_outs(training, device) if args.extra_balls else []
     best, history, step, started = None, [], 0, time.monotonic()
-    for epoch in range(1, args.epochs + 1):
+    completed = 0
+    key = checkpoint_key(args, sessions, device) if args.checkpoint or args.resume else None
+    if args.resume:
+        completed, step, best, history = restore_checkpoint(
+            args.resume, key, args, steps, net, average, optimizer, schedule, scaler, generator, device)
+    for epoch in range(completed + 1, args.epochs + 1):
         net.train()
         order = [int(k) for _ in range(args.repeat) for k in torch.randperm(len(training), generator=generator)]
         total = 0.
@@ -178,6 +260,9 @@ def train(args, device):
                         "state": {k: v.detach().cpu().clone() for k, v in average.state_dict().items()}}
             print(f"PROGRESS {100 * epoch // args.epochs} epoch {epoch} loss {history[-1]['loss']} recall {summary['visibleRecall']} "
                   f"precision {summary['precision']} threshold {threshold} {time.monotonic() - started:.0f}s", flush=True)
+        if args.checkpoint:
+            save_checkpoint(args.checkpoint, key, epoch, step, best, history, net, average, optimizer, schedule,
+                            scaler, generator, device)
     average.load_state_dict(best.pop("state"))
     return average.cpu().eval(), best, history, sessions, training, validation
 
@@ -231,6 +316,8 @@ def main():
     parser.add_argument("--train", type=Path, nargs="+", required=True)
     parser.add_argument("--validation", type=Path, nargs="+", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, help="Save resumable state after every complete epoch outside --out")
+    parser.add_argument("--resume", type=Path, help="Continue from a checkpoint for this exact dataset and schedule")
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--repeat", type=int, default=1, help="Times each picture is drawn per epoch")
     parser.add_argument("--batch", type=int, default=12)
@@ -246,6 +333,12 @@ def main():
     parser.add_argument("--person-only", action="store_true", help="Use only samples that a person reviewed")
     parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
+    if args.checkpoint:
+        dest = args.checkpoint.resolve()
+        if dest.suffix != ".pt" or any(dest.is_relative_to(root.resolve()) for root in [args.out, *args.train, *args.validation]):
+            raise ValueError("Use a .pt checkpoint outside the dataset and candidate directories.")
+        if dest.exists() and (args.resume is None or args.resume.resolve() != dest):
+            raise ValueError("Use a new checkpoint path or specify the same file with --resume.")
     if not 1 <= args.epochs <= MAX_EPOCHS or not 1 <= args.batch <= 64:
         raise ValueError(f"Use 1 to {MAX_EPOCHS} epochs and a batch of 1 to 64.")
     if args.out.exists() and any(args.out.iterdir()):

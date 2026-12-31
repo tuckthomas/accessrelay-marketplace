@@ -8,6 +8,7 @@
     <HostSdkRoot Condition="'$(HostSdkRoot)' == ''">$(MSBuildProjectDirectory)/../../../../../../AccessRelayStudio-Source</HostSdkRoot>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="verify_bootstrap.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../accessrelay.google-colab.csproj" AdditionalProperties="HostSdkRoot=$(HostSdkRoot)" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
   </ItemGroup>

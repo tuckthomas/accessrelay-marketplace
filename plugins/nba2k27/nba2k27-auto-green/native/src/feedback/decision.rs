@@ -1,5 +1,5 @@
 use super::response::Response;
-use super::timing::{Q, Samples, Step, Track, direction, measure, review, rounded, streak};
+use super::timing::{Q, Samples, Step, Track, conservative, direction, measure, rounded, streak};
 use super::*;
 
 pub(super) fn completed(r: &Value) -> bool {
@@ -279,51 +279,11 @@ impl Variation {
     fn clean(self) -> bool {
         !self.outlier && self.shift.abs() < Q
     }
-    fn noisy(self) -> bool {
-        self.timing != 0.0 || self.shift != 0.0 || self.uncertainty > 0.0
-    }
-    fn hold(self, grade: &str, f: &Value, r: &Value) -> Option<String> {
-        if !self.noisy() || grade == "excellent" {
-            return None;
-        }
-        let d = direction(grade) as f64;
-        let explains = d * self.shift < 0.0;
-        if self.outlier && explains {
-            return Some("Timing jitter outlier in the direction of the miss. Timing held.".into());
-        }
-        if let Some(m) = measure(grade, f)
-            .filter(|m| m.travel.is_some() && b(r, "reliableFinish"))
-            .map(|m| m.scale(r, 0.0))
-        {
-            let residual = d * (m.delta + self.shift);
-            let error = n(r, "uncertaintyPx") * m.delta.abs() / m.gap;
-            return (residual <= Q.max(error + self.uncertainty)).then(|| {
-                "The miss is within release variation and meter uncertainty. Timing held.".into()
-            });
-        }
-        if !explains || self.shift.abs() < Q {
-            return None;
-        }
-        let (c, z, w) = (n(f, "closestPx"), n(f, "stoppedPx"), n(f, "capWidthPx"));
-        if matches!(grade, "early" | "late")
-            && i(f, "samples") >= 6
-            && w >= 5.0
-            && z >= c
-            && c >= 0.0
-        {
-            let gap = if d > 0.0 { c } else { z - c };
-            if gap > 0.5 * w && 24.0 * gap / w > self.shift.abs() + self.uncertainty + 4.0 {
-                return None;
-            }
-        }
-        let issue = if b(r, "reliableFinish") {
-            "The fill speed was unclear.".to_string()
-        } else {
-            timing::issue(grade, f)
-        };
-        Some(format!(
-            "{issue} Release variation could explain the grade. Timing held."
-        ))
+    fn uncertain(self, m: Option<timing::Measurement>) -> bool {
+        self.outlier
+            || m.is_some_and(|v| {
+                v.travel.is_some() && v.delta.abs() <= self.uncertainty + self.shift.abs()
+            })
     }
 }
 #[derive(Default)]
@@ -395,67 +355,49 @@ impl Backup {
         let adjust = n(&prior, "backupAdjustmentMs");
         let expected = mid + shift + adjust + n(&prior, "backupStreamDelayMs")
             - n(r, "streamDelayAdjustmentMs");
-        let mut dir = 0;
-        if a > 0
-            && !b(f, "conflicting")
-            && (ms(a, i(r, "anchorTimestamp"), hz) - expected).abs() <= 500.0 / hz
+        let grade = d.effective.as_str();
+        let dir = direction(grade);
+        if a <= 0 || (ms(a, i(r, "anchorTimestamp"), hz) - expected).abs() > 500.0 / hz || dir == 0
         {
-            let grade = d.effective.as_str();
-            let pos = s(f, "measuredPosition");
-            dir = match (pos, direction(grade)) {
-                ("short", 0 | 1) => 1,
-                ("reversed", 0 | -1) => -1,
-                ("unresolved", x) if measure(grade, f).is_some_and(|m| m.resolved) => x,
-                _ => 0,
-            };
-            if n(f, "capWidthPx") >= 5.0
-                && (dir != 0 || grade == "excellent" && b(f, "verifiedTop"))
-            {
-                d.response = self.response.observe(
-                    adjust,
-                    r["anchorLatenessMs"].as_f64(),
-                    grade,
-                    f,
-                    false,
-                    true,
-                );
-                if b(&d.response, "withinUncertainty") || !b(&d.response, "reliableFinish") {
-                    dir = 0;
-                }
-            }
+            self.direction = 0;
+            self.samples = Samples::default();
+            return;
         }
-        let calc = if dir == 0 {
-            None
-        } else {
-            measure(if dir > 0 { "early" } else { "late" }, f).map(|v| v.scale(&d.response, 0.0))
-        };
-        self.direction = streak(self.direction, if calc.is_some() { dir } else { 0 });
+        d.response = self.response.observe(
+            adjust,
+            r["anchorLatenessMs"].as_f64(),
+            grade,
+            f,
+            false,
+            true,
+        );
+        let calc = measure(grade, f).map(|m| m.scale(&d.response, 0.0));
+        self.direction = streak(self.direction, dir);
         let count = self.direction.abs();
         let mut pending = Samples::default();
-        if let Some(mut m) = calc {
-            m.resolved = true;
-            d.step.calc = Some(m);
-            d.step.samples = if count > 1 {
-                self.samples
+        d.step.calc = calc;
+        d.step.samples = if count > 1 {
+            self.samples
+        } else {
+            Samples::default()
+        }
+        .add(calc);
+        if count < d.required {
+            pending = d.step.samples;
+            d.step.method = Some("pending");
+        } else {
+            let (measured, method) = d.step.samples.select(d.required, count);
+            d.step.method = Some(if measured.is_none() && calc.is_some() {
+                "conservative"
             } else {
-                Samples::default()
-            }
-            .add(Some(m));
-            if count < d.required {
-                pending = d.step.samples;
-                d.step.method = Some("pending");
-            } else {
-                let (measured, method) = d.step.samples.select(d.required, count);
-                d.step.method = Some(method);
-                d.step.magnitude = measured;
-                if let Some(v) = measured {
-                    d.backup_delta = dir as f64 * rounded(v);
-                } else if let Some(target) = d.response["recoveryMs"].as_f64() {
-                    d.step.method = Some("recovery");
-                    d.backup_delta = target - adjust;
-                }
-                patch_timing(store, json!({"backupAdjustmentMs":adjust+d.backup_delta}));
-            }
+                method
+            });
+            d.step.magnitude = measured;
+            let amount = measured
+                .map(|v| rounded(v.min(100.0)))
+                .unwrap_or_else(|| conservative(grade, calc));
+            d.backup_delta = dir as f64 * amount;
+            patch_timing(store, json!({"backupAdjustmentMs":adjust+d.backup_delta}));
         }
         self.samples = pending;
     }
@@ -583,26 +525,27 @@ impl Decision {
         if !can_adjust(p) {
             return "The current timing failed validation. Timing held.".into();
         }
+        let dir = direction(&self.effective);
+        if dir == 0 {
+            return "No Early or Late grade. Timing unchanged.".into();
+        }
+        let calc = measure(&self.effective, &self.finish);
+        self.step.calc = calc;
+        self.step.samples = Samples::default().add(calc);
         let variation = self.variation;
-        if variation.outlier {
-            return "That shot used a deliberate jitter outlier. Timing held.".into();
-        }
-        let (gap, detail) = match review(&self.effective, &self.finish) {
-            Ok(value) => value,
-            Err(e) => return e,
+        let amount = match calc {
+            Some(m) if m.resolved && !variation.uncertain(calc) => {
+                rounded((m.delta.abs() + dir as f64 * variation.shift).clamp(Q, 100.0))
+            }
+            _ => conservative(&self.effective, calc),
         };
-        let adjusted = gap + variation.shift;
-        if variation.noisy() && gap.signum() * adjusted <= Q.max(variation.uncertainty) {
-            return "The miss is within release variation and motion uncertainty. Timing held."
-                .into();
-        }
-        let delta = if variation.shift == 0.0 {
-            gap
-        } else {
-            gap.signum() * rounded(adjusted.abs().min(100.0))
-        };
+        let delta = dir as f64 * amount;
+        let detail = calc.map_or_else(
+            || "Meter gap unclear".to_string(),
+            |m| format!("Measured gap {:.1} px", m.gap),
+        );
         let target = previous.unwrap_or(current) + delta;
-        if (target - current).abs() < Q {
+        if (target - current) * (dir as f64) < Q {
             return format!(
                 "Timing is already corrected for it, at {} ms.",
                 signed(current)
@@ -615,7 +558,7 @@ impl Decision {
         self.step.method = Some("manualReview");
         self.step.magnitude = Some(delta.abs());
         format!(
-            "The fill {detail}. Timing changed from {} to {} ms.",
+            "{detail}. Timing changed from {} to {} ms.",
             signed(current),
             signed(target)
         )
@@ -1021,25 +964,10 @@ impl Calibrator {
         }
         let f = &d.finish;
         let dir = direction(grade);
-        let pos = s(f, "measuredPosition");
         let visible = b(&d.opening, "visibleGreen")
             || d.opening["greenEvidence"] == "Visible"
             || d.opening["greenEvidence"] == 3;
         let mut settled = visible && rhythm && excellent && b(f, "settledNearRim");
-        if b(f, "conflicting") && !settled
-            || pos == "short" && dir < 0
-            || pos == "reversed" && dir > 0
-        {
-            track.reset();
-            self.session_miss = 0;
-            d.effective = "unresolved".into();
-            return if b(f, "conflicting") {
-                "The meter and fill measurements disagree. Timing held."
-            } else {
-                "The measured finish and timing grade disagree. Timing held."
-            }
-            .into();
-        }
         if rhythm && !d.clamped && can_adjust(p) && n(f, "capWidthPx") >= 5.0 {
             if track.response.bind(init, p, layout, f) {
                 track.reset();
@@ -1055,8 +983,7 @@ impl Calibrator {
         }
         settled = settled
             && d.response.is_object()
-            && n(f, "stoppedPx").min(n(&f["fill"], "settledGapPx"))
-                <= n(&d.response, "uncertaintyPx");
+            && n(f, "stoppedPx") <= n(&d.response, "uncertaintyPx");
         let mut method = None;
         if rhythm && excellent {
             if b(f, "verifiedTop") && !d.clamped {
@@ -1067,11 +994,6 @@ impl Calibrator {
                 method = Some("settled");
             } else if b(&d.response, "withinUncertainty") {
                 method = Some("uncertainty");
-            } else if d.response["reliableFinish"] == false {
-                track.unclear();
-                d.effective = "unresolved".into();
-                d.held = Some(held(current));
-                return "Excellent. Finish position could not be verified for Auto-Tune. Timing unchanged.".into();
             } else {
                 method = Some("gameGrade");
             }
@@ -1098,34 +1020,21 @@ impl Calibrator {
                 s(result, "coverage"),
                 "" | "Wide Open" | "Open" | "Semi Open"
             );
-        let trim = d.variation.clean()
-            && visible
-            && n(r, "streamDelayAdjustmentMs") == 0.0
-            && !b(r, "streamDelayChanging");
-        if let Some(hold) = (!d.clamped)
-            .then(|| d.variation.hold(grade, f, &d.response))
-            .flatten()
-        {
-            track.skip(current);
-            d.step.reason = hold;
-            d.step.method = Some("variationHeld");
-        } else {
-            d.step = track.refine(
-                current,
-                grade,
-                d.required,
-                d.clamped,
-                f,
-                &d.response,
-                session_run,
-                d.variation.shift,
-                open,
-                trim,
-            );
-        }
-        if d.step.method != Some("apexTrim") {
-            d.step.method = method.or(d.step.method);
-        }
+        let measurement = measure(grade, f);
+        let uncertain = d.variation.uncertain(measurement);
+        d.step = track.refine(
+            current,
+            grade,
+            d.required,
+            d.clamped,
+            measurement,
+            &d.response,
+            session_run,
+            d.variation.shift,
+            open,
+            uncertain,
+        );
+        d.step.method = method.or(d.step.method);
         let mut message = d.step.reason.clone();
         let timing_changed = d.step.delta != 0.0;
         if !timing_changed {
@@ -1135,19 +1044,23 @@ impl Calibrator {
                 message.clone()
             });
         }
-        let td = direction(pace);
-        if !rhythm || td == 0 {
+        // The tempo grade has its own streak. Timing confidence, step size
+        // and humanization must not veto a valid Fast or Slow reading.
+        let td = match pace {
+            "fast" | "slightlyFast" => 1,
+            "slow" | "slightlySlow" => -1,
+            _ => 0,
+        };
+        if !rhythm || td == 0 || d.clamped {
             track.tempo = 0;
-        } else if d.step.delta.abs() >= 8.0 && td == dir && matches!(grade, "early" | "late") {
-            track.tempo = 0;
-            message.push_str(" Tempo held while resolving a large timing miss.");
-        } else if !d.clamped && d.variation.tempo.is_none_or(|x| x * (td as f64) < 0.0) {
-            track.tempo = 0;
-            message.push_str(" Tempo variation could explain this grade. Tempo held.");
         } else {
             track.tempo = streak(track.tempo, td);
-            if track.tempo.abs() < 2 {
-                message.push_str(" Waiting for a second matching tempo grade.");
+            if track.tempo.abs() < d.required {
+                message.push_str(&format!(
+                    " Tempo grade {} of {}.",
+                    track.tempo.abs(),
+                    d.required
+                ));
             } else {
                 let step = if pace.starts_with("slightly") {
                     2.0
@@ -1159,7 +1072,7 @@ impl Calibrator {
                 if next != tempo {
                     d.suggestion = Some(next);
                     track.tempo = 0;
-                    if !d.clamped && can_adjust(p) && next.abs() <= 200.0 {
+                    if can_adjust(p) && next.abs() <= 200.0 {
                         d.proposed_tempo = Some(next);
                         message.push_str(&format!(
                             " Tempo changed from {} to {} ms.",
@@ -1183,7 +1096,6 @@ impl Calibrator {
             && n(r, "streamDelayAdjustmentMs") == 0.0
             && can_adjust(p);
         track.last = ticks;
-        track.unclear = false;
         track.verified = if baseline && b(f, "verifiedTop") {
             track.verified + 1
         } else {
@@ -1202,7 +1114,8 @@ impl Calibrator {
         let note = match d.step.method {
             Some("settled") => "The fill settled near the top. ",
             Some("uncertainty") => "The gap is within the meter's measurement uncertainty. ",
-            Some("recovery") => "Returning to a previously successful release. ",
+            Some("conservative") => "Uncertain meter reading. Using a smaller adjustment. ",
+            Some("grade") => "No confirmed meter gap. Using a small adjustment. ",
             _ => "",
         };
         format!("{note}{message}")

@@ -1,6 +1,6 @@
 import {
   React, Badge, Button, Card, EmptyState, Field, Input, KeyValueList, Notice, Select, SelectOption,
-  StatusText, Toggle, useEffect, useState,
+  StatusText, Toggle, useEffect, useRef, useState,
 } from './host.js';
 import type { SidebarPageProps } from './host.js';
 
@@ -27,6 +27,8 @@ type ColabPreview = {
   categories: string[];
   destinationAccount: string;
   manifestSha256: string;
+  resumeEpoch?: number | null;
+  checkpointBytes?: number | null;
   epochs: number;
   maxDurationMinutes: number;
   maxComputeUnits: number;
@@ -54,6 +56,7 @@ type ActiveColabJob = {
   percent: number;
   failure?: string;
   publishedDirectory?: string | null;
+  checkpointEpoch?: number | null;
   recipeId?: string;
 };
 
@@ -91,11 +94,21 @@ export function VisionTrainingPanel({
   const [jobUnits, setJobUnits] = useState('2');
   const [preview, setPreview] = useState<ColabPreview | null>(null);
   const [consent, setConsent] = useState(false);
+  const [cacheInDrive, setCacheInDrive] = useState(false);
   const [activeJob, setActiveJob] = useState<ActiveColabJob | null>(null);
   const [evalResult, setEvalResult] = useState<CandidateEvalResult | null>(null);
   const [colabBusy, setColabBusy] = useState('');
   const [colabMsg, setColabMsg] = useState('');
   const [livePhase, setLivePhase] = useState('');
+  const [monitorError, setMonitorError] = useState('');
+  const monitorRequest = useRef(0);
+  const targetSelected = useRef(false);
+
+  function invalidatePreview() {
+    setPreview(null);
+    setConsent(false);
+    setColabMsg('');
+  }
 
   async function discover() {
     setError('');
@@ -111,21 +124,49 @@ export function VisionTrainingPanel({
 
   async function loadColab() {
     if (!colabInstalled || !llmCommand) return;
+    const request = ++monitorRequest.current;
     try {
       const res = await llmCommand('providerAction', { id: 'google-colab', action: 'getState' });
+      if (request !== monitorRequest.current) return;
+      const st = res?.status;
+      if (!st) throw new Error('Colab status unavailable.');
+      setMonitorError('');
       const list: ColabRecipe[] = res?.recipes ?? [];
       setRecipes(list);
-      setColabSessionState(res?.status?.state ?? 'Disconnected');
-      if (list.length > 0 && !recipeId) setRecipeId(list[0].recipeId);
+      setColabSessionState(st.state);
+      const jobId = st.activeJobId ?? st.jobId;
+      const sessionId = st.jobSessionId ?? st.sessionId;
+      if (jobId && sessionId && st.jobState) {
+        if (!targetSelected.current) setTarget('colab');
+        setActiveJob({
+          sessionId, jobId, state: st.jobState, recipeId: st.jobRecipeId, percent: st.percent ?? 0,
+          failure: st.jobFailure, publishedDirectory: st.publishedDirectory, checkpointEpoch: st.checkpointEpoch,
+        });
+        setLivePhase(st.jobState === 'Running' ? st.phaseMessage || st.phase || '' : '');
+      } else {
+        setActiveJob(null);
+        setLivePhase('');
+      }
+      setRecipeId(prev => prev || list.find(item => item.recipeId === st.jobRecipeId)?.recipeId || list[0]?.recipeId || '');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (request === monitorRequest.current) {
+        setMonitorError('Colab status is out of date. ' + (reason instanceof Error ? reason.message : String(reason)));
+      }
     }
   }
 
   useEffect(() => { void discover(); }, []);
   useEffect(() => {
-    if (target === 'colab' && colabInstalled) void loadColab();
-  }, [target, colabInstalled]);
+    if (!colabInstalled || !llmCommand || colabBusy) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      await loadColab();
+      if (!stopped && target === 'colab') timer = setTimeout(poll, 2000);
+    }
+    void poll();
+    return () => { stopped = true; monitorRequest.current++; clearTimeout(timer); };
+  }, [target, colabInstalled, llmCommand, colabBusy]);
 
   useEffect(() => {
     return subscribe(evt => {
@@ -142,38 +183,8 @@ export function VisionTrainingPanel({
           setStatus(data.cancelled ? 'Workflow cancelled.' : `Finished with exit code ${data.exitCode ?? 0}.`);
         }
       }
-      if (evt.type === 'colab.phase') {
-        const p = evt.payload as { phase?: string; percent?: number; message?: string };
-        if (p?.phase) setLivePhase(`${p.phase} (${p.percent ?? 0}%) — ${p.message ?? ''}`);
-      }
     });
   }, [subscribe]);
-
-  useEffect(() => {
-    if (!activeJob || activeJob.state !== 'Running' || !llmCommand) return;
-    const { sessionId, jobId } = activeJob;
-    let cancelled = false;
-    const timer = setInterval(async () => {
-      try {
-        const res = await llmCommand('providerAction', {
-          id: 'google-colab', action: 'observeJob', payload: { sessionId, jobId },
-        });
-        if (cancelled || !res) return;
-        const nextState = String(res.state ?? 'Running');
-        setActiveJob(prev => prev && prev.jobId === jobId ? {
-          ...prev,
-          state: nextState,
-          percent: Number(res.percent ?? prev.percent),
-          failure: typeof res.failure === 'string' ? res.failure : undefined,
-          publishedDirectory: res.publishedDirectory ?? prev.publishedDirectory ?? null,
-        } : prev);
-        if (nextState !== 'Running') void loadColab();
-      } catch {
-        // Ignore transient poll errors while job is active.
-      }
-    }, 2000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [activeJob?.sessionId, activeJob?.jobId, activeJob?.state, llmCommand]);
 
   async function launch() {
     if (!selected || running) return;
@@ -205,6 +216,7 @@ export function VisionTrainingPanel({
         id: 'google-colab',
         action: 'previewUpload',
         payload: {
+          cacheInDrive,
           recipeId,
           datasetPath: datasetPath.trim(),
           epochs: Number(epochs) || 10,
@@ -222,7 +234,7 @@ export function VisionTrainingPanel({
   }
 
   async function submitColabJob() {
-    if (!llmCommand || colabBusy || !preview || !consent || activeJob?.state === 'Running') return;
+    if (!llmCommand || colabBusy || !preview?.auditPassed || !consent || monitorError || activeJob?.state === 'Running') return;
     setColabBusy('submitJob');
     setError('');
     setEvalResult(null);
@@ -231,12 +243,14 @@ export function VisionTrainingPanel({
         id: 'google-colab',
         action: 'submitJob',
         payload: {
+          cacheInDrive,
           recipeId,
           datasetPath: datasetPath.trim(),
           epochs: Number(epochs) || 10,
           maxDurationMinutes: Number(jobMinutes) || 30,
           maxComputeUnits: Number(jobUnits) || 2,
           uploadConsent: true,
+          manifestSha256: preview.manifestSha256,
         },
       });
       setActiveJob({
@@ -246,7 +260,9 @@ export function VisionTrainingPanel({
         percent: res.percent ?? 0,
         recipeId,
       });
-      setColabMsg(`Job ${res.jobId}: ${res.state}.`);
+      invalidatePreview();
+      setCacheInDrive(false);
+      if (res.state === 'Rejected') setError('Training was rejected. ' + (res.failure ?? 'Review the session limits.'));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -265,7 +281,7 @@ export function VisionTrainingPanel({
         payload: { sessionId: activeJob.sessionId, jobId: activeJob.jobId },
       });
       setActiveJob(prev => prev ? { ...prev, state: res.state } : null);
-      setColabMsg(`Job cancelled (${res.state}).`);
+      setColabMsg(res.state === 'Cancelled' ? 'Training cancelled.' : '');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -315,7 +331,7 @@ export function VisionTrainingPanel({
 
       {colabInstalled && (
         <Field label="Execution target">
-          <Select value={target} onValueChange={v => setTarget(v === 'colab' ? 'colab' : 'local')}>
+          <Select value={target} onValueChange={v => { targetSelected.current = true; setTarget(v === 'colab' ? 'colab' : 'local'); }}>
             <SelectOption value="local">Local PC</SelectOption>
             <SelectOption value="colab">Google Colab GPU</SelectOption>
           </Select>
@@ -345,6 +361,18 @@ export function VisionTrainingPanel({
       </> : <>
         <Notice>Uses existing Colab units only. Select Google Colab as the active AI provider above to sign in or start a GPU session.</Notice>
         {colabMsg && <StatusText live>{colabMsg}</StatusText>}
+        {monitorError && <Notice tone="warning">{monitorError}</Notice>}
+        {activeJob && <Card title={jobRunning ? 'Current training job' : 'Last training job'}>
+          <KeyValueList items={[
+            { label: 'Recipe', value: activeJob.recipeId ?? recipeId },
+            { label: 'Job ID', value: activeJob.jobId, mono: true },
+            { label: 'Training status', value: `${activeJob.state} (${activeJob.percent}%)` },
+            ...(jobRunning && livePhase ? [{ label: 'Current step', value: livePhase }] : []),
+            ...(activeJob.checkpointEpoch ? [{ label: 'Saved checkpoint', value: 'Epoch ' + activeJob.checkpointEpoch }] : []),
+            ...(activeJob.failure && activeJob.failure !== 'None' ? [{ label: 'Reason', value: activeJob.failure }] : []),
+            ...(activeJob.publishedDirectory ? [{ label: 'Candidate folder', value: activeJob.publishedDirectory, mono: true }] : []),
+          ]} />
+        </Card>}
         {recipes.length === 0 ? (
           <EmptyState icon="zap" title="No Colab ML recipes discovered"
             description="Verify your Marketplace root in Google Colab settings above so Autopilot ML and Auto-Green Vision recipes can be audited locally." />
@@ -352,10 +380,9 @@ export function VisionTrainingPanel({
           <KeyValueList items={[
             { label: 'Colab session state', value: colabSessionState },
             { label: 'Workflow phases', value: phases.join(' → ') },
-            ...(livePhase ? [{ label: 'Live phase', value: livePhase }] : []),
           ]} />
           <Field label="Typed ML recipe">
-            <Select value={recipeId} onValueChange={value => { setRecipeId(value); setPreview(null); setConsent(false); }}>
+            <Select disabled={!!colabBusy || jobRunning} value={recipeId} onValueChange={value => { setRecipeId(value); invalidatePreview(); }}>
               {recipes.map(r => (
                 <SelectOption key={r.recipeId} value={r.recipeId}>
                   {`${r.title} (${r.available ? r.recipeId : 'missing scripts'})`}
@@ -364,20 +391,27 @@ export function VisionTrainingPanel({
             </Select>
           </Field>
           <Field label="Reviewed dataset path" hint="Path to dataset-manifest.json or reviewed dataset folder.">
-            <Input value={datasetPath} onChange={event => { setDatasetPath(event.target.value); setPreview(null); setConsent(false); }}
+            <Input disabled={!!colabBusy || jobRunning} value={datasetPath} onChange={event => { setDatasetPath(event.target.value); invalidatePreview(); }}
               placeholder="plugins/nba2k27/nba2k27-autopilot/..." />
           </Field>
           <div className="dw-grid-3">
             <Field label="Epochs">
-              <Input type="number" min={1} max={200} value={epochs} onChange={event => setEpochs(event.target.value)} />
+              <Input disabled={!!colabBusy || jobRunning} type="number" min={1} max={200} value={epochs} onChange={event => { setEpochs(event.target.value); invalidatePreview(); }} />
             </Field>
             <Field label="Max minutes">
-              <Input type="number" min={1} max={120} value={jobMinutes} onChange={event => setJobMinutes(event.target.value)} />
+              <Input disabled={!!colabBusy || jobRunning} type="number" min={1} max={120} value={jobMinutes} onChange={event => { setJobMinutes(event.target.value); invalidatePreview(); }} />
             </Field>
             <Field label="Max units">
-              <Input type="number" min={0.5} max={50} step="0.5" value={jobUnits} onChange={event => setJobUnits(event.target.value)} />
+              <Input disabled={!!colabBusy || jobRunning} type="number" min={0.5} max={50} step="0.5" value={jobUnits} onChange={event => { setJobUnits(event.target.value); invalidatePreview(); }} />
             </Field>
           </div>
+          <Toggle
+            disabled={jobRunning || !!colabBusy}
+            label="Reuse the audited archive across Colab runtimes"
+            description="Requires Google Drive already connected to this runtime. Saves the reviewed data and scripts in My Drive / AccessRelay Training until removed. Check folder sharing before enabling."
+            checked={cacheInDrive}
+            onChange={checked => { setCacheInDrive(checked); invalidatePreview(); }}
+          />
           <div className="dw-row">
             <Button disabled={!!colabBusy || jobRunning || !recipeId || !datasetPath.trim()} busy={colabBusy === 'previewUpload'}
               onClick={() => void previewColabUpload()}>
@@ -390,18 +424,24 @@ export function VisionTrainingPanel({
                 <KeyValueList items={[
                   { label: 'Recipe', value: preview.recipeId, mono: true },
                   { label: 'Destination account', value: preview.destinationAccount },
+                  ...(cacheInDrive ? [{ label: 'Persistent archive', value: 'Connected Google Drive / My Drive / AccessRelay Training' }] : []),
                   { label: 'Files', value: String(preview.fileCount) },
                   { label: 'Total bytes', value: String(preview.totalBytes) },
                   { label: 'Categories', value: preview.categories.join(', ') },
+                  ...(preview.resumeEpoch ? [
+                    { label: 'Resume from', value: 'Epoch ' + preview.resumeEpoch + ' of ' + preview.epochs },
+                    { label: 'Additional checkpoint bytes', value: String(preview.checkpointBytes) },
+                  ] : []),
                 ]} />
                 <Toggle
                   checked={consent}
                   onChange={checked => setConsent(checked)}
-                  label="I approve uploading only this audited dataset to my private Colab session"
+                  label={preview.resumeEpoch ? 'Upload the audited dataset and matching checkpoint to the private Colab session' :
+                    'Upload the audited dataset to the private Colab session'}
                 />
-                <Button variant="primary" disabled={!!colabBusy || jobRunning || !consent || colabSessionState !== 'Running'}
+                <Button variant="primary" disabled={!!colabBusy || !!monitorError || jobRunning || !preview.auditPassed || !consent || colabSessionState !== 'Running'}
                   busy={colabBusy === 'submitJob'} onClick={() => void submitColabJob()}>
-                  Submit Colab training job
+                  {preview.resumeEpoch ? 'Resume Colab training' : 'Submit Colab training job'}
                 </Button>
               </div>
             </Card>
@@ -409,10 +449,6 @@ export function VisionTrainingPanel({
           {activeJob?.publishedDirectory && (activeJob.recipeId ?? recipeId).startsWith('policy-') && (
             <Card title="Candidate result" description="Downloaded candidate is isolated and never replaces active models automatically.">
               <div className="dw-stack">
-                <KeyValueList items={[
-                  { label: 'Published candidate directory', value: activeJob.publishedDirectory, mono: true },
-                  { label: 'Job state', value: `${activeJob.state} (${activeJob.percent}%)` },
-                ]} />
                 <Button variant="primary" disabled={!!colabBusy || !datasetPath.trim()} busy={colabBusy === 'evaluateCandidate'}
                   onClick={() => void evaluateColabCandidate()}>
                   Evaluate candidate locally

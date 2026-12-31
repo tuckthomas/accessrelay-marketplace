@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline testing.",
       "author": "AccessRelay",
-      "version": "3.1.0",
+      "version": "3.1.1",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/3.1.0/pack.json",
-      "manifestSha256": "220a2531a9851a976eb63ffaa0bfdcc5f2cab6b0b84d8cc21d65e2a9f8935d0a",
+      "manifestPath": "packages/nba2k27-auto-green/3.1.1/pack.json",
+      "manifestSha256": "fc47d519eee47a40427ea3bd8b1757512e6703b53ddd961d362cabb55e869c74",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -46,11 +46,11 @@
       "name": "Dribble Moves",
       "description": "Assign dribble moves and quick stops to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-dribble-moves/2.1.0/pack.json",
-      "manifestSha256": "a06be24bfc4d0eee00cf9c10b97b2965d4823a13a5f83b1f5f5d3861868a88fe",
+      "manifestPath": "packages/nba2k27-dribble-moves/2.1.1/pack.json",
+      "manifestSha256": "81cfb41abada355c05f03159185ee1a53836a388560c4a9aae5a4d7d8f14c684",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -70,11 +70,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.8",
+      "version": "1.0.9",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.8/pack.json",
-      "manifestSha256": "4ef5690e9af1ede41fa3133913604722c4d02f756673779fd45336835d3929d9",
+      "manifestPath": "packages/development-workshop/1.0.9/pack.json",
+      "manifestSha256": "5766e5899e03a1852e26112706eda7edfa0604f4b7f2526941dafc7ccc83cd44",
       "tags": [
         "development",
         "ai",
@@ -83,7 +83,7 @@
         "training"
       ],
       "nativeCode": true,
-      "coverPath": "packages/development-workshop/1.0.8/data/cover.webp",
+      "coverPath": "packages/development-workshop/1.0.9/data/cover.webp",
       "coverSha256": "72e96cbee7f611ce57bd895d7b4a84138de90e882e2acfaf2cbf5f848cd1dae9"
     },
     {
@@ -177,11 +177,11 @@
       "name": "Google Colab ML Training",
       "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.12",
+      "version": "1.0.13",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.12/pack.json",
-      "manifestSha256": "a85438e70cd8d31953511830ae47bcb027e2817df6af38994e4a8a7bba771c95",
+      "manifestPath": "packages/google-colab/1.0.13/pack.json",
+      "manifestSha256": "06112754517e442db8bcfe24a4ddae5c68a0e4701a761ad96811a97eab372bb8",
       "tags": [
         "colab",
         "ml",
@@ -192,7 +192,7 @@
         "ai-provider"
       ],
       "nativeCode": true,
-      "coverPath": "packages/google-colab/1.0.12/data/cover.webp",
+      "coverPath": "packages/google-colab/1.0.13/data/cover.webp",
       "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]

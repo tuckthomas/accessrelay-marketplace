@@ -176,8 +176,6 @@ impl Response {
         }
         let anchor = f["anchorFromHalfMs"].as_f64().zip(late).map(|(a, b)| a + b);
         let excellent = grade == "excellent";
-        let position = s(f, "measuredPosition");
-        let reversed = position == "reversed";
         let turn = b(&f["turn"], "reliable");
         let mut uncertainty = 1.5f64.max(0.09 * width) + 0.5;
         let prior: Vec<_> = self
@@ -190,41 +188,18 @@ impl Response {
             uncertainty =
                 uncertainty.max(middle + median(prior.iter().map(|v| (v - middle).abs())));
         }
-        let direction = if !excellent {
-            grade
-        } else if reversed {
-            "slightlyLate"
-        } else {
-            "slightlyEarly"
-        };
-        let early = timing::direction(direction) > 0;
-        let measurement = timing::measure(direction, f);
-        let resolved = measurement.is_some_and(|m| m.resolved);
-        let enough = i(f, "samples") >= 6;
-        let clear = !b(f, "discontinuousRise")
-            && enough
-            && (!b(f, "inferredCap") || resolved || b(&f["fill"], "reliable"));
-        let reliable = enough
-            && resolved
-            && (!excellent || clear && matches!(position, "short" | "reversed"))
-            && (early
-                || turn
-                || measurement.is_some_and(|m| m.travel.is_some())
-                || !excellent && (b(f, "inferredCap") || f["position"] == "unresolved")
-                || b(&f["fill"], "reliable") && f["fill"]["position"] == "reversed"
-                || b(f, "capRetreat")
-                || n(f, "fillRetreatPx") >= 2.5f64.max(0.14 * width));
-        let near = excellent
-            && b(f, "settledNearRim")
-            && n(f, "stoppedPx").min(n(&f["fill"], "settledGapPx")) <= uncertainty;
+        let measurement = timing::measure(grade, f);
+        let reliable = measurement.is_some_and(|m| m.resolved);
+        let clear = i(f, "samples") >= 6 && !b(f, "conflicting") && !b(f, "inferredCap");
+        let near = excellent && b(f, "settledNearRim") && n(f, "stoppedPx") <= uncertainty;
         let quiet = near
             || excellent
                 && clear
-                && !reversed
-                && reliable
-                && measurement.is_some_and(|m| m.gap <= uncertainty);
-        let success = excellent && (near || clear && (b(f, "verifiedTop") || quiet));
-        let sign = if early { 1.0 } else { -1.0 };
+                && f["stoppedPx"]
+                    .as_f64()
+                    .is_some_and(|z| z >= 0.0 && z <= uncertainty);
+        let success = excellent && clear && (b(f, "verifiedTop") || quiet);
+        let sign = timing::direction(grade) as f64;
         let error = if !clear {
             None
         } else if success {

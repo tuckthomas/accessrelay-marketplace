@@ -33,23 +33,17 @@ fn from_press(r: &Value, key: &str, hz: f64) -> Option<f64> {
 }
 fn notice_grade(grade: &str, f: &Value) -> String {
     let w = n(f, "capWidthPx");
-    let c = n(f, "closestPx");
-    let z = n(f, "stoppedPx");
-    if b(f, "inferredCap") || b(f, "conflicting") || w < 5.0 || i(f, "samples") < 6 || c < 0.0 {
+    let Some(z) = f["stoppedPx"].as_f64().filter(|z| *z >= 0.0) else {
+        return grade.to_string();
+    };
+    if b(f, "inferredCap") || b(f, "conflicting") || w < 5.0 || i(f, "samples") < 6 {
         return grade.to_string();
     }
-    let pixels = |x: f64| num((x * 10.0).round_ties_even() / 10.0);
-    match s(f, "measuredPosition") {
-        "reversed" if z > c => format!("{grade}, dropped {} px after the top", pixels(z - c)),
-        "short" if c > 0.06 * w => format!("{grade}, {} px short", pixels(c)),
-        "short" | "top" => format!("{grade}, at the top"),
-        _ => {
-            if let Some(stop) = f["settledShortfallPx"].as_f64() {
-                format!("{grade}, stopped {} px below the top", pixels(stop))
-            } else {
-                grade.to_string()
-            }
-        }
+    if b(f, "verifiedTop") {
+        format!("{grade}, at the top")
+    } else {
+        let pixels = num((z * 10.0).round_ties_even() / 10.0);
+        format!("{grade}, settled {pixels} px below the top")
     }
 }
 impl Decision {
@@ -82,7 +76,9 @@ impl Decision {
         let backup = b(r, "usedTimingBackup");
         let current = n(p, "currentCorrectionMs");
         let problem = status != self.message;
+        let tempo = self.proposed_tempo.filter(|_| !problem && !backup);
         let changed = problem
+            || tempo.is_some()
             || if backup {
                 self.backup_delta != 0.0
             } else {
@@ -98,9 +94,9 @@ impl Decision {
             return Value::Null;
         }
         let lead = notice_grade(name, &self.finish);
-        let detail = if problem || backup {
+        let mut detail = if problem || backup {
             status.to_string()
-        } else if changed {
+        } else if applied != current {
             format!(
                 "Timing {} ms {} ({} to {} ms).",
                 num((applied - current).abs()),
@@ -121,6 +117,15 @@ impl Decision {
                 .unwrap_or(status)
                 .to_string()
         };
+        if !problem && !backup {
+            if matches!(self.step.method, Some("grade" | "conservative")) && applied != current {
+                detail.push_str(" Small adjustment for uncertain fill.");
+            }
+            if let Some(next) = tempo {
+                let old = n(&p["settings"], "tempoCorrectionMs");
+                detail.push_str(&format!(" Tempo {} to {} ms.", signed(old), signed(next)));
+            }
+        }
         json!(format!("{lead}. {detail}"))
     }
 

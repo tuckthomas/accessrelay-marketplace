@@ -12,9 +12,12 @@ internal sealed record ColabWorkerRequest(
     ImmutableDictionary<string, string> Parameters,
     string OutputRoot,
     string QuarantineRoot,
-    decimal EstimatedUnitsPerHour = 2.0m);
+    decimal EstimatedUnitsPerHour = 2.0m,
+    ColabCheckpoint? Resume = null,
+    bool ReuseInputs = false,
+    bool CacheInDrive = false);
 
-internal sealed record ColabPhaseUpdate(Guid JobId, ColabTransferPhase Phase, int Percent, string Message);
+internal sealed record ColabPhaseUpdate(Guid JobId, ColabTransferPhase Phase, int Percent, string Message, int? CheckpointEpoch = null);
 
 internal sealed class ColabWorker : IColabWorker
 {
@@ -54,7 +57,22 @@ internal sealed class ColabWorker : IColabWorker
 
     internal void Register(ColabWorkerRequest request)
     {
-        lock (_gate) _pending[request.Job.JobId] = request;
+        lock (_gate)
+            if (!_pending.TryAdd(request.Job.JobId, request))
+                throw new ColabException(ColabFailure.Duplicate);
+    }
+
+    internal void RegisterApproved(ColabWorkerRequest request)
+    {
+        Register(request);
+        var job = request.Job;
+        _consent.Grant(job.SessionId, job.JobId, request.Bundle.Preview.ManifestSha256, job.RecipeId);
+    }
+
+    internal void Unregister(ColabJob job)
+    {
+        _consent.Revoke(job.SessionId, job.JobId);
+        lock (_gate) _pending.Remove(job.JobId);
     }
 
     internal ColabValidatedOutput? GetPublishedOutput(Guid jobId)
@@ -71,10 +89,10 @@ internal sealed class ColabWorker : IColabWorker
         }
     }
 
-    private void Emit(Guid jobId, ColabTransferPhase phase, int percent, string message)
+    private void Emit(Guid jobId, ColabTransferPhase phase, int percent, string message, int? checkpointEpoch = null)
     {
         Log($"job={jobId:N} phase={phase} pct={percent} msg={message}");
-        _onPhase?.Invoke(new ColabPhaseUpdate(jobId, phase, percent, message));
+        _onPhase?.Invoke(new ColabPhaseUpdate(jobId, phase, percent, message, checkpointEpoch));
     }
 
     public bool Approved(ColabJob job, ColabDevice device)
@@ -102,7 +120,13 @@ internal sealed class ColabWorker : IColabWorker
             throw new ColabException(ColabFailure.NotApproved);
 
         string remotePrefix = $"/content/{ownedName}-job-{job.JobId:N}";
-        string remoteInputs = remotePrefix + "-inputs.zip";
+        string remoteInputs = request.ReuseInputs
+            ? $"/content/{ownedName}-job-{job.SessionId:N}-cache-{request.Bundle.Artifact.Sha256}.zip"
+            : remotePrefix + "-inputs.zip";
+        string remoteCheckpoint = remotePrefix + "-checkpoint";
+        int epochs = int.Parse(request.Parameters.GetValueOrDefault("epochs", "10"), CultureInfo.InvariantCulture);
+        var checkpoint = recipe.EntryScript == "Train-BallDetector.py"
+            ? new ColabCheckpointStore(Path.GetDirectoryName(request.OutputRoot)!, request.Bundle.Preview, epochs) : null;
         string remoteConfig = remotePrefix + "-config.json";
         string remoteOutputs = remotePrefix + "-outputs.zip";
         string remoteBase = $"/content/{ownedName}/job-{job.JobId:N}";
@@ -120,15 +144,25 @@ internal sealed class ColabWorker : IColabWorker
         }
 
         int lastPercent = 0;
-        void Report(int percent, ColabTransferPhase phase, string message)
+        object progressGate = new();
+        void Report(int percent, ColabTransferPhase phase, string message, int? epoch = null)
         {
-            int bounded = Math.Clamp(percent, lastPercent, 99);
-            lastPercent = bounded;
-            Emit(job.JobId, phase, bounded, message);
-            report(bounded, Estimate());
+            lock (progressGate)
+            {
+                int bounded = Math.Clamp(percent, lastPercent, 99);
+                lastPercent = bounded;
+                Emit(job.JobId, phase, bounded, message, epoch);
+                report(bounded, Estimate());
+            }
         }
 
-        var remoteCleanupPaths = new List<string> { remoteInputs, remoteConfig, remoteOutputs };
+        var remoteCleanupPaths = new List<string> { remoteConfig, remoteOutputs };
+        if (!request.ReuseInputs) remoteCleanupPaths.Add(remoteInputs);
+        if (checkpoint is not null)
+        {
+            remoteCleanupPaths.Add(remoteCheckpoint + ".json");
+            remoteCleanupPaths.Add(remoteCheckpoint + ".pt");
+        }
         var uploadedRemoteChunks = new List<string>();
         bool chunksCleanedRemotely = false;
         try
@@ -142,8 +176,13 @@ internal sealed class ColabWorker : IColabWorker
                 throw new ColabException(ColabFailure.TransferFailed);
 
             long archiveBytes = new FileInfo(request.Bundle.ArchivePath).Length;
+            bool cached = request.ReuseInputs && await CheckCacheAsync(job.SessionId, localJobDir, remoteInputs,
+                request.Bundle.Artifact.Sha256, token).ConfigureAwait(false);
+            bool driveHit = request.CacheInDrive && !cached && await ColabDatasetCache.RestoreAsync(
+                _transfer, job, localJobDir, remoteInputs, request.Bundle.Artifact.Sha256, archiveBytes, token).ConfigureAwait(false);
+            cached |= driveHit;
             var localChunkPaths = new List<(string LocalPath, string RemotePath)>();
-            if (archiveBytes > _uploadChunkBytes)
+            if (!cached && archiveBytes > _uploadChunkBytes)
             {
                 int chunkIndex = 0;
                 byte[] copyBuffer = new byte[Math.Min(1024 * 1024, (int)Math.Min(int.MaxValue, _uploadChunkBytes))];
@@ -170,6 +209,14 @@ internal sealed class ColabWorker : IColabWorker
                 }
             }
 
+            string[] resumeParts = [];
+            if (request.Resume is { } resume)
+            {
+                if (checkpoint is null) throw new ColabException(ColabFailure.NotApproved);
+                Report(12, ColabTransferPhase.Uploading, $"Restoring the verified checkpoint from epoch {resume.Epoch}.");
+                resumeParts = await checkpoint.RestoreAsync(resume, _transfer, job.SessionId, remoteCheckpoint, localJobDir,
+                    remoteCleanupPaths, token).ConfigureAwait(false);
+            }
             string[] inputChunks = localChunkPaths.Select(c => c.RemotePath).ToArray();
             int maxDurationSeconds = (int)Math.Clamp(job.Limits.MaxDuration.TotalSeconds - 60, 30, 7200);
             var configPayload = new
@@ -184,16 +231,22 @@ internal sealed class ColabWorker : IColabWorker
                 inputArchive = remoteInputs,
                 inputChunks,
                 inputSha256 = request.Bundle.Artifact.Sha256,
+                keepInputs = request.ReuseInputs,
+                saveDriveCache = request.CacheInDrive && !driveHit,
+                checkpoint = checkpoint is not null ? remoteCheckpoint : null,
+                resumeParts,
+                resumeSha256 = request.Resume?.Sha256,
                 outputArchive = remoteOutputs,
                 expectedOutputFiles = recipe.ExpectedOutputFiles,
                 options = recipe.Options,
                 parameters = SanitizeParameters(request.Parameters, recipe)
             };
             await File.WriteAllTextAsync(localConfig, JsonSerializer.Serialize(configPayload), ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
-            await File.WriteAllTextAsync(localRunner, BuildBootstrapScript(remoteConfig), ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
+            var runner = (request.CacheInDrive ? ColabDatasetCache.Python + "\n" : "") + BuildBootstrapScript(remoteConfig);
+            await File.WriteAllTextAsync(localRunner, runner, ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
 
             token.ThrowIfCancellationRequested();
-            Report(15, ColabTransferPhase.Uploading, "Uploading reviewed dataset bundle.");
+            Report(15, ColabTransferPhase.Uploading, cached ? "Reusing the verified dataset on this runtime." : "Uploading reviewed dataset bundle.");
             try
             {
                 if (localChunkPaths.Count > 0)
@@ -210,7 +263,7 @@ internal sealed class ColabWorker : IColabWorker
                             $"Uploaded dataset chunk {i + 1} of {localChunkPaths.Count}.");
                     }
                 }
-                else
+                else if (!cached)
                 {
                     await _transfer.UploadAsync(job.SessionId, request.Bundle.ArchivePath, remoteInputs, token).ConfigureAwait(false);
                 }
@@ -222,8 +275,14 @@ internal sealed class ColabWorker : IColabWorker
 
             token.ThrowIfCancellationRequested();
             Report(25, ColabTransferPhase.Executing, $"Running fixed recipe {recipe.RecipeId}.");
-            await _transfer.ExecuteFileAsync(job.SessionId, localRunner, job.Limits.MaxDuration, line =>
+            using var signals = new SemaphoreSlim(0, 1);
+            var execution = _transfer.ExecuteFileAsync(job.SessionId, localRunner, job.Limits.MaxDuration, line =>
             {
+                if (line.StartsWith("CHECKPOINT ", StringComparison.Ordinal))
+                {
+                    if (signals.CurrentCount == 0) signals.Release();
+                    return;
+                }
                 if (line == "AR_CHUNKS_CLEANED")
                 {
                     chunksCleanedRemotely = true;
@@ -232,7 +291,34 @@ internal sealed class ColabWorker : IColabWorker
                 var m = Regex.Match(line, @"\APROGRESS\s+([0-9]{1,3})\b");
                 if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
                     Report(25 + (int)(Math.Clamp(pct, 0, 100) * 0.55), ColabTransferPhase.Executing, $"Recipe progress {pct}%.");
-            }, token).ConfigureAwait(false);
+            }, token);
+
+            if (checkpoint != null)
+            {
+                // CLI releases can buffer output. Also look for a checkpoint on a timer.
+                int saved = request.Resume?.Epoch ?? 0;
+                async Task StoreCheckpointAsync()
+                {
+                    if (await checkpoint.CaptureAsync(_transfer, job.SessionId, remoteCheckpoint, localJobDir,
+                            saved, token).ConfigureAwait(false) is not { } verified) return;
+                    saved = verified.Epoch;
+                    Report(25 + saved * 55 / epochs, ColabTransferPhase.Executing,
+                        $"Saved epoch {saved} of {epochs} locally.", saved);
+                }
+                while (!execution.IsCompleted)
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var tick = signals.WaitAsync(TimeSpan.FromSeconds(15), wait.Token);
+                    await Task.WhenAny(execution, tick).ConfigureAwait(false);
+                    wait.Cancel();
+                    if (execution.IsCompleted) break;
+                    token.ThrowIfCancellationRequested();
+                    await StoreCheckpointAsync().ConfigureAwait(false);
+                }
+                if (!token.IsCancellationRequested && saved < epochs)
+                    await StoreCheckpointAsync().ConfigureAwait(false);
+            }
+            await execution.ConfigureAwait(false);
 
             token.ThrowIfCancellationRequested();
             Report(82, ColabTransferPhase.Downloading, "Downloading outputs to quarantine.");
@@ -246,6 +332,7 @@ internal sealed class ColabWorker : IColabWorker
             var validated = ColabQuarantine.ExtractAndPublish(
                 localOutputArchive, recipe, job, request.QuarantineRoot, request.OutputRoot);
             lock (_gate) _outputs[job.JobId] = validated;
+            checkpoint?.Forget();
             Report(99, ColabTransferPhase.Completed, "Outputs validated and published as candidate.");
             return validated.Artifacts;
         }
@@ -270,16 +357,37 @@ internal sealed class ColabWorker : IColabWorker
             Emit(job.JobId, ColabTransferPhase.CleaningUp, lastPercent, "Cleaning temporary staging and remote files.");
             if (!chunksCleanedRemotely && uploadedRemoteChunks.Count > 0)
                 remoteCleanupPaths.AddRange(uploadedRemoteChunks);
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             foreach (string remotePath in remoteCleanupPaths)
             {
-                try { await _transfer.RemoveRemoteAsync(job.SessionId, remotePath, CancellationToken.None).ConfigureAwait(false); }
+                if (cleanup.IsCancellationRequested || token.IsCancellationRequested) break; // Session shutdown discards the owned VM.
+                try { await _transfer.RemoveRemoteAsync(job.SessionId, remotePath, cleanup.Token).ConfigureAwait(false); }
                 catch (Exception) { Log($"job={job.JobId:N} remote-cleanup-unconfirmed file={Path.GetFileName(remotePath)}"); }
             }
             ColabStaging.TryDeleteDirectory(localJobDir);
             ColabStaging.TryDeleteDirectory(request.Bundle.StagingDirectory);
-            _consent.Revoke(job.SessionId, job.JobId);
-            lock (_gate) _pending.Remove(job.JobId);
+            Unregister(job);
         }
+    }
+
+    private async Task<bool> CheckCacheAsync(Guid sessionId, string local, string archive, string digest, CancellationToken token)
+    {
+        // Only a locally constructed, session-scoped content address can enter the script.
+        if (!ColabPolicy.IsHash(digest) || !ColabNativeCli.ValidRemotePath(sessionId, archive))
+            throw new ColabException(ColabFailure.InvalidRequest);
+        string script = Path.Combine(local, "verify_cache.py");
+        await File.WriteAllTextAsync(script, $$"""
+            import hashlib, pathlib
+            cached = pathlib.Path("{{archive}}")
+            if cached.is_file() and not cached.is_symlink():
+                with cached.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() == "{{digest}}":
+                        print("AR_CACHE_HIT", flush=True)
+            """, ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
+        bool reuse = false;
+        await _transfer.ExecuteFileAsync(sessionId, script, TimeSpan.FromMinutes(1),
+            line => { if (line == "AR_CACHE_HIT") reuse = true; }, token).ConfigureAwait(false);
+        return reuse;
     }
 
     private static Dictionary<string, string> SanitizeParameters(
@@ -384,9 +492,11 @@ internal sealed class ColabWorker : IColabWorker
                                     shutil.copyfileobj(src, dst, length=1024 * 1024)
                                 chunk_path.unlink(missing_ok=True)
                         print("AR_CHUNKS_CLEANED", flush=True)
-                        expected_sha = str(cfg.get("inputSha256", "")).lower()
-                        if expected_sha and sha256_file(input_archive).lower() != expected_sha:
-                            raise RuntimeError("INPUT_ARCHIVE_SHA_MISMATCH")
+                    expected_sha = str(cfg["inputSha256"]).lower()
+                    if sha256_file(input_archive).lower() != expected_sha:
+                        raise RuntimeError("INPUT_ARCHIVE_SHA_MISMATCH")
+                    if cfg["saveDriveCache"]:
+                        ar_cache_dataset(input_archive, expected_sha)
                     safe_extract(input_archive, work_in)
 
                     requires_cuda = bool(cfg.get("requiresCuda", True))
@@ -445,6 +555,17 @@ internal sealed class ColabWorker : IColabWorker
                             raise RuntimeError("VISION_SPLITS_MISSING")
                         argv.extend(["--train", *train_dirs, "--validation", *val_dirs, "--epochs", str(epochs)])
                         argv.extend(cfg.get("options", []))
+                        checkpoint = pathlib.Path(cfg["checkpoint"] + ".pt")
+                        status_file = checkpoint.with_suffix(".json")
+                        argv.extend(["--checkpoint", str(checkpoint)])
+                        if cfg.get("resumeParts"):
+                            with checkpoint.open("wb") as dst:
+                                for part in cfg["resumeParts"]:
+                                    with open(part, "rb") as src:
+                                        shutil.copyfileobj(src, dst)
+                            if sha256_file(checkpoint) != cfg["resumeSha256"]:
+                                raise RuntimeError("CHECKPOINT_SHA_MISMATCH")
+                            argv.extend(["--resume", str(checkpoint)])
                         if not requires_cuda:
                             argv.append("--cpu")
                     else:
@@ -467,7 +588,20 @@ internal sealed class ColabWorker : IColabWorker
                             continue
                         if "out of memory" in line.lower():
                             saw_oom = True
-                        if line.startswith("PROGRESS "):
+                        if line.startswith("CHECKPOINT ") and entry_name == "Train-BallDetector.py":
+                            epoch = int(line.split()[1])
+                            # The trainer replaces the file atomically. A second read after
+                            # the digest prevents publication across a replacement boundary.
+                            stat_before = checkpoint.stat()
+                            info = {"Epoch": epoch, "Bytes": stat_before.st_size, "Sha256": sha256_file(checkpoint)}
+                            stat_after = checkpoint.stat()
+                            stable = (stat_before.st_ino, stat_before.st_mtime_ns) == (stat_after.st_ino, stat_after.st_mtime_ns)
+                            if stable and 0 < epoch <= epochs:
+                                pending = status_file.with_suffix(".tmp")
+                                pending.write_text(json.dumps(info), encoding="utf-8")
+                                pending.replace(status_file)
+                                print(f"CHECKPOINT {epoch}", flush=True)
+                        elif line.startswith("PROGRESS "):
                             print(line, flush=True)
                         elif line.startswith("{") and '"epoch"' in line:
                             try:
@@ -501,7 +635,7 @@ internal sealed class ColabWorker : IColabWorker
                             zf.write(work_out / f["path"], arcname=f["path"])
                         zf.write(manifest_path, arcname="outputs-manifest.json")
                 finally:
-                    if input_archive is not None:
+                    if input_archive is not None and not cfg.get("keepInputs"):
                         input_archive.unlink(missing_ok=True)
                     shutil.rmtree(base, ignore_errors=True)
 

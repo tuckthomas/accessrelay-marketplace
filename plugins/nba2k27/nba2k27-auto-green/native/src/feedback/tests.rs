@@ -53,17 +53,18 @@ fn history_examples_hold_apply_review() {
     assert_eq!(entry["adjustmentMethod"], "pending");
     assert_eq!(entry["normalTiming"]["pendingCount"], 1);
     let (_, d) = measured(&mut session, 2, "late", "none", 0.0);
-    assert_eq!(d["proposedCorrectionMs"], -4.0);
-    let entry = describe(&mut session, &d, -4.0, s(&d, "message"));
-    assert_eq!(entry["adjustmentMethod"], "grade");
+    // A stable 11 px stop with no rise speed uses the cap-width estimate and normal step limit.
+    assert_eq!(d["proposedCorrectionMs"], -8.0);
+    let entry = describe(&mut session, &d, -8.0, s(&d, "message"));
+    assert_eq!(entry["adjustmentMethod"], "proportional");
     assert_eq!(entry["saveOutcome"], "persisted");
     assert_eq!(entry["teamSize"], 1);
     assert_eq!(entry["feedbackEligible"], true);
-    let (p, d) = measured(&mut session, 3, "early", "none", -4.0);
+    let (p, d) = measured(&mut session, 3, "early", "none", -8.0);
     assert!(d["proposedCorrectionMs"].is_null());
     let d = session.call("review", &p, None).unwrap();
-    assert_eq!(d["proposedCorrectionMs"], 10.625);
-    let entry = describe(&mut session, &d, 10.625, s(&d, "message"));
+    assert_eq!(d["proposedCorrectionMs"], 6.625);
+    let entry = describe(&mut session, &d, 6.625, s(&d, "message"));
     assert_eq!(entry["manualReview"], true);
     assert_eq!(entry["feedbackEligible"], false);
     assert_eq!(entry["adjustmentMethod"], "manualReview");
@@ -72,7 +73,7 @@ fn history_examples_hold_apply_review() {
         session
             .call(
                 "notify",
-                &json!({"id":d["id"],"applied":10.625,"status":d["message"]}),
+                &json!({"id":d["id"],"applied":6.625,"status":d["message"]}),
                 None
             )
             .unwrap()
@@ -91,9 +92,12 @@ fn rejected_and_session_only_corrections_record_host_outcome() {
         } else {
             "Rejected.".into()
         };
-        let active = if saved { -4.0 } else { 0.0 };
+        let active = if saved { -8.0 } else { 0.0 };
         let entry = describe(&mut session, &d, active, &status);
-        assert_eq!(entry["nextTempoCorrectionMs"], active);
+        assert_eq!(
+            entry["nextTempoCorrectionMs"],
+            if saved { -4.0 } else { 0.0 }
+        );
         assert_eq!(entry["nextCorrectionMs"], active);
         assert_eq!(
             entry["saveOutcome"],
@@ -102,8 +106,8 @@ fn rejected_and_session_only_corrections_record_host_outcome() {
         if saved {
             let mut p = sample(3, "excellent", "excellent", active);
             p["settings"]["feedbackTimingCorrections"]["key"] = json!(0.0);
-            p["settings"]["tempoCorrectionMs"] = json!(active);
-            p["receipt"]["tempoCorrectionMs"] = json!(active);
+            p["settings"]["tempoCorrectionMs"] = json!(-4.0);
+            p["receipt"]["tempoCorrectionMs"] = json!(-4.0);
             let retry = session.call("evaluate", &p, None).unwrap();
             assert_eq!(retry["proposedCorrectionMs"], active);
             let entry = describe(&mut session, &retry, active, s(&retry, "message"));
@@ -178,7 +182,7 @@ fn venue_identification_requires_one_unambiguous_size() {
     }
 }
 #[test]
-fn multiple_short_excellents_trim_only_when_visible() {
+fn excellent_has_no_timing_direction_even_after_two_short_finishes() {
     let mut session = setup();
     for id in 1..=2 {
         let p = sample(id, "excellent", "excellent", 0.0);
@@ -190,11 +194,9 @@ fn multiple_short_excellents_trim_only_when_visible() {
             "position":"short","closestPx":6,"stoppedPx":6,"capWidthPx":18,"samples":25,"fillSpeedPxPerMs":1.0}}),
         );
         let d = session.call("evaluate", &p, None).unwrap();
-        if id == 1 {
-            assert!(d["proposedCorrectionMs"].is_null());
-        } else {
-            assert_eq!(d["proposedCorrectionMs"], 1.75);
-        }
+        assert!(d["proposedCorrectionMs"].is_null());
+        let review = session.call("review", &p, None).unwrap();
+        assert!(review["proposedCorrectionMs"].is_null());
     }
 }
 #[test]
@@ -278,9 +280,10 @@ fn accepted_correction_only_shifts_own_reference_once() {
             .call("accept", &json!({"id":d["id"]}), None)
             .unwrap();
     }
-    assert_eq!(timing(&session.shared)["backupAnchorMs"], 496.0);
-    assert_eq!(timing(&session.shared)["backupMidMs"], 176.0);
-    assert_eq!(timing(&session.shared)["backupEarlyMs"], 256.0);
+    assert_eq!(d["proposedCorrectionMs"], -8.0);
+    assert_eq!(timing(&session.shared)["backupAnchorMs"], 492.0);
+    assert_eq!(timing(&session.shared)["backupMidMs"], 172.0);
+    assert_eq!(timing(&session.shared)["backupEarlyMs"], 252.0);
 }
 #[test]
 fn one_ocr_hit_does_not_replace_player_identity() {
@@ -317,4 +320,262 @@ fn one_ocr_hit_does_not_replace_player_identity() {
             .matched()
             .is_some_and(|(_, _, _, _, score)| score >= 0.55)
     );
+}
+
+fn one_miss() -> Feedback {
+    let mut session = setup();
+    session.init["meter"]["consecutiveMissesRequired"] = json!(1);
+    session
+}
+
+fn evaluate_finish(session: &mut Feedback, p: &Value, mut finish: Value) -> Value {
+    let receipt = &p["receipt"];
+    finish["anchor"] = receipt["anchorTimestamp"].clone();
+    publish(
+        &session.shared,
+        1,
+        i(receipt, "shotToken"),
+        json!({"opening":{"visibleGreen":true},"finish":finish}),
+    );
+    session.call("evaluate", p, None).unwrap()
+}
+
+#[test]
+fn theater_fast_early_replays_use_the_settled_gap_after_one_frame_of_contact() {
+    // Four previously rejected Theater receipts. Each starts at its recorded
+    // settings so one simulated correction cannot invalidate the next input.
+    for (id, cap, strip, closest, stop, speed, samples, jitter, tempo_jitter, expected) in [
+        (
+            10,
+            "unresolved",
+            "reversed",
+            0.0,
+            5.804975,
+            0.315525,
+            35,
+            -0.13375,
+            0.21918,
+            13.75,
+        ),
+        (
+            12, "reversed", "reversed", 0.5, 7.0, 0.395363, 18, 0.19035, -0.11852, 13.375,
+        ),
+        (
+            13,
+            "reversed",
+            "unresolved",
+            0.65158,
+            7.0,
+            0.379617,
+            20,
+            0.10615,
+            -0.15397,
+            13.875,
+        ),
+        (
+            15, "reversed", "reversed", 0.5, 6.292285, 0.448430, 18, -0.47455, 0.26337, 10.125,
+        ),
+    ] {
+        let mut session = one_miss();
+        let current = -51.59375;
+        let mut p = sample(id, "early", "fast", current);
+        p["result"]["coverage"] = json!("Wide Open");
+        p["settings"]["tempoCorrectionMs"] = json!(6);
+        p["receipt"]["tempoCorrectionMs"] = json!(6);
+        p["receipt"]["appliedTimingJitterMs"] = json!(jitter);
+        p["receipt"]["appliedTempoJitterMs"] = json!(tempo_jitter);
+        let d = evaluate_finish(
+            &mut session,
+            &p,
+            json!({
+                "position":cap,"closestPx":closest,"stoppedPx":stop,"capWidthPx":17.5,
+                "samples":samples,"fillSpeedPxPerMs":speed,"capContactSamples":1,
+                "settledCapContacts":0,"capRetreat":id!=10,"lastWhiteLinePx":7,
+                "fill":{"position":strip,"reliable":strip!="unresolved","visibleSamples":14,
+                "peakGapPx":if id==12{1}else{0},"settledGapPx":7,"retreatPx":if id==12{6}else{7}}
+            }),
+        );
+        let applied = current + expected;
+        assert_eq!(d["proposedCorrectionMs"], applied, "{d}");
+        assert_eq!(d["proposedTempoCorrectionMs"], 10.0, "{d}");
+        let entry = describe(&mut session, &d, applied, s(&d, "message"));
+        assert_eq!(entry["effectiveTiming"], "early");
+        assert_eq!(entry["feedbackEligible"], true);
+        assert_eq!(entry["adjustmentMethod"], "travel");
+        assert_eq!(entry["fillErrorPx"], stop);
+        assert!((n(&entry, "fillTravelMs") - stop / speed).abs() < 1e-6);
+        assert_eq!(entry["adjustedTempo"], true);
+        assert_eq!(entry["meterFinish"], "short");
+        assert_eq!(entry["ribbonFinish"], cap);
+        let notice = session
+            .call(
+                "notify",
+                &json!({"id":d["id"],"applied":applied,"status":d["message"]}),
+                None,
+            )
+            .unwrap();
+        let message = notice.as_str().unwrap();
+        assert!(
+            message.contains("later") && message.contains("Tempo") && !message.contains("disagree"),
+            "{message}"
+        );
+        let review = session.call("review", &p, None).unwrap();
+        assert_eq!(
+            review["proposedCorrectionMs"],
+            current + timing::rounded(stop / speed + jitter)
+        );
+        println!(
+            "Theater {id}: {stop:.2} px at {speed:.3} px/ms, timing +{expected} ms, tempo +4 ms"
+        );
+    }
+}
+
+#[test]
+fn half_fill_scales_with_rise_speed_and_survives_prior_excellents() {
+    let run = |gap: f64, speed: Option<f64>| {
+        let mut session = one_miss();
+        for id in 1..=2 {
+            let p = sample(id, "excellent", "none", 0.0);
+            evaluate_finish(
+                &mut session,
+                &p,
+                json!({"position":"top","closestPx":0,"stoppedPx":0,
+                "capWidthPx":17.5,"samples":17,"settledCapContacts":5}),
+            );
+        }
+        let p = sample(3, "early", "fast", 0.0);
+        let d = evaluate_finish(
+            &mut session,
+            &p,
+            json!({"position":"short","closestPx":gap,
+            "stoppedPx":gap,"capWidthPx":17.5,"samples":18,"fillSpeedPxPerMs":speed,
+            "strokeShell":{"rim":614,"foot":785}}),
+        );
+        let delta = n(&d, "proposedCorrectionMs");
+        assert_eq!(d["proposedTempoCorrectionMs"], 4.0, "{d}");
+        let e = describe(&mut session, &d, delta, s(&d, "message"));
+        assert_eq!(e["fillErrorPx"], gap);
+        if let Some(v) = speed {
+            assert!((n(&e, "fillTravelMs") - gap / v).abs() < 1e-6);
+        }
+        println!("{gap} px at {speed:?} px/ms: +{delta} ms");
+        delta
+    };
+    let small = run(5.0, Some(0.4));
+    let medium = run(35.0, Some(0.4));
+    let half = run(85.5, Some(0.4));
+    let faster = run(85.5, Some(0.8));
+    let no_speed = run(85.5, None);
+    assert!(small > 0.0 && small < medium && medium < half && half > 40.0 && half <= 100.0);
+    assert!(faster > small && faster < half && no_speed > small);
+}
+
+#[test]
+fn opposing_grades_unclear_scans_and_missing_meter_cannot_choose_the_sign() {
+    for (grade, tempo, sign) in [
+        ("early", "slow", 1.0),
+        ("late", "fast", -1.0),
+        ("slightlyEarly", "slightlySlow", 1.0),
+        ("slightlyLate", "slightlyFast", -1.0),
+    ] {
+        for finish in [
+            json!({}),
+            json!({"position":"top","samples":15,"closestPx":0,"stoppedPx":0,"capWidthPx":18}),
+            json!({"position":"short","samples":18,"closestPx":8,"stoppedPx":8,"capWidthPx":18,
+                "fillSpeedPxPerMs":0.35,"fill":{"reliable":true,"position":"reversed","settledGapPx":15,"peakGapPx":0,"visibleSamples":12}}),
+        ] {
+            let mut session = one_miss();
+            let p = sample(1, grade, tempo, 0.0);
+            let d = evaluate_finish(&mut session, &p, finish);
+            let magnitude = sign * n(&d, "proposedCorrectionMs");
+            assert!(magnitude > 0.0 && magnitude <= 4.0, "{d}");
+            assert!(sign * n(&d, "proposedTempoCorrectionMs") < 0.0, "{d}");
+            let review = session.call("review", &p, None).unwrap();
+            assert_eq!(review["proposedCorrectionMs"], d["proposedCorrectionMs"]);
+        }
+    }
+}
+
+#[test]
+fn tempo_streak_survives_different_timing_grades_and_unclear_finishes() {
+    let mut session = setup();
+    let p = sample(1, "early", "fast", 0.0);
+    let d = session.call("evaluate", &p, None).unwrap();
+    assert!(d["proposedTempoCorrectionMs"].is_null());
+    let p = sample(2, "excellent", "fast", 0.0);
+    let d = evaluate_finish(
+        &mut session,
+        &p,
+        json!({"position":"unresolved","samples":15,"closestPx":0,"stoppedPx":6,"capWidthPx":18}),
+    );
+    assert_eq!(d["proposedTempoCorrectionMs"], 4.0, "{d}");
+    assert!(d["proposedCorrectionMs"].is_null());
+    let notice = session
+        .call(
+            "notify",
+            &json!({"id":d["id"],"applied":0.0,"status":d["message"]}),
+            None,
+        )
+        .unwrap();
+    assert!(notice.as_str().unwrap().contains("Tempo"));
+    let duplicate = session.call("evaluate", &p, None).unwrap();
+    assert!(duplicate["proposedTempoCorrectionMs"].is_null());
+}
+
+#[test]
+fn late_short_and_early_reversal_still_count_toward_confirmation() {
+    for (grade, shape, sign) in [("late", "short", -1.0), ("early", "reversed", 1.0)] {
+        let mut session = setup();
+        for id in 1..=2 {
+            let p = sample(id, grade, "slow", 0.0);
+            let d = evaluate_finish(
+                &mut session,
+                &p,
+                json!({"position":shape,"samples":16,
+                "closestPx":if shape=="short"{7}else{0},"stoppedPx":7,"capWidthPx":18,"fillSpeedPxPerMs":0.5}),
+            );
+            if id == 1 {
+                assert!(d["proposedCorrectionMs"].is_null());
+            } else {
+                assert_eq!(d["proposedCorrectionMs"], sign * 10.5, "{d}");
+                assert_eq!(d["proposedTempoCorrectionMs"], -4.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_end_positions_and_rise_speeds_ignore_the_entire_previous_path() {
+    for (grade, sign) in [("early", 1.0), ("late", -1.0)] {
+        for stop in [7.0, 85.5] {
+            let mut reference = None;
+            for (shape, closest, contacts, fall) in [
+                ("short", stop, 0, 0.0),
+                ("reversed", 0.0, 1, 0.35),
+                ("unresolved", 2.0, 5, 2.0),
+                ("reversed", 0.5, 9, 0.9),
+            ] {
+                let mut session = one_miss();
+                let p = sample(1, grade, "fast", 0.0);
+                let d = evaluate_finish(
+                    &mut session,
+                    &p,
+                    json!({"position":shape,
+                    "closestPx":closest,"stoppedPx":stop,"capWidthPx":17.5,"samples":18,
+                    "capContactSamples":contacts,"capRetreat":contacts>0,
+                    "retractionSpeedPxPerMs":fall,"fillSpeedPxPerMs":0.5,
+                    "fill":{"reliable":true,"position":"short","peakGapPx":closest,
+                        "settledGapPx":stop,"visibleSamples":12}}),
+                );
+                let delta = n(&d, "proposedCorrectionMs");
+                let e = describe(&mut session, &d, delta, s(&d, "message"));
+                assert_eq!(e["fillErrorPx"], stop);
+                assert_eq!(e["fillTravelMs"], stop / 0.5);
+                assert_eq!(e["adjustmentSpeedSource"], "endpoint");
+                assert_eq!(delta, *reference.get_or_insert(delta));
+                assert!(delta * sign > if stop > 80.0 { 40.0 } else { 4.0 });
+                assert_eq!(d["proposedTempoCorrectionMs"], 4.0);
+            }
+        }
+    }
 }

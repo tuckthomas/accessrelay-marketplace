@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.1 - 2026-12-30
+- Save the ball detector's training state after each epoch so interrupted Colab jobs can resume with the same dataset, training code and settings.
+
 ## 2.1.0 - 2026-12-30
 - Merge Quick Stop into Dribble Moves so quick stops and dribble moves share one listing (saved macros keep working through Studio contract 36).
 - Add optional shared object-detector ball tracking with automatic color-search fallback.

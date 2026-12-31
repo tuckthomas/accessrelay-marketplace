@@ -139,3 +139,59 @@ fn short_target_needs_two_confirmed_sweeps() {
         sweeps.confirm(&json!({"confirmedGeneration":1,"confirmedToken":token}));
     }
 }
+
+#[test]
+fn half_filled_curve_reads_the_full_rail_beyond_the_tip_scan() {
+    // 171 px Curve at 1440p. Rise by 7 px per 16 ms frame, then stop
+    // halfway up. No synthetic finish or forecast is fed to the scanner.
+    let (w, h) = (2560, 1440);
+    let mut frame_bytes = vec![30u8; 4 * w * h];
+    let mut scanner = endpoint::Endpoint::default();
+    let mut result = None;
+    for frame in 0..32 {
+        let gap = 85.5 + 7.0 * (6 - frame).max(0) as f64;
+        for y in 595..805 {
+            for x in 1210..1300 {
+                let dx = x as f64 - 1158.0;
+                let dy = y as f64 - 691.25;
+                let radius = dx.hypot(dy);
+                let t = 79.25 + 122.0 * dy / radius;
+                let q = (radius - 122.0).abs();
+                let color = if !(0.0..=171.0).contains(&t) || q > 10.5 {
+                    [30; 3]
+                } else if t < 12.0 {
+                    [45, 205, 70]
+                } else if q >= 9.0 {
+                    [125; 3]
+                } else if q < 3.8 && t >= gap {
+                    [190; 3]
+                } else {
+                    [99; 3]
+                };
+                let offset = 4 * (y * w + x);
+                frame_bytes[offset..offset + 3].copy_from_slice(&color);
+            }
+        }
+        let buf = Frame::bgra(w, h, w * 4, &frame_bytes);
+        let image = Image::new(&buf, Color::new(&Value::Null));
+        if frame == 0 {
+            let meter =
+                shell::refine(&image, 1252.0, 783.0 - 0.96 * image.height(), 1.0, 1.0).unwrap();
+            scanner.start(1, 1, 1000, meter, &[], [0; 3]);
+        }
+        if let Some(f) = scanner.tick(&image, 1000 + 16 * frame, 1.0, None) {
+            result = Some(f);
+            break;
+        }
+    }
+    let finish = result.expect("no settled meter");
+    assert_eq!(finish["position"], "short", "{finish}");
+    assert!(
+        (num(&finish, "stoppedPx", 0.0) - 85.5).abs() < 1.5,
+        "{finish}"
+    );
+    assert!(
+        (num(&finish, "fillSpeedPxPerMs", 0.0) - 7.0 / 16.0).abs() < 0.04,
+        "{finish}"
+    );
+}

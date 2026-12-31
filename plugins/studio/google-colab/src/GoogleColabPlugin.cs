@@ -53,7 +53,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
     private readonly object _gate = new();
     private readonly ColabConsentRegistry _consent = new();
     private ColabPluginSettings _settings;
-    private ColabSessionManager? _manager;
+    private IColabController? _manager;
     private IColabTransferRuntime? _activeTransfer;
     private ColabLedger? _ledger;
     private ColabWorker? _worker;
@@ -100,6 +100,10 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         _quarantineDir = Path.Combine(_dataDir, "quarantine");
         _outputDir = Path.Combine(_dataDir, "candidates");
         _settings = LoadSettings();
+        // Reattach read-only. No CLI, GPU allocation or network activity on Studio startup.
+        if (_runtimeFactory is null && !_settings.LocalOnly && _settings.SubscriberEmailLabel.Length > 0 &&
+            File.Exists(Path.Combine(_dataDir, "training-status.json")))
+            EnsureManager();
     }
 
     internal ColabPluginSettings Settings { get { lock (_gate) return _settings; } }
@@ -193,7 +197,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         return _catalog.ToPolicy(workloads);
     }
 
-    private ColabSessionManager EnsureManager()
+    private IColabController EnsureManager()
     {
         lock (_gate)
         {
@@ -202,19 +206,19 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             var account = AccountIdFor(s.SubscriberEmailLabel);
             if (account == Guid.Empty) throw new ColabException(ColabFailure.SignInRequired, "Enter your subscriber email label in Settings first.");
 
-            IColabRuntime runtime;
-            IColabTransferRuntime transfer;
-            if (_runtimeFactory is not null)
+            var sub = new ColabSubscription(account, s.IncludedUnitsAllowance, s.IncludedAllowanceConfirmed,
+                MinimumFreeMiB: 2048, ReuseIdleLimit: TimeSpan.FromMinutes(s.ReuseIdleMinutes));
+            if (_runtimeFactory is null)
             {
-                (runtime, transfer) = _runtimeFactory(s, account);
-            }
-            else
-            {
-                var cli = new ColabNativeCli(s.VenvDirectory, _dataDir, s.SubscriberEmailLabel, account, _clock);
-                runtime = cli;
-                transfer = cli;
+                var limits = new ColabStartRequest(Enum.Parse<ColabAccelerator>(s.Accelerator),
+                    new(s.SessionUnitCeiling, TimeSpan.FromMinutes(s.MaxDurationMinutes)), s.ReserveUnits);
+                _activeTransfer = new ColabNativeCli(s.VenvDirectory, _dataDir, s.SubscriberEmailLabel, account, _clock);
+                var settings = new ColabOwnerOptions(_dataDir, account, s.SubscriberEmailLabel, s.VenvDirectory,
+                    sub, CurrentPolicy(s).EnabledRecipes.Keys.Order().ToArray(), limits);
+                return _manager = new ColabOwnerClient(settings, _context.PackageDirectory);
             }
 
+            var (runtime, transfer) = _runtimeFactory(s, account);
             _activeTransfer = transfer;
             _ledger ??= new ColabLedger(_ledgerDir);
             _worker = new ColabWorker(transfer, _catalog, _consent, _clock, update =>
@@ -232,8 +236,6 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                     message = update.Message
                 }));
             });
-            var sub = new ColabSubscription(account, s.IncludedUnitsAllowance, s.IncludedAllowanceConfirmed,
-                MinimumFreeMiB: 2048, ReuseIdleLimit: TimeSpan.FromMinutes(s.ReuseIdleMinutes));
             _manager = new ColabSessionManager(runtime, _ledger, sub, CurrentPolicy(s), _worker, _clock);
             return _manager;
         }
@@ -241,9 +243,16 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
 
     private async Task ResetManagerAsync()
     {
-        ColabSessionManager? old;
-        lock (_gate) { old = _manager; _manager = null; _activeTransfer = null; _worker = null; _ledger = null; }
+        IColabController? old;
+        ColabNativeCli? transfer;
+        lock (_gate)
+        {
+            old = _manager;
+            transfer = _activeTransfer as ColabNativeCli;
+            _manager = null; _activeTransfer = null; _worker = null; _ledger = null;
+        }
         if (old is not null) await old.DisposeAsync().ConfigureAwait(false);
+        transfer?.Dispose();
     }
 
     private string ResolveTrainingDir(string pluginId)
@@ -303,7 +312,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
     private object BuildStateView()
     {
         ColabPluginSettings s;
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         ColabCliCheckResult? cli;
         ColabTransferPhase phase;
         string phaseMsg;
@@ -323,7 +332,8 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             signInPending = _signInFlow is not null;
             refreshed = _lastRefreshedAt;
         }
-        var status = mgr?.GetStatus() ?? new ColabStatus(
+        var snapshot = (mgr as ColabOwnerClient)?.Read();
+        var status = snapshot?.Status ?? mgr?.GetStatus() ?? new ColabStatus(
             ColabSessionState.Disconnected, null, null, null, ColabCleanup.None,
             s.LocalOnly ? ColabFailure.NotEnabled : ColabFailure.Unavailable);
 
@@ -358,8 +368,18 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                 estimatedAccountHours = mgr?.EstimatedAccountHours,
                 cleanupInstructions = mgr?.CleanupInstructions,
                 lastRefreshedAt = refreshed,
-                phase = phase.ToString(),
-                phaseMessage = phaseMsg,
+                backgroundTraining = mgr is ColabOwnerClient,
+                jobSessionId = snapshot?.JobSessionId,
+                jobRecipeId = snapshot?.JobRecipeId,
+                jobId = snapshot?.Job?.JobId,
+                jobState = snapshot?.Job?.State.ToString(),
+                jobFailure = snapshot?.Job?.Failure.ToString(),
+                percent = snapshot?.Job?.Percent ?? 0,
+                checkpointEpoch = snapshot?.CheckpointEpoch,
+                publishedDirectory = snapshot?.Job is { State: ColabJobState.Completed } completed
+                    ? ResolveCandidateDirectoryForJob(completed.JobId) : null,
+                phase = (snapshot?.Phase?.Phase ?? phase).ToString(),
+                phaseMessage = snapshot?.Phase?.Message ?? phaseMsg,
                 lastError = err
             },
             recipes = ListRecipes(),
@@ -381,6 +401,9 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         lock (_gate) _lastError = null;
         try
         {
+            if (action is "saveConfig" or "localOnly" or "beginSignIn" or "completeSignIn" or "signOut" or "provisionCli"
+                && _manager?.GetStatus().ActiveJobId is not null)
+                throw new ColabException(ColabFailure.Busy, "Stop or finish training before changing the Colab account or configuration.");
             switch (action)
             {
                 case "getState":
@@ -585,7 +608,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                         estimatedJobUnits = u.EstimatedJobUnits,
                         localOffer = u.LocalOffer.ToString(),
                         resultsCount = u.Results.Length,
-                        publishedDirectory = _worker?.GetPublishedOutput(jid)?.PublishedDirectory
+                        publishedDirectory = u.State == ColabJobState.Completed ? ResolveCandidateDirectoryForJob(jid) : null
                     };
                 }
                 case "cancelJob":
@@ -967,6 +990,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             Settings.SubscriberEmailLabel, TrustedStagingRoots(recipe, datasetPath));
         ColabStaging.TryDeleteDirectory(staged.StagingDirectory);
         var p = staged.Preview;
+        var checkpoint = ResumePoint(recipe, p, epochs);
         return new
         {
             recipeId = p.RecipeId,
@@ -977,7 +1001,9 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             totalBytes = p.TotalBytes,
             categories = p.Categories,
             destinationAccount = p.DestinationAccountLabel,
-            manifestSha256 = p.ManifestSha256,
+            manifestSha256 = ApprovalDigest(p, epochs, checkpoint, Bool(args, "cacheInDrive", false)),
+            resumeEpoch = checkpoint?.Epoch,
+            checkpointBytes = checkpoint?.Bytes,
             epochs,
             maxDurationMinutes = maxMinutes,
             maxComputeUnits = maxUnits,
@@ -985,6 +1011,15 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             note = "Candidates download to a separate folder and never replace active models automatically."
         };
     }
+
+    private ColabCheckpoint? ResumePoint(ColabRecipeDefinition recipe, ColabUploadPreview preview, int epochs) =>
+        recipe.EntryScript == "Train-BallDetector.py" ? new ColabCheckpointStore(_dataDir, preview, epochs).Latest() : null;
+
+    internal static string ApprovalDigest(ColabUploadPreview preview, int epochs, ColabCheckpoint? resume, bool cacheInDrive) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            preview.ManifestSha256, preview.DestinationAccountLabel, epochs, resume, cacheInDrive
+        })));
 
     private async Task<object> SubmitJobAsync(JsonElement args, CancellationToken ct)
     {
@@ -1000,22 +1035,28 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
 
         var bundle = ColabStaging.Stage(recipe, CollectStageMap(recipe, datasetPath), _stagingDir,
             Settings.SubscriberEmailLabel, TrustedStagingRoots(recipe, datasetPath));
+        var checkpoint = ResumePoint(recipe, bundle.Preview, epochs);
+        string approved = Str(args, "manifestSha256");
+        bool cacheInDrive = Bool(args, "cacheInDrive", false);
+        if (!string.Equals(approved, ApprovalDigest(bundle.Preview, epochs, checkpoint, cacheInDrive), StringComparison.OrdinalIgnoreCase))
+        {
+            ColabStaging.TryDeleteDirectory(bundle.StagingDirectory);
+            throw new InvalidDataException("Preview the current dataset, account, epochs and checkpoint before submitting.");
+        }
         var jobId = Guid.NewGuid();
         var outputs = recipe.Workload is ColabWorkload.VisionExperiment or ColabWorkload.PolicyExperiment
             ? ImmutableArray.Create(ColabArtifactKind.Metrics)
             : ImmutableArray.Create(ColabArtifactKind.ModelBundle, ColabArtifactKind.Metrics);
         var job = new ColabJob(ColabJob.CurrentVersion, jobId, sessionId, recipe.Workload, recipe.RecipeId,
             [bundle.Artifact], new(maxUnits, TimeSpan.FromMinutes(maxMinutes)), outputs, ColabFallback.OfferLocal);
-        _consent.Grant(sessionId, jobId, bundle.Preview.ManifestSha256, recipe.RecipeId);
         var parameters = ImmutableDictionary<string, string>.Empty
             .Add("epochs", epochs.ToString())
             .Add("dataset-manifest", File.Exists(datasetPath) ? "dataset/" + Path.GetFileName(datasetPath) : "dataset/dataset-manifest.json");
-        _worker!.Register(new(job, bundle, parameters, _outputDir, _quarantineDir));
-
-        var update = await mgr.SubmitAsync(job, ct).ConfigureAwait(false);
+        var request = new ColabWorkerRequest(job, bundle, parameters, _outputDir, _quarantineDir,
+            Resume: checkpoint, ReuseInputs: Settings.ReuseIdleMinutes > 0, CacheInDrive: cacheInDrive);
+        var update = await mgr.SubmitTrainingAsync(request, ct).ConfigureAwait(false);
         if (update.State != ColabJobState.Running)
         {
-            _consent.Revoke(sessionId, jobId);
             ColabStaging.TryDeleteDirectory(bundle.StagingDirectory);
         }
         return new
@@ -1052,7 +1093,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
     public Task<AiProviderPluginStatus> GetStatusAsync(CancellationToken cancellationToken = default)
     {
         ColabPluginSettings s;
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         lock (_gate) { s = _settings; mgr = _manager; }
         var st = mgr?.GetStatus();
         bool signedIn = !string.IsNullOrWhiteSpace(s.SubscriberEmailLabel);
@@ -1108,11 +1149,13 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         IColabTransferRuntime? transfer;
         ColabPluginSettings s;
         lock (_gate) { mgr = _manager; transfer = _activeTransfer; s = _settings; }
         var st = mgr?.GetStatus();
+        if (st?.ActiveJobId is not null)
+            throw new InvalidOperationException("Colab is training a model. Wait for training to complete before sending chat requests.");
         if (st?.State != ColabSessionState.Running || st.SessionId is not Guid sid || transfer is null)
             throw new InvalidOperationException("Start a Google Colab GPU session in Development before sending chat requests.");
 

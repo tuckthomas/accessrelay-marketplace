@@ -1,6 +1,6 @@
 # Google Colab ML Training — Policy, Feasibility & Architecture Reference
 
-**Updated:** 30 December 2026 · **Add-on version:** `google-colab@1.0.6` · **CLI pin:** `google-colab-cli==0.8.1`
+Updated 30 December 2026 for `google-colab@1.0.13` and `google-colab-cli==0.8.1`.
 
 ## Native Windows feasibility
 
@@ -15,11 +15,24 @@ Source inspection of `google-colab-cli==0.8.1` confirmed:
 - **Stdout advisories (`colab_cli/common.py`, `auto_update.py`):** `ColabNativeCli.FilterAdvisoryLines` ignores only exact known `0.8.1` stale-session pruning and update-notice banners while continuing to reject unknown or malformed lines.
 - **Disallowed paths:** Never invokes `colab pay`, `--all`, `drivemount`, `ssh`, Cloud billing, Vertex AI, Colab Enterprise, service accounts, or paid API fallbacks.
 
+## Training lifecycle
+
+A user starts one named runtime and approves a reviewed job in Studio. The private .NET 10 worker owns the allowance journal, job timer, account polling and GPU cleanup. Closing Studio during an admitted training job leaves that worker running. Keep the PC on and connected. Studio reads the latest atomic status when reopened and can cancel the same job without another GPU allocation. Jobs run in the current Windows user session. No network service or system startup task is installed.
+
+A worker interruption leaves the allowance reservation in place. Refresh and reconcile the named runtime before another allocation. The provider verifies the original account, name and endpoint before it will stop a runtime. A mismatch requires manual review. A terminated VM cannot be recovered.
+
+### Resume and archive storage
+
+- The ball detector trainer writes an atomic checkpoint after each epoch. The worker verifies its size and SHA-256 digest before replacing the previous local checkpoint under the private plugin data directory. The transfer can lag the trainer. Completed and validated runs release the resume slot.
+- A matching account, input manifest, recipe, scripts and epoch schedule select the last verified checkpoint automatically during preview. Review the resume epoch and size before submitting again. A changed checkpoint or storage choice requires another preview. Resubmission uses the normal time and compute-unit controls.
+- Session reuse keeps a content-addressed archive on the owned runtime for the selected idle window. Every reuse verifies the SHA-256 digest. An archive on an expired runtime is gone.
+- Optional Drive storage requires separate opt-in per submission and a Drive already connected to that runtime. The provider never mounts Drive, requests credentials or creates shares. Archives persist in `MyDrive/AccessRelay Training` until removed by the user. They contain the audited dataset and reviewed training scripts. Checkpoints remain local to the PC and the active runtime.
+
 ## Colab FAQ & Terms compliance
 
-- **Budget boundary:** `$0` beyond the user's existing Google AI subscription included compute units. Balance is treated as pooled; read-only `refresh` shows current balance/rate with zero GPU allocation, while `start` remains blocked until the user explicitly confirms included allowance and sets a per-session CU ceiling, reserve, and maximum duration.
-- **Interactive runs only:** Explicit start, one owned named runtime (`ar-<guid>`), one active job at a time, no background servers, tunnels, proxies, schedules, keepalives, or automatic GPU reallocation.
-- **Cleanup guarantee:** Stop after completion by default; failed or unconfirmed cleanup persists the owned session reference in `colab-allowance.json`, blocks new allocations, and shows manual cleanup instructions without touching unrelated personal notebooks.
+- **Budget boundary:** `$0` beyond the user's existing Google AI subscription included compute units. Balance is treated as pooled; read-only `refresh` shows current balance/rate with zero GPU allocation, and each explicit start enforces the configured CU ceiling, reserve and maximum duration.
+- **User-initiated runs only.** Each explicit start uses one owned named runtime (`ar-<guid>`) and one active training job at a time. There are no remote servers, tunnels, proxies, schedules, keepalives or automatic GPU reallocations.
+- **Cleanup.** Stop after completion by default. Failed or unconfirmed cleanup persists the owned session reference in `colab-allowance.json`, blocks new allocations, and shows manual cleanup instructions without touching unrelated personal notebooks.
 
 ## Stage 7 — Voice training & TTS offload via active AI provider
 
@@ -32,7 +45,7 @@ Source inspection of `google-colab-cli==0.8.1` confirmed:
 
 Offline verification passes for native Windows CLI argument guards, output parsing, flat-file staging/quarantine, split-isolation audits, local candidate evaluation (`promotionApproved: false`), UI polling, and rollback. To complete live qualification:
 
-1. Install or update **Google Colab ML Training** (`google-colab@1.0.2`) from Marketplace in Studio.
+1. Install or update **Google Colab ML Training** (`google-colab@1.0.13`) from Marketplace in Studio.
 2. Open **Colab training** and click **Sign in with Google** (paste the one-time code Google displays; zero GPU allocated).
 3. Click **Refresh balance** to inspect the current pooled balance and rate (read-only).
-4. Confirm the included allowance and authorize **one short synthetic GPU smoke test** with an explicit CU ceiling to record actual device assignment, round-trip timing, cancellation, verified removal, and balance delta.
+4. Authorize **one short synthetic GPU smoke test** with an explicit CU ceiling to record actual device assignment, round-trip timing, cancellation, verified removal, and balance delta.

@@ -6,7 +6,9 @@ import math
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -269,6 +271,59 @@ class MetricTests(unittest.TestCase):
         self.assertIsNone(empty["visibleRecall"])
         self.assertIsNone(empty["falseBallsPerThousandEmptyFrames"])
         self.assertFalse(any(g["passed"] for name, g in metrics.gates(empty, None, None, None).items()))
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.path = root / "cache" / "run.pt"
+        self.args = Namespace(train=[session(root, "a", "train", frames=1, count=2)],
+                              validation=[session(root, "b", "validation", frames=1, count=1)],
+                              epochs=3, repeat=1, batch=2, rate=.002, width=4, frames=1, check=2, seed=13,
+                              extra_balls=0, person_only=False, no_local=False, checkpoint=None, resume=None)
+        self.device = torch.device("cpu")
+
+    def test_interrupted_run_preserves_optimizer_sampler_and_best_epoch(self):
+        baseline, best, history, *_ = train_tool.train(self.args, self.device)
+        self.args.checkpoint = self.path
+        original = train_tool.save_checkpoint
+        def save_then_interrupt(*args):
+            original(*args)
+            raise InterruptedError()
+        with mock.patch.object(train_tool, "save_checkpoint", side_effect=save_then_interrupt):
+            # Interrupt once before validation and once after validating an epoch.
+            for completed in (1, 2):
+                with self.assertRaises(InterruptedError):
+                    train_tool.train(self.args, self.device)
+                state = torch.load(self.path, map_location="cpu", weights_only=True)
+                self.assertEqual(state["epoch"], completed)
+                self.assertEqual(bool(state["best"]), completed == 2)
+                self.args.resume = self.path
+        for _ in range(2):  # A completed checkpoint can also retry export without repeating training.
+            resumed, result, audit, *_ = train_tool.train(self.args, self.device)
+            self.assertEqual((result, audit), (best, history))
+            for key, value in baseline.state_dict().items():
+                self.assertTrue(torch.equal(value, resumed.state_dict()[key]), key)
+        self.args.seed += 1
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            train_tool.train(self.args, self.device)
+        self.args.seed -= 1
+        labels = self.args.train[0] / "labels.json"
+        labels.write_bytes(labels.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            train_tool.train(self.args, self.device)
+
+    def test_partial_write_keeps_previous_checkpoint(self):
+        self.path.parent.mkdir()
+        self.path.write_bytes(b"previous")
+        self.args.checkpoint = self.path
+        with mock.patch.object(torch, "save", side_effect=OSError("simulated disk failure")):
+            with self.assertRaisesRegex(OSError, "disk failure"):
+                train_tool.train(self.args, self.device)
+        self.assertEqual(self.path.read_bytes(), b"previous")
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
 
 class EndToEndTests(unittest.TestCase):

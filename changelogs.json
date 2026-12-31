@@ -3,6 +3,11 @@
   "packages": {
     "development-workshop": [
       {
+        "version": "1.0.9",
+        "date": "2026-12-30",
+        "notes": "- Restore the Colab job, saved epoch and candidate location when Vision Training reopens.\n- Refresh session status through the local training monitor and show when progress is stale.\n- Bind upload consent to the audited input, resume checkpoint and optional connected Drive archive."
+      },
+      {
         "version": "1.0.8",
         "date": "2026-12-30",
         "notes": "- Remove redundant confirmed-included-units fields from Google Colab settings; session ceiling and reserve units remain enforced."
@@ -19,6 +24,11 @@
       }
     ],
     "google-colab": [
+      {
+        "version": "1.0.13",
+        "date": "2026-12-30",
+        "notes": "- A private .NET 10 worker runs approved training jobs after Studio closes. Reopening Studio restores progress, cancellation controls and the latest result. The worker keeps the account, session, time and spending checks active and stops the owned GPU after training or the configured idle window.\n- Resume interrupted ball detector runs from a verified local checkpoint after reviewing the matching dataset, code, epoch count and destination account. Resume uploads use chunks of at most 8 MiB.\n- Reuse a verified archive on the same GPU when session reuse is enabled. Optional persistence across VMs requires explicit approval and a Drive already connected to the runtime.\n- Reuse the pinned Colab CLI in separate processes for transfers and account checks to keep long uploads from blocking spending checks."
+      },
       {
         "version": "1.0.12",
         "date": "2026-12-30",
@@ -71,6 +81,11 @@
     ],
     "nba2k27-auto-green": [
       {
+        "version": "3.1.1",
+        "date": "2026-12-30",
+        "notes": "- Use the game's Early or Late grade for direction. Excellent keeps timing unchanged.\n- Size adjustments from the final resting gap and fill speed. Ignore earlier peaks and reversals. Make larger corrections for clearly underfilled meters and smaller corrections for uncertain finishes.\n- Adjust Fast or Slow tempo independently using the configured confirmation count. Show tempo changes in shot notices.\n- Apply the same grade direction during manual review and aligned backup correction."
+      },
+      {
         "version": "3.1.0",
         "date": "2026-12-30",
         "notes": "- Share classified pixel tiles with Studio and process meter candidates in batches on supported GPUs.\n- Accelerate full-frame color searches and keep the search near the player through brief tracking gaps.\n- Check the meter tip and both rail ends when bright court pixels obscure the bottom edge.\n- Match only the name selected for the active mode. Limit replay setup to the recorded profile's gamertag and last name.\n- Require Studio native runtime contract 38.\n\nOpen Run Athletics replay on D3D12 NV12 at 1440p, covering 4,592 frames in 30 clips. The same recording and saved profile were used for both versions. Scheduling was evaluated without controller output.\n\n| Metric | Original C# 2.2.20 | Rust 3.1.0 |\n| --- | ---: | ---: |\n| Shots successfully scheduled | 21/23 | 23/23 |\n| False activations | 0 | 0 |\n| Median meter acquisition | 8.59 ms | 6.01 ms |\n| 95th-percentile acquisition | 28.95 ms | 15.13 ms |\n| Median active tracking | 3.17 ms | 1.86 ms |\n| Frames exceeding 16.67 ms | 171 | 12 |\n| Managed allocations | 3.97 GB | 469 MB |\n\nAcquisition and tracking times compare frames where both versions were in the same phase. Managed allocations include Studio's adapter and fresh buffers for each clip. The results measure replay decisions and processing time. Live shot grades were not measured."
@@ -114,6 +129,11 @@
       }
     ],
     "nba2k27-dribble-moves": [
+      {
+        "version": "2.1.1",
+        "date": "2026-12-30",
+        "notes": "- Save the ball detector's training state after each epoch so interrupted Colab jobs can resume with the same dataset, training code and settings."
+      },
       {
         "version": "2.1.0",
         "date": "2026-12-30",

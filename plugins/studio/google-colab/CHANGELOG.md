@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.13 - 2026-12-30
+
+- A private .NET 10 worker runs approved training jobs after Studio closes. Reopening Studio restores progress, cancellation controls and the latest result. The worker keeps the account, session, time and spending checks active and stops the owned GPU after training or the configured idle window.
+- Resume interrupted ball detector runs from a verified local checkpoint after reviewing the matching dataset, code, epoch count and destination account. Resume uploads use chunks of at most 8 MiB.
+- Reuse a verified archive on the same GPU when session reuse is enabled. Optional persistence across VMs requires explicit approval and a Drive already connected to the runtime.
+- Reuse the pinned Colab CLI in separate processes for transfers and account checks to keep long uploads from blocking spending checks.
+
 ## 1.0.12 - 2026-12-30
 - Cache the pinned `colab.exe version` check per session client and remove the duplicate account verification inside job submission.
 - Increase Windows CLI pre-submit, status refresh, cleanup, and idle-session timeouts (`SubmitCheckLimit` 90s, `RefreshLimit` 60s, `Cleanup` 120s, default idle limit 5 min) so slow Python startup on Windows no longer triggers false `TimedOut` rejections during job submission or cleanup.

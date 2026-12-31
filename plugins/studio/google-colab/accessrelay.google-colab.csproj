@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- The checked plug-in DLL also hosts the per-user training process under dotnet exec. -->
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
     <AssemblyName>accessrelay.google-colab</AssemblyName>
     <RootNamespace>AccessRelay.GoogleColab</RootNamespace>
-    <Version>1.0.12</Version>
+    <Version>1.0.13</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

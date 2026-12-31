@@ -32,6 +32,9 @@ type ColabState = {
     state: string;
     sessionId: string | null;
     activeJobId: string | null;
+    backgroundTraining?: boolean;
+    jobState?: string | null;
+    percent?: number;
     cleanup: string;
     failure: string;
     accountUsage: { balance: number; unitsPerHour: number; activeAssignments: number; observedAt: string } | null;
@@ -119,6 +122,28 @@ export function ColabProviderPanel({
     void run('getState');
   }, []);
 
+  // Refresh the local job monitor without resetting unsaved settings or making account queries.
+  useEffect(() => {
+    if (busy || !['Running', 'Starting', 'Stopping'].includes(view?.status.state ?? '')) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const next = await llmCommand('providerAction', { id: 'google-colab', action: 'getState' });
+        if (!stopped && next?.status) {
+          setView(prev => prev ? { ...prev, status: next.status } : prev);
+          if (next.status.state === 'Stopped') await onStateChanged();
+        }
+      } catch {
+        // The supervisor may be reconnecting. Keep the last confirmed state until the next read.
+      } finally {
+        if (!stopped) timer = setTimeout(refresh, 3000);
+      }
+    }
+    timer = setTimeout(refresh, 3000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [busy, view?.status.state, llmCommand]);
+
   async function saveConfig() {
     await run('saveConfig', {
       localOnly: view?.settings.localOnly ?? true,
@@ -170,6 +195,9 @@ export function ColabProviderPanel({
       {st?.cleanupInstructions || 'Previous session cleanup is unconfirmed. Reconcile before starting another runtime.'}
     </Notice>}
     {message && <StatusText live>{message}</StatusText>}
+    {st?.backgroundTraining && st.jobState === 'Running' && (
+      <Notice>Training continues if Studio closes. Keep this PC awake. Return to Vision Training to check progress or cancel.</Notice>
+    )}
 
     <div className="dw-row">
       <Badge tone={localOnly ? 'neutral' : stateTone(st?.state)}>

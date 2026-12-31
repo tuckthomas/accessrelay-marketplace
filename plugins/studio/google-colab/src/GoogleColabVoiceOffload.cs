@@ -32,13 +32,14 @@ public sealed partial class GoogleColabPlugin
     public AiProviderVoiceStatus GetVoiceOffloadStatus()
     {
         ColabPluginSettings s;
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         lock (_gate) { s = _settings; mgr = _manager; }
         if (string.IsNullOrWhiteSpace(s.SubscriberEmailLabel))
             return new(false, "Sign in with Google in Development (or switch AI provider to Local in Settings → AI providers).");
         if (s.LocalOnly)
             return new(false, "Google Colab is in local-only mode. Enable remote use in Development (or switch AI provider to Local in Settings → AI providers).");
         var st = mgr?.GetStatus();
+        if (st?.ActiveJobId is not null) return new(false, "Colab is training a model.");
         if (st?.State != ColabSessionState.Running || st.SessionId is null)
             return new(false, "Start a Google Colab GPU session in Development before running voice training or speech synthesis (or switch AI provider to Local in Settings → AI providers).");
         return new(true, $"Connected to active Google Colab GPU session ({s.Accelerator}). Live 160 ms mic conversion stays local.");
@@ -180,11 +181,12 @@ public sealed partial class GoogleColabPlugin
 
     private (Guid SessionId, IColabTransferRuntime Transfer) RequireActiveVoiceSession()
     {
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         IColabTransferRuntime? transfer;
         ColabPluginSettings s;
         lock (_gate) { mgr = _manager; transfer = _activeTransfer; s = _settings; }
         var st = mgr?.GetStatus();
+        if (st?.ActiveJobId is not null) throw new InvalidOperationException("Colab is training a model.");
         if (s.LocalOnly || st?.State != ColabSessionState.Running || st.SessionId is not Guid sid || transfer is null)
             throw new InvalidOperationException("Start a Google Colab GPU session in Development before running voice training or speech synthesis.");
         return (sid, transfer);

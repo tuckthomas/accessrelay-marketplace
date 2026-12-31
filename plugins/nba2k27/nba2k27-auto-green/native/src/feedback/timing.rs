@@ -6,8 +6,8 @@ pub(super) fn rounded(v: f64) -> f64 {
 }
 pub(super) fn direction(grade: &str) -> i32 {
     match grade {
-        "early" | "slightlyEarly" | "fast" | "slightlyFast" => 1,
-        "late" | "slightlyLate" | "slow" | "slightlySlow" => -1,
+        "early" | "slightlyEarly" => 1,
+        "late" | "slightlyLate" => -1,
         _ => 0,
     }
 }
@@ -50,6 +50,15 @@ impl Measurement {
         self.learned_width = response["msPerWidth"].is_number();
         self.learned_travel = response["travelGain"].is_number();
         self.resolved &= b(response, "reliableFinish");
+        // A small humanization shift may account for some or all of a miss.
+        // Reduce confidence in the size without discarding the grade.
+        if self.resolved
+            && self.travel.is_some()
+            && shift * sign < 0.0
+            && shift.abs() >= self.delta.abs()
+        {
+            self.resolved = false;
+        }
         if self.resolved && self.travel.is_some() && shift != 0.0 {
             self.delta = sign * (self.delta.abs() + sign * shift).max(0.0);
             self.width_ms = (self.width_ms + sign * shift).max(0.0);
@@ -61,8 +70,8 @@ impl Measurement {
 pub(super) struct Samples {
     pub gaps: i32,
     pub timed: i32,
-    resolved: bool,
-    resolved_travel: bool,
+    resolved: i32,
+    resolved_travel: i32,
     travel: Option<f64>,
     width: Option<f64>,
     learned_travel: bool,
@@ -72,10 +81,13 @@ impl Samples {
     pub fn add(mut self, m: Option<Measurement>) -> Self {
         let Some(m) = m else { return self };
         self.gaps += 1;
-        self.resolved |= m.resolved;
+        self.timed += i32::from(m.travel.is_some());
+        if !m.resolved {
+            return self;
+        }
+        self.resolved += 1;
         if m.travel.is_some() {
-            self.timed += 1;
-            self.resolved_travel |= m.resolved;
+            self.resolved_travel += 1;
             if self.travel.is_none_or(|v| m.delta.abs() < v) {
                 self.travel = Some(m.delta.abs());
                 self.learned_travel = m.learned_travel;
@@ -93,9 +105,9 @@ impl Samples {
         } else {
             1
         };
-        if !self.resolved || self.gaps < needed {
+        if self.resolved < needed {
             (None, "grade")
-        } else if self.resolved_travel && self.timed >= needed {
+        } else if self.resolved_travel >= needed {
             (
                 self.travel,
                 if self.learned_travel {
@@ -116,305 +128,90 @@ impl Samples {
         }
     }
 }
-/// Recompute classifications from independent strip and rim measurements.
-/// Hidden or ambiguous caps cannot turn into verified backup references.
+/// The endpoint scanner emits stoppedPx only after the final five rail
+/// readings settle. The narrow scan can confirm or dispute that distance.
+/// Peak, reversal and contact history are retained only as diagnostics.
 pub(super) fn classify(f: &mut Value) {
     if !f.is_object() {
         return;
     }
-    let c = n(f, "closestPx");
-    let z = n(f, "stoppedPx");
     let w = n(f, "capWidthPx");
-    let edge = 1.5_f64.max(0.09 * w);
-    let limit = 2.5_f64.max(0.14 * w);
-    let fill = &f["fill"];
-    let cap = s(f, "position");
-    let strip = s(fill, "position");
-    let hidden = b(f, "inferredCap");
-    let clear = !hidden
-        && i(f, "samples") >= 6
-        && w >= 5.0
-        && !b(f, "capRetreat")
-        && !b(&f["turn"], "reliable");
-    let conflict = !hidden && cap != "unresolved" && b(fill, "reliable") && strip != cap;
-    let measured = if conflict {
-        "unresolved"
-    } else if b(fill, "reliable") {
-        strip
-    } else if hidden {
-        "unresolved"
-    } else {
-        cap
-    };
-    let peak = fill["peakGapPx"].as_f64();
-    let end = fill["settledGapPx"].as_f64();
+    let tol = 1.5_f64.max(0.09 * w);
+    let stop = f["stoppedPx"].as_f64().filter(|z| *z >= 0.0);
+    let strip = f["fill"]["settledGapPx"].as_f64().filter(|v| *v >= 0.0);
+    let valid = w >= 5.0 && i(f, "samples") >= 6 && stop.is_some();
+    let conflict = stop.zip(strip).is_some_and(|(a, b)| (a - b).abs() > tol);
+    let clear = valid && !conflict && !b(f, "inferredCap");
     let top = clear
-        && cap == "top"
-        && !conflict
-        && z >= 0.0
-        && z <= edge
-        && f["settledCapContacts"].as_i64().is_none_or(|v| v >= 3)
-        && end.is_none_or(|v| v >= 0.0 && v <= edge + 0.5);
-    let plateau = clear
-        && c >= 0.0
-        && z >= c
-        && i(fill, "visibleSamples") >= 6
-        && n(f, "fillRetreatPx") < limit;
-    let near = plateau
-        && cap != "reversed"
-        && strip != "reversed"
-        && peak.zip(end).is_some_and(|(p, e)| {
-            p >= 0.0
-                && e >= p
-                && c.min(p) <= edge + 0.5
-                && (c - p).abs() <= edge + 0.5
-                && z <= 2.0 * edge
-                && e <= 2.0 * edge + 0.5
-                && (z - e).abs() <= edge
-                && z - c < limit
-                && e - p < limit
-        });
-    let shortfall = if plateau
-        && cap == "unresolved"
-        && !b(f, "discontinuousRise")
-        && i(f, "capContactSamples") == 0
-        && matches!(strip, "short" | "unresolved")
-    {
-        end.filter(|&v| (z - v).abs() <= edge && z.min(v) > limit)
-            .map(|v| v.min(z))
+        && stop.is_some_and(|z| z <= tol)
+        && strip.is_none_or(|v| v <= tol + 0.5)
+        && f["settledCapContacts"].as_i64().is_none_or(|v| v >= 3);
+    let near = clear
+        && stop.is_some_and(|z| z <= 2.0 * tol)
+        && strip.is_some_and(|v| v <= 2.0 * tol + 0.5);
+    let position = if top {
+        "top"
+    } else if clear && stop.is_some_and(|z| z > tol) {
+        "short"
     } else {
-        None
+        "unresolved"
     };
-    let data = json!({"measuredPosition":measured,"conflicting":conflict,"verifiedTop":top,"settledNearRim":near,"settledShortfallPx":shortfall});
-    merge(f, &data);
+    merge(
+        f,
+        &json!({"measuredPosition":position,"conflicting":conflict,
+        "verifiedTop":top,"settledNearRim":near}),
+    );
 }
-fn calculate(f: &Value, late: bool, gap: f64, resolved: bool) -> Option<Measurement> {
+
+/// 2K decides the direction. Both grades use the same final gap and rise
+/// speed, including when the white fill previously reached the rim.
+pub(super) fn measure(grade: &str, f: &Value) -> Option<Measurement> {
+    let dir = direction(grade);
     let bar = n(f, "capWidthPx");
-    if bar < 5.0 || gap <= 0.0 {
+    if dir == 0 || bar < 5.0 || i(f, "samples") < 6 {
         return None;
     }
-    let rise = f["fillSpeedPxPerMs"]
+    let gap = f["stoppedPx"].as_f64().filter(|z| *z > 0.0)?;
+    let endpoint = f["fillSpeedPxPerMs"]
         .as_f64()
-        .or_else(|| f["approachSpeedPxPerMs"].as_f64())
-        .unwrap_or_default();
-    let ret = n(f, "retractionSpeedPxPerMs");
-    let (speed, label) = if late && ret > 0.0 && ret >= 0.6 * rise {
-        (ret, "retraction")
-    } else if f["fillSpeedPxPerMs"].is_number() {
-        (rise, "endpoint")
-    } else {
-        (rise, "approach")
-    };
-    let travel = (speed > 0.0 && !b(f, "discontinuousRise"))
-        .then(|| gap / speed)
-        .filter(|v| v.is_finite());
+        .filter(|v| *v > 0.0 && !b(f, "discontinuousRise"));
+    let speed = endpoint.unwrap_or_else(|| n(f, "approachSpeedPxPerMs"));
+    let travel = (speed > 0.0).then(|| gap / speed).filter(|v| v.is_finite());
     let width_ms = 24.0 * gap / bar;
-    let delta = travel.unwrap_or(width_ms) * if late { -1.0 } else { 1.0 };
+    let delta = travel.unwrap_or(width_ms) * dir as f64;
     Some(Measurement {
         gap,
         bar,
         delta,
         width_ms,
         travel,
-        source: travel.map(|_| label),
-        resolved,
+        source: travel.map(|_| {
+            if endpoint.is_some() {
+                "endpoint"
+            } else {
+                "approach"
+            }
+        }),
+        resolved: f["measuredPosition"] == "short",
         learned_width: false,
         learned_travel: false,
     })
 }
-pub(super) fn measure(grade: &str, f: &Value) -> Option<Measurement> {
-    let early = direction(grade) == 1;
-    let c = n(f, "closestPx");
-    let z = n(f, "stoppedPx");
-    let w = n(f, "capWidthPx");
-    if w < 5.0 || direction(grade) == 0 {
-        return None;
+
+/// Bound the step when the final position is uncertain.
+pub(super) fn conservative(grade: &str, m: Option<Measurement>) -> f64 {
+    let slight = grade.starts_with("slightly");
+    match m {
+        Some(v) => rounded((v.delta.abs() * 0.25).clamp(0.5, if slight { 2.0 } else { 4.0 })),
+        None if slight => 1.5,
+        None => 2.5,
     }
-    let pos = s(f, "position");
-    let fill = &f["fill"];
-    let hidden = b(f, "inferredCap");
-    let valid = i(f, "samples") >= 6 && c >= 0.0 && z >= c;
-    let cap = if hidden || !valid {
-        None
-    } else {
-        match (pos, early) {
-            ("short", true) => Some(c),
-            ("reversed", false) => Some(z - c),
-            _ => None,
-        }
-    };
-    let strip = if b(fill, "reliable") {
-        match (s(fill, "position"), early) {
-            ("short", true) => fill["peakGapPx"].as_f64(),
-            ("reversed", false) => fill["retreatPx"].as_f64(),
-            _ => None,
-        }
-        .filter(|x| *x > 0.0)
-    } else {
-        None
-    };
-    if let Some(gap) = cap.zip(strip).map(|(a, b)| a.min(b)).or(cap).or(strip) {
-        return calculate(f, !early, gap, true);
-    }
-    if !valid {
-        return None;
-    }
-    let tick = f["lastWhiteLinePx"].as_f64();
-    if (hidden || pos == "unresolved") && i(fill, "visibleSamples") >= 6 {
-        if let (Some(p), Some(e)) = (fill["peakGapPx"].as_f64(), fill["settledGapPx"].as_f64()) {
-            let tol = 1.5_f64.max(0.09 * w);
-            if p >= 0.0
-                && e >= p
-                && (c - p).abs() <= tol
-                && (z - e).abs() <= tol
-                && !(hidden && tick.is_some_and(|x| (x - e).abs() <= tol))
-            {
-                if early
-                    && !(hidden
-                        && (b(f, "capRetreat") || b(&f["turn"], "reliable") || pos == "reversed"))
-                {
-                    let gap = if c.min(p) > tol {
-                        c.min(p)
-                    } else {
-                        n(f, "settledShortfallPx")
-                    };
-                    if gap > 0.0 {
-                        return calculate(f, false, gap, true);
-                    }
-                } else if !early && p.max(c) <= tol && (e - p).min(z - c) > tol {
-                    return calculate(f, true, (e - p).min(z - c), true);
-                }
-            }
-        }
-    }
-    if early
-        && !b(fill, "reliable")
-        && matches!(pos, "short" | "unresolved")
-        && c >= w
-        && z - c <= 0.65 * w
-        && !b(f, "capRetreat")
-        && n(f, "fillRetreatPx") <= 0.0
-        && tick.is_none_or(|x| (x - z).abs() > 0.35 * w)
-        && fill["peakGapPx"].as_f64().is_none_or(|x| x >= w)
-    {
-        return calculate(f, false, c, pos == "short");
-    }
-    None
 }
-pub(super) fn issue(grade: &str, f: &Value) -> String {
-    let dir = direction(grade);
-    if f.is_null() {
-        "No stable meter finish was captured."
-    } else if b(f, "inferredCap") {
-        "The top of the meter was hidden."
-    } else if b(f, "conflicting") {
-        "The meter and fill measurements disagree."
-    } else if i(f, "samples") < 6 {
-        return format!(
-            "Only {} of 6 required meter samples were captured.",
-            i(f, "samples")
-        );
-    } else if n(f, "capWidthPx") < 5.0 {
-        "The meter was too narrow to measure."
-    } else if b(f, "verifiedTop") {
-        "The fill settled at the top."
-    } else if dir < 0 && f["measuredPosition"] == "short" {
-        "The fill stopped short despite the Late grade."
-    } else if dir > 0 && f["measuredPosition"] == "reversed" {
-        "The fill reversed despite the Early grade."
-    } else if i(&f["fill"], "visibleSamples") == 0 && i(&f["fill"], "maskedSamples") > 0 {
-        "The tempo marker hid the fill."
-    } else if dir < 0 {
-        "The meter did not show a clear reversal at the top."
-    } else if f["fill"].is_object() && f["fill"]["settledGapPx"].is_null() {
-        "The fill scan could not confirm the meter reading."
-    } else if f["fill"]["settledGapPx"]
-        .as_f64()
-        .is_some_and(|z| (n(f, "stoppedPx") - z).abs() > 1.5f64.max(0.09 * n(f, "capWidthPx")))
-    {
-        "The two readings disagree on where the fill stopped."
-    } else {
-        "The fill's peak was unclear."
-    }
-    .to_string()
-}
-pub(super) fn review(grade: &str, f: &Value) -> Result<(f64, String), String> {
-    let c = n(f, "closestPx");
-    let z = n(f, "stoppedPx");
-    let w = n(f, "capWidthPx");
-    let strip = &f["fill"];
-    let pos = s(f, "position");
-    let invalid = || format!("{} Timing held.", issue(grade, f));
-    let strip_reversed = b(strip, "reliable") && strip["position"] == "reversed";
-    if b(f, "conflicting") || w < 5.0 || i(f, "samples") < 6 || c < 0.0 || z < c {
-        return Err(invalid());
-    }
-    if b(f, "inferredCap")
-        && !(direction(grade) < 0
-            && pos == "unresolved"
-            && f["strokeShell"].is_object()
-            && !b(f, "discontinuousRise")
-            && strip_reversed
-            && i(strip, "visibleSamples") >= 6
-            && f["closestFromAnchorMs"]
-                .as_f64()
-                .zip(strip["peakFromAnchorMs"].as_f64())
-                .is_some_and(|(a, b)| (a - b).abs() < 0.001))
-    {
-        return Err(invalid());
-    }
-    if b(f, "verifiedTop") {
-        return Err("The fill settled at the top. Nothing to change.".into());
-    }
-    let lim = 2.5f64.max(0.14 * w);
-    let reversed = b(f, "capRetreat")
-        || b(&f["turn"], "reliable")
-        || n(f, "fillRetreatPx") >= lim
-        || strip_reversed;
-    let mut short =
-        !reversed && c > 0.06 * w && z - c <= lim && matches!(pos, "short" | "unresolved");
-    let mut past = pos == "reversed" && c <= lim && z - c > lim;
-    let mut gap = if short { c } else { z - c };
-    if pos == "unresolved" && strip_reversed {
-        let (Some(peak), Some(end), Some(drop)) = (
-            strip["peakGapPx"].as_f64(),
-            strip["settledGapPx"].as_f64(),
-            strip["retreatPx"].as_f64(),
-        ) else {
-            return Err(invalid());
-        };
-        let tol = 1.5f64.max(0.09 * w);
-        if peak < 0.0 || end < peak || (c - peak).abs() > tol || (z - end).abs() > tol {
-            return Err("The two readings disagree on the reversal. Timing held.".into());
-        }
-        gap = gap.min(drop);
-        past = c <= lim && gap > lim;
-    }
-    if !short && !past && direction(grade) > 0 && f["settledShortfallPx"].is_number() {
-        gap = n(f, "settledShortfallPx");
-        short = true;
-    }
-    if !short && !past {
-        return Err(invalid());
-    }
-    if direction(grade) == if short { -1 } else { 1 } {
-        return Err("The measured finish and the game's grade disagree. Timing held.".into());
-    }
-    let amount = rounded(
-        calculate(f, !short, gap, true)
-            .ok_or_else(invalid)?
-            .delta
-            .abs()
-            .min(100.0),
-    );
-    Ok(if short {
-        (amount, format!("stopped {gap:.1} px short"))
-    } else {
-        (
-            -amount,
-            format!("went past the top and dropped {gap:.1} px"),
-        )
-    })
+
+// Gradually approach the 100 ms single-shot review limit. A fixed 8 ms
+// ceiling would make a half-filled meter behave like a small miss.
+fn large_step(ms: f64) -> f64 {
+    rounded(100.0 * (ms / (100.0 + ms)))
 }
 
 #[derive(Default)]
@@ -426,8 +223,6 @@ pub(super) struct Track {
     pub baselines: i32,
     pub last: i64,
     pub expected: Option<f64>,
-    pub unclear: bool,
-    pub full: i32,
     pending: Samples,
     slight: bool,
     mixed: bool,
@@ -438,7 +233,6 @@ pub(super) struct Track {
     fine: f64,
     excellent: i32,
     excellent_run: i32,
-    trim: Option<f64>,
 }
 #[derive(Default, Clone)]
 pub(super) struct Step {
@@ -457,33 +251,12 @@ impl Track {
             ..Default::default()
         };
     }
-    pub fn unclear(&mut self) {
-        self.verified = 0;
-        self.baselines = 0;
-        self.full = 0;
-        if self.unclear || self.last == 0 {
-            self.reset();
-        } else {
-            self.unclear = true;
-            self.tempo = 0;
-        }
-    }
-    pub fn skip(&mut self, current: f64) {
-        self.direction = 0;
-        self.same = 0;
-        self.full = 0;
-        self.trim = None;
-        self.expected = Some(current);
-        self.pending = Samples::default();
-        self.slight = false;
-    }
     fn clear_misses(&mut self, bounds: bool) {
         if !bounds {
             self.early = None;
             self.late = None;
         }
         self.direction = 0;
-        self.full = 0;
         self.slight = false;
         self.pending = Samples::default();
         self.expected = None;
@@ -492,74 +265,6 @@ impl Track {
         self.fine = 0.0;
         self.mixed = false;
     }
-    fn excellent(&mut self, current: f64, f: &Value, response: &Value, trim: bool) -> Step {
-        let mut step = Step {
-            reason: "Excellent timing confirmed. Correction unchanged.".into(),
-            ..Default::default()
-        };
-        let upper = self.late;
-        self.excellent_run += 1;
-        self.excellent += 1;
-        self.clear_misses(self.excellent_run < 2);
-        self.expected = Some(current);
-        let previous = self.trim.take();
-        let c = n(f, "closestPx");
-        let z = n(f, "stoppedPx");
-        let w = n(f, "capWidthPx");
-        if !trim
-            || b(f, "inferredCap")
-            || b(f, "conflicting")
-            || b(f, "discontinuousRise")
-            || b(f, "capRetreat")
-            || i(f, "samples") < 6
-            || w < 5.0
-            || f["position"] != "short"
-            || f["measuredPosition"] != "short"
-            || b(&f["turn"], "reliable")
-            || b(f, "verifiedTop")
-            || b(f, "settledNearRim")
-            || b(response, "withinUncertainty")
-            || z < c
-            || z - c > 2.5f64.max(0.14 * w)
-            || c < 3.5f64.max(0.2 * w)
-        {
-            return step;
-        }
-        let excess = c - 0.75f64.max(0.05 * w);
-        let speed = f["fillSpeedPxPerMs"]
-            .as_f64()
-            .unwrap_or(n(f, "approachSpeedPxPerMs"));
-        let raw = if speed > 0.0 {
-            excess / speed * response["travelGain"].as_f64().unwrap_or(1.0)
-        } else {
-            excess / w * response["msPerWidth"].as_f64().unwrap_or(24.0)
-        };
-        if !raw.is_finite() || raw < Q {
-            return step;
-        }
-        let Some(first) = previous else {
-            self.trim = Some(raw);
-            return step;
-        };
-        let min = first.min(raw);
-        let mut delta = rounded((min * 0.35).min(4.0));
-        if let Some(late) = upper {
-            if late - current <= 2.0 {
-                return step;
-            }
-            delta = delta.min(((late - current) * 0.5 / Q).floor() * Q);
-        }
-        step.method = Some("apexTrim");
-        step.magnitude = Some(min);
-        step.delta = delta;
-        step.reason = format!(
-            "Repeated short Excellent finishes ({c:.1} px short). Timing moved from {} to {} ms toward the rim.",
-            signed(current),
-            signed(current + delta)
-        );
-        self.expected = Some(current + delta);
-        step
-    }
     #[allow(clippy::too_many_arguments)]
     pub fn refine(
         &mut self,
@@ -567,26 +272,32 @@ impl Track {
         grade: &str,
         required: i32,
         clamped: bool,
-        f: &Value,
+        measurement: Option<Measurement>,
         response: &Value,
         session_run: i32,
         shift: f64,
         open: bool,
-        trim: bool,
+        uncertain: bool,
     ) -> Step {
         let dir = direction(grade);
         let d = dir as f64;
         if clamped {
             self.clear_misses(false);
             self.excellent_run = 0;
-            self.trim = None;
             return Step {
                 reason: "Timing correction unchanged (stroke started behind schedule).".into(),
                 ..Default::default()
             };
         }
         if grade == "excellent" {
-            return self.excellent(current, f, response, trim && open);
+            self.excellent_run += 1;
+            self.excellent += 1;
+            self.clear_misses(self.excellent_run < 2);
+            self.expected = Some(current);
+            return Step {
+                reason: "Excellent timing confirmed. Correction unchanged.".into(),
+                ..Default::default()
+            };
         }
         if dir == 0 {
             self.direction = 0;
@@ -599,7 +310,6 @@ impl Track {
         let earlier = dir < 0;
         let full = matches!(grade, "early" | "late");
         self.excellent_run = 0;
-        self.trim = None;
         let mut opposite = if earlier { self.early } else { self.late };
         if (self.direction.signum() == -dir
             && self.expected == Some(current)
@@ -619,13 +329,16 @@ impl Track {
             }
         }
         self.direction = streak(self.direction, dir);
-        self.full = streak(self.full, if full { dir } else { 0 });
         let count = self.direction.abs();
         if count == 1 {
             self.pending = Samples::default();
             self.slight = false;
         }
-        step.calc = measure(grade, f).map(|m| m.scale(response, shift));
+        step.calc = measurement.map(|m| {
+            let mut scaled = m.scale(response, shift);
+            scaled.resolved &= !uncertain;
+            scaled
+        });
         step.samples = self.pending.add(step.calc);
         self.expected = Some(current);
         if count < required {
@@ -643,6 +356,20 @@ impl Track {
         self.slight = false;
         self.pending = Samples::default();
         let (measured, mut method) = step.samples.select(required, count);
+        // Stable, large misses must use the current shot's travel time even
+        // when an older, successful setting or a small bracket is nearby.
+        let distant = step.calc.filter(|m| full && m.resolved && m.gap >= m.bar);
+        let large = distant.is_some();
+        let measured = if let Some(m) = distant {
+            method = if m.travel.is_some() {
+                "largeTravel"
+            } else {
+                "largeProportional"
+            };
+            Some(m.delta.abs())
+        } else {
+            measured
+        };
         step.method = Some(method);
         step.magnitude = measured;
         if earlier {
@@ -650,16 +377,7 @@ impl Track {
         } else {
             self.early = Some(current)
         }
-        let mut forget = opposite.is_some_and(|edge| d * (edge - current) <= 0.0);
-        if !forget && opposite.is_some_and(|edge| (edge - current).abs() <= Q) {
-            if self.full.abs() < 2 {
-                step.reason =
-                    "Timing held between opposite grades at controller resolution.".into();
-                step.bracket = Some("resolutionLimit");
-                return step;
-            }
-            forget = true;
-        }
+        let forget = large || opposite.is_some_and(|edge| d * (edge - current) <= 0.0);
         if forget {
             opposite = None;
             if earlier {
@@ -683,31 +401,14 @@ impl Track {
             1
         };
         self.last_move = dir;
-        let recovery = response["recoveryMs"].as_f64().filter(|t| {
-            d * (*t - current) > 0.0
-                && opposite.is_none_or(|o| d * (o - t) >= 0.0)
-                && measured.is_none_or(|m| m >= 0.75 * (*t - current).abs())
-        });
-        let mut magnitude = if let Some(target) = recovery {
-            method = "recovery";
-            step.method = Some(method);
-            step.magnitude = Some((target - current).abs());
-            (target - current).abs()
-        } else if let Some(amount) = measured {
-            amount
+        let mut magnitude = if let Some(amount) = measured {
+            if large { large_step(amount) } else { amount }
         } else {
-            let mut fallback = if f["position"] == "unresolved"
-                && n(f, "capWidthPx") > 0.0
-                && n(f, "stoppedPx") < 0.85 * n(f, "capWidthPx")
-            {
-                2.0f64
-            } else if full {
-                if count >= 2 { 4.0 } else { 2.5 }
-            } else if count >= 2 {
-                2.5
-            } else {
-                1.5
-            };
+            if step.calc.is_some() {
+                method = "conservative";
+                step.method = Some(method);
+            }
+            let mut fallback = conservative(grade, step.calc);
             if slight {
                 fallback = fallback.min(2.0);
             }
@@ -716,10 +417,7 @@ impl Track {
             }
             fallback
         };
-        if self.mixed || slight {
-            self.full = 0;
-        }
-        if method != "recovery" && measured.is_some() {
+        if measured.is_some() {
             magnitude = rounded(magnitude);
         }
         if self.same >= 3
@@ -734,7 +432,7 @@ impl Track {
             opposite = None;
             self.fine = 0.0;
         }
-        if let Some(edge) = opposite.filter(|_| method != "recovery") {
+        if let Some(edge) = opposite {
             let gap = (edge - current).abs();
             let limit = gap.min(rounded(gap / 2.0));
             if limit < magnitude {
@@ -743,7 +441,7 @@ impl Track {
             magnitude = magnitude.min(limit);
         }
         let travel = matches!(method, "travel" | "learnedTravel");
-        let same = if travel && !earlier && magnitude >= 16.0 && session_run >= 3 {
+        let same = if travel && magnitude >= 16.0 && session_run >= 3 {
             session_run.max(self.same)
         } else {
             self.same
@@ -761,36 +459,17 @@ impl Track {
             && ((unproven && same > 1) || (!unproven && self.same >= 4 && travel));
         self.mixed = false;
         let mut cap = 8.0;
-        if scale && unproven && (travel || matches!(method, "learned" | "recovery")) {
+        if large {
+            cap = 100.0;
+        } else if measured.is_none() {
+            cap = 4.0;
+        } else if scale && unproven && (travel || method == "learned") {
             if same == 1 {
-                let success = self.excellent >= 1 || b(response, "hasNearbyCurrentEpochSuccess");
-                let damping = if method == "recovery" {
-                    1.0
-                } else if !earlier {
-                    0.75
-                } else if success {
-                    0.5
-                } else {
-                    0.6
-                };
-                if magnitude > 8.0 && damping < 1.0 {
-                    magnitude = 8.0f64.max(rounded(magnitude * damping));
+                if magnitude > 8.0 {
+                    magnitude = 8.0f64.max(rounded(magnitude * 0.75));
                 }
-                cap = if method == "recovery" {
-                    32.0
-                } else if earlier && success {
-                    16.0
-                } else if travel {
-                    if earlier { 48.0 } else { 40.0 }
-                } else if earlier {
-                    32.0
-                } else {
-                    24.0
-                };
+                cap = if travel { 40.0 } else { 24.0 };
             } else {
-                if earlier {
-                    magnitude = magnitude.max(if same == 2 { 8.0 } else { 16.0 });
-                }
                 cap = if travel { 48.0 } else { 32.0 };
             }
         } else if !slight
@@ -804,14 +483,7 @@ impl Track {
             cap = 32.0;
         } else if searching {
             let limit = if same == 2 { 16.0 } else { 32.0 };
-            if earlier || matches!(method, "grade" | "proportional") {
-                magnitude = magnitude.max(limit / 2.0);
-            }
-            cap = if !earlier && travel && same >= 3 {
-                48.0
-            } else {
-                limit
-            };
+            cap = if travel && same >= 3 { 48.0 } else { limit };
         } else if opposite.is_some() && !slight && open && travel {
             cap = 24.0;
         }

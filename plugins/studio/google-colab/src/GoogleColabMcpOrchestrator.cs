@@ -16,7 +16,7 @@ public sealed partial class GoogleColabPlugin
         }
 
         ColabPluginSettings s;
-        ColabSessionManager? mgr;
+        IColabController? mgr;
         ColabTransferPhase phase;
         string phaseMsg;
         string? err;
@@ -31,7 +31,8 @@ public sealed partial class GoogleColabPlugin
             refreshed = _lastRefreshedAt;
         }
 
-        var status = mgr?.GetStatus() ?? new ColabStatus(
+        var snapshot = (mgr as ColabOwnerClient)?.Read();
+        var status = snapshot?.Status ?? mgr?.GetStatus() ?? new ColabStatus(
             ColabSessionState.Disconnected, null, null, null, ColabCleanup.None,
             s.LocalOnly ? ColabFailure.NotEnabled : ColabFailure.Unavailable);
 
@@ -62,8 +63,16 @@ public sealed partial class GoogleColabPlugin
             estimatedAccountHours = mgr?.EstimatedAccountHours,
             cleanupInstructions = mgr?.CleanupInstructions,
             lastRefreshedAt = refreshed,
-            phase = phase.ToString(),
-            phaseMessage = phaseMsg,
+            backgroundTraining = mgr is ColabOwnerClient,
+            jobSessionId = snapshot?.JobSessionId,
+            jobRecipeId = snapshot?.JobRecipeId,
+            jobId = snapshot?.Job?.JobId,
+            jobState = snapshot?.Job?.State.ToString(),
+            jobFailure = snapshot?.Job?.Failure.ToString(),
+            percent = snapshot?.Job?.Percent ?? 0,
+            checkpointEpoch = snapshot?.CheckpointEpoch,
+            phase = (snapshot?.Phase?.Phase ?? phase).ToString(),
+            phaseMessage = snapshot?.Phase?.Message ?? phaseMsg,
             lastError = err,
             usesExistingUnitsOnly = true,
             noAutomaticPurchases = true
@@ -123,6 +132,8 @@ public sealed partial class GoogleColabPlugin
                 categories = r.GetProperty("categories").Clone(),
                 signedIn = !string.IsNullOrWhiteSpace(Settings.SubscriberEmailLabel),
                 manifestSha256 = r.GetProperty("manifestSha256").GetString(),
+                resumeEpoch = r.GetProperty("resumeEpoch").Clone(),
+                checkpointBytes = r.GetProperty("checkpointBytes").Clone(),
                 epochs = r.GetProperty("epochs").GetInt32(),
                 maxDurationMinutes = r.GetProperty("maxDurationMinutes").GetInt32(),
                 maxComputeUnits = r.GetProperty("maxComputeUnits").GetDecimal(),
@@ -166,7 +177,7 @@ public sealed partial class GoogleColabPlugin
         if (_manager is null)
             return Task.FromResult<object>(new { jobId = jid, sessionId = sid, state = "UnknownJob", failure = "UnknownJob", percent = 0, candidateReady = false });
         var u = _manager.Observe(sid, jid);
-        bool candidateReady = _worker?.GetPublishedOutput(jid) is not null;
+        bool candidateReady = u.State == ColabJobState.Completed && ResolveCandidateDirectoryForJob(jid) is not null;
         return Task.FromResult<object>(new
         {
             jobId = u.JobId,

@@ -87,13 +87,13 @@ the selected profile and choose **Apply settings**. At the default of **2**,
 three eligible Early grades in the same mode let the tuner adjust
 after shot two and again after shot three. Choose **1** to adjust after the
 first eligible miss. Contests and prior Excellent grades do not raise your
-chosen count. A verified top finish clears the count. An opposite grade
+chosen count. Excellent clears the timing count. An opposite grade
 starts a new count.
 
 **Shot notifications** show a short message over the game in Studio's native
-player after a graded shot, such as "Excellent, 20 px short. Timing 8 ms later
-(+36 → +44 ms)." Choose which results appear: missed or Excellent, with or
-without a timing change. By default, only shots that changed the timing appear.
+player after a graded shot, such as "Early, settled 6.3 px below the top.
+Timing 10.125 ms later." The notice includes a tempo change when one was applied.
+Choose which results appear, including tempo-only adjustments.
 The choices save as you switch them, apply to every shot profile, and stay
 after Studio closes. **Re-examine last shot** always answers in the player.
 
@@ -152,43 +152,40 @@ A small or hidden green window does not change the release correction.
 Eligible grades count together across standing shots, moving shots, pull-ups,
 post fades and minimal-green shots.
 
-For rhythm shots, Early delays the release and Late advances it. A short
-fill uses the remaining gap divided by the measured rise speed. A reversal
-uses the distance traveled back down divided by the measured return speed.
-The tuner learns how much to adjust that estimate by comparing actual
-handoffs relative to half fill. If the speed is missing, a corroborated gap
-still sizes the adjustment in proportion to the meter width.
+Early delays the next release. Late advances it. Excellent leaves the release
+timing unchanged. The measured gap is the final resting distance below the
+top, taken from the median of the last five stable rail readings. An earlier
+peak, a change in direction or a touch at the top cannot affect the gap,
+confidence or correction. The separate tip scan checks the final position.
 
-If the marker obscures the peak but both scans agree that the fill stopped
-short, the notification shows how many pixels remained. An Early grade
-can use that distance when the closest readings agree and the meter shows
-no evidence of contact or reversal.
+For both Early and Late, the tuner divides the final gap by the measured
+rise speed. A stable gap with no usable speed is estimated
+from the meter width. For a full Early or Late grade with at least one cap
+width of reliable error, the step grows with estimated travel time toward a
+100 ms limit. A half-filled meter can therefore move timing substantially,
+even after earlier Excellents. Profile limits still apply.
 
-The learned sensitivity compares settings at least 4 ms apart, starts from
-one millisecond of handoff per millisecond of travel and stays between
-0.5 and 1.5. More evidence moves it further from 1.
+If the meter evidence is uncertain, the tuner uses a quarter of the estimated
+error, bounded to 0.5–4 ms, or up to 2 ms for a slight grade. With no usable
+gap it starts at 2.5 ms for a full grade and 1.5 ms for a slight grade.
+Nearby opposite grades can narrow these steps. Uncertain readings count
+toward confirmation without supplying a measured training target.
 
-One result moves live timing by at most 8 ms. A setup without a proven
-setting can catch up faster. After a second change in the same direction,
-each further full Early or Late grade raises that limit to 16 and then
-32 ms. A measured shortfall is never exceeded. Late grades and shots without
-a fill speed use steps of 8 and then 16 ms, because they cannot show how far
-off the timing was. An Excellent, an opposite grade or a slight grade
-returns to normal steps.
+Tempo has a separate count using the same confirmation setting. Fast adds
+4 ms to the stroke and Slow subtracts 4 ms. Slight grades use 2 ms.
+A large timing correction or an unclear finish cannot cancel a tempo grade.
 
 Each game mode keeps its own delay, apart from the timing of each jump shot.
 A jump shot that is new to a mode starts from the delay other jump shots
 showed there. If both were also tuned in another mode, their difference is
 included.
 
-The tuner remembers which settings repeatedly produced near-top Excellent
-finishes. If subsequent misses point back toward a successful setting, it
-can return to that timing. The profile, mode, feedback layout and capture
-setup identify the evidence. When no timing is saved, a recent sustained
-result for the setup can provide a starting correction before the first shot.
+The tuner tracks near-top Excellent finishes by profile, mode, feedback layout
+and capture setup. When no timing is saved, a recent sustained result for
+the setup can provide a starting correction before the first shot.
 
 For a near-top finish, both meter readings must agree that the fill settled
-near the rim without a clear reversal. A backup release still requires a
+near the rim. A backup release still requires a
 verified finish at the physical top. Saving an adjustment requires no
 Excellent results.
 
@@ -230,29 +227,16 @@ or override a released hold, a controller disconnect or a setup change.
 A backup measured from the picture moves with any change in stream delay that
 Studio reports since its reference shot.
 
-For an Excellent rhythm grade, the add-on checks where the fill settled.
-A gap within measurement uncertainty leaves the correction unchanged.
-A wide green window can grade a release Excellent well before the top.
-Two Excellents in a row that settle at least 0.2 meter widths short (3.5 px
-or more) move timing later by about a third of the smaller gap, up to 4 ms.
-Both shots need agreeing readings and an open look. The step stays below any
-timing that already graded Late. Smaller gaps and reversals on an Excellent
-leave timing unchanged.
+**Re-examine last shot** uses the same grade direction and meter readings.
+Assign it in **Controller → Button mapping** or use the player controls.
+A reliable gap can adjust timing by up to 100 ms. An uncertain reading gets
+a small adjustment. Reviewing the same shot again cannot add a second step.
 
-To close a smaller gap, use **Re-examine last shot**. Assign the script to a
-button in **Controller → Button mapping**, or choose it in the player's
-plugin controls. It updates the mode correction by the whole measured gap
-in one step, up to 100 ms. A shot that went past the top moves earlier.
-A second press for the same shot changes nothing. A brief touch at the top
-does not count as a full finish. For the curved meter, the detector traces
-the white strip up from the base and checks the tip separately. A full
-colored cap requires a narrow white center with color on both sides in at
-least three of the last five readings. The feedback log records contact
-across the shot in `capContactSamples` and in the last five readings in
-`settledCapContacts`. For an Early or Slightly Early grade with an
-uncertain peak, manual review can use the smaller settled gap when both meter
-readings agree and neither confirms a reversal. Conflicting measurements hold
-timing. Only a verified finish at the physical top can supply a backup.
+For Curve, the detector checks the white strip and the tip separately.
+A verified top requires a narrow white center with color on both sides in
+at least three of the last five readings. The feedback log records contact
+across the shot in `capContactSamples` and across those last five readings
+in `settledCapContacts`. Only a verified top can supply a backup reference.
 
 Version 2.1.18 introduced checks for the time needed for a complete stick stroke on both outline and measured-fill forecasts. Use the companion Studio build with the updated controller arbiter for protection against a missing meter frame during an upstroke. Earlier hosts can still cancel motion before the timing anchor. The new host verifies that output has started and keeps the original timing. Releasing a hold, pausing assistance, losing the controller or receiving conflicting meter evidence can still cancel the attempt.
 

@@ -1,0 +1,1 @@
+Plugins found within the studio directory are intended to be those plugins that directly modify the sidebar interface or one of its core functionalities, as opposed to game or program specific plugins or scripts.

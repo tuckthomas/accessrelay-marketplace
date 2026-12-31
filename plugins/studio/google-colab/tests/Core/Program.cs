@@ -6,10 +6,21 @@ using System.Text.Json;
 using AccessRelay.GoogleColab;
 using AccessRelayStudio.Core;
 
+if (args is ["--fake-training-owner"])
+{
+    await RecoveryVerification.RunOwnerAsync();
+    return;
+}
+
 string temp = Path.Combine(Path.GetTempPath(), "ar-google-colab-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
 try
 {
+    if (args is ["--recovery-only"])
+    {
+        await RecoveryVerification.RunAsync(temp);
+        return;
+    }
     var clock = new TestClock();
     var account = Guid.NewGuid();
     var id = Guid.NewGuid();
@@ -29,10 +40,31 @@ try
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: adc\nEmail: user@example.invalid") is null, "ExtractIdentityEmail rejects ADC.");
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: a@x.io\nEmail: b@x.io") is null, "ExtractIdentityEmail rejects duplicates.");
     Check(ColabNativeCli.ExtractIdentityEmail("Auth provider: oauth2\nEmail: invalid") is null, "ExtractIdentityEmail rejects invalid email.");
-    var nativeCli = new ColabNativeCli(Path.Combine(temp, "venv"), temp, "user@example.invalid", account, clock);
+    using var nativeCli = new ColabNativeCli(Path.Combine(temp, "venv"), temp, "user@example.invalid", account, clock);
     var inv = nativeCli.BuildInvocation(ColabNativeCli.Command.Usage);
     Check(!inv.FileName.Contains("wsl", StringComparison.OrdinalIgnoreCase), "Must run natively without WSL.");
     Check(inv.ArgumentList.Contains("--auth") && inv.ArgumentList.Contains("oauth2"), "Must pin oauth2.");
+    // Optional integration check with the installed CLI. No network, credentials or runtime needed.
+    if (Environment.GetEnvironmentVariable("AR_COLAB_TEST_VENV") is { Length: > 0 } venv)
+    {
+        using var client = new ColabNativeCli(venv, temp, "user@example.invalid", account, clock);
+        using var process = new ColabCliWorker();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        async Task<ColabCliWorker.Reply> Run(ColabNativeCli.Command command, params string[] extra)
+        {
+            var info = client.BuildInvocation(command);
+            info.Environment["HOME"] = info.Environment["USERPROFILE"] = temp;
+            foreach (var arg in extra) info.ArgumentList.Add(arg);
+            return await process.InvokeAsync(info, limit.Token);
+        }
+        var version = await Run(ColabNativeCli.Command.Version);
+        Check(version.Code == 0 && version.Output.Trim() == "Version: " + ColabNativeCli.Pin, "CLI pin check.");
+        var help = await Run(ColabNativeCli.Command.Identity, "--help");
+        Check(help.Code == 0 && help.Output.Contains("whoami"), "Repeated CLI command.");
+        Check((await Run(ColabNativeCli.Command.Identity, "--invalid-option")).Code != 0, "A CLI failure must be reported.");
+        Check(await Run(ColabNativeCli.Command.Version) == version, "An error must not bleed into the next command.");
+        Console.WriteLine("PASS real Colab CLI process reuse and error isolation.");
+    }
     Check(ColabNativeCli.ParseSessions("[colab] No active sessions found on server.").Length == 0, "Empty sessions v1.");
     Check(ColabNativeCli.ParseSessions("[colab] No active sessions.").Length == 0, "Empty sessions v2 (0.8.1).");
     string advisory = "[colab] Pruned 1 stale local session(s).\n" +
@@ -99,7 +131,21 @@ try
     Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["key.pem"] = keyFile }, temp, "u@x.invalid"), "secret .pem");
     Throws(() => ColabStaging.Stage(recipe, new Dictionary<string, string> { ["../x.json"] = dsFile }, temp, "u@x.invalid"), "traversal");
 
-    if (OperatingSystem.IsWindows())
+    // Restricted Windows hosts can use an existing junction without creating or removing links.
+    if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("AR_COLAB_TEST_JUNCTION_FILE") is { Length: > 0 } linked)
+    {
+        var parent = new FileInfo(linked).Directory!;
+        var junction = parent;
+        while (junction is not null && !junction.Attributes.HasFlag(FileAttributes.ReparsePoint)) junction = junction.Parent;
+        Check(junction?.Parent != null && junction != parent, "Fixture must be beneath a Windows junction.");
+        var files = new Dictionary<string, string> { ["fixture.json"] = linked };
+        Throws(() => ColabStaging.Stage(recipe, files, temp, "u@x.invalid"), "junction without trusted root");
+        var staged = ColabStaging.Stage(recipe, files, temp, "u@x.invalid", [parent.FullName]);
+        Check(staged.Preview.FileCount == 1, "Trusted root beneath Windows junction should stage cleanly.");
+        ColabStaging.TryDeleteDirectory(staged.StagingDirectory);
+        Throws(() => ColabStaging.Stage(recipe, files, temp, "u@x.invalid", [junction!.Parent!.FullName]), "junction inside trusted root");
+    }
+    else if (OperatingSystem.IsWindows())
     {
         string junctionTarget = Path.Combine(temp, "junction-target");
         string junctionLink = Path.Combine(temp, "junction-link");
@@ -713,8 +759,10 @@ try
         catch (InvalidDataException) { blockedNoConsent = true; }
         Check(blockedNoConsent, "SubmitTrainingJobAsync requires uploadConsent=true.");
 
+        using var previewDoc = JsonDocument.Parse(previewJson);
         using var submitDoc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(await orch.SubmitTrainingJobAsync(JsonSerializer.SerializeToElement(new
         {
+            manifestSha256 = previewDoc.RootElement.GetProperty("manifestSha256").GetString(),
             recipeId = "policy-imitation-v1", datasetPath = mcpManifest, epochs = 2, maxDurationMinutes = 10, maxComputeUnits = 2, uploadConsent = true
         }))));
         string sid = submitDoc.RootElement.GetProperty("sessionId").GetString()!;
@@ -741,11 +789,21 @@ try
             "EvaluateTrainingCandidateAsync resolves contained candidate, sets promotionApproved=false, and redacts reportPath.");
     }
 
+    await RecoveryVerification.RunAsync(temp);
     Console.WriteLine("SUCCESS Google Colab AI provider Core verification passed (native Windows CLI, in-app sign-in, voice offload, MCP orchestrator, zero WSL).");
+}
+catch (Exception error)
+{
+    Console.Error.WriteLine(error);
+    throw;
 }
 finally
 {
-    if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+    for (int retry = 0; Directory.Exists(temp); retry++)
+    {
+        try { Directory.Delete(temp, recursive: true); }
+        catch (IOException) when (retry < 20) { await Task.Delay(250); }
+    }
 }
 
 static void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); }
