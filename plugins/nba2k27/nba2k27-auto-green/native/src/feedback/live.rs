@@ -203,7 +203,8 @@ impl LivePolicy {
                     f.call("notify", &args, None).map_err(|_| v::FAULT)?
                 };
                 let document = json!({"entry":entry,"settings":saved,"notice":notice,"review":manual,
-                    "profile":self.identity,"token":q.token,"generation":q.generation});
+                    "profile":self.identity,"token":q.token,"generation":q.generation,
+                    "actualStart":q.actual_start,"completed":q.flags & v::COMPLETED != 0,"message":q.disposition.read()?});
                 let mut writer = std::io::Cursor::new(record);
                 serde_json::to_writer(&mut writer, &document).map_err(|_| v::CAPACITY)?;
                 out.bytes = writer.position() as usize;
