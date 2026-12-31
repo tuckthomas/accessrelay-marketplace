@@ -1,15 +1,15 @@
-# AccessRelay · Live Closed Captions & Speaker Attribution Checklist
+# AccessRelay · Hearing-Impaired Live Game Chat Closed-Caption Checklist
 
-**Status (31 December 2026)** — Draft plan. No implementation has started yet. Every box stays unchecked until the work is implemented and verified.
+**Status (31 December 2026)** — Draft plan focused on **in-game voice chat** (where no per-speaker audio track or party API is exposed). Xbox Party Chat can use simpler party/API-based speaker differentiation separately; keep party-overlay support optional here. No implementation has started yet. Every box stays unchecked until the work is implemented and verified.
 
 **Goal** — Give deaf and hard-of-hearing players real-time, low-latency closed captions formatted as `[username]: <spoken text>` by combining:
 
 1. **Inbound Xbox spoken audio** tapped *before* local volume/mute attenuation so captions still run when speakers are muted,
 2. **A local Speech-to-Text (STT) model** reusing Studio's installed `AudioModelCatalog.SpeechToText` families (`moonshine_asr`, `parakeet_tdt`, `qwen3_asr`),
-3. **Bottom-left visual active-speaker detection** (volume/speaker icon + gamertag in online play — supporting NBA 2K27 in-game voice chat, Xbox Party Overlay, and a user-calibratable ROI), and
+3. **Bottom-left visual active-speaker detection** (volume/speaker icon + gamertag in online **in-game voice chat** — primary target is NBA 2K27 game chat, with an optional user-calibratable ROI for other games or overlays), and
 4. **An optional user-chosen speaker recognition model** (defaulting to Studio's bundled `3D-Speaker CAM++` + `pyannote segmentation 3.0` via `AccessRelay.SpeakerHost.exe`, with optional Marketplace/custom ONNX selection) to disambiguate overlapping speakers, bridge indicator lag or HUD fades, and identify speakers in games without an indicator.
 
-> **Visual evidence note (31 December 2026).** Sampled `ball-detector-data` review frames (`open-run-8ee843-main`, `open-run-410f25-final`, `theater-a85fb9-g1`, `theater-a85fb9-g2`) confirm the online HUD layout (e.g., Theater scoreboard and player nameplates), but no player was actively transmitting voice chat in those frames. Stage 1 starts by capturing active-voice online clips for both NBA 2K27 game chat and Xbox Party Overlay to record exact bottom-left coordinates, animated vs. muted icon states, and OCR legibility.
+> **Visual evidence note (31 December 2026).** Sampled `ball-detector-data` review frames (`open-run-8ee843-main`, `open-run-410f25-final`, `theater-a85fb9-g1`, `theater-a85fb9-g2`) confirm the online HUD layout (e.g., Theater scoreboard and player nameplates), but no player was actively transmitting in-game voice chat in those frames. Stage 1 starts by capturing active-voice online game-chat clips (plus optional Xbox Party Overlay samples if needed) to record exact bottom-left coordinates, animated vs. muted icon states, and OCR legibility.
 
 ## Non-negotiable rules
 
@@ -41,9 +41,9 @@
 
 ## Stage 1 — Evidence capture, audio reality check & held-out benchmark
 
-- [ ] Capture ground-truth online clips covering **both** indicator sources:
+- [ ] Capture ground-truth online **in-game voice chat** clips (primary target, plus optional overlay fallback):
   - [ ] **NBA 2K27 in-game voice chat** (Theater, Rec, Park/City, Pro-Am).
-  - [ ] **Xbox Party Chat Overlay** positioned in the bottom-left corner.
+  - [ ] *(Optional)* **Xbox Party Chat Overlay** positioned in the bottom-left corner (party chat can otherwise use a simpler party/API path separately).
 - [ ] Ensure captured clips include all hard cases:
   - [ ] Single speaker talking continuously and short callouts ("cut", "switch", "dot").
   - [ ] Rapid back-and-forth between 2+ teammates.
@@ -237,7 +237,7 @@ Fill in real measured values from the held-out online benchmark. Leave unknown c
 | Plugin placement | Studio workspace plugin (`plugins/studio/live-captions/`) | Works across all games; game add-ons optionally contribute title-specific indicator ROIs and rosters. |
 | Voiceprint & transcript retention | Ephemeral in-memory by default | Protects player privacy; persistent friend voiceprints and transcript export are strictly opt-in. |
 | Does mixed NBA 2K arena commentary require MRX / voice isolation? | **Open (Stage 1)** | Needs real mixed-audio capture measurement before paying extra CPU for dialogue separation. |
-| Priority when both NBA 2K game chat and Xbox Party Overlay appear | **Open (Stage 1)** | Test real clips with both overlays lit; decide whether to prefer game chat, party overlay, or merge both rows. |
+| Priority when both NBA 2K game chat and Xbox Party Overlay appear | **Open (Stage 1)** | Xbox Party Chat may move to a dedicated party/API path; if both overlays appear here, decide whether to prefer game chat, ignore party overlay, or merge rows. |
 | Default safe caption placement across 2K modes | **Open (Stage 1)** | Must avoid bottom-left speaker HUD, bottom-right scoreboard, and top/center shot meter & feedback banner. |
 
 ## Related docs
