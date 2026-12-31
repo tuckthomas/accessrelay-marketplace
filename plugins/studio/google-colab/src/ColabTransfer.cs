@@ -261,7 +261,11 @@ internal static class ColabStaging
             {
                 foreach (var entry in entries)
                 {
-                    var zipEntry = zip.CreateEntry(entry.RelativePosix, CompressionLevel.Optimal);
+                    string ext = Path.GetExtension(entry.RelativePosix);
+                    var level = ext.ToLowerInvariant() is ".npz" or ".png" or ".jpg" or ".jpeg" or ".webp" or ".zip" or ".gz" or ".onnx"
+                        ? CompressionLevel.NoCompression
+                        : CompressionLevel.Fastest;
+                    var zipEntry = zip.CreateEntry(entry.RelativePosix, level);
                     zipEntry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
                     using var input = new FileStream(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
                     using var output = zipEntry.Open();

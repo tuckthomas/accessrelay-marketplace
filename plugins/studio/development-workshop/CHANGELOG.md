@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.8 - 2026-12-30
+- Remove redundant confirmed-included-units fields from Google Colab settings; session ceiling and reserve units remain enforced.
+
 ## 1.0.7 - 2026-12-30
 - Use Title Case for Development Workspace tab labels and enforce tab capitalization guardrails.
 

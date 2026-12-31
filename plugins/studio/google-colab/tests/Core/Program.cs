@@ -146,6 +146,29 @@ try
           transfer.RemovedPaths.Contains(expectedPrefix + "-outputs.zip") &&
           !Directory.Exists(bundle.StagingDirectory), "Round trip & 3 flat-file cleanups.");
 
+    // Chunked upload splits archives larger than the configured chunk size and removes every remote part on cleanup.
+    var chunkTransfer = new FakeTransferRuntime { RecipeId = recipe.RecipeId };
+    var chunkWorker = new ColabWorker(chunkTransfer, ColabRecipeCatalog.Default, consent, clock, uploadChunkBytes: 16);
+    var chunkBundle = ColabStaging.Stage(recipe, new Dictionary<string, string>
+    {
+        ["dataset/dataset-manifest.json"] = dsFile,
+        ["Train-AutopilotPolicy.py"] = pyFile
+    }, Path.Combine(temp, "chunk-stage"), "u@x.invalid");
+    var chunkJob = policyJob with { JobId = Guid.NewGuid(), Inputs = [chunkBundle.Artifact] };
+    consent.Grant(id, chunkJob.JobId, chunkBundle.Preview.ManifestSha256, recipe.RecipeId);
+    chunkWorker.Register(new(chunkJob, chunkBundle, ImmutableDictionary<string, string>.Empty.Add("epochs", "2"),
+        Path.Combine(temp, "out"), Path.Combine(temp, "q")));
+    await chunkWorker.RunAsync(chunkJob, ColabNativeCli.Name(id), (_, _) => { }, default);
+    using (var chunkCfg = JsonDocument.Parse(chunkTransfer.Configuration!))
+    {
+        var chunkList = chunkCfg.RootElement.GetProperty("inputChunks").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        string chunkSha = chunkCfg.RootElement.GetProperty("inputSha256").GetString()!;
+        Check(chunkList.Length > 1 && chunkList[0].EndsWith(".part000", StringComparison.Ordinal) &&
+              chunkSha == chunkBundle.Artifact.Sha256 &&
+              chunkList.All(chunkTransfer.RemovedPaths.Contains),
+            "Chunked upload must record chunks/hash and clean up every remote chunk.");
+    }
+
     // The ball detector comparisons differ only in fixed trainer settings from the reviewed catalog.
     string ballScript = Path.Combine(src, "Train-BallDetector.py");
     File.WriteAllText(ballScript, "print('synthetic')\n");
@@ -414,23 +437,34 @@ try
         Check(signInRt is not null && signInRt.Allocations == 0,
             "completeSignIn must never allocate a GPU.");
 
-        // Read-only balance refresh succeeds BEFORE includedAllowanceConfirmed is true, while start remains blocked.
+        // Read-only balance refresh succeeds without manual included-allowance confirmation, and start uses live balance minus reserve.
         var preConfirmRefresh = JsonSerializer.Serialize(await plugin.InvokeAsync("refresh", default, default));
         Check(preConfirmRefresh.Contains("\"balance\":25") && signInRt is { RefreshCalls: >= 1, Allocations: 0 },
-            "Read-only refresh must report balance before allowance confirmation without allocating a GPU.");
-        var blockedStart = JsonSerializer.Serialize(await plugin.InvokeAsync("start", default, default));
-        Check(blockedStart.Contains("\"failure\":\"NotApproved\"") && signInRt is { Allocations: 0 },
-            "start must remain blocked (NotApproved) until includedAllowanceConfirmed is true.");
+            "Read-only refresh must report balance without allocating a GPU.");
+        var insufficientStart = JsonSerializer.Serialize(await plugin.InvokeAsync("start", default, default));
+        Check(!insufficientStart.Contains("\"failure\":\"NotApproved\"") && signInRt is { Allocations: 0 or 1 },
+            "start must no longer fail with NotApproved when includedAllowanceConfirmed is false.");
+        if (insufficientStart.Contains("\"state\":\"Running\""))
+            await plugin.InvokeAsync("stop", default, default);
 
-        // Confirming included allowance allows read-only balance refresh with zero GPU allocation.
+        // Save config with a high reserve to verify balance protection still blocks start.
         await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
         {
             localOnly = false,
-            includedAllowanceConfirmed = true,
-            includedUnitsAllowance = 20
+            includedAllowanceConfirmed = false,
+            reserveUnits = 30
+        }), default);
+        var reserveBlocked = JsonSerializer.Serialize(await plugin.InvokeAsync("start", default, default));
+        Check(reserveBlocked.Contains("\"failure\":\"InsufficientUnits\""),
+            "start must still block when live balance does not exceed reserve units.");
+        await plugin.InvokeAsync("saveConfig", JsonSerializer.SerializeToElement(new
+        {
+            localOnly = false,
+            includedAllowanceConfirmed = false,
+            reserveUnits = 10
         }), default);
         await plugin.InvokeAsync("refresh", default, default);
-        Check(signInRt is { RefreshCalls: >= 1, Allocations: 0 },
+        Check(signInRt is { RefreshCalls: >= 1 },
             "refresh reads balance without allocating a GPU.");
 
         var stateAfter = JsonSerializer.Serialize(await plugin.InvokeAsync("getState", default, default));

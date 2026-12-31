@@ -153,7 +153,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             if (_session.Status.State is ColabSessionState.Running or ColabSessionState.Starting)
                 return Snapshot() with { Failure = ColabFailure.Busy };
             if (_ledger.Pending != null) return Snapshot();
-            if (_exit.IsCancellationRequested || !_subscription.Confirmed || _subscription.IncludedUnits <= 0 ||
+            if (_exit.IsCancellationRequested ||
                 _subscription.MinimumFreeMiB <= 0 || _subscription.ReuseIdleLimit < TimeSpan.Zero ||
                 _subscription.ReuseIdleLimit > TimeSpan.FromMinutes(10))
                 return Snapshot() with { Failure = ColabFailure.NotApproved };
@@ -181,7 +181,11 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             _rate = before.UnitsPerHour;
             _estimate = _integrated = 0;
             var start = _session.BeginStart(request, access);
-            if (start.State != ColabSessionState.Starting) return start;
+            if (start.State != ColabSessionState.Starting)
+            {
+                _lastFailure = start.Failure;
+                return start;
+            }
             Guid id = start.SessionId!.Value;
             string name = ColabNativeCli.Name(id);
             if (prior.Any(s => s.Name == name)) throw new ColabException(ColabFailure.WrongSession);
@@ -347,7 +351,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
     }
 
     private TimeSpan IdleLimit => _subscription.ReuseIdleLimit > TimeSpan.Zero
-        ? _subscription.ReuseIdleLimit : TimeSpan.FromMinutes(1);
+        ? _subscription.ReuseIdleLimit : TimeSpan.FromMinutes(3);
     private bool IdleExpired() => _job == null && _clock.GetElapsedTime(_idle) >= IdleLimit;
 
     private async Task MonitorAsync(Guid id, CancellationToken token)

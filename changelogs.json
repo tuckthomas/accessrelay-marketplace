@@ -3,6 +3,11 @@
   "packages": {
     "development-workshop": [
       {
+        "version": "1.0.8",
+        "date": "2026-12-30",
+        "notes": "- Remove redundant confirmed-included-units fields from Google Colab settings; session ceiling and reserve units remain enforced."
+      },
+      {
         "version": "1.0.7",
         "date": "2026-12-30",
         "notes": "- Use Title Case for Development Workspace tab labels and enforce tab capitalization guardrails."
@@ -14,6 +19,11 @@
       }
     ],
     "google-colab": [
+      {
+        "version": "1.0.10",
+        "date": "2026-12-30",
+        "notes": "- Upload large dataset archives in 8 MiB chunks with SHA-256 reassembly and full remote cleanup so 400+ MB vision datasets transfer reliably through `google-colab-cli`.\n- Store already-compressed dataset files (such as `.npz`) without redundant re-compression during upload staging.\n- Remove the manual included-units confirmation gate in favor of live Colab balance, session unit ceiling, and reserve unit limits."
+      },
       {
         "version": "1.0.9",
         "date": "2026-12-30",

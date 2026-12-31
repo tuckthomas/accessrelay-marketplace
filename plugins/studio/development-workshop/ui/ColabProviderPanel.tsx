@@ -209,7 +209,7 @@ export function ColabProviderPanel({
             onClick={() => void run('refresh', undefined, 'Balance refreshed.', true)}>
             Refresh balance
           </Button>
-          <Button variant="primary" disabled={!!busy || !canConnect || isRunning || cleanupPending || !confirmed}
+          <Button variant="primary" disabled={!!busy || !canConnect || isRunning || cleanupPending}
             busy={busy === 'start'} onClick={() => void run('start', undefined, undefined, true)}>
             Start session
           </Button>
@@ -273,10 +273,7 @@ export function ColabProviderPanel({
             </Select>
           </Field>
         </div>
-        <div className="dw-grid-3">
-          <Field label="Confirmed included units">
-            <Input type="number" min={0} step="1" value={allowance} onChange={event => setAllowance(event.target.value)} />
-          </Field>
+        <div className="dw-grid-2">
           <Field label="Session unit ceiling">
             <Input type="number" min={0.1} step="0.5" value={ceiling} onChange={event => setCeiling(event.target.value)} />
           </Field>
@@ -295,11 +292,6 @@ export function ColabProviderPanel({
         <Field label="Marketplace root (for local audits & recipes)">
           <Input value={marketplaceRoot} onChange={event => setMarketplaceRoot(event.target.value)} />
         </Field>
-        <Toggle
-          checked={confirmed}
-          onChange={checked => setConfirmed(checked)}
-          label="I confirm this allowance comes from my existing subscription included units"
-        />
         <div className="dw-stack">
           <p className="dw-muted">Eligible ML training workloads</p>
           {mlWorkloads.map(item => (

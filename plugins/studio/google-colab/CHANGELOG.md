@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10 - 2026-12-30
+- Upload large dataset archives in 8 MiB chunks with SHA-256 reassembly and full remote cleanup so 400+ MB vision datasets transfer reliably through `google-colab-cli`.
+- Store already-compressed dataset files (such as `.npz`) without redundant re-compression during upload staging.
+- Remove the manual included-units confirmation gate in favor of live Colab balance, session unit ceiling, and reserve unit limits.
+
 ## 1.0.9 - 2026-12-30
 - Allow staging training scripts and datasets when Studio is installed under a Windows directory junction while still rejecting symlinks inside dataset or training folders.
 - Surface exact Colab validation and session errors through Studio MCP instead of generic `requestFailed`.

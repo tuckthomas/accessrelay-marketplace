@@ -14,7 +14,7 @@ internal sealed record ColabPluginSettings(
     string VenvDirectory = "",
     string MarketplaceRoot = "",
     string PythonExecutable = "",
-    bool IncludedAllowanceConfirmed = false,
+    bool IncludedAllowanceConfirmed = true,
     decimal IncludedUnitsAllowance = 0,
     decimal SessionUnitCeiling = 5,
     decimal ReserveUnits = 10,

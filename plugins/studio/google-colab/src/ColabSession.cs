@@ -11,14 +11,12 @@ internal sealed record ColabAccess(
     internal ColabFailure Check(DateTimeOffset now, decimal ceiling, decimal reserve, bool running)
     {
         if (VerifiedAccountId == Guid.Empty) return ColabFailure.SignInRequired;
-        if (!IncludedAllowanceConfirmed) return ColabFailure.NotApproved;
         if (Usage is not { Balance: >= 0, UnitsPerHour: >= 0, ActiveAssignments: >= 0 }
             || Usage.ObservedAt > now || now - Usage.ObservedAt > TimeSpan.FromMinutes(1)
             || (running && Usage.ActiveAssignments == 0)
             || (Usage.ActiveAssignments > 0 && Usage.UnitsPerHour == 0))
             return ColabFailure.UsageUnknown;
-        return RemainingIncludedUnits <= 0 || Usage.Balance <= reserve ||
-               ceiling > RemainingIncludedUnits || ceiling > Usage.Balance - reserve
+        return Usage.Balance <= reserve || ceiling > Usage.Balance - reserve
             ? ColabFailure.InsufficientUnits
             : ColabFailure.None;
     }

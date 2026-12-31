@@ -18,10 +18,12 @@ internal sealed record ColabPhaseUpdate(Guid JobId, ColabTransferPhase Phase, in
 
 internal sealed class ColabWorker : IColabWorker
 {
+    internal const long DefaultUploadChunkBytes = 8L * 1024 * 1024;
     private readonly IColabTransferRuntime _transfer;
     private readonly ColabRecipeCatalog _catalog;
     private readonly ColabConsentRegistry _consent;
     private readonly TimeProvider _clock;
+    private readonly long _uploadChunkBytes;
     private readonly object _gate = new();
     private readonly Dictionary<Guid, ColabWorkerRequest> _pending = [];
     private readonly Dictionary<Guid, ColabValidatedOutput> _outputs = [];
@@ -33,13 +35,16 @@ internal sealed class ColabWorker : IColabWorker
         ColabRecipeCatalog catalog,
         ColabConsentRegistry consent,
         TimeProvider clock,
-        Action<ColabPhaseUpdate>? onPhase = null)
+        Action<ColabPhaseUpdate>? onPhase = null,
+        long uploadChunkBytes = DefaultUploadChunkBytes)
     {
+        if (uploadChunkBytes <= 0) throw new ArgumentOutOfRangeException(nameof(uploadChunkBytes));
         _transfer = transfer;
         _catalog = catalog;
         _consent = consent;
         _clock = clock;
         _onPhase = onPhase;
+        _uploadChunkBytes = uploadChunkBytes;
     }
 
     internal ImmutableArray<string> DiagnosticLog
@@ -123,6 +128,7 @@ internal sealed class ColabWorker : IColabWorker
             report(bounded, Estimate());
         }
 
+        var remoteCleanupPaths = new List<string> { remoteInputs, remoteConfig, remoteOutputs };
         try
         {
             token.ThrowIfCancellationRequested();
@@ -133,6 +139,37 @@ internal sealed class ColabWorker : IColabWorker
                 StringComparison.OrdinalIgnoreCase))
                 throw new ColabException(ColabFailure.TransferFailed);
 
+            long archiveBytes = new FileInfo(request.Bundle.ArchivePath).Length;
+            var localChunkPaths = new List<(string LocalPath, string RemotePath)>();
+            if (archiveBytes > _uploadChunkBytes)
+            {
+                int chunkIndex = 0;
+                byte[] copyBuffer = new byte[Math.Min(1024 * 1024, (int)Math.Min(int.MaxValue, _uploadChunkBytes))];
+                using var archiveStream = new FileStream(request.Bundle.ArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                while (archiveStream.Position < archiveStream.Length)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string localChunk = Path.Combine(localJobDir, $"part-{chunkIndex:D3}.bin");
+                    string remoteChunk = $"{remoteInputs}.part{chunkIndex:D3}";
+                    long remainingForChunk = Math.Min(_uploadChunkBytes, archiveStream.Length - archiveStream.Position);
+                    using (var chunkStream = new FileStream(localChunk, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        while (remainingForChunk > 0)
+                        {
+                            int toRead = (int)Math.Min(copyBuffer.Length, remainingForChunk);
+                            int read = archiveStream.Read(copyBuffer, 0, toRead);
+                            if (read <= 0) break;
+                            chunkStream.Write(copyBuffer, 0, read);
+                            remainingForChunk -= read;
+                        }
+                    }
+                    localChunkPaths.Add((localChunk, remoteChunk));
+                    remoteCleanupPaths.Add(remoteChunk);
+                    chunkIndex++;
+                }
+            }
+
+            string[] inputChunks = localChunkPaths.Select(c => c.RemotePath).ToArray();
             int maxDurationSeconds = (int)Math.Clamp(job.Limits.MaxDuration.TotalSeconds - 60, 30, 7200);
             var configPayload = new
             {
@@ -144,6 +181,8 @@ internal sealed class ColabWorker : IColabWorker
                 maxDurationSeconds,
                 remoteBase,
                 inputArchive = remoteInputs,
+                inputChunks,
+                inputSha256 = request.Bundle.Artifact.Sha256,
                 outputArchive = remoteOutputs,
                 expectedOutputFiles = recipe.ExpectedOutputFiles,
                 options = recipe.Options,
@@ -156,7 +195,23 @@ internal sealed class ColabWorker : IColabWorker
             Report(15, ColabTransferPhase.Uploading, "Uploading reviewed dataset bundle.");
             try
             {
-                await _transfer.UploadAsync(job.SessionId, request.Bundle.ArchivePath, remoteInputs, token).ConfigureAwait(false);
+                if (localChunkPaths.Count > 0)
+                {
+                    for (int i = 0; i < localChunkPaths.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var (localChunk, remoteChunk) = localChunkPaths[i];
+                        await _transfer.UploadAsync(job.SessionId, localChunk, remoteChunk, token).ConfigureAwait(false);
+                        try { File.Delete(localChunk); } catch (IOException) { }
+                        int pct = 15 + (int)Math.Round(((i + 1) / (double)localChunkPaths.Count) * 9.0);
+                        Report(Math.Min(pct, 24), ColabTransferPhase.Uploading,
+                            $"Uploaded dataset chunk {i + 1} of {localChunkPaths.Count}.");
+                    }
+                }
+                else
+                {
+                    await _transfer.UploadAsync(job.SessionId, request.Bundle.ArchivePath, remoteInputs, token).ConfigureAwait(false);
+                }
                 await _transfer.UploadAsync(job.SessionId, localConfig, remoteConfig, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { throw; }
@@ -205,7 +260,7 @@ internal sealed class ColabWorker : IColabWorker
         finally
         {
             Emit(job.JobId, ColabTransferPhase.CleaningUp, lastPercent, "Cleaning temporary staging and remote files.");
-            foreach (string remotePath in new[] { remoteInputs, remoteConfig, remoteOutputs })
+            foreach (string remotePath in remoteCleanupPaths)
             {
                 try { await _transfer.RemoveRemoteAsync(job.SessionId, remotePath, CancellationToken.None).ConfigureAwait(false); }
                 catch (Exception) { Log($"job={job.JobId:N} remote-cleanup-unconfirmed file={Path.GetFileName(remotePath)}"); }
@@ -307,7 +362,20 @@ internal sealed class ColabWorker : IColabWorker
                 work_out = base / "work_out"
                 try:
                     work_out.mkdir(parents=True, exist_ok=True)
-                    safe_extract(pathlib.Path(cfg["inputArchive"]), work_in)
+                    input_archive = pathlib.Path(cfg["inputArchive"])
+                    chunks = cfg.get("inputChunks") or []
+                    if chunks:
+                        input_archive.parent.mkdir(parents=True, exist_ok=True)
+                        with open(input_archive, "wb") as dst:
+                            for chunk_name in chunks:
+                                chunk_path = pathlib.Path(chunk_name)
+                                with open(chunk_path, "rb") as src:
+                                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+                                chunk_path.unlink(missing_ok=True)
+                        expected_sha = str(cfg.get("inputSha256", "")).lower()
+                        if expected_sha and sha256_file(input_archive).lower() != expected_sha:
+                            raise RuntimeError("INPUT_ARCHIVE_SHA_MISMATCH")
+                    safe_extract(input_archive, work_in)
 
                     requires_cuda = bool(cfg.get("requiresCuda", True))
                     if requires_cuda:
