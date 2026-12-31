@@ -216,6 +216,14 @@ impl Image {
         features
     }
 }
+pub(super) struct Lock<'a> {
+    pub valid: bool,
+    pub body: Rect,
+    pub meter: Option<Rect>,
+    pub court: &'a [Point],
+    pub confidence: f64,
+    pub message: &'static str,
+}
 pub struct Anchor {
     image: Image,
     features: Vec<(Rect, Vec<f64>)>,
@@ -258,13 +266,20 @@ impl Anchor {
             first: true,
         })
     }
-    fn lose(&mut self, seq: i64, reason: &str) -> Value {
+    fn lose(&mut self, reason: &'static str) -> Lock<'_> {
         self.lost = true;
-        json!({"sequence":seq,"valid":false,"message":reason,"player":self.body.data(),"court":polygon(&self.court),"confidence":0})
+        Lock {
+            valid: false,
+            body: self.body,
+            meter: None,
+            court: &self.court,
+            confidence: 0.,
+            message: reason,
+        }
     }
-    pub fn track(&mut self, frame: &Frame<'_>, seq: i64, changed: bool) -> Value {
+    pub(super) fn track(&mut self, frame: &Frame<'_>, changed: bool) -> Lock<'_> {
         if self.lost || changed {
-            return self.lose(seq, "Visual anchor lock was lost. Reacquire the player.");
+            return self.lose("Visual anchor lock was lost. Reacquire the player.");
         }
         let img = &mut self.image;
         gray(
@@ -287,7 +302,7 @@ impl Anchor {
             })
             .collect::<Vec<_>>();
         let Some((h, conf)) = homography(&pairs, img.w, img.h) else {
-            return self.lose(seq, "The court landmarks no longer agree.");
+            return self.lose("The court landmarks no longer agree.");
         };
         let next = self
             .court
@@ -298,7 +313,7 @@ impl Anchor {
             .iter()
             .any(|&(x, y)| !(-0.2..=1.2).contains(&x) || !(-0.2..=1.2).contains(&y))
         {
-            return self.lose(seq, "The court projection left the tracked camera view.");
+            return self.lose("The court projection left the tracked camera view.");
         }
         let t = TORSO.absolute(self.body);
         let (a, b) = (
@@ -314,10 +329,7 @@ impl Anchor {
         let (found, score, margin) =
             img.find(&self.patch, seed, if self.first { 32 } else { 20 }, true);
         if score < 0.78 || margin < 0.025 {
-            return self.lose(
-                seq,
-                "The intended player's appearance is missing or ambiguous.",
-            );
+            return self.lose("The intended player's appearance is missing or ambiguous.");
         }
         let body = Rect::new(
             found.x - found.w * 0.3 / 0.4,
@@ -328,10 +340,7 @@ impl Anchor {
         if !(0.4..=2.5).contains(&(body.w / self.initial.w))
             || !(0.4..=2.5).contains(&(body.h / self.initial.h))
         {
-            return self.lose(
-                seq,
-                "Player scale changed beyond the acquired identity reference.",
-            );
+            return self.lose("Player scale changed beyond the acquired identity reference.");
         }
         self.air = if inside(&next, (body.cx(), body.bottom())) {
             0
@@ -339,7 +348,7 @@ impl Anchor {
             self.air + 1
         };
         if self.air > 120 {
-            return self.lose(seq, "The player left the marked court.");
+            return self.lose("The player left the marked court.");
         }
         self.court = next;
         self.body = body;
@@ -352,6 +361,13 @@ impl Anchor {
             body.h * 1.3,
         )
         .clip(self.view);
-        json!({"sequence":seq,"valid":true,"player":crop.data(),"meter":self.meter.map(|m|m.absolute(body).clip(self.view).data()),"court":polygon(&self.court),"confidence":conf.min(score),"message":"Visual anchors acquired."})
+        Lock {
+            valid: true,
+            body: crop,
+            meter: self.meter.map(|m| m.absolute(body).clip(self.view)),
+            court: &self.court,
+            confidence: conf.min(score),
+            message: "Visual anchors acquired.",
+        }
     }
 }

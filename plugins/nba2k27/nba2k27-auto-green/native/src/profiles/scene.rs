@@ -1,5 +1,7 @@
 //! Pose-based tracking for scene review. This output never drives release timing.
 use super::*;
+use crate::live_v3 as v3;
+use crate::signal::{person, person_json};
 use capture::*;
 type Color = [f64; 3];
 fn delta(a: Color, b: Color) -> f64 {
@@ -21,21 +23,22 @@ fn color(samples: &[[i32; 3]]) -> Color {
     let y = 0.299 * r + 0.587 * g + 0.114 * b;
     [0.7 * y, 0.564 * (b - y), 0.713 * (r - y)]
 }
-fn valid(v: &Value) -> bool {
-    (0.38..=1.).contains(&f(&v["confidence"]))
-        && (0.0..=1.).contains(&f(&v["x"]))
-        && (0.0..=1.).contains(&f(&v["y"]))
+fn joint(p: &v3::Joint) -> Point {
+    (p.x, p.y)
 }
-fn pair(v: &Value, j: usize) -> Option<Point> {
+fn valid(p: &v3::Joint) -> bool {
+    (0.38..=1.).contains(&p.confidence) && v3::unit(p.x) && v3::unit(p.y)
+}
+fn pair(v: &[v3::Joint; 17], j: usize) -> Option<Point> {
     let (a, b) = (&v[j], &v[j + 1]);
     if !valid(a) || !valid(b) {
         return None;
     }
-    let (p, q) = (point(a), point(b));
+    let (p, q) = (joint(a), joint(b));
     Some(((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5))
 }
-fn jersey(k: &Value, region: Rect, frame: &Frame<'_>) -> Option<Color> {
-    let (a, b, c, d) = (point(&k[5]), point(&k[6]), point(&k[11]), point(&k[12]));
+fn jersey(k: &[v3::Joint; 17], region: Rect, frame: &Frame<'_>) -> Option<Color> {
+    let (a, b, c, d) = (joint(&k[5]), joint(&k[6]), joint(&k[11]), joint(&k[12]));
     if (c.1 + d.1 - a.1 - b.1) * 0.5 * (frame.height as f64) / region.h < 6.
         || (a.0 - b.0).abs().max((c.0 - d.0).abs()) * (frame.width as f64) / region.w < 3.
     {
@@ -54,7 +57,7 @@ fn jersey(k: &Value, region: Rect, frame: &Frame<'_>) -> Option<Color> {
 #[derive(Default, Clone)]
 struct Track {
     id: u64,
-    pose: Value,
+    pose: v3::Person,
     index: usize,
     body: Rect,
     x: f64,
@@ -93,7 +96,7 @@ impl Track {
         }
     }
     fn fit(&self, mark: Point, aspect: f64) -> Option<f64> {
-        let k = &self.pose["keypoints"];
+        let k = &self.pose.keypoints;
         let hip = pair(k, 11)?;
         let foot = pair(k, 15).map_or(self.body.bottom(), |v| v.1);
         let dx = (hip.0 - mark.0) * aspect / self.body.h;
@@ -101,7 +104,7 @@ impl Track {
         (dx.abs() <= 0.65 && dy.abs() <= 0.5).then_some(dx.hypot(dy))
     }
     fn measure(&mut self, subject: &Track, now: i64, aspect: f64, hz: f64) -> bool {
-        let (a, b) = (&self.pose["keypoints"], &subject.pose["keypoints"]);
+        let (a, b) = (&self.pose.keypoints, &subject.pose.keypoints);
         let h = subject.body.h;
         let gap = pair(a, 5)
             .zip(pair(b, 5))
@@ -128,13 +131,13 @@ impl Track {
         self.reachable = dist - self.closing.unwrap_or(0.).clamp(0., 4.) * 0.6
             <= if self.reachable { 1.4 } else { 1. };
         let near = x.hypot(y);
-        f(&self.pose["confidence"]) >= 0.55
+        self.pose.confidence >= 0.55
             && near < 0.75
             && (near < 0.47
                 || [9, 10].into_iter().any(|j| {
                     valid(&a[j])
-                        && point(&a[j]).1 < target.1 + 0.12 * h
-                        && (point(&a[j]).0 - target.0).abs() * aspect < 0.4 * h
+                        && joint(&a[j]).1 < target.1 + 0.12 * h
+                        && (joint(&a[j]).0 - target.0).abs() * aspect < 0.4 * h
                 }))
     }
 }
@@ -147,6 +150,9 @@ pub struct Scene {
     boundary: Option<(court::Boundary, i64)>,
     street: bool,
     tracks: Vec<Track>,
+    found: Vec<(usize, Rect, f64, f64, Option<Color>)>,
+    pairs: Vec<(f64, usize, usize)>,
+    moved: Vec<(usize, f64, f64, f64)>,
     ground: Vec<Ground>,
     next: u64,
     subject: Option<u64>,
@@ -158,10 +164,13 @@ pub struct Scene {
 impl Scene {
     pub fn new(init: &Value) -> Res<Self> {
         Ok(Self {
-            tracks: vec![],
+            tracks: Vec::with_capacity(v3::MAX_TRACKS),
+            found: Vec::with_capacity(v3::MAX_PEOPLE),
+            pairs: Vec::with_capacity(v3::MAX_PEOPLE * 8),
+            moved: Vec::with_capacity(v3::MAX_PEOPLE),
             boundary: None,
             street: false,
-            ground: vec![],
+            ground: Vec::with_capacity(24),
             next: 1,
             subject: None,
             rival: 0,
@@ -184,18 +193,19 @@ impl Scene {
     }
     fn follow(
         &mut self,
-        people: &[Value],
+        people: &[v3::Person],
         marker: Option<Point>,
         now: i64,
         aspect: f64,
         region: Rect,
         image: Option<&Frame<'_>>,
     ) {
-        let mut found = vec![];
+        let found = &mut self.found;
+        found.clear();
         for (index, person) in people.iter().enumerate() {
-            let k = &person["keypoints"];
-            let r = Rect::read(&person["bounds"]);
-            if r.h <= 0. || k.as_array().map(Vec::len) != Some(17) {
+            let k = &person.keypoints;
+            let r = Rect::from(person.bounds);
+            if r.h <= 0. {
                 continue;
             }
             let marked = marker.is_some_and(|mark| {
@@ -217,7 +227,8 @@ impl Scene {
             };
             found.push((index, r, x * aspect, y, shirt));
         }
-        let mut pairs = vec![];
+        let pairs = &mut self.pairs;
+        pairs.clear();
         for (idx, tr) in self.tracks.iter().enumerate() {
             let dt = (now - tr.seen) as f64 / self.hz;
             for (j, &(_, body, x, y, shirt)) in found.iter().enumerate() {
@@ -234,16 +245,20 @@ impl Scene {
             }
         }
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut assigned = vec![None; found.len()];
-        let mut used = vec![false; self.tracks.len()];
-        for (_, idx, j) in pairs {
+        let mut assigned = [None; v3::MAX_PEOPLE];
+        let mut used = [false; v3::MAX_TRACKS];
+        for &(_, idx, j) in pairs.iter() {
             if !used[idx] && assigned[j].is_none() {
                 used[idx] = true;
                 assigned[j] = Some(idx)
             }
         }
-        let mut moved = vec![];
-        for (j, (index, r, x, y, shirt)) in found.into_iter().enumerate() {
+        let moved = &mut self.moved;
+        moved.clear();
+        for (j, (index, r, x, y, shirt)) in found.iter().copied().enumerate() {
+            if assigned[j].is_none() && self.tracks.len() >= v3::MAX_TRACKS {
+                continue;
+            }
             let idx = assigned[j].unwrap_or_else(|| {
                 self.tracks.push(Track {
                     id: self.next,
@@ -266,7 +281,7 @@ impl Scene {
                 tr.vy = 0.
             }
             tr.seen = now;
-            tr.pose = people[index].clone();
+            tr.pose = people[index];
             tr.body = r;
             tr.index = index;
             tr.x = x;
@@ -283,7 +298,7 @@ impl Scene {
         if moved.len() >= 6 {
             let x = median(moved.iter().map(|m| m.1 / m.3).collect());
             let y = median(moved.iter().map(|m| m.2 / m.3).collect());
-            for (index, dx, dy, dt) in moved {
+            for &(index, dx, dy, dt) in moved.iter() {
                 let tr = &mut self.tracks[index];
                 let decay = (-dt / 2.).exp();
                 tr.dx = tr.dx * decay + dx - x * dt;
@@ -426,7 +441,7 @@ impl Scene {
                     } else {
                         for tr in &mut self.tracks {
                             if (now - tr.seen) as f64 / self.hz > 0.12
-                                || pair(&tr.pose["keypoints"], 15).is_some()
+                                || pair(&tr.pose.keypoints, 15).is_some()
                             {
                                 continue;
                             }
@@ -447,10 +462,10 @@ impl Scene {
             if t.seen != now {
                 continue;
             }
-            let Some((x, _)) = pair(&t.pose["keypoints"], 15) else {
+            let Some((x, _)) = pair(&t.pose.keypoints, 15) else {
                 continue;
             };
-            let y = f(&t.pose["keypoints"][15]["y"]).max(f(&t.pose["keypoints"][16]["y"]));
+            let y = t.pose.keypoints[15].y.max(t.pose.keypoints[16].y);
             let mut pixels = [[0; 3]; 9];
             let mut ok = true;
             for (j, px) in pixels.iter_mut().enumerate() {
@@ -529,20 +544,83 @@ impl Scene {
         if now <= self.last || i(&p["sourceWidth"]) <= 0 || i(&p["sourceHeight"]) <= 0 {
             return Ok(Value::Null);
         }
-        if self.last > 0 && (now - self.last) as f64 > self.hz * 1.2 {
-            self.reset()
-        }
-        self.last = now;
-        let people = p["sample"]["people"]
+        let raw = p["sample"]["people"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if raw.len() > v3::MAX_PEOPLE {
+            return Err("Too many poses.".into());
+        }
+        let people: Vec<_> = raw.iter().map(|p| person(p).unwrap_or_default()).collect();
         let aspect = f(&p["sourceWidth"]) / f(&p["sourceHeight"]);
         let region = if valid_rect(&p["region"]) {
             Rect::read(&p["region"])
         } else {
             FULL
         };
+        let subject = p["subject"].is_object().then(|| point(&p["subject"]));
+        let mut results = vec![];
+        let a=self.analyze(now,&people,aspect,region,subject,frame,|t|{
+            results.push(json!({"id":t.id,"poseIndex":t.index,"priorPose":(t.flags&2!=0).then(||person_json(&t.prior)),
+                "role":t.role,"relevant":t.flags&1!=0,"separation":(t.flags&4!=0).then_some(t.separation),
+                "closingSpeed":(t.flags&8!=0).then_some(t.closing)}));
+            Ok(())
+        }).map_err(|_|"Invalid scene result.")?;
+        Ok(
+            json!({"captureTicks":now,"people":results,"assessment":{"court":a.category.read().unwrap_or_default(),"offCourt":a.excluded,
+            "outOfReach":a.distant,"subjectId":self.subject,"proposedContest":a.filtered!=0,"unfilteredContest":a.observed!=0}}),
+        )
+    }
+    pub(crate) fn live(
+        &mut self,
+        v: &v3::View<'_>,
+        frame: &Frame<'_>,
+        out: &mut v3::Reply,
+        tracks: &mut [v3::Tracked],
+    ) -> Result<(), i32> {
+        let r = v.request;
+        if r.op == v3::RESET {
+            self.reset();
+            return Ok(());
+        }
+        let subject =
+            (r.context.flags & v3::HAS_SUBJECT != 0).then_some((r.subject.x, r.subject.y));
+        let mut len = 0;
+        out.scene = self.analyze(
+            r.pose_capture,
+            v.people,
+            r.source_width as f64 / r.source_height as f64,
+            r.region.into(),
+            subject,
+            Some(frame),
+            |t| {
+                *tracks.get_mut(len).ok_or(v3::CAPACITY)? = t;
+                len += 1;
+                Ok(())
+            },
+        )?;
+        out.flags = v3::ACQUIRED;
+        out.count = len as u32;
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn analyze(
+        &mut self,
+        now: i64,
+        people: &[v3::Person],
+        aspect: f64,
+        region: Rect,
+        subject: Option<Point>,
+        frame: Option<&Frame<'_>>,
+        mut emit: impl FnMut(v3::Tracked) -> Result<(), i32>,
+    ) -> Result<v3::Assessment, i32> {
+        if now <= self.last {
+            return Err(v3::STALE);
+        }
+        if self.last > 0 && (now - self.last) as f64 > self.hz * 1.2 {
+            self.reset();
+        }
+        self.last = now;
         let image = frame.filter(|im| {
             im.width > 0
                 && im.height > 0
@@ -558,16 +636,9 @@ impl Scene {
                 self.boundary = Some((boundary, now))
             }
         }
-        self.follow(
-            people,
-            p["subject"].is_object().then(|| point(&p["subject"])),
-            now,
-            aspect,
-            region,
-            image,
-        );
-        if p["subject"].is_object() {
-            self.find_subject(now, point(&p["subject"]), aspect)
+        self.follow(people, subject, now, aspect, region, image);
+        if let Some(mark) = subject {
+            self.find_subject(now, mark, aspect)
         }
         let court = image.map_or("notChecked", |im| self.floor(now, region, aspect, im));
         let subject = self
@@ -579,7 +650,6 @@ impl Scene {
             self.name_teams(sub)
         }
         let (mut contest, mut raw, mut off, mut far) = (false, false, 0, 0);
-        let mut results = vec![];
         for t in &mut self.tracks {
             if (now - t.seen) as f64 > 0.2 * self.hz || (self.street && t.seen != now) {
                 continue;
@@ -603,10 +673,33 @@ impl Scene {
                 far += 1
             }
             let round = |x: f64| (x * 1000.).round_ties_even() / 1000.;
-            results.push(json!({"id":t.id,"poseIndex":t.index,"priorPose":(t.seen!=now).then_some(&t.pose),"role":role,"relevant":relevant,"separation":t.gap.map(round),"closingSpeed":t.closing.map(round)}));
+            emit(v3::Tracked {
+                id: t.id as i64,
+                index: t.index as i32,
+                role: role as i32,
+                flags: u32::from(relevant)
+                    | (u32::from(t.seen != now) << 1)
+                    | (u32::from(t.gap.is_some()) << 2)
+                    | (u32::from(t.closing.is_some()) << 3),
+                reserved: 0,
+                prior: if t.seen != now {
+                    t.pose
+                } else {
+                    Default::default()
+                },
+                separation: t.gap.map(round).unwrap_or_default(),
+                closing: t.closing.map(round).unwrap_or_default(),
+            })?;
         }
-        Ok(
-            json!({"captureTicks":now,"people":results,"assessment":{"court":court,"offCourt":off,"outOfReach":far,"subjectId":self.subject,"proposedContest":contest,"unfilteredContest":raw}}),
-        )
+        let mut result = v3::Assessment {
+            subject_id: self.subject.unwrap_or_default() as i64,
+            excluded: off,
+            distant: far,
+            filtered: contest as u32,
+            observed: raw as u32,
+            ..Default::default()
+        };
+        result.category.put(court)?;
+        Ok(result)
     }
 }

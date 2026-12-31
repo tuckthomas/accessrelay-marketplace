@@ -1,8 +1,7 @@
 //! Camera-pitch correction from the rim and contrast-supported sidelines.
 use super::{
-    Frame, Value,
-    capture::{Point, Rect, point},
-    f,
+    Frame,
+    capture::{Point, Rect},
 };
 
 const FOCAL: f64 = 1.05;
@@ -134,11 +133,11 @@ impl Boundary {
         }
         best
     }
-    pub fn contains(&self, r: Rect, k: &Value) -> bool {
+    pub fn contains(&self, r: Rect, k: &[crate::live_v3::Joint; 17]) -> bool {
         let mut x = r.cx();
         let y = r.bottom();
-        if f(&k[15]["confidence"]) >= 0.45 && f(&k[16]["confidence"]) >= 0.45 {
-            let ankle = (point(&k[15]).0 + point(&k[16]).0) * 0.5;
+        if k[15].confidence >= 0.45 && k[16].confidence >= 0.45 {
+            let ankle = (k[15].x + k[16].x) * 0.5;
             if (ankle - x).abs() < r.w * 0.45 {
                 x = ankle
             }

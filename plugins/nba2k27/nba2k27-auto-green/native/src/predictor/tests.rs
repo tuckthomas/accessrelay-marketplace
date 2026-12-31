@@ -9,6 +9,52 @@ fn predictor() -> Predictor {
     Predictor::new(&init(), Arc::new(Mutex::new(json!({})))).unwrap()
 }
 #[test]
+fn typed_and_json_observations_share_attempt_and_timing_semantics() {
+    let mut active = predictor();
+    let mut reference = predictor();
+    let pixels = vec![0_u8; 640 * 360 * 4];
+    let f = Frame::bgra(640, 360, 2560, &pixels);
+    for (sequence, input, token) in [(1, 10_000_000, 0), (2, 10_150_000, 1), (3, 1, 1)] {
+        let at = 10_000_000 + (sequence - 1) * 160_000;
+        let started = if token == 0 { 0 } else { 10_150_000 };
+        let r = v3::Request {
+            generation: 2,
+            sequence,
+            capture: at,
+            op: v3::PREDICT,
+            width: 640,
+            height: 360,
+            stride: 2560,
+            pixels: v3::Span::of(&pixels),
+            context: v3::Context {
+                input,
+                token,
+                started,
+                held_since: started,
+                flags: v3::ARMED | v3::CONNECTED,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut reply = v3::Reply::for_request(&r);
+        let view = unsafe { r.view() }.unwrap();
+        active.live(&view, &f, &mut reply).unwrap();
+        reply.validate(&r, &[], &[]).unwrap();
+        let json=reference.call("observe",&json!({"captureTicks":at,"sequence":sequence,"generation":2,
+            "context":{"inputTimestamp":input,"shotToken":token,"sessionGeneration":2,"shotStartedTimestamp":started,
+              "holdStartedTimestamp":started,"physical":{},"armed":true}}),Some(&f)).unwrap();
+        assert_eq!(json["invalidateAttempt"], reply.flags & v3::INVALIDATE != 0);
+        assert_eq!(json["acquired"], reply.flags & v3::ACQUIRED != 0);
+        assert_eq!(
+            json["timeToTargetMs"].as_f64(),
+            (reply.flags & v3::FORECAST != 0).then_some(reply.estimate.time_ms)
+        );
+        assert_eq!(json["confidence"].as_f64(), Some(reply.estimate.confidence));
+        assert_eq!(json["message"], reply.message.read().unwrap());
+    }
+}
+
+#[test]
 fn stale_input_never_submits() {
     let mut p = predictor();
     let image = vec![0; 640 * 360 * 4];

@@ -1,6 +1,50 @@
 use super::anchor::Anchor;
 use super::*;
+use crate::live_v3 as v3;
+use crate::signal::{person, person_json, region};
 use capture::*;
+
+fn legacy_lines(p: &Value) -> Res<Option<Vec<v3::Line>>> {
+    let Some(rows) = p.as_array() else {
+        return Ok(None);
+    };
+    if rows.len() > v3::MAX_LINES {
+        return Err("Too many OCR regions.".into());
+    }
+    let mut lines = Vec::with_capacity(rows.len());
+    for v in rows {
+        let mut line = v3::Line {
+            confidence: f(&v["confidence"]),
+            bounds: region(&v["bounds"]),
+            ..Default::default()
+        };
+        line.text
+            .put(s(&v["text"]))
+            .map_err(|_| "OCR line exceeds capacity.")?;
+        lines.push(line);
+    }
+    Ok(Some(lines))
+}
+fn raw_lines(lines: &[v3::Line]) -> Value {
+    Value::Array(lines.iter().map(|v|json!({"text":v.text.read().unwrap_or_default(),"bounds":Rect::from(v.bounds).data(),"confidence":v.confidence})).collect())
+}
+#[derive(Default)]
+struct Identity {
+    confidence: f64,
+    verified: i64,
+    line: v3::Text<512>,
+}
+fn save_polygon(points: &[Point], out: &mut v3::Reply, to: &mut [v3::Point]) -> Result<(), i32> {
+    if points.len() > to.len() {
+        return Err(v3::CAPACITY);
+    }
+    for ((x, y), p) in points.iter().zip(to) {
+        *p = v3::Point { x: *x, y: *y };
+    }
+    out.vertices = points.len() as u32;
+    Ok(())
+}
+
 pub struct Tracker {
     init: Value,
     evidence: crate::Evidence,
@@ -15,13 +59,13 @@ pub struct Tracker {
     hz: f64,
     verified: i64,
     confirmations: u32,
-    identity: Value,
+    identity: Option<Identity>,
     last: Option<Rect>,
     feedback: Option<Rect>,
     relative: Option<Rect>,
     last_ocr: i64,
     diagnostic: bool,
-    text: Value,
+    text: Vec<v3::Line>,
 }
 fn rect(v: &Value) -> Option<Rect> {
     v.is_object().then(|| Rect::read(v))
@@ -71,16 +115,13 @@ fn matches_tag(raw: &str, label: &Value) -> bool {
                 .is_some_and(char::is_alphanumeric)
     })
 }
-fn association(person: &Value, tag: Rect) -> f64 {
-    let body = Rect::read(&person["bounds"]);
-    let p = &person["keypoints"];
-    if p.as_array().map(Vec::len) != Some(17)
-        || f(&p[15]["confidence"]) < 0.25
-        || f(&p[16]["confidence"]) < 0.25
-    {
+fn association(person: &v3::Person, tag: Rect) -> f64 {
+    let body = Rect::from(person.bounds);
+    let p = &person.keypoints;
+    if p[15].confidence < 0.25 || p[16].confidence < 0.25 {
         return f64::INFINITY;
     }
-    let (a, b) = (point(&p[15]), point(&p[16]));
+    let (a, b) = ((p[15].x, p[15].y), (p[16].x, p[16].y));
     let dx = ((a.0 + b.0) * 0.5 - tag.cx()).abs() / body.w;
     let dy = (tag.y - a.1.max(b.1)) / body.h;
     if dx > 1. || !(-0.2..=1.).contains(&dy) {
@@ -92,16 +133,15 @@ fn association(person: &Value, tag: Rect) -> f64 {
 fn clip(x: f64, y: f64, right: f64, bottom: f64) -> Rect {
     Rect::new(x, y, right - x, bottom - y).clip(FULL)
 }
-fn feedback(lines: &Value) -> Option<Rect> {
+fn feedback(lines: &[v3::Line]) -> Option<Rect> {
     let words = [
         "TIMING", "TEMPO", "COVERAGE", "CONTEST", "RELEASE", "RHYTHM", "DISTANCE",
     ];
     let list = lines
-        .as_array()?
         .iter()
         .filter_map(|v| {
-            let t = s(&v["text"]).to_uppercase();
-            let r = Rect::read(&v["bounds"]);
+            let t = v.text.read().ok()?.to_uppercase();
+            let r = Rect::from(v.bounds);
             ((r.y < 0.3 || r.y > 0.65) && words.iter().any(|w| t.contains(w))).then_some((t, r))
         })
         .collect::<Vec<_>>();
@@ -181,26 +221,45 @@ impl Tracker {
                 .max(1.),
             verified: 0,
             confirmations: 0,
-            identity: Value::Null,
+            identity: None,
             last: None,
             feedback: rect(&c["feedback"]),
             relative: rect(&c["relativeMeter"]),
             last_ocr: 0,
             diagnostic: c["feedback"].is_null(),
-            text: json!([]),
+            text: Vec::with_capacity(32),
         })
     }
     fn reset(&mut self) {
         self.last = None;
-        self.identity = Value::Null;
+        self.identity = None;
         self.confirmations = 0;
         self.last_ocr = 0;
     }
-    fn missing(&mut self, msg: &str, reset: bool) -> Value {
-        if reset {
-            self.reset()
+    fn publish(&self, out: &mut v3::Reply) -> Result<(), i32> {
+        if let Some(id) = &self.identity {
+            out.flags |= v3::HAS_IDENTITY;
+            let t = &mut out.tracking;
+            t.expected.put(s(&self.label["text"]))?;
+            t.observed = t.expected;
+            t.recognized = id.line;
+            t.identity_confidence = id.confidence;
+            t.verified = id.verified;
+            t.case_sensitive = 1;
         }
-        json!({"sequence":self.sequence,"valid":false,"player":self.last.unwrap_or(FULL).data(),"meter":null,"court":[],"confidence":0,"message":msg,"identity":self.identity,"feedback":self.feedback.map(Rect::data),"textRegions":if self.diagnostic{self.text.clone()}else{Value::Null}})
+        if let Some(b) = self.feedback {
+            out.flags |= v3::HAS_FEEDBACK;
+            out.tracking.feedback = b.into();
+        }
+        Ok(())
+    }
+    fn missing(&mut self, out: &mut v3::Reply, msg: &str, reset: bool) -> Result<(), i32> {
+        if reset {
+            self.reset();
+        }
+        out.message.put(msg)?;
+        out.region = self.last.unwrap_or(FULL).into();
+        self.publish(out)
     }
     fn changed(&self, generation: i64, sequence: i64, dims: (usize, usize)) -> bool {
         (self.generation >= 0 && (generation != self.generation || dims != self.dims))
@@ -214,7 +273,12 @@ impl Tracker {
             || now.saturating_sub(self.last_ocr) as f64 >= self.hz * 0.35
     }
 
-    fn search_region(&self, p: &Value, changed: bool) -> Option<Rect> {
+    fn search_region(
+        &self,
+        lines: Option<&[v3::Line]>,
+        changed: bool,
+        aspect: f64,
+    ) -> Option<Rect> {
         if let Some(body) = self.last.filter(|_| !changed) {
             return Some(clip(
                 body.x - body.w,
@@ -223,23 +287,16 @@ impl Tracker {
                 body.y + body.h * 1.5,
             ));
         }
-        let text = if p["text"].is_array() {
-            &p["text"]
-        } else if !changed {
-            &self.text
-        } else {
-            return None;
-        };
-        let mut tags = text.as_array()?.iter().filter(|v| {
-            f(&v["confidence"]) >= 0.8
-                && matches_tag(s(&v["text"]), &self.label)
-                && valid_rect(&v["bounds"])
+        let text = lines.or_else(|| (!changed).then_some(self.text.as_slice()))?;
+        let mut tags = text.iter().filter(|l| {
+            l.confidence >= 0.8
+                && l.bounds.valid()
+                && matches_tag(l.text.read().unwrap_or_default(), &self.label)
         });
-        let tag = Rect::read(&tags.next()?["bounds"]);
+        let tag = Rect::from(tags.next()?.bounds);
         if tags.next().is_some() {
             return None;
         }
-        let aspect = f(&p["width"]) / f(&p["height"]);
         if !aspect.is_finite() || aspect <= 0. {
             return None;
         }
@@ -265,8 +322,12 @@ impl Tracker {
                     );
                 }
                 return Ok(if model {
-                    self.search_region(p, changed)
-                        .map_or(Value::Null, Rect::data)
+                    self.search_region(
+                        legacy_lines(&p["text"])?.as_deref(),
+                        changed,
+                        f(&p["width"]) / f(&p["height"]),
+                    )
+                    .map_or(Value::Null, Rect::data)
                 } else {
                     Value::Null
                 });
@@ -291,113 +352,251 @@ impl Tracker {
         {
             return Err("The capture surface is incomplete.".into());
         }
-        let gen_id = i(&p["generation"]);
+        let capture = i(&p["captureTicks"]);
         let seq = i(&p["sequence"]);
+        let lines = legacy_lines(&p["text"])?;
+        let people: Vec<_> = p["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(person)
+            .collect();
+        let mut out = v3::Reply::default();
+        let mut vertices = [v3::Point::default(); v3::MAX_POLYGON];
+        self.step(
+            image,
+            i(&p["generation"]),
+            seq,
+            capture,
+            &people,
+            lines.as_deref(),
+            &mut out,
+            &mut vertices,
+        )
+        .map_err(|_| "Tracker result exceeds the native contract.")?;
+        let t = &out.tracking;
+        let has = |f| out.flags & f != 0;
+        let id=has(v3::HAS_IDENTITY).then(||json!({"expectedTag":t.expected.read().unwrap_or_default(),
+            "observedTag":t.observed.read().unwrap_or_default(),"caseSensitive":t.case_sensitive!=0,
+            "confidence":t.identity_confidence,"verifiedSequence":t.verified,"recognizedLine":t.recognized.read().unwrap_or_default()}));
+        let pts = (t.joint_count == 17).then(|| {
+            person_json(&v3::Person {
+                keypoints: t.joints,
+                ..Default::default()
+            })["keypoints"]
+                .take()
+        });
+        let court: Vec<_> = vertices[..out.vertices as usize]
+            .iter()
+            .map(|p| (p.x, p.y))
+            .collect();
+        let mut result = json!({"sequence":seq,"valid":has(v3::ACQUIRED),"player":Rect::from(out.region).data(),
+            "meter":has(v3::HAS_METER).then(||Rect::from(t.meter).data()),"court":polygon(&court),
+            "confidence":t.confidence,"message":out.message.read().unwrap_or_default(),"identity":id,"keypoints":pts,
+            "feedback":has(v3::HAS_FEEDBACK).then(||Rect::from(t.feedback).data()),"meterDetected":has(v3::METER_FOUND),
+            "courtConfidence":t.court_confidence,"acquisitionComplete":has(v3::COMPLETE),
+            "bodyBounds":has(v3::HAS_BODY).then(||Rect::from(t.body).data()),"captureBackend":s(&p["executionProvider"])});
+        if self.diagnostic {
+            result["textRegions"] = raw_lines(&self.text);
+            if has(v3::ACQUIRED) {
+                result["detectedPeople"] = p["people"].clone();
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    pub(crate) fn live(
+        &mut self,
+        v: &v3::View<'_>,
+        image: &Frame<'_>,
+        out: &mut v3::Reply,
+        polygon: &mut [v3::Point],
+    ) -> Result<(), i32> {
+        let r = v.request;
+        let changed = self.changed(
+            r.generation,
+            r.sequence,
+            (r.width as usize, r.height as usize),
+        );
+        let text = (r.context.flags & v3::HAS_TEXT != 0).then_some(v.lines);
+        match r.op {
+            v3::PLAN => {
+                if self.anchor.is_none() && (changed || self.fresh_text(r.capture)) {
+                    out.flags = v3::READ_TEXT;
+                }
+            }
+            v3::SEARCH => {
+                if self.anchor.is_none()
+                    && let Some(bounds) =
+                        self.search_region(text, changed, r.width as f64 / r.height as f64)
+                {
+                    out.flags = v3::HAS_SEARCH;
+                    out.region = bounds.into();
+                }
+            }
+            v3::TRACK => {
+                return self.step(
+                    image,
+                    r.generation,
+                    r.sequence,
+                    r.capture,
+                    v.people,
+                    text,
+                    out,
+                    polygon,
+                );
+            }
+            v3::RESET => {
+                self.reset();
+                self.names.forget_position();
+                self.text.clear();
+                self.sequence = -1;
+            }
+            _ => return Err(v3::INVALID),
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        image: &Frame<'_>,
+        gen_id: i64,
+        seq: i64,
+        now: i64,
+        people: &[v3::Person],
+        lines: Option<&[v3::Line]>,
+        out: &mut v3::Reply,
+        polygon: &mut [v3::Point],
+    ) -> Result<(), i32> {
         let dims = (image.width, image.height);
         let changed = self.changed(gen_id, seq, dims);
         self.generation = gen_id;
         self.sequence = seq;
         self.dims = dims;
         if let Some(anchor) = &mut self.anchor {
-            return Ok(anchor.track(image, seq, changed));
+            let a = anchor.track(image, changed);
+            if a.valid {
+                out.flags = v3::ACQUIRED;
+            }
+            if let Some(m) = a.meter {
+                out.flags |= v3::HAS_METER;
+                out.tracking.meter = m.into();
+            }
+            out.message.put(a.message)?;
+            out.region = a.body.into();
+            out.tracking.confidence = a.confidence;
+            return save_polygon(a.court, out, polygon);
         }
         if changed {
             self.reset();
             self.feedback = None;
             self.relative = None;
+            self.names.forget_position();
+            self.text.clear();
         }
-        let now = i(&p["captureTicks"]);
-        let fresh = self.fresh_text(now);
-        if fresh {
+        let fresh = self.fresh_text(now) && lines.is_some();
+        if let Some(lines) = lines.filter(|_| fresh) {
             self.last_ocr = now;
-            self.text = p["text"].clone();
-            self.names.observe_text(
-                &self.init,
-                &self.evidence,
-                image,
-                self.text.as_array().map(Vec::as_slice).unwrap_or_default(),
-            );
+            self.text.clear();
+            self.text.extend_from_slice(lines);
+            self.names
+                .observe_text(&self.init, &self.evidence, image, &self.text);
             self.names.find_anywhere(&self.evidence, image);
             if self.feedback.is_none() {
-                self.feedback = feedback(&self.text)
+                self.feedback = feedback(&self.text);
             }
         }
-        let detected=self.names.matched().map(|(x,y,w,h,confidence)|
-            json!({"text":self.label["text"],"bounds":Rect::new(x,y,w,h).clip(FULL).data(),"confidence":confidence.clamp(0.,1.)}));
-        let tags = if let Some(ref line) = detected {
-            vec![line]
+        let mut tag = None;
+        if let Some((x, y, w, h, confidence)) = self.names.matched() {
+            let mut found = v3::Line {
+                confidence: confidence.clamp(0., 1.),
+                bounds: Rect::new(x, y, w, h).clip(FULL).into(),
+                ..Default::default()
+            };
+            found.text.put(s(&self.label["text"]))?;
+            tag = Some(found);
         } else {
-            self.text
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|v| f(&v["confidence"]) >= 0.8 && matches_tag(s(&v["text"]), &self.label))
-                .collect::<Vec<_>>()
-        };
-        if tags.len() > 1 {
-            return Ok(self.missing("The displayed name is ambiguous.", true));
+            for line in &self.text {
+                if line.confidence >= 0.8 && matches_tag(line.text.read()?, &self.label) {
+                    if tag.is_some() {
+                        return self.missing(out, "The displayed name is ambiguous.", true);
+                    }
+                    tag = Some(*line);
+                }
+            }
         }
-        let tag = tags.first().filter(|_| fresh || self.identity.is_null());
+        let tag = tag.filter(|_| fresh || self.identity.is_none());
         if tag.is_none()
-            && (self.identity.is_null()
+            && (self.identity.is_none()
                 || self.last.is_none()
+                || now < self.verified
                 || (now - self.verified) as f64 > self.hz * 0.7)
         {
-            return Ok(self.missing("Player identity needs a fresh name confirmation.", true));
+            return self.missing(
+                out,
+                "Player identity needs a fresh name confirmation.",
+                true,
+            );
         }
-        let mut ranked = p["people"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| valid_rect(&v["bounds"]))
-            .filter_map(|v| {
-                let d = if let Some(line) = tag {
-                    association(v, Rect::read(&line["bounds"]))
-                } else {
-                    distance(Rect::read(&v["bounds"]), self.last?)
-                };
-                d.is_finite().then_some((v, d))
-            })
-            .collect::<Vec<_>>();
-        ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
-        if ranked.is_empty()
-            || ranked[0].1 > if tag.is_some() { 1.25 } else { 0.5 }
-            || ranked.len() > 1 && ranked[1].1 - ranked[0].1 < 0.3
-        {
-            return Ok(self.missing(
+        let (mut best, mut first, mut second) = (None, f64::INFINITY, f64::INFINITY);
+        for p in people.iter().filter(|p| p.bounds.valid()) {
+            let d = if let Some(tag) = tag {
+                association(p, tag.bounds.into())
+            } else if let Some(last) = self.last {
+                distance(p.bounds.into(), last)
+            } else {
+                continue;
+            };
+            if d < first {
+                second = first;
+                first = d;
+                best = Some(p);
+            } else {
+                second = second.min(d);
+            }
+        }
+        let Some(person) = best
+            .filter(|_| first <= if tag.is_some() { 1.25 } else { 0.5 } && second - first >= 0.3)
+        else {
+            return self.missing(
+                out,
                 "The name cannot be assigned uniquely to a detected player.",
                 true,
-            ));
-        }
-        let person = ranked[0].0;
-        let body = Rect::read(&person["bounds"]);
+            );
+        };
+        let body = Rect::from(person.bounds);
         if let Some(line) = tag {
             if self.last.is_some_and(|r| distance(body, r) > 0.8) {
-                self.confirmations = 0
+                self.confirmations = 0;
             }
-            self.confirmations += 1;
+            self.confirmations = self.confirmations.saturating_add(1);
             self.verified = now;
-            self.identity = json!({"expectedTag":self.label["text"],"observedTag":self.label["text"],"caseSensitive":true,"confidence":line["confidence"],"verifiedSequence":seq,"recognizedLine":line["text"]});
+            self.identity = Some(Identity {
+                confidence: line.confidence,
+                verified: seq,
+                line: line.text,
+            });
         }
         self.last = Some(body);
         if self.confirmations < 2 {
-            return Ok(self.missing("Confirming the player on a second observation.", false));
+            return self.missing(out, "Confirming the player on a second observation.", false);
         }
-        let pts = &person["keypoints"];
+        let pts = &person.keypoints;
         let visible = pts
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| f(&v["confidence"]) >= 0.35)
-            .map(point)
-            .collect::<Vec<_>>();
-        if visible.len() < 8 || f(&pts[5]["confidence"]) < 0.25 || f(&pts[6]["confidence"]) < 0.25 {
-            return Ok(self.missing("The player's body joints are obscured.", true));
+            .iter()
+            .filter(|j| j.confidence >= 0.35)
+            .map(|j| (j.x, j.y));
+        if visible.clone().count() < 8 || pts[5].confidence < 0.25 || pts[6].confidence < 0.25 {
+            return self.missing(out, "The player's body joints are obscured.", true);
         }
         let (mut x, mut y, mut r, mut bot) = (1f64, 1f64, 0f64, 0f64);
         for (u, v) in visible {
             if !(0.0..=1.).contains(&u) || !(0.0..=1.).contains(&v) {
-                return Ok(self.missing("The player extends beyond the captured image.", true));
+                return self.missing(out, "The player extends beyond the captured image.", true);
             }
             x = x.min(u);
             y = y.min(v);
@@ -444,12 +643,26 @@ impl Tracker {
                 missing.join(", ")
             )
         };
-        let mut result = json!({"sequence":seq,"valid":true,"player":crop.data(),"meter":area.map(Rect::data),"court":polygon(&court),"confidence":f(&person["confidence"]).min(f(&self.identity["confidence"])),"message":message,"identity":self.identity,"keypoints":pts,"feedback":self.feedback.map(Rect::data),"meterDetected":found.is_some(),"courtConfidence":score,"acquisitionComplete":missing.is_empty(),"bodyBounds":body.data(),"captureBackend":s(&p["executionProvider"])});
-        if self.diagnostic {
-            result["textRegions"] = self.text.clone();
-            result["detectedPeople"] = p["people"].clone()
+        self.publish(out)?;
+        out.flags |= v3::ACQUIRED | v3::HAS_BODY;
+        out.region = crop.into();
+        if let Some(m) = area {
+            out.flags |= v3::HAS_METER;
+            out.tracking.meter = m.into();
         }
-        Ok(result)
+        if found.is_some() {
+            out.flags |= v3::METER_FOUND;
+        }
+        if missing.is_empty() {
+            out.flags |= v3::COMPLETE;
+        }
+        out.message.put(&message)?;
+        out.tracking.body = body.into();
+        out.tracking.confidence = person.confidence.min(out.tracking.identity_confidence);
+        out.tracking.joints = *pts;
+        out.tracking.joint_count = 17;
+        out.tracking.court_confidence = score;
+        save_polygon(&court, out, polygon)
     }
 }
 pub(super) fn sample(image: &Frame<'_>, x: f64, y: f64) -> [i32; 3] {

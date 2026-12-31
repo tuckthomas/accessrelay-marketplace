@@ -1,6 +1,10 @@
 // Causal, identity-scoped pose gathering. Discard a competing subject rather
 // than mixing their joints into the selected player's velocity.
-use super::{i, num, pixels::Rect};
+use super::pixels::Rect;
+use crate::{
+    live_v3::{Focus, HAS_POSE, Joint, Point, Region},
+    signal::Signal,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 #[derive(Default)]
@@ -31,7 +35,7 @@ struct Sample {
     analysis_ms: f64,
     head_lean: Option<f64>,
 }
-pub(super) fn request(mark: Option<(f64, f64)>, until: i64) -> Value {
+pub(super) fn request(mark: Option<(f64, f64)>, until: i64) -> Option<Focus> {
     let (l, t, w, h) = mark
         .map(|(x, y)| {
             (
@@ -42,18 +46,25 @@ pub(super) fn request(mark: Option<(f64, f64)>, until: i64) -> Value {
             )
         })
         .unwrap_or((0., 0., 1., 1.));
-    json!({"region":{"left":l,"top":t,"width":w,"height":h},"untilTicks":until,"subject":mark.map(|(x,y)|json!({"x":x,"y":y}))})
+    Some(Focus {
+        region: Region {
+            left: l,
+            top: t,
+            width: w,
+            height: h,
+        },
+        until,
+        subject: mark.map(|(x, y)| Point { x, y }).unwrap_or_default(),
+        has_subject: mark.is_some() as u32,
+        reserved: 0,
+    })
 }
-fn point(k: &Value, j: usize) -> Option<(f64, f64)> {
+fn point(k: &[Joint; 17], j: usize) -> Option<(f64, f64)> {
     let p = &k[j];
-    let x = p["x"].as_f64()?;
-    let y = p["y"].as_f64()?;
-    ((0.38..=1.).contains(&p["confidence"].as_f64()?)
-        && (0.0..=1.).contains(&x)
-        && (0.0..=1.).contains(&y))
-    .then_some((x, y))
+    ((0.38..=1.).contains(&p.confidence) && (0.0..=1.).contains(&p.x) && (0.0..=1.).contains(&p.y))
+        .then_some((p.x, p.y))
 }
-fn mid(k: &Value, j: usize) -> Option<(f64, f64)> {
+fn mid(k: &[Joint; 17], j: usize) -> Option<(f64, f64)> {
     let a = point(k, j)?;
     let b = point(k, j + 1)?;
     Some((0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1)))
@@ -80,31 +91,24 @@ impl Gather {
     }
     pub fn observe(
         &mut self,
-        p: &Value,
-        c: &Value,
+        s: &Signal<'_>,
         now: i64,
         mark: Option<(f64, f64)>,
         aspect: f64,
         ms: f64,
     ) {
-        let sample = if p["pose"].is_object() {
-            &p["pose"]
-        } else {
-            &c["pose"]
-        };
-        let Some(people) = sample["people"].as_array() else {
+        if s.c.flags & HAS_POSE == 0 {
             return;
-        };
-        let stamp = i(sample, "captureTicks");
-        let press = i(c, "shotStartedTimestamp");
+        }
+        let people = s.people;
+        let stamp = s.pose_capture;
+        let press = s.c.started;
         if self.locked
             || stamp <= self.last
             || stamp < press
             || stamp > now
             || (now - stamp) as f64 * ms > 110.
             || (now - press) as f64 * ms > 350.
-            || sample["shotToken"] != c["shotToken"]
-            || sample["sessionGeneration"] != c["sessionGeneration"]
         {
             return;
         }
@@ -114,22 +118,17 @@ impl Gather {
         }
         let (mut first, mut second, mut best) = (f64::INFINITY, f64::INFINITY, None);
         for person in people {
-            let confidence = num(person, "confidence", 0.);
-            let b = &person["bounds"];
-            let height = num(b, "height", 0.);
-            let k = &person["keypoints"];
-            if !(0.52..=1.).contains(&confidence)
-                || !(0.085..=0.75).contains(&height)
-                || !k.as_array().is_some_and(|a| a.len() == 17)
-            {
+            let confidence = person.confidence;
+            let b = &person.bounds;
+            let height = b.height;
+            let k = &person.keypoints;
+            if !(0.52..=1.).contains(&confidence) || !(0.085..=0.75).contains(&height) {
                 continue;
             }
             let (Some(hips), Some(shoulders)) = (mid(k, 11), mid(k, 5)) else {
                 continue;
             };
-            let y = mid(k, 15)
-                .map(|a| a.1)
-                .unwrap_or(num(b, "top", 0.) + height);
+            let y = mid(k, 15).map(|a| a.1).unwrap_or(b.top + height);
             let mut score = 1. - confidence;
             if let Some((x0, y0)) = mark {
                 let dx = (hips.0 - x0) * aspect / height;
@@ -169,9 +168,10 @@ impl Gather {
         }
         self.mark = mark;
         self.last = stamp;
-        self.provider = sample["provider"].as_str().unwrap_or_default().to_owned();
-        let k = &person["keypoints"];
-        let width = |j: usize| (num(&k[j], "x", 0.) - num(&k[j + 1], "x", 0.)).abs();
+        self.provider.clear();
+        self.provider.push_str(s.provider);
+        let k = &person.keypoints;
+        let width = |j: usize| (k[j].x - k[j + 1].x).abs();
         let profile = (1. - width(5).max(width(11)) * aspect / (0.18 * scale)).clamp(0., 1.);
         let w = ((1.35 + 0.65 * profile) * scale / aspect)
             .max(2. * width(5))
@@ -187,7 +187,7 @@ impl Gather {
         for j in 0..5 {
             if let Some((x, y)) = point(k, j).filter(|(_, y)| *y < shoulders.1) {
                 let _ = y;
-                let c = num(&k[j], "confidence", 0.);
+                let c = k[j].confidence;
                 head += x * c;
                 weight += c;
             }
@@ -196,12 +196,12 @@ impl Gather {
         let mut nearby = false;
         for other in people {
             if std::ptr::eq(person, other)
-                || num(other, "confidence", 0.) < 0.55
-                || !(0.55..=1.6).contains(&(num(&other["bounds"], "height", 0.) / scale))
+                || other.confidence < 0.55
+                || !(0.55..=1.6).contains(&(other.bounds.height / scale))
             {
                 continue;
             }
-            let q = &other["keypoints"];
+            let q = &other.keypoints;
             let Some((x, y)) = mid(q, 5) else { continue };
             let d = ((x - shoulders.0) * aspect).hypot(y - shoulders.1) / scale;
             closest = closest.min(d);
@@ -238,7 +238,7 @@ impl Gather {
             wrist_height: (shoulders.1 - mid(k, 9).unwrap().1) / scale,
             nearby,
             separation: closest.is_finite().then_some(closest),
-            analysis_ms: num(sample, "analysisMs", 0.),
+            analysis_ms: s.pose_ms,
             head_lean: (weight > 0.).then(|| (head / weight - hips.0) * aspect / scale),
         });
     }

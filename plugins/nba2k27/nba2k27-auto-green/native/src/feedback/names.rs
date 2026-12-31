@@ -7,6 +7,39 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
+pub(crate) trait TextLine {
+    fn line(&self) -> &str;
+    fn confidence(&self) -> f64;
+    fn bounds(&self) -> Crop;
+}
+impl TextLine for Value {
+    fn line(&self) -> &str {
+        s(self, "text")
+    }
+    fn confidence(&self) -> f64 {
+        n(self, "confidence")
+    }
+    fn bounds(&self) -> Crop {
+        Crop::read(&self["bounds"])
+    }
+}
+impl TextLine for crate::live_v3::Line {
+    fn line(&self) -> &str {
+        self.text.read().unwrap_or_default()
+    }
+    fn confidence(&self) -> f64 {
+        self.confidence
+    }
+    fn bounds(&self) -> Crop {
+        let r = self.bounds;
+        Crop {
+            l: r.left,
+            t: r.top,
+            w: r.width,
+            h: r.height,
+        }
+    }
+}
 fn path(init: &Value) -> Option<PathBuf> {
     let name = &init["label"];
     let text = s(name, "text");
@@ -620,7 +653,7 @@ impl Reader {
     pub fn offer(
         &mut self,
         f: &Frame<'_>,
-        regions: &[Value],
+        regions: &[impl TextLine],
         crop: Crop,
         store: &Evidence,
     ) -> bool {
@@ -636,11 +669,12 @@ impl Reader {
         let mut cut = None;
         for r in regions
             .iter()
-            .filter(|r| n(r, "confidence") >= 0.65 && resembles(&self.label, s(r, "text")))
+            .filter(|r| r.confidence() >= 0.65 && resembles(&self.label, r.line()))
             .take(4)
         {
-            let mut area = Crop::read(&r["bounds"]);
-            let extra = s(r, "text")
+            let mut area = r.bounds();
+            let extra = r
+                .line()
                 .trim()
                 .chars()
                 .count()
@@ -785,7 +819,7 @@ impl Tracker {
         init: &Value,
         store: &Evidence,
         frame: &Frame<'_>,
-        regions: &[Value],
+        regions: &[impl TextLine],
     ) -> bool {
         if self
             .reader

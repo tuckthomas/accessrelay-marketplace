@@ -11,6 +11,8 @@ mod shell;
 mod speed;
 mod sweeps;
 mod trace;
+use crate::live_v3 as v3;
+use crate::signal::{Signal, focus_json, legacy};
 use crate::{
     Evidence, Frame,
     feedback::{Tracker, publish, timing},
@@ -241,8 +243,8 @@ pub struct Predictor {
     last_mark: i64,
     bars: Vec<(f64, f64)>,
     hint: Option<Rect>,
-    request: Value,
-    focus: Value,
+    request: Option<v3::Focus>,
+    focus: Option<v3::Focus>,
 }
 impl Predictor {
     pub fn new(init: &Value, evidence: Evidence) -> Result<Self, String> {
@@ -292,8 +294,8 @@ impl Predictor {
             last_mark: 0,
             bars: Vec::with_capacity(12),
             hint: None,
-            request: Value::Null,
-            focus: Value::Null,
+            request: None,
+            focus: None,
         })
     }
     fn can_arm(&self) -> bool {
@@ -326,7 +328,7 @@ impl Predictor {
         self.shot = Attempt::default();
         self.det.reset();
         self.gap = 70.;
-        self.request = Value::Null;
+        self.request = None;
         self.sweeps.begin();
     }
     fn reset(&mut self) {
@@ -347,7 +349,7 @@ impl Predictor {
         self.last_position = None;
         self.mark = None;
         self.hint = None;
-        self.focus = Value::Null;
+        self.focus = None;
         self.last_scan = 0;
         self.last_mark = 0;
     }
@@ -379,19 +381,14 @@ impl Predictor {
                     return Err("Missing live capture clock or input sample.".into());
                 }
                 let start = Instant::now();
-                if self.generation != generation || self.dims != (f.width, f.height) {
-                    self.reset();
-                    self.generation = generation;
-                    self.dims = (f.width, f.height);
-                    self.sweeps.open(&self.init, self.dims);
-                }
-                self.request = Value::Null;
-                self.focus = Value::Null;
-                let image = Image::new(f, self.color);
-                let d = self.observe(&image, p, seq, t, start);
-                Ok(self.output(d, &p["context"], seq, t, start))
+                Ok(legacy(&p["context"], &p["pose"], |s| {
+                    let (d, backup) = self.process(f, s, generation, seq, t, start);
+                    self.output(d, backup, seq, t, start)
+                }))
             }
-            "pose" => Ok(json!({"poseRequest":self.request,"sceneFocus":self.focus})),
+            "pose" => Ok(
+                json!({"poseRequest":focus_json(self.request),"sceneFocus":focus_json(self.focus)}),
+            ),
             "reset" => {
                 self.reset();
                 Ok(Value::Null)
@@ -488,27 +485,22 @@ impl Predictor {
             self.hint = Some(Rect::new(left, top, left + width, top + height));
         }
     }
-    fn begin(&mut self, c: &Value, f: &Image<'_>) {
+    fn begin(&mut self, c: &Signal<'_>, f: &Image<'_>) {
         let rhythm = self.rhythm();
         let s = &mut self.shot;
-        s.token = i(c, "shotToken");
-        s.generation = i(c, "sessionGeneration");
-        s.started = i(c, "shotStartedTimestamp");
+        s.token = c.c.token;
+        s.generation = c.generation;
+        s.started = c.c.started;
         s.timing = timing(&self.evidence);
         self.sweeps.confirm(&s.timing);
-        let trigger = &c["triggerSample"];
-        let polls = trigger["movementHistory"]
-            .as_array()
-            .map(|a| a.as_slice())
-            .unwrap_or(&[]);
-        let x = num(trigger, "composedLeftX", 0.);
-        let y = num(trigger, "composedLeftY", 0.);
-        let valid = i(trigger, "timestamp") > 0 && i(trigger, "timestamp") == s.started;
+        let x = f64::from(c.c.trigger_lx);
+        let y = f64::from(c.c.trigger_ly);
+        let valid = c.c.trigger_at > 0 && c.c.trigger_at == s.started;
         let moving = rhythm && valid && x.hypot(y) >= 16384.;
         s.lt = valid
-            && polls.last().is_some_and(|v| {
-                i(v, "timestamp") == s.started && i(v, "composedLeftTrigger") >= 128
-            });
+            && c.polls
+                .last()
+                .is_some_and(|v| v.at == s.started && v.lt >= 128);
         let competitive = self.init["online"] == true
             && !self.color.arrow
             && (s.timing["coverage"] == true
@@ -516,7 +508,7 @@ impl Predictor {
                 && s.timing["coverageKey"] == self.action["configurationKey"]
                 || motion::scoreboard(f));
         let movement = if competitive && valid {
-            motion::read(trigger, moving, self.ms)
+            motion::movement(c.c.trigger_at, c.polls, moving, self.ms)
         } else {
             Value::Null
         };
@@ -532,17 +524,16 @@ impl Predictor {
     fn observe(
         &mut self,
         f: &Image<'_>,
-        p: &Value,
+        c: &Signal<'_>,
         seq: i64,
         now: i64,
         start: Instant,
     ) -> Decision {
-        let c = &p["context"];
-        let input = i(c, "inputTimestamp");
-        let token = i(c, "shotToken");
-        let generation = i(c, "sessionGeneration");
-        let anchor = i(c, "strokeAnchorTimestamp");
-        let armed = c["armed"] == true;
+        let input = c.c.input;
+        let token = c.c.token;
+        let generation = c.generation;
+        let anchor = c.c.anchor;
+        let armed = c.c.flags & v3::ARMED != 0;
         if input <= 0 || now.abs_diff(input) as f64 * self.ms >= 100. {
             return Decision::fail(
                 &mut self.shot,
@@ -583,34 +574,38 @@ impl Predictor {
             }
         }
         let tap = armed && self.action["continueAfterTriggerRelease"] == true;
-        let physical = &c["physical"];
-        let held = motion::held(c, tap, self.rhythm(), i(&self.settings, "shootButton"));
+        let physical = c.c.flags & v3::CONNECTED != 0;
+        let held = motion::trigger_held(c, tap, self.rhythm(), i(&self.settings, "shootButton"));
         if !held {
             let invalid = self.shot.scheduled;
             if self.shot.hold > 0 || self.shot.failed.is_some() {
                 self.clear();
             }
-            if armed && physical.is_object() {
+            if armed && physical {
                 self.scan(f, now, false);
             } else if self.last_scan != 0 {
                 self.forget_marker();
             }
             if let Some((x, y)) = self.mark {
-                self.focus = json!({"region":{"left":(x-0.26).clamp(0.,0.48),"top":(y-0.62).clamp(0.,0.26),"width":0.52,"height":0.74},"untilTicks":now,"subject":{"x":x,"y":y}});
+                self.focus = Some(v3::Focus {
+                    region: v3::Region {
+                        left: (x - 0.26).clamp(0., 0.48),
+                        top: (y - 0.62).clamp(0., 0.26),
+                        width: 0.52,
+                        height: 0.74,
+                    },
+                    until: now,
+                    subject: v3::Point { x, y },
+                    has_subject: 1,
+                    reserved: 0,
+                });
             }
             return Decision {
                 invalidate: invalid,
                 ..Decision::wait("Waiting for your assigned shot control.")
             };
         }
-        let press = i(
-            c,
-            if tap {
-                "shotStartedTimestamp"
-            } else {
-                "holdStartedTimestamp"
-            },
-        );
+        let press = if tap { c.c.started } else { c.c.held_since };
         let physical = if press > 0 && press <= input {
             press
         } else {
@@ -672,8 +667,7 @@ impl Predictor {
             if elapsed >= 0. && self.pose_enabled() && self.rhythm() && anchor == 0 && token > 0 {
                 let s = &mut self.shot;
                 if !s.gather.locked {
-                    s.gather
-                        .observe(p, c, now, self.mark, f.w() / f.h(), self.ms);
+                    s.gather.observe(c, now, self.mark, f.w() / f.h(), self.ms);
                     if elapsed >= 350. {
                         s.lock_pose(now, self.mark, self.ms, &self.evidence);
                     } else {
@@ -893,7 +887,7 @@ impl Predictor {
             );
         }
         if !self.shot.gather.locked && self.pose_enabled() {
-            self.request = Value::Null;
+            self.request = None;
             self.shot.lock_pose(now, self.mark, self.ms, &self.evidence);
         }
         if token > 0
@@ -1031,7 +1025,7 @@ impl Predictor {
     fn forecast(
         &mut self,
         m: Meter,
-        c: &Value,
+        c: &Signal<'_>,
         now: i64,
         rising: bool,
         adjacent: bool,
@@ -1039,8 +1033,8 @@ impl Predictor {
         sweep: Option<forecast::Estimate>,
     ) -> Decision {
         let clock = now as f64 * self.ms;
-        let pts = c["sourcePtsNs"]
-            .as_f64()
+        let pts = (c.c.flags & v3::HAS_PTS != 0)
+            .then_some(c.c.pts_ns as f64)
             .filter(|v| *v >= 0.)
             .map(|v| v / 1e6);
         self.shot.samples.push(clock, m.progress, pts);
@@ -1060,7 +1054,7 @@ impl Predictor {
         if !ready && sweep.is_none() {
             return Decision::new("Measuring the meter's fill velocity.", Some(m));
         }
-        let before = self.rhythm() && i(c, "strokeAnchorTimestamp") == 0;
+        let before = self.rhythm() && c.c.anchor == 0;
         let unscheduled = before && !self.shot.scheduled;
         let max = num(&self.settings, "maximumUncertaintyMs", 12.);
         let pace = if templates { None } else { self.pace.learned() };
@@ -1125,7 +1119,7 @@ impl Predictor {
             };
         let mut lead = if !unscheduled {
             0.
-        } else if let Some(host) = c["minimumStrokeLeadMs"].as_f64() {
+        } else if let Some(host) = (c.c.flags & v3::HAS_LEAD != 0).then_some(c.c.minimum_lead_ms) {
             host + self.anchor * (scaled.unwrap_or(base) - base)
         } else {
             num(&self.settings, "estimatedVideoDelayMs", 0.)
@@ -1140,7 +1134,7 @@ impl Predictor {
         if e.tau > 175. {
             let mut remaining = e.tau - lead;
             if unscheduled && self.shot.landmarks[1] > 0 {
-                if let Some((anchor, true)) = self.backup(c) {
+                if let Some((anchor, true)) = self.reserve_for(c) {
                     let to = self.to_start(anchor, now);
                     if self.reserve(m, to) {
                         remaining = remaining.min(to);
@@ -1153,7 +1147,7 @@ impl Predictor {
                 max.min(8.5)
             };
         }
-        let stream = num(c, "streamUncertaintyMs", 0.).max(0.);
+        let stream = c.c.uncertainty_ms.max(0.);
         let budget = meter_budget(max, stream);
         let stream_limited = budget < limit;
         limit = limit.min(budget);
@@ -1248,14 +1242,17 @@ impl Predictor {
         d
     }
     fn backup(&self, c: &Value) -> Option<(i64, bool)> {
+        legacy(c, &Value::Null, |s| self.reserve_for(s))
+    }
+    fn reserve_for(&self, c: &Signal<'_>) -> Option<(i64, bool)> {
         let s = &self.shot;
         let t = &s.timing;
         if !self.rhythm()
             || s.failed.is_some()
             || s.reversed
             || s.token <= 0
-            || s.token != i(c, "shotToken")
-            || s.generation != i(c, "sessionGeneration")
+            || s.token != c.c.token
+            || s.generation != c.generation
             || s.started <= 0
             || i(t, "backupGeneration") != s.generation
             || t["backupKey"] != self.action["configurationKey"]
@@ -1267,7 +1264,7 @@ impl Predictor {
         let mid = s.landmarks[1];
         let prior_early = num(t, "backupEarlyMs", 0.);
         let prior_mid = num(t, "backupMidMs", 0.);
-        let shift = num(t, "backupStreamDelayMs", 0.) - num(c, "streamDelayAdjustmentMs", 0.);
+        let shift = num(t, "backupStreamDelayMs", 0.) - c.c.adjustment_ms;
         // Only a confirmed 40% crossing can reserve an anchor on fresh video.
         // Press or early-only estimates are advisory during a real capture gap.
         let (origin, delay, aligned) = if mid >= s.started && prior_mid > 0. {
@@ -1315,15 +1312,29 @@ impl Predictor {
             && m.progress < self.target.min(0.82)
             && m.progress - d[d.len() - 2].p >= 1. / m.span
     }
-    fn output(&mut self, mut d: Decision, c: &Value, seq: i64, now: i64, began: Instant) -> Value {
+    fn process(
+        &mut self,
+        f: &Frame<'_>,
+        c: &Signal<'_>,
+        generation: i64,
+        seq: i64,
+        now: i64,
+        began: Instant,
+    ) -> (Decision, Option<i64>) {
+        if self.generation != generation || self.dims != (f.width, f.height) {
+            self.reset();
+            self.generation = generation;
+            self.dims = (f.width, f.height);
+            self.sweeps.open(&self.init, self.dims);
+        }
+        self.request = None;
+        self.focus = None;
+        let image = Image::new(f, self.color);
+        let mut d = self.observe(&image, c, seq, now, began);
         self.gap = 70.;
         let mut backup = None;
-        if !self.shot.scheduled
-            && !d.invalidate
-            && !d.withdraw
-            && i(c, "strokeAnchorTimestamp") == 0
-        {
-            if let Some((anchor, aligned)) = self.backup(c) {
+        if !self.shot.scheduled && !d.invalidate && !d.withdraw && c.c.anchor == 0 {
+            if let Some((anchor, aligned)) = self.reserve_for(c) {
                 let to = self.to_start(anchor, now);
                 if to > 0. {
                     self.gap = (to - 8.).clamp(35., 70.);
@@ -1341,6 +1352,16 @@ impl Predictor {
                 }
             }
         }
+        (d, backup)
+    }
+    fn output(
+        &self,
+        d: Decision,
+        backup: Option<i64>,
+        seq: i64,
+        now: i64,
+        began: Instant,
+    ) -> Value {
         let (w, h) = self.dims;
         json!({"sequence":seq,"captureTimestamp":now,"acquired":d.measurement.is_some(),"region":d.measurement.map(|m|m.bounds.normalized(w,h)),
      "progress":d.measurement.map(|m|m.progress).unwrap_or_default(),"target":self.target,"velocityPerMs":d.velocity,
@@ -1348,8 +1369,110 @@ impl Predictor {
      "uncertaintyMs":if d.uncertainty.is_finite(){d.uncertainty}else{1000.},"message":d.msg,"samples":self.shot.samples.data().len(),
      "processingMs":began.elapsed().as_secs_f64()*1000.,"captureWidth":w,"captureHeight":h,"invalidateAttempt":d.invalidate,
      "continueCommittedAction":d.finish,"withdrawPendingForecast":d.withdraw,"backupAnchorTimestamp":backup,"forecastLimit":self.shot.limit,
-     "contextLoad":self.shot.context_load(),"strokeDurationMs":d.stroke,"poseRequest":self.request,"sceneFocus":self.focus,
+     "contextLoad":self.shot.context_load(),"strokeDurationMs":d.stroke,"poseRequest":focus_json(self.request),"sceneFocus":focus_json(self.focus),
      "maximumGapMs":self.gap,"canArm":self.can_arm(),"status":self.status(),"poseDetectionEnabled":self.pose_enabled()})
+    }
+}
+impl Predictor {
+    pub(crate) fn live(
+        &mut self,
+        v: &v3::View<'_>,
+        f: &Frame<'_>,
+        out: &mut v3::Reply,
+    ) -> Result<(), i32> {
+        use v3::*;
+        let r = v.request;
+        let signal = Signal::live(v)?;
+        match r.op {
+            RESET => {
+                self.reset();
+                return Ok(());
+            }
+            GAP => {
+                if let Some((anchor, _)) = self.reserve_for(&signal) {
+                    out.flags = BACKUP;
+                    out.estimate.backup = anchor;
+                }
+                self.clear();
+                self.forget_marker();
+                self.endpoint = endpoint::Endpoint::default();
+                return Ok(());
+            }
+            PREDICT => {}
+            _ => return Err(INVALID),
+        }
+        let (d, backup) = self.process(
+            f,
+            &signal,
+            r.generation,
+            r.sequence,
+            r.capture,
+            Instant::now(),
+        );
+        let e = &mut out.estimate;
+        out.message.put(&d.msg)?;
+        e.limit
+            .put(self.shot.limit.as_deref().unwrap_or_default())?;
+        e.status.put(self.status())?;
+        if let Some(m) = d.measurement {
+            let (a, b) = (f.width as f64, f.height as f64);
+            let p = m.bounds;
+            out.region = Region {
+                left: p.l / a,
+                top: p.t / b,
+                width: (p.r - p.l) / a,
+                height: (p.b - p.t) / b,
+            };
+            out.flags |= ACQUIRED;
+            e.progress = m.progress;
+        }
+        e.target = self.target;
+        e.velocity = d.velocity;
+        e.confidence = d
+            .confidence
+            .or(d.measurement.map(|m| m.score))
+            .unwrap_or_default()
+            .clamp(0., 1.);
+        e.uncertainty_ms = if d.uncertainty.is_finite() {
+            d.uncertainty
+        } else {
+            1000.
+        };
+        e.samples = self.shot.samples.data().len() as u32;
+        e.context_load = self.shot.context_load();
+        e.max_gap_ms = self.gap;
+        if self.can_arm() {
+            out.flags |= CAN_ARM;
+        }
+        if self.pose_enabled() {
+            out.flags |= POSE_ENABLED;
+        }
+        if let Some(q) = self.request {
+            e.pose = q;
+            out.flags |= REQUEST_POSE;
+        }
+        if let Some(q) = self.focus {
+            e.focus = q;
+            out.flags |= REQUEST_FOCUS;
+        }
+        if let Some(stroke) = d.stroke {
+            e.stroke_ms = stroke;
+            out.flags |= STROKE;
+        }
+        if d.invalidate {
+            out.flags |= INVALIDATE;
+        } else if d.finish {
+            out.flags |= CONTINUE;
+        } else if d.withdraw {
+            out.flags |= WITHDRAW;
+        } else if let Some(anchor) = backup {
+            out.flags |= BACKUP;
+            e.backup = anchor;
+        } else if let Some(ms) = d.tau {
+            out.flags |= FORECAST;
+            e.time_ms = ms;
+        }
+        Ok(())
     }
 }
 impl Drop for Predictor {

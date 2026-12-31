@@ -1,35 +1,36 @@
-use super::{
-    i, num,
-    pixels::{Image, Rect},
-};
+use super::pixels::{Image, Rect};
+use crate::{live_v3::*, signal::Signal};
 use serde_json::{Value, json};
 
+#[cfg(test)]
 pub(super) fn held(c: &Value, tap: bool, rhythm: bool, button: i64) -> bool {
-    let p = &c["physical"];
-    if !p.is_object() {
+    crate::signal::legacy(c, &Value::Null, |s| trigger_held(s, tap, rhythm, button))
+}
+pub(super) fn trigger_held(signal: &Signal<'_>, tap: bool, rhythm: bool, button: i64) -> bool {
+    let c = signal.c;
+    if c.flags & CONNECTED == 0 {
         return false;
     }
     if tap {
-        return i(c, "shotToken") > 0;
+        return c.token > 0;
     }
     if !rhythm {
-        return i(p, "buttons") & button != 0;
+        return i64::from(c.buttons) & button != 0;
     }
-    if c["virtualTriggerHeld"] == true {
+    if c.flags & VIRTUAL != 0 {
         return true;
     }
-    let assigned = i(c, "assignedTriggerMask");
-    if assigned == 0 {
-        return i(c, "holdStartedTimestamp") > 0 || i(c, "shotToken") > 0;
+    if c.assigned == 0 {
+        return c.held_since > 0 || c.token > 0;
     }
-    let mut mask = (i(p, "buttons") & 0xffff) | ((i(c, "heldPaddles") & 15) << 18);
-    if i(p, "leftTrigger") >= 30 {
+    let mut mask = u32::from(c.buttons) | ((c.paddles & 15) << 18);
+    if c.lt >= 30 {
         mask |= 0x10000;
     }
-    if i(p, "rightTrigger") >= 30 {
+    if c.rt >= 30 {
         mask |= 0x20000;
     }
-    mask & assigned != 0
+    mask & c.assigned != 0
 }
 
 // The online scoreboard has two colored panels and a dark clock. Requiring
@@ -62,15 +63,17 @@ pub(super) fn scoreboard(f: &Image<'_>) -> bool {
     hits >= 2
 }
 
+#[cfg(test)]
 pub(super) fn read(trigger: &Value, moving: bool, ms: f64) -> Value {
-    let press = i(trigger, "timestamp");
-    let Some(history) = trigger["movementHistory"].as_array() else {
-        return Value::Null;
-    };
-    let Some(last) = history
-        .last()
-        .filter(|p| press > 0 && i(p, "timestamp") == press)
-    else {
+    movement(
+        super::i(trigger, "timestamp"),
+        &crate::signal::history(trigger),
+        moving,
+        ms,
+    )
+}
+pub(super) fn movement(press: i64, history: &[Poll], moving: bool, ms: f64) -> Value {
+    let Some(last) = history.last().filter(|p| press > 0 && p.at == press) else {
         return Value::Null;
     };
     let mut next = press;
@@ -78,7 +81,7 @@ pub(super) fn read(trigger: &Value, moving: bool, ms: f64) -> Value {
     let (mut stopped, mut released) = (None, None);
     let (mut n, mut deflected) = (0, 0);
     for p in history.iter().rev() {
-        let t = i(p, "timestamp");
+        let t = p.at;
         if t <= 0 {
             break;
         }
@@ -89,7 +92,7 @@ pub(super) fn read(trigger: &Value, moving: bool, ms: f64) -> Value {
         }
         n += 1;
         next = t;
-        let travel = num(p, "composedLeftX", 0.).hypot(num(p, "composedLeftY", 0.)) / 32768.;
+        let travel = f64::from(p.x).hypot(f64::from(p.y)) / 32768.;
         peak = peak.max(travel);
         if travel < 0.5 {
             if deflected >= 2 && held >= 25. {
@@ -106,7 +109,7 @@ pub(super) fn read(trigger: &Value, moving: bool, ms: f64) -> Value {
         held += dt;
         run = run.max(travel);
         stopped.get_or_insert(age);
-        if i(p, "composedRightTrigger") >= 128 && i(last, "composedRightTrigger") < 128 {
+        if p.rt >= 128 && last.rt < 128 {
             released.get_or_insert(age);
         }
     }

@@ -1,4 +1,5 @@
 //! Native vision contract v2. No allocator, borrowed frame, or unwind crosses the interface.
+mod live;
 use crate::{
     Evidence, Frame,
     feedback::Feedback,

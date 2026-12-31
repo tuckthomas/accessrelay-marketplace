@@ -343,6 +343,14 @@ def publish_plugin_package(
     assert target.resolve().is_relative_to(base_dir.resolve())
 
     relative_manifest = f'packages/{pack_id}/{version}/pack.json'
+    # Even --skip-build must pair the live extension with the matching host SDK.
+    # Read as text so different Git line-ending policies are harmless.
+    contract = resolved_plugin_dir / 'native/src/live_v3.rs'
+    if contract.is_file():
+        canonical = sdk.resolve() / 'src/AccessRelayStudio/RemotePlay/MediaEngine/src/live_v3.rs'
+        if not canonical.is_file() or canonical.read_text(encoding='utf-8') != contract.read_text(encoding='utf-8'):
+            raise SystemExit(f'Live vision ABI differs from the selected Studio SDK at {canonical}')
+
     if publish:
         committed = subprocess.run(
             ['git', 'cat-file', '-e', f'HEAD:{relative_manifest}'],

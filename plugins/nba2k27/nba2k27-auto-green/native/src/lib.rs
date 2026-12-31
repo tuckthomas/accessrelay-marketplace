@@ -139,6 +139,8 @@ impl Frame<'_> {
 }
 
 mod abi;
+mod live_v3;
+mod signal;
 mod feedback;
 mod predictor;
 mod profiles;

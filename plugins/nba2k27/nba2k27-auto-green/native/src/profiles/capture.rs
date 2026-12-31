@@ -38,6 +38,21 @@ pub const FULL: Rect = Rect {
     w: 1.,
     h: 1.,
 };
+impl From<crate::live_v3::Region> for Rect {
+    fn from(r: crate::live_v3::Region) -> Self {
+        Self::new(r.left, r.top, r.width, r.height)
+    }
+}
+impl From<Rect> for crate::live_v3::Region {
+    fn from(r: Rect) -> Self {
+        Self {
+            left: r.x,
+            top: r.y,
+            width: r.w,
+            height: r.h,
+        }
+    }
+}
 impl Rect {
     pub fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Self { x, y, w, h }
