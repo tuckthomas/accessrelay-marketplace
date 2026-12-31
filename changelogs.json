@@ -20,6 +20,11 @@
     ],
     "google-colab": [
       {
+        "version": "1.0.11",
+        "date": "2026-12-30",
+        "notes": "- Write remote Colab runner scripts and JSON payloads as UTF-8 without BOM so `colab exec --file` no longer fails with `SyntaxError: invalid non-printable character U+FEFF`.\n- Skip redundant per-chunk remote deletes after the bootstrap runner confirms chunk cleanup, preserve sanitized remote stderr details on execution failure, and allow long stderr output during `ExecFile`.\n- Allow `-rvc-` and `-tts-` remote paths in `SafeRemotePath`."
+      },
+      {
         "version": "1.0.10",
         "date": "2026-12-30",
         "notes": "- Upload large dataset archives in 8 MiB chunks with SHA-256 reassembly and full remote cleanup so 400+ MB vision datasets transfer reliably through `google-colab-cli`.\n- Store already-compressed dataset files (such as `.npz`) without redundant re-compression during upload staging.\n- Remove the manual included-units confirmation gate in favor of live Colab balance, session unit ceiling, and reserve unit limits."

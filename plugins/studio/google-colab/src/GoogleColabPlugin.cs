@@ -1139,8 +1139,8 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                 maxTokens = Math.Clamp(request.MaxTokens ?? 1024, 16, 4096),
                 temperature = Math.Clamp(request.Temperature ?? 0.2, 0.0, 2.0)
             };
-            await File.WriteAllTextAsync(localIn, JsonSerializer.Serialize(payload, Json), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(localRunner, BuildChatRunnerScript(remoteIn, remoteOut), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localIn, JsonSerializer.Serialize(payload, Json), ColabNativeCli.Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localRunner, BuildChatRunnerScript(remoteIn, remoteOut), ColabNativeCli.Utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             await transfer.UploadAsync(sid, localIn, remoteIn, cancellationToken).ConfigureAwait(false);
             await transfer.ExecuteFileAsync(sid, localRunner, TimeSpan.FromMinutes(5), null, cancellationToken).ConfigureAwait(false);
@@ -1175,7 +1175,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
 
         def main():
             from transformers import AutoModelForCausalLM, AutoTokenizer
-            req = json.loads(IN_PATH.read_text(encoding="utf-8"))
+            req = json.loads(IN_PATH.read_text(encoding="utf-8-sig"))
             model_id = req["model"]
             if not torch.cuda.is_available():
                 raise RuntimeError("CUDA_UNAVAILABLE")

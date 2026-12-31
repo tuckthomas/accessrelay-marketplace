@@ -129,6 +129,8 @@ internal sealed class ColabWorker : IColabWorker
         }
 
         var remoteCleanupPaths = new List<string> { remoteInputs, remoteConfig, remoteOutputs };
+        var uploadedRemoteChunks = new List<string>();
+        bool chunksCleanedRemotely = false;
         try
         {
             token.ThrowIfCancellationRequested();
@@ -164,7 +166,6 @@ internal sealed class ColabWorker : IColabWorker
                         }
                     }
                     localChunkPaths.Add((localChunk, remoteChunk));
-                    remoteCleanupPaths.Add(remoteChunk);
                     chunkIndex++;
                 }
             }
@@ -188,8 +189,8 @@ internal sealed class ColabWorker : IColabWorker
                 options = recipe.Options,
                 parameters = SanitizeParameters(request.Parameters, recipe)
             };
-            await File.WriteAllTextAsync(localConfig, JsonSerializer.Serialize(configPayload), Encoding.UTF8, token).ConfigureAwait(false);
-            await File.WriteAllTextAsync(localRunner, BuildBootstrapScript(remoteConfig), Encoding.UTF8, token).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localConfig, JsonSerializer.Serialize(configPayload), ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localRunner, BuildBootstrapScript(remoteConfig), ColabNativeCli.Utf8NoBom, token).ConfigureAwait(false);
 
             token.ThrowIfCancellationRequested();
             Report(15, ColabTransferPhase.Uploading, "Uploading reviewed dataset bundle.");
@@ -201,6 +202,7 @@ internal sealed class ColabWorker : IColabWorker
                     {
                         token.ThrowIfCancellationRequested();
                         var (localChunk, remoteChunk) = localChunkPaths[i];
+                        uploadedRemoteChunks.Add(remoteChunk);
                         await _transfer.UploadAsync(job.SessionId, localChunk, remoteChunk, token).ConfigureAwait(false);
                         try { File.Delete(localChunk); } catch (IOException) { }
                         int pct = 15 + (int)Math.Round(((i + 1) / (double)localChunkPaths.Count) * 9.0);
@@ -222,6 +224,11 @@ internal sealed class ColabWorker : IColabWorker
             Report(25, ColabTransferPhase.Executing, $"Running fixed recipe {recipe.RecipeId}.");
             await _transfer.ExecuteFileAsync(job.SessionId, localRunner, job.Limits.MaxDuration, line =>
             {
+                if (line == "AR_CHUNKS_CLEANED")
+                {
+                    chunksCleanedRemotely = true;
+                    return;
+                }
                 var m = Regex.Match(line, @"\APROGRESS\s+([0-9]{1,3})\b");
                 if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
                     Report(25 + (int)(Math.Clamp(pct, 0, 100) * 0.55), ColabTransferPhase.Executing, $"Recipe progress {pct}%.");
@@ -249,7 +256,8 @@ internal sealed class ColabWorker : IColabWorker
         }
         catch (ColabException ex)
         {
-            Emit(job.JobId, ColabTransferPhase.Failed, lastPercent, $"Job failed: {ex.Reason}.");
+            string detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.Reason.ToString() : $"{ex.Reason}: {ex.Message}";
+            Emit(job.JobId, ColabTransferPhase.Failed, lastPercent, $"Job failed: {detail}");
             throw;
         }
         catch (Exception)
@@ -260,6 +268,8 @@ internal sealed class ColabWorker : IColabWorker
         finally
         {
             Emit(job.JobId, ColabTransferPhase.CleaningUp, lastPercent, "Cleaning temporary staging and remote files.");
+            if (!chunksCleanedRemotely && uploadedRemoteChunks.Count > 0)
+                remoteCleanupPaths.AddRange(uploadedRemoteChunks);
             foreach (string remotePath in remoteCleanupPaths)
             {
                 try { await _transfer.RemoveRemoteAsync(job.SessionId, remotePath, CancellationToken.None).ConfigureAwait(false); }
@@ -356,10 +366,11 @@ internal sealed class ColabWorker : IColabWorker
                 return train_dirs, val_dirs
 
             def main():
-                cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
                 base = pathlib.Path(cfg["remoteBase"])
                 work_in = base / "work_in"
                 work_out = base / "work_out"
+                input_archive = None
                 try:
                     work_out.mkdir(parents=True, exist_ok=True)
                     input_archive = pathlib.Path(cfg["inputArchive"])
@@ -372,6 +383,7 @@ internal sealed class ColabWorker : IColabWorker
                                 with open(chunk_path, "rb") as src:
                                     shutil.copyfileobj(src, dst, length=1024 * 1024)
                                 chunk_path.unlink(missing_ok=True)
+                        print("AR_CHUNKS_CLEANED", flush=True)
                         expected_sha = str(cfg.get("inputSha256", "")).lower()
                         if expected_sha and sha256_file(input_archive).lower() != expected_sha:
                             raise RuntimeError("INPUT_ARCHIVE_SHA_MISMATCH")
@@ -489,6 +501,8 @@ internal sealed class ColabWorker : IColabWorker
                             zf.write(work_out / f["path"], arcname=f["path"])
                         zf.write(manifest_path, arcname="outputs-manifest.json")
                 finally:
+                    if input_archive is not None:
+                        input_archive.unlink(missing_ok=True)
                     shutil.rmtree(base, ignore_errors=True)
 
             if __name__ == "__main__":

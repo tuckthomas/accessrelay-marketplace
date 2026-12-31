@@ -56,6 +56,9 @@ try
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-job-{id:N}-outputs.zip"), "Flat outputs path allowed.");
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-chat-{id:N}-in.json"), "Flat chat input path allowed.");
     Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-chat-{id:N}-out.json"), "Flat chat output path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-rvc-{id:N}-audio.wav"), "Flat rvc path allowed.");
+    Check(ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}-tts-{id:N}-out.wav"), "Flat tts path allowed.");
+    Check(ColabNativeCli.SanitizeFailureDetail("\u001b[0;31mSyntaxError\u001b[0m: bad") == "SyntaxError: bad", "SanitizeFailureDetail strips ANSI.");
     Check(!ColabNativeCli.ValidRemotePath(id, "/content/drive/MyDrive/secret"), "Reject Drive mount.");
     Check(!ColabNativeCli.ValidRemotePath(id, $"/content/{ColabNativeCli.Name(id)}/../other"), "Reject traversal.");
 
@@ -167,7 +170,32 @@ try
               chunkSha == chunkBundle.Artifact.Sha256 &&
               chunkList.All(chunkTransfer.RemovedPaths.Contains),
             "Chunked upload must record chunks/hash and clean up every remote chunk.");
+        Check(chunkTransfer.LastConfigBytes is { Length: >= 3 } cb && !(cb[0] == 0xEF && cb[1] == 0xBB && cb[2] == 0xBF),
+            "Config JSON must not start with UTF-8 BOM.");
+        Check(chunkTransfer.LastScriptBytes is { Length: >= 3 } sb && !(sb[0] == 0xEF && sb[1] == 0xBB && sb[2] == 0xBF),
+            "Bootstrap runner script must not start with UTF-8 BOM.");
     }
+
+    // When bootstrap confirms chunk cleanup, redundant per-chunk remote rm calls are skipped.
+    var cleanedChunkTransfer = new FakeTransferRuntime { RecipeId = recipe.RecipeId, EmitChunksCleaned = true };
+    var cleanedChunkWorker = new ColabWorker(cleanedChunkTransfer, ColabRecipeCatalog.Default, consent, clock, uploadChunkBytes: 16);
+    var cleanedChunkBundle = ColabStaging.Stage(recipe, new Dictionary<string, string>
+    {
+        ["dataset/dataset-manifest.json"] = dsFile,
+        ["Train-AutopilotPolicy.py"] = pyFile
+    }, Path.Combine(temp, "chunk-cleaned-stage"), "u@x.invalid");
+    var cleanedChunkJob = policyJob with { JobId = Guid.NewGuid(), Inputs = [cleanedChunkBundle.Artifact] };
+    consent.Grant(id, cleanedChunkJob.JobId, cleanedChunkBundle.Preview.ManifestSha256, recipe.RecipeId);
+    cleanedChunkWorker.Register(new(cleanedChunkJob, cleanedChunkBundle, ImmutableDictionary<string, string>.Empty.Add("epochs", "2"),
+        Path.Combine(temp, "out"), Path.Combine(temp, "q")));
+    await cleanedChunkWorker.RunAsync(cleanedChunkJob, ColabNativeCli.Name(id), (_, _) => { }, default);
+    string cleanedPrefix = $"/content/{ColabNativeCli.Name(id)}-job-{cleanedChunkJob.JobId:N}";
+    Check(cleanedChunkTransfer.RemovedPaths.Count == 3 &&
+          cleanedChunkTransfer.RemovedPaths.Contains(cleanedPrefix + "-inputs.zip") &&
+          cleanedChunkTransfer.RemovedPaths.Contains(cleanedPrefix + "-config.json") &&
+          cleanedChunkTransfer.RemovedPaths.Contains(cleanedPrefix + "-outputs.zip") &&
+          !cleanedChunkTransfer.RemovedPaths.Any(p => p.Contains(".part", StringComparison.Ordinal)),
+        "Confirmed remote chunk cleanup must skip per-chunk rm calls.");
 
     // The ball detector comparisons differ only in fixed trainer settings from the reviewed catalog.
     string ballScript = Path.Combine(src, "Train-BallDetector.py");
@@ -739,19 +767,27 @@ sealed class TestClock : TimeProvider
 sealed class FakeTransferRuntime : IColabTransferRuntime
 {
     internal string RecipeId = "policy-imitation-v1";
-    internal bool Tamper, Exe, Oom;
+    internal bool Tamper, Exe, Oom, EmitChunksCleaned;
     internal int ExecCount;
     internal string? Configuration;
+    internal byte[]? LastConfigBytes;
+    internal byte[]? LastScriptBytes;
     internal readonly List<string> RemovedPaths = [];
 
     public Task UploadAsync(Guid id, string localPath, string remotePath, CancellationToken token)
     {
-        if (remotePath.EndsWith("-config.json", StringComparison.Ordinal)) Configuration = File.ReadAllText(localPath);
+        if (remotePath.EndsWith("-config.json", StringComparison.Ordinal))
+        {
+            LastConfigBytes = File.ReadAllBytes(localPath);
+            Configuration = Encoding.UTF8.GetString(LastConfigBytes);
+        }
         return Task.CompletedTask;
     }
     public Task ExecuteFileAsync(Guid id, string localScriptPath, TimeSpan timeout, Action<string>? onProgressLine, CancellationToken token)
     {
         ExecCount++;
+        LastScriptBytes = File.ReadAllBytes(localScriptPath);
+        if (EmitChunksCleaned) onProgressLine?.Invoke("AR_CHUNKS_CLEANED");
         onProgressLine?.Invoke("PROGRESS 50");
         return Task.CompletedTask;
     }

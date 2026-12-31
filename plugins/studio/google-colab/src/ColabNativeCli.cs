@@ -223,8 +223,11 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         """;
 
     private static readonly Regex SafeRemotePath = new(
-        @"\A/content/ar-[a-f0-9]{32}(?:-(?:job|chat)-[a-f0-9]{32}-[a-zA-Z0-9._-]+|/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?)\z",
+        @"\A/content/ar-[a-f0-9]{32}(?:-(?:job|chat|rvc|tts)-[a-f0-9]{32}-[a-zA-Z0-9._-]+|/job-[a-f0-9]{32}(?:/[a-zA-Z0-9._-]+)?)\z",
         RegexOptions.Compiled);
+
+    internal static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Regex AnsiEscape = new(@"\x1B\[[0-9;]*[A-Za-z]", RegexOptions.Compiled);
 
     internal enum Command { Version, Identity, Usage, Sessions, New, Device, Stop, Upload, Download, ExecFile, Remove, Logout }
 
@@ -471,7 +474,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         });
         var output = DrainAsync(process.StandardOutput, ct, onLine);
-        var errors = DrainAsync(process.StandardError, ct, null);
+        var errors = DrainAsync(process.StandardError, ct, null, allowTruncation: command == Command.ExecFile);
         try
         {
             if (command == Command.Device) await process.StandardInput.WriteLineAsync(ProbeScript.AsMemory(), ct).ConfigureAwait(false);
@@ -479,10 +482,30 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
             var stdout = await output.ConfigureAwait(false);
             var stderr = await errors.ConfigureAwait(false);
-            if (process.ExitCode != 0) throw new ColabException(ExitFailure(command, stderr));
+            if (process.ExitCode != 0)
+            {
+                var failure = ExitFailure(command, stderr);
+                string? detail = SanitizeFailureDetail(stderr);
+                throw detail is null ? new ColabException(failure) : new ColabException(failure, detail);
+            }
             return stdout.Trim();
         }
         finally { deadline.Cancel(); }
+    }
+
+    internal static string? SanitizeFailureDetail(string stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return null;
+        string cleaned = AnsiEscape.Replace(stderr, "");
+        var lines = cleaned.ReplaceLineEndings("\n").Split('\n');
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            string trimmed = lines[i].Trim();
+            if (trimmed.Length == 0) continue;
+            string collapsed = Regex.Replace(trimmed, @"\s+", " ");
+            return collapsed.Length > 240 ? collapsed[..240] : collapsed;
+        }
+        return null;
     }
 
     internal static ColabFailure ExitFailure(Command command, string stderr) =>
@@ -492,7 +515,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
                 ? ColabFailure.AcceleratorUnavailable
                 : ColabFailure.Unavailable;
 
-    private static async Task<string> DrainAsync(StreamReader stream, CancellationToken token, Action<string>? onLine)
+    private static async Task<string> DrainAsync(StreamReader stream, CancellationToken token, Action<string>? onLine, bool allowTruncation = false)
     {
         var buffer = new char[2048];
         var text = new StringBuilder();
@@ -500,7 +523,19 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
         int n;
         while ((n = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
         {
-            if (text.Length <= 65536) text.Append(buffer, 0, n);
+            if (allowTruncation)
+            {
+                if (text.Length + n > 65536)
+                {
+                    int keep = Math.Min(text.Length, 32768);
+                    text.Remove(0, text.Length - keep);
+                }
+                text.Append(buffer, 0, n);
+            }
+            else if (text.Length <= 65536)
+            {
+                text.Append(buffer, 0, n);
+            }
             if (onLine is null) continue;
             for (int i = 0; i < n; i++)
             {
@@ -513,7 +548,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
             }
         }
         if (onLine is not null && line.Length > 0) onLine(line.ToString().TrimEnd('\r'));
-        if (text.Length > 65536 && onLine is null) throw new ColabException(ColabFailure.Unavailable);
+        if (text.Length > 65536 && onLine is null && !allowTruncation) throw new ColabException(ColabFailure.Unavailable);
         return text.ToString();
     }
 

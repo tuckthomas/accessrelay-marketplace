@@ -177,11 +177,11 @@
       "name": "Google Colab ML Training",
       "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.10",
+      "version": "1.0.11",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.10/pack.json",
-      "manifestSha256": "c77a6969159c952449457391015b5f8d9632f64f3ccb820ac32d329cb999240c",
+      "manifestPath": "packages/google-colab/1.0.11/pack.json",
+      "manifestSha256": "c74e0964b7405023156d5c6d3420e822eee31d13be9c3a76ef6a7b93bd9d1287",
       "tags": [
         "colab",
         "ml",
@@ -192,7 +192,7 @@
         "ai-provider"
       ],
       "nativeCode": true,
-      "coverPath": "packages/google-colab/1.0.10/data/cover.webp",
+      "coverPath": "packages/google-colab/1.0.11/data/cover.webp",
       "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]

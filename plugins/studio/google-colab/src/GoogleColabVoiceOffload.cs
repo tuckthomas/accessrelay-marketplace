@@ -79,7 +79,7 @@ public sealed partial class GoogleColabPlugin
             Directory.CreateDirectory(Path.GetDirectoryName(localOutputs)!);
             await File.WriteAllTextAsync(localRunner,
                 BuildRvcTrainRunnerScript(remoteAudio, remoteScript, remoteOutputs, request.Epochs),
-                Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                ColabNativeCli.Utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             progress(new("prepare", 0));
             await transfer.UploadAsync(sid, request.AudioPath, remoteAudio, cancellationToken).ConfigureAwait(false);
@@ -149,8 +149,8 @@ public sealed partial class GoogleColabPlugin
                 referencePath = hasRef ? remoteRef : null,
                 referenceTranscript = request.ReferenceTranscript ?? ""
             };
-            await File.WriteAllTextAsync(localReq, JsonSerializer.Serialize(payload, Json), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(localRunner, BuildTtsRunnerScript(remoteReq, remoteOut), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localReq, JsonSerializer.Serialize(payload, Json), ColabNativeCli.Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(localRunner, BuildTtsRunnerScript(remoteReq, remoteOut), ColabNativeCli.Utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             await transfer.UploadAsync(sid, localReq, remoteReq, cancellationToken).ConfigureAwait(false);
             if (hasRef)
@@ -374,7 +374,7 @@ public sealed partial class GoogleColabPlugin
         def main():
             if not torch.cuda.is_available():
                 raise RuntimeError("CUDA_UNAVAILABLE")
-            req = json.loads(REQ_PATH.read_text(encoding="utf-8"))
+            req = json.loads(REQ_PATH.read_text(encoding="utf-8-sig"))
             model_id = req["modelId"]
             text = req["text"]
             ref_path = req.get("referencePath")
