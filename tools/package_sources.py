@@ -86,6 +86,7 @@ def implementation_files(plugin: Path) -> list[Path]:
         spec = json.loads(spec_path.read_bytes())
         if "cargo" in spec.get("build", {}):
             files.difference_update(plugin.glob("*.csproj"))
+        if {"cargo", "motion"}.intersection(spec.get("build", {})):
             for pattern in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/**/*"):
                 files.update(f for f in plugin.glob(pattern) if f.is_file() and f.resolve().is_relative_to(plugin))
             files.add(spec_path)
@@ -135,6 +136,15 @@ def shared_sources(plugin: Path) -> set[Path]:
     if spec_path.is_file():
         spec = json.loads(spec_path.read_bytes())
         workflow = str(spec.get("assets", {}).get("trainingGlob", ""))
+        if "motion" in spec.get("build", {}):
+            if info is None:
+                raise ValueError("Native policies require the Marketplace shared SDK.")
+            for folder in ("engine-policy", f"{plugin.parent.name}/engine"):
+                root = (info[0] / folder).resolve()
+                if not root.is_relative_to(info[0]):
+                    raise ValueError("Invalid policy SDK reference.")
+                for pattern in ("Cargo.toml", "src/**/*.rs"):
+                    files.update(f for f in root.glob(pattern) if f.is_file() and f.resolve().is_relative_to(root))
         prefix = _shared_prefix(workflow)
         if prefix is not None:
             relative = _validate_shared_pattern(workflow, prefix)

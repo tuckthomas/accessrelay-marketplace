@@ -107,6 +107,14 @@ def build_plugin_artifacts(plugin_dir: Path, spec: dict[str, Any], sdk: Path) ->
             check=True,
             env=env,
         )
+    if 'motion' in build_cfg:
+        if 'cargo' in build_cfg or build_cfg['motion'] != 'native/Cargo.toml':
+            raise ValueError('Invalid native policy manifest.')
+        native = (plugin_dir / 'native').resolve()
+        if not native.is_relative_to(plugin_dir.resolve()):
+            raise ValueError('Native policy must be part of the plugin.')
+        subprocess.run(['cargo', 'build', '--locked', '--release', '--manifest-path', str(native / 'Cargo.toml'),
+                        '--target-dir', str(native / 'target')], cwd=plugin_dir, check=True, env=env)
     ui_script = build_cfg.get('uiBuildScript')
     if ui_script:
         subprocess.run(['node', str(plugin_dir / str(ui_script))], cwd=plugin_dir, check=True, env=env)
@@ -181,6 +189,12 @@ def stage_plugin_package(
     if not runtime_source.is_file():
         raise SystemExit(f'Missing built runtime assembly: {runtime_source}')
     add(runtime_source, str(runtime_cfg['assembly']), 'runtime')
+    if 'motion' in build_cfg:
+        name = pack_id.replace('-', '_') + '_motion.dll'
+        companion = (plugin_dir / 'native/target/release' / name).resolve()
+        if not companion.is_relative_to(plugin_dir.resolve()) or not companion.is_file():
+            raise SystemExit(f'Missing native policy for {pack_id}.')
+        add(companion, f'runtime/{pack_id}-motion.dll', 'runtime')
 
     # 2. UI bundles
     ui_dir = assets_cfg.get('uiDir')
@@ -345,6 +359,15 @@ def publish_plugin_package(
     relative_manifest = f'packages/{pack_id}/{version}/pack.json'
     # Even --skip-build must pair the live extension with the matching host SDK.
     # Read as text so different Git line-ending policies are harmless.
+    if 'motion' in spec['build']:
+        if (not resolved_plugin_dir.is_relative_to(marketplace_root.resolve())
+                or spec['build']['motion'] != 'native/Cargo.toml' or 'cargo' in spec['build']):
+            raise ValueError('A policy companion requires a managed Marketplace plugin.')
+        for name in ('live_v3.rs', 'motion_v1.rs'):
+            policy = marketplace_root / 'shared/engine-policy/src' / name
+            host = sdk.resolve() / 'src/AccessRelayStudio/RemotePlay/MediaEngine/src' / name
+            if not host.is_file() or policy.read_text(encoding='utf-8') != host.read_text(encoding='utf-8'):
+                raise SystemExit(f'Native policy ABI differs from the selected Studio SDK at {host}')
     contract = resolved_plugin_dir / 'native/src/live_v3.rs'
     if contract.is_file():
         canonical = sdk.resolve() / 'src/AccessRelayStudio/RemotePlay/MediaEngine/src/live_v3.rs'

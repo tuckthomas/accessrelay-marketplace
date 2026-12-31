@@ -1,0 +1,13 @@
+[package]
+name = "gta-vi-legwork-motion"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "0BSD"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+accessrelay-engine-policy = { path = "../../../../shared/engine-policy" }
+gta_vi_policy = { path = "../../../../shared/gta-vi/engine" }
