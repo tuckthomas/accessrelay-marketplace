@@ -79,7 +79,7 @@ internal static class NbaStaminaBar
                     if (NameplateCenter(bgra, width, height, stride, from, y, length) is { } center)
                     {
                         var recovered = new VisionPoint(center / width, y / (double)height);
-                        if (!found.Any(b => Math.Abs(b.Point.X - recovered.X) < .02 && Math.Abs(b.Point.Y - recovered.Y) < .012))
+                        if (Near(found, recovered) < 0)
                             found.Add((recovered, 1.0));
                     }
                     continue;
@@ -106,12 +106,21 @@ internal static class NbaStaminaBar
                 double score = widthFit + cleanBorder + tealBonus + goldBonus;
 
                 var point = new VisionPoint((from + right) / 2.0 / width, y / (double)height);
-                int same = found.FindIndex(b => Math.Abs(b.Point.X - point.X) < .02 && Math.Abs(b.Point.Y - point.Y) < .012);
+                int same = Near(found, point);
                 if (same < 0) found.Add((point, score));
                 else if (score > found[same].Score) found[same] = (point, score);
             }
         }
         return found;
+    }
+
+    // Keep this a plain loop. A lambda in the scan captures the point, and C# then allocates
+    // an object for every sampled pixel, about 44 MB per 1440p frame.
+    private static int Near(List<(VisionPoint Point, double Score)> found, VisionPoint point)
+    {
+        for (int i = 0; i < found.Count; i++)
+            if (Math.Abs(found[i].Point.X - point.X) < .02 && Math.Abs(found[i].Point.Y - point.Y) < .012) return i;
+        return -1;
     }
 
     // Probe alternating white points and black gaps around the star. Its scale gives the

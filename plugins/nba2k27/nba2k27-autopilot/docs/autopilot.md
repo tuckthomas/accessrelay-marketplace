@@ -40,7 +40,7 @@ in dependency order first:
 - `nba2k27-lockdown-defender` — court projection, hoop/stamina tracking, and movement planning.
 - `nba2k27-dribble-moves` — individual dribbles, combos and the Quick Stop scripts with the ball-hand reader.
 
-Autopilot 0.3.29 uses Studio runtime contract 36 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
+Autopilot 0.3.30 uses Studio runtime contract 36 and the shared pose model. Studio installs the model once for all games. Update Studio and the required add-ons before starting a session.
 
 Autopilot asks Studio for the active Lockdown Defender prerequisite at session start. It forwards live defensive frames and the calibrated distance scale to a dedicated tracker. Lockdown Defender returns movement, current marker and court coordinates. A change of possession clears motion history. A reset to 24 clears pending reaches and jumps. Confirmed appearance can carry over to the new view. Inbounds, calls for a pass and shot selection remain in Autopilot.
 
