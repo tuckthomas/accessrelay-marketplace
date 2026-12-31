@@ -579,3 +579,55 @@ fn equal_end_positions_and_rise_speeds_ignore_the_entire_previous_path() {
         }
     }
 }
+
+#[test]
+fn live_policy_rejects_wrong_identity_and_repeated_or_orphaned_receipts() {
+    use crate::live_v3 as v;
+    let mut f = setup();
+    let mut cfg = f.init.clone();
+    cfg["id"] = json!("current");
+    cfg["engine"] = json!({"runId":"r","profileId":"another","actionKey":"key"});
+    assert!(LivePolicy::new(&cfg).is_err());
+    cfg["engine"]["profileId"] = cfg["id"].clone();
+    let mut policy = LivePolicy::new(&cfg).unwrap();
+    let mut q = v::PolicyInput {
+        op: v::GRADE_SEARCH,
+        sequence: 1,
+        generation: 1,
+        capture: 500,
+        ..Default::default()
+    };
+    let mut r = v::PolicyResult::default();
+    assert!(
+        policy
+            .dispatch(&mut f, &q, &[], &[], &mut r, &mut [])
+            .is_ok()
+    );
+    assert!(r.flags & v::GRADING != 0 && r.region.valid());
+    assert_eq!(
+        policy.dispatch(&mut f, &q, &[], &[], &mut r, &mut []),
+        Err(v::STALE)
+    );
+    q.sequence = 2;
+    q.op = v::REVIEW;
+    q.completed = 300;
+    q.token = 1;
+    assert_eq!(
+        policy.dispatch(&mut f, &q, &[], &[], &mut r, &mut []),
+        Err(v::STALE)
+    );
+    q.sequence = 3;
+    q.op = v::EVALUATE;
+    q.flags = v::COMPLETED | v::RECOGNIZED;
+    assert_eq!(
+        policy.dispatch(&mut f, &q, &[], &[], &mut r, &mut []),
+        Err(v::STALE)
+    );
+    q.sequence = 4;
+    q.op = v::COMMIT;
+    q.decision = 1;
+    assert_eq!(
+        policy.dispatch(&mut f, &q, &[], &[], &mut r, &mut []),
+        Err(v::STALE)
+    );
+}

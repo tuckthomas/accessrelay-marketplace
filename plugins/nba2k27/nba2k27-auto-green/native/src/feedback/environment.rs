@@ -1,3 +1,4 @@
+use super::names::TextLine;
 use super::*;
 use super::{names::Reader, ocr::Crop};
 
@@ -74,31 +75,41 @@ impl Monitor {
                 self.area = Some(c);
                 Ok(c.value())
             }
-            "envObserve" => {
-                if needs {
-                    self.reads = self.reads.saturating_add(1);
-                }
-                let crop = Crop::read(&p["crop"]);
-                if self.area == Some(crop) {
-                    if let Some(f) = frame {
-                        if self.reader.offer(f, arr(&p["text"]), crop, store) {
-                            self.reads = 0;
-                        }
-                    }
-                    return Ok(Value::Null);
-                }
-                if !self.detect {
-                    return Ok(Value::Null);
-                }
-                self.last = now;
-                let mode = classify(crop, arr(&p["text"]))
-                    .or_else(|| frame.filter(|f| street(crop, f)).map(|_| "street-kings"));
-                let update = mode.filter(|m| !self.active.eq_ignore_ascii_case(m));
-                self.confirm = update.is_some();
-                Ok(update.map_or(Value::Null,|option|json!({"controlId":"detectedMode","optionId":option,"requiredConfirmations":2})))
-            }
+            "envObserve" => Ok(self.observe(now,Crop::read(&p["crop"]),frame,store,arr(&p["text"])).map_or(Value::Null,|option|json!({"controlId":"detectedMode","optionId":option,"requiredConfirmations":2}))),
             _ => Err(format!("Invalid environment operation {op}")),
         }
+    }
+    pub(super) fn observe(
+        &mut self,
+        now: i64,
+        crop: Crop,
+        frame: Option<&Frame<'_>>,
+        store: &Evidence,
+        text: &[impl TextLine],
+    ) -> Option<&'static str> {
+        let needs = self.reader.needs(store);
+
+        if needs {
+            self.reads = self.reads.saturating_add(1);
+        }
+
+        if self.area == Some(crop) {
+            if let Some(f) = frame {
+                if self.reader.offer(f, text, crop, store) {
+                    self.reads = 0;
+                }
+            }
+            return None;
+        }
+        if !self.detect {
+            return None;
+        }
+        self.last = now;
+        let mode = classify(crop, text)
+            .or_else(|| frame.filter(|f| street(crop, f)).map(|_| "street-kings"));
+        let update = mode.filter(|m| !self.active.eq_ignore_ascii_case(m));
+        self.confirm = update.is_some();
+        update
     }
 }
 fn team(text: &str, venue: &str) -> Option<&'static str> {
@@ -142,10 +153,10 @@ fn team(text: &str, venue: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn classify(crop: Crop, regions: &[Value]) -> Option<&'static str> {
+fn classify(crop: Crop, regions: &[impl TextLine]) -> Option<&'static str> {
     let text = regions
         .iter()
-        .map(|r| s(r, "text").trim().to_uppercase())
+        .map(|r| r.line().trim().to_uppercase())
         .collect::<Vec<_>>()
         .join(" ");
     let words: Vec<_> = text
@@ -187,10 +198,10 @@ fn classify(crop: Crop, regions: &[Value]) -> Option<&'static str> {
     }
     if has("PARK")
         && regions.iter().any(|r| {
-            let bounds = Crop::read(&r["bounds"]);
+            let bounds = r.bounds();
             let x = crop.l + (bounds.l + bounds.w * 0.5) * crop.w;
             (0.35..=0.65).contains(&x)
-                && s(r, "text")
+                && r.line()
                     .split(|v: char| !v.is_alphanumeric())
                     .any(|w| (1..=3).contains(&w.len()) && w.bytes().all(|v| v.is_ascii_digit()))
         })

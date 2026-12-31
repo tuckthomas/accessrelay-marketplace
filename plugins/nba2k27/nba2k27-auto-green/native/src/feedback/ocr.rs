@@ -1,3 +1,4 @@
+use super::names::TextLine;
 use super::*;
 use unicode_normalization::UnicodeNormalization;
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +91,9 @@ impl Hud {
         }
     }
     pub fn search(&mut self, elapsed: Option<f64>) -> Value {
+        self.region(elapsed).value()
+    }
+    pub(super) fn region(&mut self, elapsed: Option<f64>) -> Crop {
         if elapsed.unwrap_or_default() == 0.0 {
             self.misses = 0;
         }
@@ -117,16 +121,26 @@ impl Hud {
                 _ => crop,
             };
         }
-        crop.value()
+        crop
     }
     pub fn observe(&mut self, p: &Value) -> Value {
         let ticks = i(p, "captureTicks");
         let cleared = i(p, "lastClearTicks");
         let crop = Crop::read(&p["crop"]);
         let regions = arr(&p["regions"]);
+        let (started, result, heading) = self.read(ticks, cleared, crop, regions);
+        json!({"startedAt":started,"result":result,"heading":heading})
+    }
+    pub(super) fn read<'a, T: TextLine>(
+        &mut self,
+        ticks: i64,
+        cleared: i64,
+        crop: Crop,
+        regions: &'a [T],
+    ) -> (i64, Value, Option<&'a T>) {
         let heading = regions
             .iter()
-            .find(|r| n(r, "confidence") >= 0.8 && has(&clean(s(r, "text"), true), &HEAD));
+            .find(|r| r.confidence() >= 0.8 && has(&clean(r.line(), true), &HEAD));
         let banner = parse(regions);
         if cleared < ticks && cleared > self.last {
             self.last = cleared;
@@ -168,10 +182,7 @@ impl Hud {
                 }
             } else if crop == self.primary {
                 self.agreements = 0;
-                self.empty = if regions
-                    .iter()
-                    .any(|r| has(&clean(s(r, "text"), true), &HEAD))
-                {
+                self.empty = if regions.iter().any(|r| has(&clean(r.line(), true), &HEAD)) {
                     0
                 } else {
                     self.empty + 1
@@ -190,7 +201,11 @@ impl Hud {
         } else {
             self.misses += 1;
         }
-        json!({"startedAt":if result.is_null(){0}else{self.start},"result":result,"heading":if banner.is_some(){heading}else{None}})
+        (
+            if result.is_null() { 0 } else { self.start },
+            result,
+            if banner.is_some() { heading } else { None },
+        )
     }
 }
 const HEAD: [&str; 3] = ["RHYTHM", "TIMING", "TEMPO"];
@@ -288,16 +303,16 @@ struct Line {
     text: String,
     c: Crop,
 }
-fn parse(regions: &[Value]) -> Option<Value> {
+fn parse(regions: &[impl TextLine]) -> Option<Value> {
     let mut lines: Vec<_> = regions
         .iter()
-        .filter(|r| n(r, "confidence") >= 0.8 && !s(r, "text").trim().is_empty())
+        .filter(|r| r.confidence() >= 0.8 && !r.line().trim().is_empty())
         .map(|r| {
-            let raw = s(r, "text");
+            let raw = r.line();
             Line {
                 raw: clean(raw, false),
                 text: clean(raw, true),
-                c: Crop::read(&r["bounds"]),
+                c: r.bounds(),
             }
         })
         .collect();

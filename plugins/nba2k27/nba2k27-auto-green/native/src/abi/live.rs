@@ -8,8 +8,9 @@ use std::{
     ptr, slice,
 };
 
-const FEATURES: u32 = PREDICT | GAP | TRACK | PLAN | SEARCH | SCENE | RESET;
+const FEATURES: u32 = PREDICT | GAP | TRACK | PLAN | SEARCH | SCENE | RESET | POLICY;
 struct Live {
+    policy: Option<crate::feedback::LivePolicy>,
     service: Service,
     generation: i64,
     cursor: Cursor,
@@ -117,6 +118,7 @@ unsafe extern "C" fn open(
             PREDICT => "$predictor",
             SCENE => "$scene",
             TRACK => "$tracker",
+            POLICY => "$feedback",
             _ => return Err(INCOMPATIBLE),
         };
         let settings: serde_json::Value =
@@ -130,6 +132,11 @@ unsafe extern "C" fn open(
             return Err(INCOMPATIBLE);
         }
         let child = Box::new(Live {
+            policy: if kind == POLICY {
+                Some(crate::feedback::LivePolicy::new(&settings)?)
+            } else {
+                None
+            },
             service,
             generation,
             cursor: Cursor::default(),
@@ -233,6 +240,72 @@ unsafe extern "C" fn call(
     }
     rc
 }
+unsafe extern "C" fn policy(
+    handle: *mut c_void,
+    input: *const PolicyInput,
+    result: *mut PolicyResult,
+    output: *mut u8,
+    capacity: usize,
+) -> i32 {
+    let raw = handle.cast::<Live>();
+    if raw.is_null()
+        || !raw.is_aligned()
+        || input.is_null()
+        || !input.is_aligned()
+        || result.is_null()
+        || !result.is_aligned()
+    {
+        return INVALID;
+    }
+    let live = unsafe { &mut *raw };
+    if live.stopped {
+        return FAULT;
+    }
+    let rc = boundary(|| {
+        let q = unsafe { &*input };
+        if q.generation != live.generation {
+            return Err(STALE);
+        }
+        let (pixels, lines) = unsafe { q.view()? };
+        if capacity > MAX_RECORD
+            || capacity > 0 && output.is_null()
+            || q.op == COMMIT && capacity != MAX_RECORD
+        {
+            return Err(CAPACITY);
+        }
+        let buffer = if capacity == 0 {
+            &mut [][..]
+        } else {
+            unsafe { slice::from_raw_parts_mut(output, capacity) }
+        };
+        let mut response = PolicyResult {
+            generation: q.generation,
+            sequence: q.sequence,
+            token: q.token,
+            ..Default::default()
+        };
+        let Service::Feedback(f) = &mut live.service else {
+            return Err(INCOMPATIBLE);
+        };
+        live.policy.as_mut().ok_or(INCOMPATIBLE)?.dispatch(
+            f,
+            q,
+            pixels,
+            lines,
+            &mut response,
+            buffer,
+        )?;
+        response.validate(q, capacity)?;
+        unsafe {
+            result.write(response);
+        }
+        Ok(())
+    });
+    if matches!(rc, FAULT | CAPACITY) {
+        live.stopped = true;
+    }
+    rc
+}
 unsafe extern "C" fn close(handle: *mut c_void) {
     if !handle.is_null() && handle.cast::<Live>().is_aligned() {
         let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -268,6 +341,7 @@ pub unsafe extern "C" fn ar_vision_provider_v3(
                 open: Some(open),
                 call: Some(call),
                 close: Some(close),
+                policy: Some(policy),
             });
         }
         Ok(())
