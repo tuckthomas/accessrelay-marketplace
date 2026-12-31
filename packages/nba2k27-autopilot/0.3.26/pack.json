@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-autopilot",
+  "version": "0.3.26",
+  "name": "Autopilot",
+  "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green, Quick Stop and Dribble Moves.",
+  "license": "0BSD; shared pose model Apache-2.0",
+  "gameId": "nba2k27-autopilot",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "prerequisites": [
+    "nba2k27-auto-green",
+    "nba2k27-lockdown-defender",
+    "nba2k27-quick-stop",
+    "nba2k27-dribble-moves"
+  ],
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-autopilot.dll",
+    "factory": "AccessRelay.Nba2k27Autopilot.Nba2k27AutopilotFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 34
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-autopilot.dll",
+      "kind": "runtime",
+      "bytes": 297472,
+      "sha256": "3c526cf0ff2841f0512034d3e52116bca723171521b7baf12973c22f5d37b5d9"
+    },
+    {
+      "path": "ui/CourtOverlay.js",
+      "kind": "ui",
+      "bytes": 3840,
+      "sha256": "3bcba45d5fe18985eebc0d585bd853fb50b53aeb63cc2cd4b2683c183baf8b31"
+    },
+    {
+      "path": "ui/GameModeTabs.js",
+      "kind": "ui",
+      "bytes": 1958,
+      "sha256": "a758c0d7807522b2155542a3550c1b54e532ce0ee129075c38a0433ae88e27bc"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 727,
+      "sha256": "3c7584ef839af3a449c737756cb0f5d9df6bf3f870ccb2f7d4359591c75f202c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 222,
+      "sha256": "99a403d92e0701df4a44183b33d018564157188272a50dc73a3f57627291e693"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 1801,
+      "sha256": "41ba3ba3ff9a4475338aecb0b22bedd07ef851ae633f1636dd5ac2430825e907"
+    },
+    {
+      "path": "ui/ProgressHistory.js",
+      "kind": "ui",
+      "bytes": 7110,
+      "sha256": "65d98b5260850bd573ffba22fe7c081db4fb4109d2a26ffe26f85040a9d694b5"
+    },
+    {
+      "path": "ui/ShotCreation.js",
+      "kind": "ui",
+      "bytes": 6614,
+      "sha256": "4546c9a2f178fac468c298387a29db951ed57dfc1fd37bc407a4fec29f39e1e9"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 15938,
+      "sha256": "e795a908ee7b86808f7b0ba644c41a32ee6458e9d787a9e6b65f2dfed108a45b"
+    },
+    {
+      "path": "training/Audit-AutopilotDataset.py",
+      "kind": "workflow",
+      "bytes": 11914,
+      "sha256": "ff84c1b722cbbd478462a4a62b2d645ff0e1e42688c356d9b77d774ed92b7440"
+    },
+    {
+      "path": "training/autopilot_ml_contract.py",
+      "kind": "workflow",
+      "bytes": 42567,
+      "sha256": "75643777654a89f2959fe779b5b6f3be7c366ae8e5ffcf6c6cf90c18aefba3e7"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 216,
+      "sha256": "f0fbab9dee36c427c95ba6ce558c568100841f237cdfafc4270137d64d0ab488"
+    },
+    {
+      "path": "training/Evaluate-AutopilotPolicy.py",
+      "kind": "workflow",
+      "bytes": 16667,
+      "sha256": "e280d87d24f7dc414856df3558f86dec8ef20267d542dd3d54c56f76511def6a"
+    },
+    {
+      "path": "training/Train-AutopilotPolicy.py",
+      "kind": "workflow",
+      "bytes": 23152,
+      "sha256": "8df73fbdc27c2449c2f30708d789eb3ae9ecd01a1a6466e9605c4e1c21703d43"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24",
+      "shared": true
+    },
+    {
+      "path": "data/pose-APACHE-2.0.txt",
+      "kind": "data",
+      "bytes": 11400,
+      "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9"
+    },
+    {
+      "path": "data/pose-NOTICE.txt",
+      "kind": "data",
+      "bytes": 593,
+      "sha256": "1f2ec00a98c88dbab36120410eca162374ff80cf4db94c8c17895018216a3be5"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 8192,
+      "sha256": "b2565ce6a7598cc73c7a4ba4b7c16a6f926371e8c8496eb60d5b8e7cffaa940d"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}
