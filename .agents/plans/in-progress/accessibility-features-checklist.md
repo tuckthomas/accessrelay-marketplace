@@ -61,3 +61,25 @@ These are proposed capabilities and working names. Prefer extending an existing 
 - [ ] Record model and dataset provenance, device permissions, local retention, deletion behavior, download size, CPU and GPU use, p50/p95 latency, accuracy, missed cues and unintended activations. Compare concurrent and standalone runs.
 - [ ] Test consented replay fixtures, supported hardware and player workflows. Validate missing models, disabled providers, loss of input, reconnect, manual takeover and Stop All.
 - [ ] Document limitations, prerequisites and tested modes in the catalog. Complete the companion UI checklist and verify package integrity before any future release.
+
+## SDK and lifecycle checks from the source review
+
+Baseline [Marketplace 4df56a7](https://github.com/tuckthomas/accessrelay-marketplace/tree/4df56a71923717f9a7a6268bcd5bf017ad50cd66). Use the [Studio extension contracts](https://github.com/tuckthomas/accessrelay-studio/blob/35a1fa52545bea51d74388bc64de1572bd635cf9/docs/extensions/installed-game-plugins.md) to distinguish available services from proposed additions.
+
+### Phases 2–3 · Dependencies and data boundaries
+
+- [ ] Map every proposed provider to a supported factory, package kind and runtime capability. Inventory versions from pack-spec.json separately from UI API 1. Record missing sensor, communication and tactile interfaces in Studio before packaging. Exercise unsupported-host and missing-capability messages.
+- [ ] Test the real [Autopilot prerequisite chain](../../../plugins/nba2k27/nba2k27-autopilot/pack-spec.json) with Auto-Green, Lockdown Defender and Dribble Moves individually unavailable. Define which passive features need a model, an observation provider or an active movement service. Keep passive features independent of controller activation.
+- [ ] Verify shared pose and object assets by pinned hash, including offline standalone imports, absent weights, corrupt downloads and removing one consumer while another remains. Distinguish sharing model files from sharing inference. Count worker instances and per-frame calls under concurrent subscribers.
+- [ ] Verify install, upgrade, rollback and removal preserve existing profile links, calibrated regions, model pins and user data. Revoke camera, microphone and wearable access on unload. Ensure an updated provider cannot resume control without the appropriate permission.
+- [ ] Keep training and remote compute optional. Test local inference without Workshop or Colab. Require explicit dataset review, destination, cost and consent before any remote training. Exclude raw voiceprints, private chat, camera footage and sensor traces from routine package diagnostics.
+
+### Phases 4–8 · Live and replay behavior
+
+- [ ] Use the existing guide contract where applicable. Compare manual MeasureGuides output with shared IVisionGuideSession analysis during automation. Preserve frame dimensions, normalized coordinates, timestamps and estimated state. Supply equivalent semantic observations for nonvisual outputs.
+- [ ] In coordinated movement, resolve declared prerequisites after activation. Keep observation data separate from movement decisions. Reset trackers on ownership changes, honor physical override and test lost tracking, conflicting stick ownership and cancellation without stuck triggers.
+- [ ] For timing cues, distinguish frame timestamps, button timestamps and delivery time. Contract 33 forecasts already incorporate stream delay. Test variable delay, jitter, duplicate frames and reconnects to prevent double compensation, late release cues and repeated countdown events.
+- [ ] Use [shot history](../../../plugins/nba2k27/nba2k27-auto-green/docs/shot-history.md) and Autopilot history as references for optional event storage. Keep attempt and review records distinct from live cues. Test schema evolution, filtering, deletion and replay without reissuing controller actions or outgoing chat.
+- [ ] Replay camera cuts, substitutions, possession turnovers, unknown assignments and hidden scoreboards. Verify narrator, spatial and haptic outputs agree on the same observation and withdraw uncertain guidance. Test unavailable map data and walking-to-driving transitions separately.
+- [ ] Test cue priority when navigation, captions, team communication and warnings overlap. Allow per-channel muting, repeat and interruption. Confirm that disabling one provider leaves the others operational and that no private announcement reaches game chat.
+- [ ] For experimental devices, record calibration drift across sessions, false activations at rest, participant-defined stop conditions and fallback access after sensor loss. Advance only after comparison against that participant's preferred existing control method.
