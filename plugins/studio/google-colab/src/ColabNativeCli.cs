@@ -237,6 +237,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
     private readonly string _subscriber;
     private readonly Guid _account;
     private readonly TimeProvider _clock;
+    private volatile bool _versionVerified;
 
     internal string ExecutablePath => _executable;
     internal string ConfigFile => _configFile;
@@ -461,7 +462,7 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
             Command.New => TimeSpan.FromSeconds(90),
             Command.ExecFile => TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds + 30, 30, 86400)),
             Command.Upload or Command.Download => TimeSpan.FromMinutes(10),
-            _ => TimeSpan.FromSeconds(25)
+            _ => TimeSpan.FromSeconds(45)
         };
         deadline.CancelAfter(maxWait);
         var ct = deadline.Token;
@@ -554,8 +555,12 @@ internal sealed class ColabNativeCli : IColabRuntime, IColabTransferRuntime
 
     public async Task<Guid> IdentityAsync(CancellationToken token)
     {
-        if (await RunAsync(Command.Version, token).ConfigureAwait(false) != "Version: " + Pin)
-            throw new ColabException(ColabFailure.Unavailable);
+        if (!_versionVerified)
+        {
+            if (await RunAsync(Command.Version, token).ConfigureAwait(false) != "Version: " + Pin)
+                throw new ColabException(ColabFailure.Unavailable);
+            _versionVerified = true;
+        }
         return MatchesIdentity(await RunAsync(Command.Identity, token).ConfigureAwait(false), _subscriber)
             ? _account : Guid.Empty;
     }

@@ -21,9 +21,10 @@ internal sealed record ColabSubscription(
 
 internal sealed class ColabSessionManager : IAsyncDisposable
 {
-    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan RefreshLimit = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan Cleanup = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RefreshLimit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan SubmitCheckLimit = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan Cleanup = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan Headroom = Poll + RefreshLimit + Cleanup;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _exit = new();
@@ -271,7 +272,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             var validation = _policy.Validate(job, true);
             if (validation != ColabFailure.None) return ColabPolicy.Reject(job, validation);
             using var check = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime!.Token, _exit.Token);
-            check.CancelAfter(RefreshLimit);
+            check.CancelAfter(SubmitCheckLimit);
             if (IdleExpired()) throw new ColabException(ColabFailure.TimedOut);
             var access = await CheckBudgetAsync(check.Token).ConfigureAwait(false);
             if (job.Limits.MaxComputeUnits <= Cost(_rate, Headroom))
@@ -279,7 +280,6 @@ internal sealed class ColabSessionManager : IAsyncDisposable
             _device = await _cli.ProbeAsync(job.SessionId, check.Token).ConfigureAwait(false);
             if (_device.Accelerator != _request.Accelerator || _device.FreeMiB < _subscription.MinimumFreeMiB)
                 throw new ColabException(ColabFailure.AcceleratorUnavailable);
-            await VerifyAccountAsync(_subscription.Account, check.Token).ConfigureAwait(false);
             check.Token.ThrowIfCancellationRequested();
             if (IdleExpired()) throw new ColabException(ColabFailure.TimedOut);
             var accepted = _session.Submit(job, _policy, access, _worker.Approved(job, _device));
@@ -351,7 +351,7 @@ internal sealed class ColabSessionManager : IAsyncDisposable
     }
 
     private TimeSpan IdleLimit => _subscription.ReuseIdleLimit > TimeSpan.Zero
-        ? _subscription.ReuseIdleLimit : TimeSpan.FromMinutes(3);
+        ? _subscription.ReuseIdleLimit : TimeSpan.FromMinutes(5);
     private bool IdleExpired() => _job == null && _clock.GetElapsedTime(_idle) >= IdleLimit;
 
     private async Task MonitorAsync(Guid id, CancellationToken token)

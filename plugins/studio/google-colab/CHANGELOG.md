@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.12 - 2026-12-30
+- Cache the pinned `colab.exe version` check per session client and remove the duplicate account verification inside job submission.
+- Increase Windows CLI pre-submit, status refresh, cleanup, and idle-session timeouts (`SubmitCheckLimit` 90s, `RefreshLimit` 60s, `Cleanup` 120s, default idle limit 5 min) so slow Python startup on Windows no longer triggers false `TimedOut` rejections during job submission or cleanup.
+
 ## 1.0.11 - 2026-12-30
 - Write remote Colab runner scripts and JSON payloads as UTF-8 without BOM so `colab exec --file` no longer fails with `SyntaxError: invalid non-printable character U+FEFF`.
 - Skip redundant per-chunk remote deletes after the bootstrap runner confirms chunk cleanup, preserve sanitized remote stderr details on execution failure, and allow long stderr output during `ExecFile`.
