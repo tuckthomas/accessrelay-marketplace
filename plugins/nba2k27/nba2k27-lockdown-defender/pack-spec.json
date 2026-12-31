@@ -17,6 +17,7 @@
   "trainingAdapter": "none",
   "visionAdapter": "none",
   "build": {
+    "motion": "native/Cargo.toml",
     "csproj": "accessrelay.nba2k27-lockdown-defender.csproj",
     "assembly": "bin/Release/net10.0/accessrelay.nba2k27-lockdown-defender.dll",
     "uiBuildScript": "build-ui.mjs"
