@@ -2,8 +2,11 @@ using AccessRelayStudio.Core;
 using AccessRelayStudio.Packs.Nba2K27;
 
 // Portable reference for the generic packed mask supplied by Studio's GPU tests.
-internal sealed class ClassifiedMeterFrame : IVisionBandFrame
+internal sealed class ClassifiedMeterFrame : IVisionBandFrame, IVisionTileFrame
 {
+    byte[] IVisionTileFrame.PixelStorage => _pixels;
+    byte[] IVisionTileFrame.TileStates => [];
+    void IVisionTileFrame.EnsureTile(int tile) => throw new InvalidOperationException("CPU frame has all pixels.");
     private readonly uint[] _mask;
     private readonly byte[] _pixels;
     internal int Reads { get; private set; }

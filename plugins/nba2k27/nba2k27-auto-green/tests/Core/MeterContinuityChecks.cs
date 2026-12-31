@@ -295,7 +295,7 @@ internal static class MeterContinuityChecks
         using var unforecasted = new Fixture(minimumConfidence: .99);
         unforecasted.At(0, .15); unforecasted.At(40, .18); unforecasted.At(80, .55); unforecasted.At(120, .58);
         var capped = unforecasted.At(160, 1);
-        Check(capped.Message.Contains("Meter reached its cap without a usable forecast") && capped.TimeToTargetMs is null,
+        Check(capped.Message.Contains("No usable forecast at") && capped.TimeToTargetMs is null,
             "An unforecasted full meter fell back to a generic velocity warning.");
         using var completed = new Fixture();
         completed.Ready(); completed.Anchor = Fixture.Ticks(75);

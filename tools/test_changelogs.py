@@ -91,6 +91,15 @@ class ChangelogTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'out of sync'):
                 validate_changelogs_catalog(root, catalog_entries, theme_entries)
 
+            # Releasing alpha preserves the last published notes of an unrelated theme.
+            original = json.loads(out.read_bytes())['packages']['ember']
+            self._write(root, 'themes/ember/CHANGELOG.md', '# Changelog\n\n## 1.1.0 - 2026-12-30\n- Draft theme release.\n')
+            write_changelogs_catalog(root, package_filter='alpha')
+            validate_changelogs_catalog(root, catalog_entries, theme_entries, package_filter='alpha')
+            self.assertEqual(json.loads(out.read_bytes())['packages']['ember'], original)
+            with self.assertRaisesRegex(ValueError, 'top version'):
+                write_changelogs_catalog(root)
+
 
 if __name__ == '__main__':
     unittest.main()

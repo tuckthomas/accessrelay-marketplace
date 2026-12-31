@@ -8,6 +8,7 @@ internal static class MeterForecastChecks
     internal static void Run()
     {
         CheckRecordedMovement();
+        CheckInterruptedRises();
         CheckObservedSweeps();
         CheckEarlyPace();
         CheckMeterSpeedMismatch();
@@ -472,6 +473,80 @@ internal static class MeterForecastChecks
             throw new Exception("A scheduled stroke lost fresh timing despite a consistent measured rise.");
     }
 
+    private static void CheckInterruptedRises()
+    {
+        // Recorded Curve prefixes through the last useful frame, in source milliseconds.
+        // Feed the measured lead including processing time. No grade or future frame is available.
+        (int Time, double Fill, double Lead)[] missing =
+        [
+            (0,.180161,155),(34,.236533,123),(51,.273133,133),(67,.295425,134),
+            (84,.318721,128),(100,.360084,128),(117,.396201,122),(134,.428732,139),
+            (150,.457096,129),(167,.493826,122),(184,.531831,135)
+        ];
+        (int Time, double Fill, double Lead)[] empty =
+        [
+            (0,.175439,147),(17,.175068,136),(34,.244422,125),(50,.254261,128),
+            (67,.299034,124),(84,.320895,139),(101,.357133,129),(117,.399332,122),
+            (134,.427718,121),(150,.471744,130),(167,.502665,122),(184,.026316,130),(201,.571833,131)
+        ];
+        (int Time, double Fill, double Lead)[] step =
+        [
+            (0,.146199,146),(16,.108201,134),(33,.175883,125),(49,.180912,131),
+            (67,.192982,122),(83,.214981,141),(99,.292398,132),(116,.315789,123),
+            (133,.343767,129),(149,.381887,123),(166,.395613,131),(183,.433190,124),
+            (200,.511756,135),(216,.542986,133),(233,.580709,124),(250,.622358,123)
+        ];
+        // Decoding the same shot from the saved clip yields a low edge in
+        // place of the step. It must not erase the in-progress rise either.
+        (int Time, double Fill, double Lead)[] decoded =
+        [
+            ..step[..7],(116,.3268,123),(133,.3567,129),(149,.327485,123),(166,.395604,131),
+            (183,.450479,124),(200,.067251,135),(216,.541546,133),(233,.582768,124),(250,.622396,123)
+        ];
+        foreach (var (frames, target) in new[] { (missing, 368), (empty, 365), (step, 395), (decoded, 395) })
+        {
+            var result = Replay(frames);
+            if (result.TimeToTargetMs is not { } tau || tau < frames[^1].Lead || result.UncertaintyMs > 12 ||
+                Math.Abs(frames[^1].Time + tau - target) > 10)
+                throw new Exception($"No timely forecast after an interrupted rise: {result}");
+        }
+        if (Replay(empty[..^1]) is not { Samples: 11, HasDecision: false } ||
+            Replay([..empty[..^1], (201,.02,130)]) is not { Samples: 0, HasDecision: false })
+            throw new Exception("A false empty edge either reset the rise immediately or survived repeated readings.");
+        if (Replay(step[..^1]).HasDecision || Replay(step, limit: 4).HasDecision ||
+            Replay([..step[..^1], (250,.59,123)]).HasDecision || Replay(step, leadOffset: 40).HasDecision)
+            throw new Exception("An unconfirmed, noisy or too-late rise produced a stroke.");
+
+        static VisionSignalObservation Replay((int Time, double Fill, double Lead)[] frames,
+            double limit = 12, double leadOffset = 0)
+        {
+            var profile = new Nba2K27ShotProfile(Guid.NewGuid(), "Curve", 76, 99, "Base", "A", "B", true, "Push");
+            var detector = new SequenceDetector { Height = 174.8 };
+            var config = new NbaMeterSettings { Activation = "tap", StrokeDurationMs = 56,
+                AnchorFraction = .85, DynamicTempoScaling = true, TargetProgress = 1 };
+            var settings = VisionSettings.Default with { MaximumUncertaintyMs = limit, MinimumConfidence = .65 };
+            using var predictor = new NbaMeterPredictor(profile, config, settings, detector);
+            byte[] pixels = new byte[100 * 100 * 4];
+            long start = Stopwatch.Frequency, seq = 0;
+            VisionSignalObservation result = default!;
+            foreach (var (time, fill, lead) in frames)
+            {
+                long ticks = start + time * Stopwatch.Frequency / 1000;
+                detector.Progress = fill;
+                result = predictor.Observe(pixels, 100, 100, 400, ++seq, 1, ticks,
+                    new(default(ControllerState), ticks, 1, 1, start, true)
+                    {
+                        HoldStartedTimestamp = start, MinimumStrokeLeadMs = lead + leadOffset,
+                        AssignedTriggerMask = (uint)ControlId.LargeRight, SourcePtsNs = time * 1_000_000L
+                    });
+                if (seq == 1)
+                    for (int i = 0; i < NbaFillPace.Required; i++) profile.MeterEvidence.Pace.Observe(.00185);
+                if (result.HasDecision) break;
+            }
+            return result;
+        }
+    }
+
     private static void CheckBackupDeadlines()
     {
         if (NbaMeterForecast.UncertaintyLimit(12, 90) != 8.5 ||
@@ -500,7 +575,7 @@ internal static class MeterForecastChecks
             throw new Exception($"Strict backup lost its uncertainty or limit: {strict}.");
         var shortLead = Run(slow, 67, 12, 350);
         if (shortLead.Live is not null || shortLead.Reason is not { LimitMs: 12 } ||
-            !shortLead.Reason.Description.Contains("stroke requiring"))
+            !shortLead.Reason.Description.Contains("missed the full-stroke deadline by"))
             throw new Exception("A qualified but infeasible forecast was treated as an uncertainty failure.");
 
         static (VisionSignalObservation? Live, double TargetMs, NbaBackupReason? Reason) Run(

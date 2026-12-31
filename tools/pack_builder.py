@@ -80,26 +80,33 @@ def read_plugin_version(plugin_dir: Path, spec: dict[str, Any]) -> str:
 
 
 def build_plugin_artifacts(plugin_dir: Path, spec: dict[str, Any], sdk: Path) -> None:
-    """Build the plugin .NET runtime assembly and optional UI bundle."""
+    """Build the managed or native plugin runtime and optional UI bundle."""
     resolved_sdk = sdk.resolve()
     env = dict(os.environ, ACCESSRELAY_SDK_ROOT=str(resolved_sdk))
     build_cfg: dict[str, Any] = spec['build']
-    csproj = plugin_dir / str(build_cfg['csproj'])
-    subprocess.run(
-        [
-            'dotnet',
-            'build',
-            str(csproj),
-            '-c',
-            'Release',
-            '--nologo',
-            '-v',
-            'minimal',
-            f'-p:HostSdkRoot={resolved_sdk}',
-        ],
-        check=True,
-        env=env,
-    )
+    if 'cargo' in build_cfg:
+        manifest = (plugin_dir / build_cfg['cargo']).resolve()
+        if not manifest.is_relative_to(plugin_dir.resolve()) or manifest.name != 'Cargo.toml':
+            raise ValueError('Invalid native manifest.')
+        subprocess.run(['cargo', 'build', '--locked', '--release', '--manifest-path', str(manifest),
+                        '--target-dir', str(manifest.parent / 'target')], cwd=plugin_dir, check=True, env=env)
+    else:
+        csproj = plugin_dir / str(build_cfg['csproj'])
+        subprocess.run(
+            [
+                'dotnet',
+                'build',
+                str(csproj),
+                '-c',
+                'Release',
+                '--nologo',
+                '-v',
+                'minimal',
+                f'-p:HostSdkRoot={resolved_sdk}',
+            ],
+            check=True,
+            env=env,
+        )
     ui_script = build_cfg.get('uiBuildScript')
     if ui_script:
         subprocess.run(['node', str(plugin_dir / str(ui_script))], cwd=plugin_dir, check=True, env=env)
@@ -403,7 +410,7 @@ def publish_plugin_package(
         else:
             entries.append(catalog_entry)
         catalog_file.write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8', newline='\n')
-        write_changelogs_catalog(marketplace_root)
+        write_changelogs_catalog(marketplace_root, package_filter=pack_id)
 
     private = [a for a in manifest['assets'] if not a.get('shared')]
     total_bytes = sum(int(asset['bytes']) for asset in private)

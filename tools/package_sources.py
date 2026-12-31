@@ -51,6 +51,9 @@ def _validate_local_pattern(pattern: str) -> str:
 
 def _project_items(plugin: Path) -> list[tuple[Path, str]]:
     items: list[tuple[Path, str]] = []
+    spec = plugin / "pack-spec.json"
+    if spec.is_file() and "cargo" in json.loads(spec.read_bytes()).get("build", {}):
+        return items
     for project in sorted(plugin.glob("*.csproj")):
         for item in ET.parse(project).iter():
             if item.tag not in {"Compile", "EmbeddedResource"}:
@@ -81,6 +84,11 @@ def implementation_files(plugin: Path) -> list[Path]:
     spec_path = plugin / "pack-spec.json"
     if spec_path.is_file():
         spec = json.loads(spec_path.read_bytes())
+        if "cargo" in spec.get("build", {}):
+            files.difference_update(plugin.glob("*.csproj"))
+            for pattern in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/**/*"):
+                files.update(f for f in plugin.glob(pattern) if f.is_file() and f.resolve().is_relative_to(plugin))
+            files.add(spec_path)
         workflow = str(spec.get("assets", {}).get("trainingGlob", ""))
         if workflow and _shared_prefix(workflow) is None:
             _validate_local_pattern(workflow)

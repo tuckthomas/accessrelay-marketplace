@@ -45,7 +45,9 @@ internal static class MeterDiagnosticChecks
 {
     internal static void Inspect(string directory, string output, string? referenceFile = null, bool useLoggedSignals = false,
         string? pixelReport = null, double? effectiveCorrection = null, bool preferImages = false, bool replayShots = false,
-        string? referenceDiagnostic = null, IMeterReplayPose? poses = null, double? minimumConfidence = null)
+        string? referenceDiagnostic = null, IMeterReplayPose? poses = null, double? minimumConfidence = null, IVisionLivePredictor? implementation = null,
+        bool recordedStream = false,
+        Func<string, long, int, int, VisionColorRules, IVisionClassifiedFrame>? gpu = null, bool classifiedCpu = false)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "diagnostic.json")));
         var root = document.RootElement; var context = root.GetProperty("context");
@@ -77,8 +79,15 @@ internal static class MeterDiagnosticChecks
         var detector = NbaMeterDetectorFactory.Create(config);
         using var pixelData = pixelReport is null or "-" ? null : JsonDocument.Parse(File.ReadAllBytes(pixelReport));
         var observations = pixelReport is null ? null : new RecordedMeterGeometry(pixelData?.RootElement.GetProperty("rows") ?? default, preferImages);
-        using var predictor = new NbaMeterPredictor(profile, config, settings, observations);
-        var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
+        using var predictor = implementation ?? new NbaMeterPredictor(profile, config, settings, observations);
+        // A clip starts a few hundred milliseconds before its trigger. It cannot
+        // reconstruct Studio's continuous 20-sample baseline from two RTT readings.
+        // Reuse the assessment at each frame, never the outcome of the shot.
+        StreamTelemetryAssessment? captured = null;
+        long capturedAt = 0;
+        var arbiter = recordedStream
+            ? new ControllerOutputArbiter(Stopwatch.Frequency, null, at => at >= capturedAt ? captured : null)
+            : new ControllerOutputArbiter(Stopwatch.Frequency);
         if (replayShots) effectiveCorrection ??= settings.FeedbackCorrection(predictor.Action.ConfigurationKey, true);
         uint triggerMask = Enum.TryParse<ControlId>(config.Trigger, true, out var ctrl) ? (uint)ctrl : (uint)ControlId.LargeRight;
         arbiter.Configure(effectiveCorrection.HasValue ? settings with { CorrectionMs = effectiveCorrection.Value } : settings,
@@ -86,10 +95,13 @@ internal static class MeterDiagnosticChecks
         arbiter.BeginSession();
         var movement = new RecordedMovement(directory, root);
         var shots = replayShots ? new MeterShotReplay(directory, root, profile.MeterEvidence, config.TargetProgress, movement) : null;
+        using var trace = implementation is null ? null : new StreamWriter(output + ".frames.csv");
+        trace?.WriteLine("sequence,ticks,token,acquired,progress,samples,uncertaintyMs,targetMs,allocatedBytes,processingMs,streamUncertaintyMs,message");
+        long allocated = 0;
         var rows = new List<object>(); byte[] pixels = []; long timeline = 0, measuredToken = 0, detectedToken = 0; ControllerState previous = default;
         PaddleButtons previousPaddles = PaddleButtons.None;
         bool previousVirtual = false;
-        foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, !useLoggedSignals && observations is null))
+        foreach (var (frame, video, decoded) in DiagnosticFrames.Read(directory, root, gpu == null && !useLoggedSignals && observations is null))
         {
             long seq = frame.GetProperty("sequence").GetInt64(), ticks = frame.GetProperty("captureTicks").GetInt64();
             var original = frame.GetProperty("physicalContext").Deserialize<VisionSignalContext>(NbaMeterSettings.Json);
@@ -99,6 +111,12 @@ internal static class MeterDiagnosticChecks
             if (frame.TryGetProperty("streamTelemetry", out var health) && health.ValueKind == JsonValueKind.Object &&
                 health.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object)
                 arbiter.ObserveStreamTelemetry(direct.Deserialize<DirectStreamMetrics>(NbaMeterSettings.Json)!);
+            if (recordedStream)
+            {
+                capturedAt = now;
+                captured = health.ValueKind == JsonValueKind.Object
+                    ? health.Deserialize<StreamTelemetryAssessment>(NbaMeterSettings.Json) : null;
+            }
             if (timeline == 0)
             {
                 timeline = now; arbiter.Sample(default, default, true, true, false, timeline);
@@ -143,7 +161,7 @@ internal static class MeterDiagnosticChecks
                 int w = frame.GetProperty("width").GetInt32(), h = frame.GetProperty("height").GetInt32(), stride = frame.GetProperty("stride").GetInt32();
                 int size = checked(stride * h);
                 if (decoded is not null) pixels = decoded;
-                else if (pixels.Length != size) pixels = new byte[size];
+                else if (gpu == null && pixels.Length != size) pixels = new byte[size];
                 if (observations is not null)
                 {
                     observations.Read(frame, seq, w, h);
@@ -154,7 +172,8 @@ internal static class MeterDiagnosticChecks
                 }
                 else
                 {
-                    if (decoded is not null) filename = video;
+                    if (gpu != null && video == null) continue;
+                    if (decoded is not null || gpu != null) filename = video;
                     else
                     {
                         if (!frame.TryGetProperty("file", out var image) || image.ValueKind != JsonValueKind.String) continue;
@@ -181,11 +200,29 @@ internal static class MeterDiagnosticChecks
                     TriggerSample = movement.Restore(original.TriggerSample ?? arbiter.TriggerSample),
                     ShotStartedTimestamp = before.ShotStartedTimestamp, StrokeAnchorTimestamp = arbiter.StrokeAnchorTimestamp,
                     AssignedTriggerMask = triggerMask,
+                    StreamUncertaintyMs = before.ShotToken > 0 && implementation != null
+                        ? arbiter.StreamTelemetry(now).AdditionalUncertaintyMs : 0,
                     MinimumStrokeLeadMs = arbiter.MinimumStrokeLeadMs + Math.Max(0,
                         Stopwatch.GetElapsedTime(ticks, now).TotalMilliseconds - frame.GetProperty("processingMs").GetDouble()) };
                 if (poses is not null) simulated = simulated with { Pose = poses.Take(simulated, ticks) };
-                signal = predictor.Observe(pixels, w, h, stride, seq, frame.GetProperty("sourceGeneration").GetInt64(), ticks, simulated);
-                poses?.Offer(pixels, w, h, ticks, simulated, signal.HasDecision ? null : predictor.PoseRequest);
+                long generation = frame.GetProperty("sourceGeneration").GetInt64();
+                IVisionClassifiedFrame? surface = gpu != null
+                    ? gpu(video!, ticks, w, h, ((IVisionClassifiedPredictor)predictor).ColorRules)
+                    : classifiedCpu ? new ClassifiedMeterFrame(pixels, w, h, config) : null;
+                var mark = GC.GetAllocatedBytesForCurrentThread();
+                signal = surface == null
+                    ? predictor.Observe(pixels, w, h, stride, seq, generation, ticks, simulated)
+                    : ((IVisionClassifiedPredictor)predictor).ObserveClassified(surface, w, h, seq, generation, ticks, simulated);
+                if (implementation != null && surface is ClassifiedMeterFrame { Reads: > 0 })
+                    throw new InvalidOperationException("Native predictor used a managed pixel callback.");
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - mark;
+                allocated += bytes;
+                if (trace != null)
+                {
+                    var message = signal.Message.Replace(',', ' ').ReplaceLineEndings(" ");
+                    trace.WriteLine(FormattableString.Invariant($"{seq},{ticks},{before.ShotToken},{signal.Acquired},{signal.Progress},{signal.Samples},{signal.UncertaintyMs},{signal.TimeToTargetMs},{bytes},{signal.ProcessingMs},{simulated.StreamUncertaintyMs},{message}"));
+                }
+                poses?.Offer(pixels, w, h, ticks, simulated, signal.HasDecision ? null : (predictor as IVisionPosePredictor)?.PoseRequest);
                 submit = signal.HasDecision;
             }
             bool accepted = false;
@@ -209,6 +246,7 @@ internal static class MeterDiagnosticChecks
                 rail = detector.HasRailIdentity, ambiguous = detector.Ambiguous, detectorMs, signal, accepted,
                 state = arbiter.Status, rightY = arbiter.Output.RightY, receipt = arbiter.LastAction, attempt = arbiter.LastAttempt, file = filename });
         }
+        if (trace != null) Console.WriteLine($"Managed predictor call allocations including host adapter: {allocated} bytes.");
         if (shots is not null) { shots.Save(output); return; }
         File.WriteAllText(output, JsonSerializer.Serialize(new { scope = preferImages ? "Retained image measurements, supplemented only by observed geometry on frames without pixels. No controller is connected." : observations is not null ? "Predictor and controller replay of logged fill and position. Retained rail geometry supplements the log. For a missing image, the rail is estimated from its bounds and the last measured cap thickness." : useLoggedSignals ? "Controller-only replay of all recorded predictor submissions. Output is simulated." : "Device-free replay of retained diagnostic images with recorded physical input. Missing images stay missing. Output is simulated, never sent to Xbox.", rows },
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));

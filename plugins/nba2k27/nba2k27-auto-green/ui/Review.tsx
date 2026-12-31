@@ -97,7 +97,7 @@ export function ShotReview(props:VisionWorkspaceProps){
       <StatusText>{[shot.shotType,shot.timing,shot.tempo,shot.distance,shot.coverage].filter(Boolean).join(' · ')}</StatusText>
       <StatusText>{shot.rawText}</StatusText>
       <StatusText>{shot.cancellationReason||shot.disposition||shot.message}</StatusText>
-      {!green(shot)&&!shot.backupReason&&<StatusText>{shot.streamDelayChanging?'Stream delay changed during this attempt.':shot.strokeClamped?'The controller stroke was shortened.':shot.usedTimingBackup?'Live prediction was unavailable. The backup timing was used.':shot.contested?'The pose detector flagged a contest.':shot.anchorLatenessMs>5?'The controller anchor ran more than 5 ms late.':'No additional cause established.'}</StatusText>}
+      {!green(shot)&&!shot.backupReason&&!shot.cancellationReason&&<StatusText>{shot.strokeClamped?'The controller stroke was shortened.':shot.usedTimingBackup?'Live prediction was unavailable. The backup timing was used.':shot.contested?'The pose detector flagged a contest.':shot.anchorLatenessMs>5?'The controller anchor ran more than 5 ms late.':shot.streamDelayChanging?'The delay estimate was unsettled at the trigger.':'No additional cause established.'}</StatusText>}
       {clip?<Playback key={clip.name+clip.press} clip={clip}/>:<StatusText>No matching clip loaded for this shot.</StatusText>}
     </>}
   </Card>;

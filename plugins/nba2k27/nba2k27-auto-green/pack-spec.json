@@ -18,17 +18,17 @@
   "trainingAdapter": "nba2k27-training-v1",
   "visionAdapter": "temporal-release-v1",
   "build": {
-    "csproj": "accessrelay.nba2k27.csproj",
-    "assembly": "bin/Release/net10.0/accessrelay.nba2k27.dll",
+    "cargo": "native/Cargo.toml",
+    "assembly": "native/target/release/accessrelay_auto_green.dll",
     "uiBuildScript": "build-ui.mjs"
   },
   "runtime": {
-    "assembly": "runtime/accessrelay.nba2k27.dll",
-    "factory": "AccessRelayStudio.Packs.Nba2K27.NbaPluginFactory",
+    "assembly": "runtime/accessrelay_auto_green.dll",
+    "factory": "AccessRelayNativeV2",
     "uiEntry": "ui/index.js",
     "trainingEntry": "training/Run-NbaTraining.py",
     "modelDirectory": "capture-models",
-    "contractVersion": 34,
+    "contractVersion": 38,
     "auditEntry": "training/Audit-VisionDataset.py",
     "experimentsEntry": "training/Run-VisionExperiments.py"
   },
@@ -48,6 +48,9 @@
         "text-rec.onnx": "e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318"
       }
     },
-    "sharedPose": true
+    "sharedPose": true,
+    "sourceGlobs": [
+      "icons/*.png"
+    ]
   }
 }

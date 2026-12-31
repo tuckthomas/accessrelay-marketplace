@@ -2,7 +2,7 @@
 
 ## Install and update
 
-Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Version 2.1.57 requires Studio runtime contract 20 for shot notifications in the native player and re-examining the last shot. Shared and shot-specific corrections are saved together.
+Update Studio, then open **Add-Ons → NBA 2K27** and install or update the plugin. Auto-Green 3.1.0 requires a Studio build that supports native runtime contract 38. Shared and shot-specific corrections are saved together.
 
 When you first open an older profile, the plugin keeps a backup beside the original file, sets wingspan to player height and infers **Online gameplay** from the profile name. Check both values in **Edit profile**. Your original mode keeps its saved timing. Switching modes uses a separate calibration, and switching back restores access to the original one.
 
@@ -11,6 +11,44 @@ Shot profiles save an **Online gameplay** toggle, player height (`5' 9"`–`7' 4
 For Xbox Remote Play, enable the shot meter in the game, then choose **Shot meter** on the add-on page. If using **P2 · Lower right paddle**, confirm its PC Profile Numpad mapping in Xbox Accessories and turn on **Auto-assistance**. Keep the physical right stick centered. With hold activation, hold P2 through the stroke and release it between attempts.
 
 [Dribble Moves](../nba2k27-dribble-moves/README.md) is a separate Marketplace add-on. Use **Model Training** for the [training workflow](docs/vision-model-workflow.md) and [model experiments](docs/vision-model-experiments.md). The [feedback and diagnostics guide](docs/vision-diagnostic-recordings.md) describes result matching, calibration evidence and the limits of recorded data. See [desktop integration checks](tests/desktop/README.md) for a disposable test setup.
+
+## Building and checking the runtime
+
+Studio runtime contract 38 loads the Rust library through `AccessRelayNativeV2`. Studio retains the shared capture, model, device and output services. The player workspace uses the existing TypeScript entry point. Python training tools are unchanged.
+
+Run these commands from the Marketplace checkout on Windows with a Rust MSVC toolchain.
+
+```powershell
+$plugin = 'plugins/nba2k27/nba2k27-auto-green'
+cargo test --release --locked --manifest-path "$plugin/native/Cargo.toml"
+python tools/package_plugin.py nba2k27-auto-green --sdk ../AccessRelayStudio-Source
+python tools/validate.py --package nba2k27-auto-green
+```
+
+The device-free comparison runner uses the archived 2.2.20 package as its reference. Only the test projects reference that assembly. To run the native predictor against a local recording, supply a validated package directory, the directory containing diagnostic.json and an output path. The runner restores the recorded profile in a temporary directory and simulates the controller. It writes shot results, action settings and per-frame measurements beside the chosen output.
+
+```powershell
+dotnet run -c Release --project "$plugin/tests/Core" -- --native $installedPackage $diagnosticDirectory $outputFile
+```
+
+The replay uses the stream assessment recorded on each frame. The optional `--recompute-stream` switch rebuilds the rolling baseline from the samples available in the clips. Omitted intervals can change that baseline, especially for the first attempt. The CSV records meter and stream uncertainty separately. Managed allocation counts cover the predictor call and Studio adapter on the calling thread. They exclude native allocations, video decoding and other threads.
+
+### Checking the installed GPU path
+
+Run the Windows verifier against a local diagnostic recording and a copy of its saved name images. The runner opens the encoded clips in timestamp order and feeds D3D12 NV12 surfaces into Studio's classifier. It checks presentation timestamps, borrows the tile buffers, runs GPU candidate batches and simulates controller output. It never sends a controller command. Use a matching local Studio installation with the GStreamer runtime.
+
+```powershell
+$env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = Join-Path $studioInstall 'RemotePlay/GStreamer'
+$names = Join-Path $HOME 'AppData/Local/AccessRelayStudio/Nba2K27/ShotProfiles/NameImages'
+dotnet run -c Release --project "$plugin/tests/Windows" -- --native-gpu $installedPackage $diagnosticDirectory $outputFile --names $names
+```
+
+- Use `--baseline` to run the archived managed detector on those same GPU surfaces. Use a separate output path per run. Timing variation can change the simulated start times.
+- Supply `--expect-shots` followed by a comma-separated list of independently reviewed shot numbers to check the exact scheduled set, with no fallback timing. This list is specific to the recording.
+- The Core runner accepts `--names` and `--classified` for a simulated classification mask. It uses CPU pixels by default. Neither path benchmarks the graphics driver.
+- Each clip opens a fresh decoder and surface. Initial buffer allocation and shader startup recur per clip in the GPU test. The recorded footage cannot reproduce the original network conditions or device contention.
+
+The V2 interface requires Studio contract 38. A native observation borrows pinned pixel storage, the classification mask, and a 64 by 64 pixel tile map for the duration of the synchronous call. Rust tests readiness locally. Missing tiles trigger a batched readback, and failed GPU candidate batches fall back to evaluation in Rust. The caller must release the frame only after the observer returns.
 
 ## Engineering records
 
@@ -483,7 +521,7 @@ from loading an implementation requiring the new predictor/action SDK.
 This plugin is built as its own .NET assembly and interface module. Studio loads
 it from the installed Marketplace package; its game code is not compiled into Studio.
 
-- src/: saved player/shot profiles, camera choices, gamertag/pose association,
+- native/src/ contains Rust code for shot profiles, camera choices, gamertag/pose association,
   moving player/meter regions, floor estimates, fixed feedback and controller tuning.
 - ui/: recording, setup, review and feedback controls, using Studio's React instance,
   shared components and theme. The timeline updates during dragging.
@@ -497,8 +535,8 @@ shot-release model. The controller Rhythm Script remains a separate package.
 
 Studio owns source-window selection, folders, device lifecycle, capture, inference
 execution and final output scheduling. Existing per-user NBA profiles, fingerprints,
-capture settings and recordings remain compatible. Live processing is C#; Python
-is used only for explicit offline jobs. Installing the plugin starts no processing.
+capture settings and recordings remain compatible. Rust handles live Auto-Green processing.
+Python runs only for explicit offline jobs. Installing the plugin starts no processing.
 
 Automatic acquisition associates the exact, case-sensitive gamertag with a detected
 body/pose. MyCAREER, Street Kings, Open Court Athletics and Starting 5 show the build's

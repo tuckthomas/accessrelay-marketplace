@@ -130,7 +130,9 @@ for item in catalog['entries'] + themes['entries']:
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:
         runtime = manifest['runtime']
-        assert runtime['contractVersion'] in range(1, 37)
+        assert runtime['contractVersion'] in range(1, 39)
+        if runtime['factory'] == 'AccessRelayNativeV2':
+            assert runtime['contractVersion'] == 38 and manifest.get('gameId')
         declared = {a['path']: a['kind'] for a in manifest['assets']}
         assert declared[runtime['assembly']] == 'runtime'
         if manifest.get('gameId'):

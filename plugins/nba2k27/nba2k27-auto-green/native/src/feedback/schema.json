@@ -1,0 +1,677 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "ShotAttempts",
+      "fields": [
+        {
+          "name": "runId",
+          "type": 0,
+          "from": [
+            "runId"
+          ],
+          "empty": "imported, and the old row lacks it",
+          "filter": true
+        },
+        {
+          "name": "receiptId",
+          "type": 1,
+          "from": [
+            "receiptId"
+          ],
+          "empty": "imported, and the old row lacks it"
+        },
+        {
+          "name": "sessionGeneration",
+          "type": 1,
+          "from": [
+            "sessionGeneration"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "shotToken",
+          "type": 1,
+          "from": [
+            "shotToken"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "captureTicks",
+          "type": 5,
+          "from": [
+            "captureTicks"
+          ],
+          "unit": "ticks",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "profileId",
+          "type": 0,
+          "from": [
+            "profileId"
+          ],
+          "filter": true
+        },
+        {
+          "name": "profileName",
+          "type": 0,
+          "from": [
+            "profileName"
+          ]
+        },
+        {
+          "name": "gameMode",
+          "type": 0,
+          "from": [
+            "gameMode"
+          ],
+          "empty": "unclassified",
+          "filter": true
+        },
+        {
+          "name": "venue",
+          "type": 0,
+          "from": [
+            "venue"
+          ],
+          "empty": "unclassified"
+        },
+        {
+          "name": "teamSize",
+          "type": 1,
+          "from": [
+            "teamSize"
+          ],
+          "unit": "players",
+          "empty": "unclassified, or the mode has no fixed size"
+        },
+        {
+          "name": "configurationKey",
+          "type": 0,
+          "from": [
+            "configurationKey"
+          ],
+          "empty": "the build that wrote this row did not record it",
+          "filter": true
+        },
+        {
+          "name": "shotType",
+          "type": 0,
+          "from": [
+            "shotType"
+          ],
+          "filter": true
+        },
+        {
+          "name": "timing",
+          "type": 0,
+          "from": [
+            "timing"
+          ],
+          "filter": true,
+          "values": [
+            "none",
+            "early",
+            "slightlyEarly",
+            "excellent",
+            "slightlyLate",
+            "late"
+          ]
+        },
+        {
+          "name": "effectiveTiming",
+          "type": 0,
+          "from": [
+            "effectiveTiming"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "tempo",
+          "type": 0,
+          "from": [
+            "tempo"
+          ],
+          "empty": "no tempo result was read",
+          "filter": true
+        },
+        {
+          "name": "coverage",
+          "type": 0,
+          "from": [
+            "coverage"
+          ],
+          "empty": "the result showed no coverage",
+          "filter": true
+        },
+        {
+          "name": "distance",
+          "type": 0,
+          "from": [
+            "distance"
+          ],
+          "empty": "the result showed no distance"
+        },
+        {
+          "name": "outcome",
+          "type": 0,
+          "from": [
+            "outcome"
+          ],
+          "empty": "the build that wrote this row did not record it",
+          "filter": true,
+          "values": [
+            "completed",
+            "cancelled"
+          ]
+        },
+        {
+          "name": "cancellationReason",
+          "type": 0,
+          "from": [
+            "cancellationReason"
+          ],
+          "empty": "the attempt was not cancelled"
+        },
+        {
+          "name": "disposition",
+          "type": 0,
+          "from": [
+            "disposition"
+          ],
+          "empty": "a result was read"
+        },
+        {
+          "name": "feedbackEligible",
+          "type": 3,
+          "from": [
+            "feedbackEligible"
+          ],
+          "empty": "the build that wrote this row did not record it",
+          "filter": true
+        },
+        {
+          "name": "contested",
+          "type": 3,
+          "from": [
+            "contested"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "strokeClamped",
+          "type": 3,
+          "from": [
+            "strokeClamped"
+          ]
+        },
+        {
+          "name": "usedTimingBackup",
+          "type": 3,
+          "from": [
+            "usedTimingBackup"
+          ],
+          "empty": "the build that wrote this row did not record it",
+          "filter": true
+        },
+        {
+          "name": "usedCaptureGapTiming",
+          "type": 3,
+          "from": [
+            "usedCaptureGapTiming"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "backupReason",
+          "type": 0,
+          "from": [
+            "backupReason"
+          ],
+          "empty": "backup timing was not used, or its reason was not recorded"
+        },
+        {
+          "name": "movingAtPress",
+          "type": 3,
+          "from": [
+            "movingAtPress"
+          ],
+          "empty": "the build that wrote this row did not record it",
+          "filter": true
+        },
+        {
+          "name": "streamCanAdapt",
+          "type": 3,
+          "from": [
+            "streamTelemetry.canAdapt"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "streamDelayChanging",
+          "type": 3,
+          "from": [
+            "streamDelayChanging"
+          ],
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "streamDelayAdjustmentMs",
+          "type": 2,
+          "from": [
+            "streamDelayAdjustmentMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "pingMs",
+          "type": 2,
+          "from": [
+            "streamTelemetry.latest.pingMs",
+            "streamTelemetry.direct.rttMs"
+          ],
+          "unit": "ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "pingSource",
+          "type": 0,
+          "from": [
+            "streamTelemetry.latest.source",
+            "streamTelemetry.direct.rttSource"
+          ],
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "streamJitterMs",
+          "type": 2,
+          "from": [
+            "streamTelemetry.direct.jitterMs"
+          ],
+          "unit": "ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "streamDecodeMs",
+          "type": 2,
+          "from": [
+            "streamTelemetry.direct.decodeMs"
+          ],
+          "unit": "ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "actionCorrectionMs",
+          "type": 2,
+          "from": [
+            "actionCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "actionTempoCorrectionMs",
+          "type": 2,
+          "from": [
+            "actionTempoCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "previousCorrectionMs",
+          "type": 2,
+          "from": [
+            "previousCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "nextCorrectionMs",
+          "type": 2,
+          "from": [
+            "nextCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "previousTempoCorrectionMs",
+          "type": 2,
+          "from": [
+            "previousTempoCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "nextTempoCorrectionMs",
+          "type": 2,
+          "from": [
+            "nextTempoCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "sessionOffsetMs",
+          "type": 2,
+          "from": [
+            "sessionOffsetMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "strokeDurationMs",
+          "type": 2,
+          "from": [
+            "strokeDurationMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "actualReleaseFromPressMs",
+          "type": 2,
+          "from": [
+            "actualReleaseFromPressMs"
+          ],
+          "unit": "ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "forecastTargetFromPressMs",
+          "type": 2,
+          "from": [
+            "forecastTargetFromPressMs"
+          ],
+          "unit": "ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "fillSpeedPxPerMs",
+          "type": 2,
+          "from": [
+            "fillSpeedPxPerMs"
+          ],
+          "unit": "px/ms",
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "fillSpeedSource",
+          "type": 0,
+          "from": [
+            "fillSpeedSource"
+          ],
+          "empty": "not measured for this attempt"
+        },
+        {
+          "name": "adjustmentMethod",
+          "type": 0,
+          "from": [
+            "adjustmentMethod"
+          ],
+          "empty": "timing was not adjusted"
+        },
+        {
+          "name": "message",
+          "type": 0,
+          "from": [
+            "message"
+          ]
+        }
+      ],
+      "role": 1,
+      "discard": [
+        "rawText"
+      ],
+      "summary": [
+        "profileId",
+        "profileName",
+        "gameMode",
+        "runId",
+        "sessionGeneration",
+        "receiptId",
+        "shotType",
+        "timing",
+        "tempo",
+        "coverage",
+        "actionCorrectionMs",
+        "cancellationReason",
+        "disposition",
+        "feedbackEligible",
+        "message"
+      ],
+      "segments": {
+        "graded": {
+          "all": [
+            {
+              "field": "timing",
+              "op": "in",
+              "value": [
+                "early",
+                "slightlyEarly",
+                "excellent",
+                "slightlyLate",
+                "late"
+              ]
+            },
+            {
+              "field": "cancellationReason",
+              "op": "in",
+              "value": [
+                null,
+                ""
+              ]
+            },
+            {
+              "field": "disposition",
+              "op": "in",
+              "value": [
+                null,
+                ""
+              ]
+            }
+          ]
+        },
+        "green": {
+          "all": [
+            {
+              "segment": "graded"
+            },
+            {
+              "field": "timing",
+              "op": "eq",
+              "value": "excellent"
+            },
+            {
+              "field": "tempo",
+              "op": "in",
+              "value": [
+                null,
+                "",
+                "none",
+                "excellent"
+              ]
+            }
+          ]
+        },
+        "early": {
+          "all": [
+            {
+              "segment": "graded"
+            },
+            {
+              "field": "timing",
+              "op": "in",
+              "value": [
+                "early",
+                "slightlyEarly"
+              ]
+            }
+          ]
+        },
+        "late": {
+          "all": [
+            {
+              "segment": "graded"
+            },
+            {
+              "field": "timing",
+              "op": "in",
+              "value": [
+                "late",
+                "slightlyLate"
+              ]
+            }
+          ]
+        },
+        "clean": {
+          "all": [
+            {
+              "segment": "graded"
+            },
+            {
+              "field": "feedbackEligible",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "field": "contested",
+              "op": "ne",
+              "value": true
+            },
+            {
+              "field": "strokeClamped",
+              "op": "ne",
+              "value": true
+            },
+            {
+              "field": "usedTimingBackup",
+              "op": "ne",
+              "value": true
+            },
+            {
+              "field": "usedCaptureGapTiming",
+              "op": "ne",
+              "value": true
+            },
+            {
+              "field": "streamDelayChanging",
+              "op": "ne",
+              "value": true
+            },
+            {
+              "field": "streamCanAdapt",
+              "op": "ne",
+              "value": false
+            },
+            {
+              "field": "coverage",
+              "op": "in",
+              "value": [
+                null,
+                "",
+                "Open",
+                "Wide Open"
+              ]
+            },
+            {
+              "any": [
+                {
+                  "field": "shotType",
+                  "op": "ne",
+                  "value": "rhythm"
+                },
+                {
+                  "field": "tempo",
+                  "op": "in",
+                  "value": [
+                    "none",
+                    "excellent",
+                    "fast",
+                    "slow",
+                    "slightlyFast",
+                    "slightlySlow"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ShotReviews",
+      "fields": [
+        {
+          "name": "profileId",
+          "type": 0,
+          "from": [
+            "profileId"
+          ],
+          "filter": true
+        },
+        {
+          "name": "gameMode",
+          "type": 0,
+          "from": [
+            "gameMode"
+          ],
+          "empty": "unclassified",
+          "filter": true
+        },
+        {
+          "name": "previousCorrectionMs",
+          "type": 2,
+          "from": [
+            "previousCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "nextCorrectionMs",
+          "type": 2,
+          "from": [
+            "nextCorrectionMs"
+          ],
+          "unit": "ms",
+          "empty": "the build that wrote this row did not record it"
+        },
+        {
+          "name": "adjustmentMethod",
+          "type": 0,
+          "from": [
+            "adjustmentMethod"
+          ],
+          "empty": "timing was held"
+        },
+        {
+          "name": "message",
+          "type": 0,
+          "from": [
+            "message"
+          ]
+        }
+      ],
+      "role": 2,
+      "marker": "manualReview",
+      "discard": [
+        "rawText"
+      ],
+      "summary": [
+        "attemptId",
+        "previousCorrectionMs",
+        "nextCorrectionMs",
+        "message"
+      ],
+      "segments": {}
+    }
+  ]
+}

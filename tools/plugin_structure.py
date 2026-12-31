@@ -75,14 +75,27 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     spec = json.loads(source('pack-spec.json').read_bytes())
     require(spec['schemaVersion'] == 1 and spec['id'] == folder.name, 'spec ID must match the plugin folder')
     build, runtime, assets = spec['build'], spec['runtime'], spec['assets']
-    project = ET.parse(source(build['csproj']))
-    version = (project.findtext('PropertyGroup/Version') or '').strip()
-    if not version:
-        raise ValueError('missing project version')
-    assembly = project.findtext('PropertyGroup/AssemblyName')
-    require(assembly and Path(build['assembly']).name == f'{assembly}.dll'
-            and runtime['assembly'] == f'runtime/{assembly}.dll', 'inconsistent project and runtime assemblies')
-    require(runtime['factory'] and any((folder / 'src').rglob('*.cs')), 'missing factory or C# source')
+    if 'cargo' in build:
+        import tomllib
+        project = None
+        require(build['cargo'] == 'native/Cargo.toml' and 'csproj' not in build, 'invalid native build layout')
+        crate = tomllib.loads(source(build['cargo']).read_text(encoding='utf-8'))
+        source('native/Cargo.lock')
+        source('native/src/lib.rs')
+        version = crate['package']['version']
+        binary = crate['lib']['name'] + '.dll'
+        require('cdylib' in crate['lib']['crate-type'] and build['assembly'] == 'native/target/release/' + binary
+                and runtime['assembly'] == 'runtime/' + binary and runtime['factory'] == 'AccessRelayNativeV2'
+                and runtime['contractVersion'] == 38 and spec.get('gameId'), 'invalid native game interface')
+    else:
+        project = ET.parse(source(build['csproj']))
+        version = (project.findtext('PropertyGroup/Version') or '').strip()
+        if not version:
+            raise ValueError('missing project version')
+        assembly = project.findtext('PropertyGroup/AssemblyName')
+        require(assembly and Path(build['assembly']).name == f'{assembly}.dll'
+                and runtime['assembly'] == f'runtime/{assembly}.dll', 'inconsistent project and runtime assemblies')
+        require(runtime['factory'] and any((folder / 'src').rglob('*.cs')), 'missing factory or C# source')
     source(CHANGELOG_FILENAME)
     validate_package_changelog(folder, folder.name, version)
     require(any((folder / 'tests').rglob('*.csproj')) and any((folder / 'tests').rglob('*.cs')),
@@ -115,7 +128,7 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     require(not any(name.lower() == 'pose.onnx' for name in models), 'declare assets.sharedPose instead of a private pose model')
     if 'sharedPose' in assets:
         require(assets['sharedPose'] is True and game and runtime['contractVersion'] >= 32, 'invalid shared pose dependency')
-    for item in project.iter():
+    for item in project.iter() if project is not None else ():
         if item.tag not in ('Compile', 'EmbeddedResource'):
             continue
         for raw_pattern in item.get('Include', '').split(';'):

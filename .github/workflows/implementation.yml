@@ -69,7 +69,10 @@ jobs:
             Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
           }
       - run: python tools/validate.py --catalog-only
-      - run: dotnet run --project plugins/nba2k27/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release
+      - name: Verify native game implementation
+        run: cargo test --locked --release --manifest-path plugins/nba2k27/nba2k27-auto-green/native/Cargo.toml
+      - name: Verify the managed comparison baseline
+        run: dotnet run --project plugins/nba2k27/nba2k27-auto-green/tests/Core/PluginVerification.csproj -c Release
       - run: pnpm --dir plugins/nba2k27/nba2k27-auto-green test
       - name: Check add-on verification scripts
         run: |

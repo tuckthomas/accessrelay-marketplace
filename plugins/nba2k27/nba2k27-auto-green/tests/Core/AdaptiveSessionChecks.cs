@@ -244,8 +244,16 @@ internal static class AdaptiveSessionChecks
             f.Shot("late", "short", 8, speed: .4);
             Expect("Late, 8 px short. The measured finish and timing grade disagree. Timing held.", f.Notice);
             f.Shot("late", "unresolved", changing: true);
-            Expect("Late. Stream delay is settling. Waiting for a stable shot before tuning.", f.Notice);
-            Expect("Re-examined the last shot. Stream delay was changing during the shot. Timing held.", f.Review().Message);
+            Expect("Late. Auto-Tune skipped this result. The delay estimate was unsettled at the trigger.", f.Notice);
+            Expect("Re-examined the last shot. Auto-Tune skipped this result. The delay estimate was unsettled at the trigger.", f.Review().Message);
+            f = Start();
+            long ms = Stopwatch.Frequency / 1000;
+            f.Shot("excellent", "top", bar: 17.5, telemetry: recovered with { VideoGap = new(1100 * ms, 1300 * ms) });
+            Expect("Excellent, at the top. Auto-Tune skipped this result. A 200 ms video gap ended 200 ms before the trigger.", f.Notice);
+            f.Shot("excellent", "unresolved", 4.5, closest: 3, bar: 17.5, speed: .38);
+            Expect("Excellent. Timing held at +36 ms.", f.Notice);
+            if (f.Entry.GetProperty("feedbackEligible").GetBoolean())
+                throw new Exception("An unverified stopping point taught Auto-Tune.");
             f = new Fixture(required: 1, profile: profile) { Current = 36 };
             f.Shot("late", "unresolved", 19.51, closest: 12.69, bar: 17.5, jitter: .089);
             Expect($"Late. {NbaShotNotices.Change(36, 33.5)}", f.Notice);
@@ -281,6 +289,9 @@ internal static class AdaptiveSessionChecks
             f.Shot("late", null, outcome: VisionActionOutcome.Cancelled,
                 cancellationReason: "The first qualified forecast left 162.9 ms.");
             Expect("Shot cancelled: The first qualified forecast left 162.9 ms.", f.Notice);
+            f.Shot("excellent", null, outcome: VisionActionOutcome.Cancelled,
+                cancellationReason: "No shot meter detected within 860 ms of the trigger.");
+            Expect("No shot meter detected within 860 ms of the trigger. No stroke started.", f.Notice);
             foreach (var invalid in new object[] { new { }, new { enabled = 1 }, new { other = true } })
             {
                 try { Choose(invalid); }

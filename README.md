@@ -130,7 +130,7 @@ From the Marketplace repository root, install the locked dependencies and build 
 ```powershell
 pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
 pnpm install --frozen-lockfile
-dotnet build plugins/nba2k27-auto-green/accessrelay.nba2k27.csproj -c Release
+cargo build --locked --release --manifest-path plugins/nba2k27/nba2k27-auto-green/native/Cargo.toml
 pnpm --dir plugins/nba2k27-auto-green build
 ```
 

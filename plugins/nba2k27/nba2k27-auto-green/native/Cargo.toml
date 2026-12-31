@@ -1,0 +1,23 @@
+[package]
+name = "accessrelay-auto-green"
+version = "3.1.0"
+edition = "2024"
+publish = false
+license = "0BSD"
+
+[lib]
+name = "accessrelay_auto_green"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = {version = "1", features = ["derive"]}
+serde_json = {version = "1", features = ["float_roundtrip"]}
+base64 = "0.22"
+sha2 = "0.10"
+getrandom = "0.3"
+unicode-normalization = "0.1"
+time = {version = "0.3", features = ["formatting", "parsing", "macros", "serde"]}
+
+[profile.release]
+codegen-units = 1
+strip = true

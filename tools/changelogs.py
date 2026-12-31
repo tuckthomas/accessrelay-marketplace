@@ -158,12 +158,23 @@ def build_changelogs_catalog(
     return {'schemaVersion': 1, 'packages': packages}
 
 
-def write_changelogs_catalog(root: Path) -> Path:
-    """Regenerate root/changelogs.json from catalog.json, themes.json, and package CHANGELOG.md files."""
+def write_changelogs_catalog(root: Path, *, package_filter: str | None = None) -> Path:
+    """Refresh the published notes for one package or regenerate the full catalog."""
     catalog = json.loads((root / 'catalog.json').read_text(encoding='utf-8'))
     themes = json.loads((root / 'themes.json').read_text(encoding='utf-8'))
-    payload = build_changelogs_catalog(root, catalog['entries'], themes['entries'])
     output = root / CHANGELOGS_CATALOG
+    if package_filter is None or not output.is_file():
+        payload = build_changelogs_catalog(root, catalog['entries'], themes['entries'])
+    else:
+        # A single release must not publish draft notes from another package.
+        selected = [item for item in catalog['entries'] + themes['entries'] if item['id'] == package_filter]
+        if len(selected) != 1:
+            raise ValueError(f'Expected a single catalog entry for {package_filter!r}.')
+        payload = json.loads(output.read_text(encoding='utf-8'))
+        if payload.get('schemaVersion') != 1 or not isinstance(payload.get('packages'), dict):
+            raise ValueError(f'Invalid {CHANGELOGS_CATALOG}.')
+        payload['packages'].update(build_changelogs_catalog(root, selected, [])['packages'])
+        payload['packages'] = dict(sorted(payload['packages'].items()))
     output.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8', newline='\n')
     return output
 

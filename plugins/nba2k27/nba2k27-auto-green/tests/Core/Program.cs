@@ -1,5 +1,7 @@
 using AccessRelayStudio.Core;
 
+if (args is ["--native", var package, var clipsDirectory, var destinationFile, ..var opts])
+{ NativeGameChecks.Run(package, clipsDirectory, destinationFile, opts); return; }
 if (args is ["--check-upgrade", var prior, var current, var fixture])
 { PackageUpgradeVerification.Run(prior, current, fixture); return; }
 

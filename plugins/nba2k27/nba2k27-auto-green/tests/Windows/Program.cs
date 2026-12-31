@@ -1,5 +1,13 @@
 using AccessRelayStudio.Vision;
 
+if (args is ["--native-gpu", var nativePack, var recordingDirectory, var nativeReport, ..var replayOptions])
+{
+    using var reader = new NativeGpuReplay(recordingDirectory, replayOptions.Contains("--baseline"));
+    NativeGameChecks.Run(nativePack, recordingDirectory, nativeReport, replayOptions, reader.Read);
+    reader.Check();
+    return;
+}
+
 if (args is ["--pose-meter-replay", var root, var captureModels, var clips, var timing, var output, var backend])
 { PoseMeterReplay.Run(root, captureModels, clips, timing, output, backend); return; }
 
