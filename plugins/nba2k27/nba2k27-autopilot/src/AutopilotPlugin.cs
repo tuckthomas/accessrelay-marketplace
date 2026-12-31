@@ -23,7 +23,16 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
     private readonly NbaAutopilotProgressStore _store;
     private readonly string _directory;
     private Guid _controllerProfile;
-    public void SelectControllerProfile(Guid profileId) => _controllerProfile = profileId;
+    private readonly object _stateGate = new();
+    private long _revision;
+    public void SelectControllerProfile(Guid profileId)
+    {
+        lock (_stateGate)
+        {
+            if (_controllerProfile != profileId) ++_revision;
+            _controllerProfile = profileId;
+        }
+    }
     private string CreationPath(string mode) => Path.Combine(_directory, $"shot-creation-{_controllerProfile:N}-{mode}.json");
 
     private NbaAutopilotState Load(string? mode = null)
@@ -142,9 +151,17 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         return Math.Clamp(value, min, max);
     }
 
-    public JsonElement ExportAutopilotState() => SerializeState(Load());
+    public JsonElement ExportAutopilotState()
+    {
+        lock (_stateGate) return SerializeState(Load());
+    }
 
     public JsonElement UpdateAutopilotSettings(JsonElement settings)
+    {
+        lock (_stateGate) return UpdateSettings(settings);
+    }
+
+    private JsonElement UpdateSettings(JsonElement settings)
     {
         if (_overlay.Configure(settings)) return SerializeState(Load());
         var updated = MergeSettings(Load(SelectedMode(settings)), settings);
@@ -156,10 +173,16 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             File.Move(path + ".tmp", path, true);
         }
         _store.Save(updated);
+        ++_revision;
         return SerializeState(updated);
     }
 
     public JsonElement ResetAutopilotProgress(JsonElement request)
+    {
+        lock (_stateGate) return ResetProgress(request);
+    }
+
+    private JsonElement ResetProgress(JsonElement request)
     {
         var current = Load();
         string scope = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("scope", out var prop) && prop.ValueKind == JsonValueKind.String
@@ -172,10 +195,16 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             _ => current with { MidRangeDone = 0, ThreePointDone = 0 },
         };
         _store.Save(updated);
+        ++_revision;
         return SerializeState(updated);
     }
 
     public IVisionAutopilotSession CreateAutopilotSession(JsonElement settings)
+    {
+        lock (_stateGate) return CreateSession(settings);
+    }
+
+    private IVisionAutopilotSession CreateSession(JsonElement settings)
     {
         var state = MergeSettings(Load(SelectedMode(settings)), settings);
         _store.Save(state);
@@ -192,8 +221,19 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
                 AttemptSteals = prefs.TryGetProperty("attemptSteals", out var steal) && steal.GetBoolean()
             };
         }
+        var identity = ++_revision;
+        var profile = _controllerProfile;
+        void PersistNative(Action accept)
+        {
+            lock (_stateGate)
+            {
+                if (_revision != identity || _controllerProfile != profile) return;
+                accept();
+            }
+        }
         return new NbaLiveAutopilotSession(state, _store.Save, provider,
             new MovePerformance(Path.Combine(_directory, $"move-performance-{_controllerProfile:N}.json")))
-            { Overlay = _overlay, Observations = new(_history, _controllerProfile, state.GameMode), Shadow = new() { Hands = _hands } };
+            { Overlay = _overlay, Observations = new(_history, profile, state.GameMode), Shadow = new() { Hands = _hands },
+                PersistNative = PersistNative };
     }
 }

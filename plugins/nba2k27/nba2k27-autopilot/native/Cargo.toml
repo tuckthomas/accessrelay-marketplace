@@ -1,0 +1,13 @@
+[package]
+name = "nba2k27-autopilot-motion"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "0BSD"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+accessrelay-engine-policy = { path = "../../../../shared/engine-policy" }
+nba2k27_policy = { path = "../../../../shared/nba2k27/engine" }

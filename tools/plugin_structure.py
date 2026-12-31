@@ -96,6 +96,17 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
         require(assembly and Path(build['assembly']).name == f'{assembly}.dll'
                 and runtime['assembly'] == f'runtime/{assembly}.dll', 'inconsistent project and runtime assemblies')
         require(runtime['factory'] and any((folder / 'src').rglob('*.cs')), 'missing factory or C# source')
+    if 'motion' in build:
+        import tomllib
+        require(project is not None and build['motion'] == 'native/Cargo.toml' and spec.get('gameId'),
+                'motion requires a managed game plugin')
+        policy = tomllib.loads(source(build['motion']).read_text(encoding='utf-8'))
+        source('native/Cargo.lock')
+        source('native/src/lib.rs')
+        expected = folder.name + '-motion'
+        require(policy['package']['name'] == expected and 'cdylib' in policy['lib']['crate-type']
+                and policy['lib'].get('name', expected.replace('-', '_')) == expected.replace('-', '_'),
+                'policy crate does not produce the expected native companion')
     source(CHANGELOG_FILENAME)
     validate_package_changelog(folder, folder.name, version)
     require(any((folder / 'tests').rglob('*.csproj')) and any((folder / 'tests').rglob('*.cs')),
@@ -157,6 +168,10 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     for key in ('id', 'name', 'gameId', 'gameName', 'xboxTitleId', 'visionAdapter', 'trainingAdapter', 'runtime'):
         require(manifest.get(key) == spec.get(key), f'packaged {key} differs from pack-spec.json')
     packaged = {item['path']: item for item in manifest['assets']}
+    if 'motion' in build:
+        policy_path = 'runtime/' + folder.name + '-motion.dll'
+        require(packaged.get(policy_path, {}).get('kind') == 'runtime',
+                'missing verified native policy companion')
     for name in assets.get('dataFiles', []):
         require('data/' + Path(name).name in packaged, f'missing packaged data file {name}')
     require((ASSET in packaged) == bool(assets.get('sharedPose')), 'shared pose dependency differs from source')

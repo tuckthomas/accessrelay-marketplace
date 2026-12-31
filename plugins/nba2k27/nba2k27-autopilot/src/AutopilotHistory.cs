@@ -79,6 +79,11 @@ internal sealed class AutopilotHistory(IPluginHistory sink, Guid profile, string
         _lastDouble = _singleVotes = 0;
     }
 
+    internal void OnStreetReset(long previous, long resumed)
+    {
+        if (gameMode == AutopilotGameMode.StreetKings) _teamReset = new(previous, resumed);
+    }
+
     internal void OnLiveClock(long ticks, bool streetKings)
     {
         if (_recap is { Resumed: 0 } recap && ticks > recap.Ticks &&

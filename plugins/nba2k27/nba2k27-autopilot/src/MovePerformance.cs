@@ -24,6 +24,8 @@ internal sealed class MovePerformance
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
     }
 
+    internal IReadOnlyDictionary<string, Score> Scores => _scores;
+
     internal void Record(string goal, string file, int hand, bool open, double gain)
     {
         if (!double.IsFinite(gain) || hand is not (-1 or 1)) return;
