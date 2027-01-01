@@ -1,0 +1,152 @@
+AccessRelay Marketplace
+Native motion policy third-party notices
+========================================
+
+Each pack resolves the same registry releases in its native/Cargo.lock.
+The following plugin directories are relative to plugins/.
+
+    gta-vi/gta-vi-deadeye
+    gta-vi/gta-vi-legwork
+    nba2k27/nba2k27-autopilot
+    nba2k27/nba2k27-dribble-moves
+    nba2k27/nba2k27-lockdown-defender
+
+The motion libraries, accessrelay-engine-policy and the game-specific
+gta_vi_policy and nba2k27_policy crates use 0BSD. The shared policy crate
+uses serde_json with float_roundtrip. This notice accompanies each motion
+library in the pack's data directory.
+
+Registry releases (11)
+-----------------------
+
+The inventory includes build helpers and packages for optional features and
+other operating systems. The set linked into any one build can be smaller.
+The last column reproduces the license expression from the crates.io release.
+For a choice of licenses the middle column identifies the terms provided here.
+Identical texts appear once, with each source file named above the text.
+
+Registry metadata    https://crates.io/crates/<name>/<version>
+Release files        https://docs.rs/crate/<name>/<version>/source/<file>
+
+Name/version                     Notice           Declared license
+itoa/1.0.19                      below            MIT OR Apache-2.0
+memchr/2.8.4                     below            Unlicense OR MIT
+proc-macro2/1.0.113              below            MIT OR Apache-2.0
+quote/1.0.47                     below            MIT OR Apache-2.0
+serde/1.0.230                    below            MIT OR Apache-2.0
+serde_core/1.0.230               below            MIT OR Apache-2.0
+serde_derive/1.0.230             below            MIT OR Apache-2.0
+serde_json/1.0.158               below            MIT OR Apache-2.0
+syn/3.0.15                       below            MIT OR Apache-2.0
+unicode-ident/1.0.27             below            (MIT OR Apache-2.0) AND Unicode-3.0
+zmij/1.0.23                      below            MIT
+
+Package notices
+---------------
+
+itoa/1.0.19 / LICENSE-MIT
+proc-macro2/1.0.113 / LICENSE-MIT
+quote/1.0.47 / LICENSE-MIT
+serde/1.0.230 / LICENSE-MIT
+serde_core/1.0.230 / LICENSE-MIT
+serde_derive/1.0.230 / LICENSE-MIT
+serde_json/1.0.158 / LICENSE-MIT
+syn/3.0.15 / LICENSE-MIT
+unicode-ident/1.0.27 / LICENSE-MIT
+zmij/1.0.23 / LICENSE-MIT
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+memchr/2.8.4 / LICENSE-MIT
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+memchr/2.8.4 / COPYING
+
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+unicode-ident/1.0.27 / LICENSE-UNICODE
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

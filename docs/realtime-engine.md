@@ -6,7 +6,7 @@ Keep game-specific processing and fixtures in this repository. Check the engine 
 
 ## Experimental packages
 
-These builds target the [Studio migration branch](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-engine-progress.md#installed-plugins). The packages were built under `artifacts/packages` and loaded in disposable libraries. The public catalog and Stable installation remain unchanged.
+These builds target the [Studio migration branch](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-engine-progress.md#installed-plugins). The feature branch lists the six prereleases in `catalog.json` and `changelogs.json`. Its versioned packages under `packages/` match the manifests verified under `artifacts/packages/`. Both Studio channels currently read the public feed from `main`. Keep these prereleases off that feed until compatible Studio builds and the release order have been verified.
 
 | Package | Source version | Manifest contract |
 | --- | --- | ---: |
@@ -21,7 +21,9 @@ These builds target the [Studio migration branch](https://github.com/tuckthomas/
 - Deadeye, Legwork, Dribble Moves, Lockdown Defender and Autopilot each supply a managed factory and `runtime/<pack-id>-motion.dll`. Their motion table is `0x00010003`. Autopilot uses Studio contract 40 for profile persistence. Its three prerequisites must come from the same candidate checkout.
 - The Studio and Marketplace source copies of `live_v3.rs` and `motion_v1.rs` must match. Each runtime DLL has a 16 MiB limit. Record the manifest hash and companion hash with the replay.
 
-A sparse checkout needs the pinned `packages/.shared/vision/<sha256>/pose.onnx` selected by `shared/vision/pose.json`. Auto-Green also needs `hand.onnx`, `text-det.onnx` and `text-rec.onnx`. Their hashes and the archived source directory are in its `pack-spec.json`. A matching `--model-cache` can supply those three files instead. Full catalog validation requires the complete package archive.
+A sparse checkout needs the pinned `packages/.shared/vision/<sha256>/pose.onnx` selected by `shared/vision/pose.json`. Auto-Green also needs `hand.onnx`, `text-det.onnx` and `text-rec.onnx`. Their hashes and the archived source directory are in its `pack-spec.json`. A matching `--model-cache` can supply those three files instead. For validation, include the exact version directories listed by `catalog.json` and `themes.json`, plus the shared model store. Earlier releases need not be checked out.
+
+Run `python -B tools/validate.py` to check the active packages and current source hashes. With matching Release build outputs, `python -B tools/native_smoke.py --packages packages --sdk ../AccessRelayStudio-Source --abi-only` checks all six versioned DLLs, their declared identity, and two load and unload cycles without supplying frames. Once a version is committed, use a new version for a changed package.
 
 ## Isolated rehearsal
 
