@@ -35,7 +35,6 @@ pub struct Options {
     pub dont_pass: bool,
     pub interval: f64,
     pub defense: Settings,
-    pub guides: [bool; 3],
 }
 fn flag(s: &Value, k: &str, d: bool) -> Result<bool, i32> {
     s.get(k).map_or(Ok(d), |v| v.as_bool().ok_or(INVALID))
@@ -95,11 +94,6 @@ impl Options {
             dont_pass: flag(s, "dontPass", true)?,
             interval: num(s, "callForPassIntervalSeconds", 2., 0.5, 10.)?,
             defense,
-            guides: [
-                flag(s, "showPaint", false)?,
-                flag(s, "showThreePoint", false)?,
-                flag(s, "showMidRange", false)?,
-            ],
         })
     }
     pub fn limit(&self, g: Zone) -> f64 {

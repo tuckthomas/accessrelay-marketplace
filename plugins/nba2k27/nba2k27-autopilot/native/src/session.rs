@@ -399,13 +399,13 @@ impl Session {
         if let (Some(c), Some(_)) = (court, current) {
             lines = self.lines.observe(t, c, img, lane);
             if fit.is_some() && (attack || lane || lines.visible != 0) {
-                lines.guides(c, d, o.guides);
+                lines.guides(c, &mut d.guides, q.guide_mask);
             }
         } else if defend {
-            if let Some(c) = self.defense.court.filter(|_| o.guides.iter().any(|v| *v)) {
+            if let Some(c) = self.defense.court.filter(|_| q.guide_mask != 0) {
                 let marks = self.defensive_lines.observe(t, c, img, false);
                 if marks.visible.count_ones() >= 4 {
-                    marks.guides(c, d, o.guides);
+                    marks.guides(c, &mut d.guides, q.guide_mask);
                 }
             }
         } else if t - self.rim_seen > 0.25 {

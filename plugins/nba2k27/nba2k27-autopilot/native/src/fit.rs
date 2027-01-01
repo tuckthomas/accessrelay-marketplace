@@ -191,6 +191,12 @@ fn zoom(c: Court, r: Rim, img: Image<'_>) -> f64 {
     (lo + hi) * 0.5
 }
 impl Fit {
+    pub fn fitted_rim(&self, rim: Rim, aspect: f64) -> Rim {
+        Rim {
+            width: rim.y * self.zoom / aspect,
+            ..rim
+        }
+    }
     pub fn reset(&mut self) {
         self.time = NEVER;
         self.zoom_seen = NEVER;

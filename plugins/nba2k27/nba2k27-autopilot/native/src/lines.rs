@@ -143,42 +143,6 @@ impl Lines {
             top + 2.,
         )
     }
-    pub fn guides(self, c: Court, d: &mut Decision, show: [bool; 3]) {
-        let mut draw = |a: Feet, b: Feet, style| {
-            let (a, b) = (c.screen(a), c.screen(b));
-            if !a.valid() || !b.valid() || d.segments as usize >= d.guides.len() {
-                return;
-            }
-            d.guides[d.segments as usize] = Segment {
-                a,
-                b,
-                style,
-                reserved: 0,
-            };
-            d.segments += 1;
-        };
-        if show[0] || show[2] {
-            let top = self.top();
-            let left = -self.lane(-1.);
-            let right = self.lane(1.);
-            draw(ft(left, -5.25), ft(left, top), 1);
-            draw(ft(left, top), ft(right, top), 1);
-            draw(ft(right, top), ft(right, -5.25), 1);
-        }
-        if show[1] || show[2] {
-            let (a, b) = (-self.join(-1.), self.join(1.));
-            let arc = |theta: f64| direction(theta) * self.radius(theta);
-            draw(ft(-self.corner(-1.), -5.25), arc(a), 2);
-            for i in 0..24 {
-                draw(
-                    arc(a + (b - a) * (i as f64 / 24.)),
-                    arc(a + (b - a) * ((i + 1) as f64 / 24.)),
-                    2,
-                );
-            }
-            draw(arc(b), ft(self.corner(1.), -5.25), 2);
-        }
-    }
 }
 #[derive(Default, Clone, Copy)]
 pub struct Shoes {

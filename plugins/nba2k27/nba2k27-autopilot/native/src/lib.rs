@@ -9,6 +9,7 @@ mod defense;
 mod events;
 mod fit;
 mod flight;
+mod guides;
 mod hud;
 mod lines;
 mod menu;
@@ -113,6 +114,7 @@ impl Policy for Pilot {
     }
 }
 export_policy!(Pilot);
+accessrelay_engine_policy::export_guides!(guides::Observer);
 
 #[cfg(test)]
 mod cases {

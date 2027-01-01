@@ -1,5 +1,6 @@
 //! SDK used only by the native companions of managed setup/UI packs.
 pub mod goals;
+pub mod guides;
 pub mod live_v3;
 pub mod motion_v1;
 pub use serde_json;
