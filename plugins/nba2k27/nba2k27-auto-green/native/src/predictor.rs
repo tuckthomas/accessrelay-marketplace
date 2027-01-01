@@ -1041,6 +1041,8 @@ impl Predictor {
         let curve = m.side != 0.;
         let templates = self.target <= 0.85;
         let elapsed = || start.elapsed().as_secs_f64() * 1000.;
+        #[cfg(test)]
+        let elapsed = || replay::processing_ms().unwrap_or_else(elapsed);
         if curve && !templates && !self.shot.started_motion && m.progress <= 0.85 {
             self.shot.learn =
                 forecast::measure_rate(self.shot.samples.data(), m.span).or(self.shot.learn);

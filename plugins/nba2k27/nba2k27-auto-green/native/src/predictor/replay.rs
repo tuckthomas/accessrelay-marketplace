@@ -8,9 +8,29 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
 };
+
+#[path = "replay_pair.rs"]
+mod pair;
+thread_local! {
+    static PROCESSING_MS: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+pub(super) fn processing_ms() -> Option<f64> {
+    PROCESSING_MS.get()
+}
+
 #[test]
 #[ignore = "Requires a local diagnostic session plus ffmpeg and ffprobe"]
 fn recorded_meter() {
+    replay(false);
+}
+
+#[test]
+#[ignore = "Requires recorded processing times, forecast clips, ffmpeg and ffprobe"]
+fn recorded_native_parity() {
+    replay(true);
+}
+
+fn replay(compare: bool) {
     let dir = PathBuf::from(
         env::var_os("AUTO_GREEN_REPLAY").expect("AUTO_GREEN_REPLAY=diagnostic directory"),
     );
@@ -25,10 +45,12 @@ fn recorded_meter() {
     "holdQualificationMs":if m["activation"]=="tap"{0.}else{num(m,"holdMs",70.)},
     "curve":match m["strokeCurve"].as_str(){Some("smootherstep")=>4,Some("cubicBezier")=>3,Some("cubicEaseInOut")=>2,Some("smoothstep")=>1,_=>0},
     "continueAfterTriggerRelease":m["activation"]=="tap"}});
-    let mut predictor =
-        Predictor::new(&init, Arc::new(Mutex::new(json!({"hz":10000000})))).unwrap();
+    let mut predictor = (!compare)
+        .then(|| Predictor::new(&init, Arc::new(Mutex::new(json!({"hz":10000000})))).unwrap());
+    let mut pair = None;
     let mut pixels = Vec::new();
     let mut count = 0;
+    let (mut clips, mut readings, mut predictions) = (0, 0, 0);
     let filter = env::var("AUTO_GREEN_SHOTS").ok();
     for shot in root["clips"].as_array().unwrap() {
         let id = shot["number"].as_u64().unwrap();
@@ -87,6 +109,7 @@ fn recorded_meter() {
             positions.push(format!("eq(n,{n})"));
         }
         if frames.is_empty() {
+            assert!(!compare, "missing encoded samples for selected clip");
             continue;
         }
         let select = format!("select='{}'", positions.join("+"));
@@ -101,7 +124,9 @@ fn recorded_meter() {
                 "-f",
                 "mov",
                 "-threads",
-                "3",
+                "2",
+                "-filter_threads",
+                "1",
                 "-i",
             ])
             .arg(&path)
@@ -116,17 +141,21 @@ fn recorded_meter() {
                 "1:1000000",
                 "-pix_fmt",
                 "bgra",
+                "-threads",
+                "1",
                 "-f",
                 "rawvideo",
                 "pipe:1",
             ])
+            .stderr(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let mut input = video.stdout.take().unwrap();
         let (mut acquired, mut forecasts, mut first) = (0, 0, None);
         let mut last_error = String::new();
-        for r in frames {
+        let selected = frames.len();
+        for (index, r) in frames.into_iter().enumerate() {
             let w = i(r, "width") as usize;
             let h = i(r, "height") as usize;
             assert!(w <= 8192 && h <= 8192);
@@ -134,8 +163,17 @@ fn recorded_meter() {
             input.read_exact(&mut pixels).unwrap();
             let frame = Frame::bgra(w, h, w * 4, &pixels);
             let p = json!({"context":r["physicalContext"],"generation":r["sourceGeneration"],"sequence":r["sequence"],"captureTicks":r["captureTicks"]});
-            let signal = predictor.call("observe", &p, Some(&frame)).unwrap();
             count += 1;
+            if compare {
+                pair.get_or_insert_with(|| pair::Pair::new(&init, hz))
+                    .observe(r, &p, &frame, hz, index + 1 == selected);
+                continue;
+            }
+            let signal = predictor
+                .as_mut()
+                .unwrap()
+                .call("observe", &p, Some(&frame))
+                .unwrap();
             let time = (i(r, "captureTicks") - press) as f64 * 1000. / hz;
             if signal["acquired"] == true {
                 acquired += 1;
@@ -167,10 +205,19 @@ fn recorded_meter() {
             }
         }
         assert!(video.wait().unwrap().success());
-        println!(
-            "Clip {id}: measured={acquired}, forecasts={forecasts}, first={first:?}, issue={last_error}"
-        );
+        clips += 1;
+        readings += acquired;
+        predictions += forecasts;
+        if !compare && env::var_os("AUTO_GREEN_TRACE").is_some() {
+            println!(
+                "Clip {id}: measured={acquired}, forecasts={forecasts}, first={first:?}, issue={last_error}"
+            );
+        }
     }
     assert!(count > 0);
-    println!("Total frames {count}");
+    if let Some(pair) = pair {
+        pair.report();
+    } else {
+        println!("REPLAY clips={clips} frames={count} acquired={readings} forecasts={predictions}");
+    }
 }
