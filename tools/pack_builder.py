@@ -12,6 +12,7 @@ from typing import Any
 
 from changelogs import validate_package_changelog, write_changelogs_catalog
 from package_sources import implementation_files
+from plugin_structure import read_asset_bytes
 from shared_pose import stage_pose
 
 MARKETPLACE_ROOT = Path(__file__).resolve().parents[1]
@@ -167,7 +168,10 @@ def stage_plugin_package(
         if spec.get('gameId') and destination.stem.lower() == 'cover' and destination.suffix.lower() in BINARY_IMAGE_SUFFIXES:
             raise SystemExit(f'{pack_id}: do not package game cover art.')
         destination.parent.mkdir(parents=True, exist_ok=True)
-        raw = source.read_bytes()
+        try:
+            raw = read_asset_bytes(source, kind)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         data = raw
         if kind not in ('runtime', 'captureModel', 'model') and destination.suffix.lower() not in BINARY_IMAGE_SUFFIXES:
             data = raw.replace(b'\r\n', b'\n')

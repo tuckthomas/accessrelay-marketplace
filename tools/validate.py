@@ -8,7 +8,7 @@ from pathlib import Path
 from check_modularity import check_modularity
 from changelogs import validate_changelogs_catalog
 from package_sources import implementation_files, shared_sources
-from plugin_structure import check_structure, discover_plugin_dirs, export_index
+from plugin_structure import check_runtime_size, check_structure, discover_plugin_dirs, export_index, read_asset_bytes
 from shared_pose import model_path, pose_asset
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -125,7 +125,12 @@ for item in catalog['entries'] + themes['entries']:
         else:
             resource = path.parent / asset['path']
             assert resource.resolve().is_relative_to(path.parent.resolve()) and not resource.is_symlink()
-        data = resource.read_bytes()
+        try:
+            if asset['kind'] == 'runtime':
+                check_runtime_size(asset['path'], asset['bytes'])
+            data = read_asset_bytes(resource, asset['kind'])
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         assert len(data) == asset['bytes']
         assert hashlib.sha256(data).hexdigest() == asset['sha256']
     if 'runtime' in manifest:

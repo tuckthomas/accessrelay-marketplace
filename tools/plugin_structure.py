@@ -8,6 +8,27 @@ from changelogs import CHANGELOG_FILENAME, validate_package_changelog
 from shared_pose import ASSET, pose_asset
 from pathlib import Path
 
+# Studio's GamePackManifest.MaximumRuntimeBytes applies per runtime DLL,
+# including the primary assembly and any native policy companion.
+MAX_RUNTIME_BYTES = 16 * 1024 * 1024
+
+
+def check_runtime_size(name: str, size: int) -> None:
+    if type(size) is not int or not 0 < size <= MAX_RUNTIME_BYTES:
+        raise ValueError(f'{name} must be a nonempty runtime DLL no larger than 16 MiB.')
+
+
+def read_asset_bytes(source: Path, kind: str) -> bytes:
+    if kind != 'runtime':
+        return source.read_bytes()
+    size = source.stat().st_size
+    check_runtime_size(source.name, size)
+    with source.open('rb') as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise ValueError(f'{source.name} changed size while reading the runtime DLL.')
+    return data
+
 
 def export_index(repo: Path, dest: Path) -> None:
     """Export only staged sources and current releases. Skip historical binary packages."""
@@ -168,6 +189,9 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
     for key in ('id', 'name', 'gameId', 'gameName', 'xboxTitleId', 'visionAdapter', 'trainingAdapter', 'runtime'):
         require(manifest.get(key) == spec.get(key), f'packaged {key} differs from pack-spec.json')
     packaged = {item['path']: item for item in manifest['assets']}
+    for item in manifest['assets']:
+        if item.get('kind') == 'runtime':
+            check_runtime_size(item['path'], item['bytes'])
     if 'motion' in build:
         policy_path = 'runtime/' + folder.name + '-motion.dll'
         require(packaged.get(policy_path, {}).get('kind') == 'runtime',

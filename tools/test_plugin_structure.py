@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from new_plugin import scaffold_plugin
-from plugin_structure import check_structure, export_index
+from plugin_structure import check_structure, export_index, read_asset_bytes
 
 
 class StructureTests(unittest.TestCase):
@@ -28,6 +28,28 @@ class StructureTests(unittest.TestCase):
         check_structure(self.root, [self.entry])
         with self.assertRaisesRegex(SystemExit, 'assist: missing catalog'):
             check_structure(self.root, [])
+
+    def test_runtime_limit_is_per_dll_and_does_not_limit_capture_models(self):
+        limit = 16 * 1024 * 1024
+        manifest = json.loads(self.manifest.read_bytes())
+        companion = {'path': 'runtime/assist-motion.dll', 'kind': 'runtime', 'bytes': limit}
+        manifest['assets'].extend([
+            {'path': self.spec['runtime']['assembly'], 'kind': 'runtime', 'bytes': limit},
+            companion,
+            {'path': 'capture-models/text-det.onnx', 'kind': 'captureModel', 'bytes': limit + 1},
+        ])
+        self.manifest.write_text(json.dumps(manifest))
+        check_structure(self.root, [self.entry])
+        for size in (0, limit + 1):
+            companion['bytes'] = size
+            self.manifest.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(SystemExit, 'assist-motion.dll.*16 MiB'):
+                check_structure(self.root, [self.entry])
+            image = self.root / 'assist-motion.dll'
+            with image.open('wb') as stream:
+                stream.truncate(size)
+            with self.assertRaisesRegex(ValueError, '16 MiB'):
+                read_asset_bytes(image, 'runtime')
 
     def test_missing_spec_is_discovered_by_directory(self):
         self.spec_path.unlink()
