@@ -64,6 +64,31 @@ impl LivePolicy {
         }
         self.sequence = q.sequence;
         match q.op {
+            v::GRADE_CHANGE => {
+                let update: Value = serde_json::from_slice(pixels).map_err(|_| v::INVALID)?;
+                if self.open.is_some()
+                    || ["profileId", "runId", "actionKey"]
+                        .iter()
+                        .any(|key| update[*key] != self.identity[*key])
+                {
+                    return Err(v::STALE);
+                }
+                let preferences = update
+                    .get("pluginAssistance")
+                    .filter(|x| x.is_object())
+                    .ok_or(v::INVALID)?;
+                let mut settings = f.init["settings"].clone();
+                if !settings.is_object() {
+                    return Err(v::INVALID);
+                }
+                settings["pluginAssistance"] = preferences.clone();
+                f.call(
+                    "change",
+                    &json!({"settings":settings,"ticks":q.capture}),
+                    None,
+                )
+                .map_err(|_| v::INVALID)?;
+            }
             v::GRADE_RESET => {
                 self.fresh = None;
                 self.previous = None;

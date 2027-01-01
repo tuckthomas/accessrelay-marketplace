@@ -631,3 +631,47 @@ fn live_policy_rejects_wrong_identity_and_repeated_or_orphaned_receipts() {
         Err(v::STALE)
     );
 }
+
+#[test]
+fn live_preferences_match_run_profile_and_action() {
+    use crate::live_v3 as v;
+    let mut f = setup();
+    let mut cfg = f.init.clone();
+    cfg["id"] = json!("A");
+    cfg["engine"] = json!({"runId":"session","profileId":"A","actionKey":"release"});
+    let mut policy = LivePolicy::new(&cfg).unwrap();
+    let mut update = json!({"runId":"old","profileId":"A","actionKey":"release",
+        "pluginAssistance":{"autoOcrTiming":false,"consecutiveMissesRequired":4}});
+    let mut q = v::PolicyInput {
+        op: v::GRADE_CHANGE,
+        generation: 8,
+        sequence: 1,
+        capture: 900,
+        ..Default::default()
+    };
+    let mut r = v::PolicyResult::default();
+    assert_eq!(
+        policy.dispatch(
+            &mut f,
+            &q,
+            &serde_json::to_vec(&update).unwrap(),
+            &[],
+            &mut r,
+            &mut []
+        ),
+        Err(v::STALE)
+    );
+    assert_eq!(f.init["meter"]["autoOcrTiming"], true);
+    update["runId"] = json!("session");
+    q.sequence += 1;
+    let bytes = serde_json::to_vec(&update).unwrap();
+    q.preferences = v::Span::of(&bytes);
+    assert!(unsafe { q.view() }.is_ok());
+    policy
+        .dispatch(&mut f, &q, &bytes, &[], &mut r, &mut [])
+        .unwrap();
+    assert_eq!(f.init["meter"]["autoOcrTiming"], false);
+    assert_eq!(f.init["meter"]["consecutiveMissesRequired"], 4);
+    q.op = v::GRADE_READ;
+    assert!(unsafe { q.view() }.is_err());
+}

@@ -266,7 +266,7 @@ unsafe extern "C" fn policy(
         if q.generation != live.generation {
             return Err(STALE);
         }
-        let (pixels, lines) = unsafe { q.view()? };
+        let (pixels, lines, preferences) = unsafe { q.view()? };
         if capacity > MAX_RECORD
             || capacity > 0 && output.is_null()
             || q.op == COMMIT && capacity != MAX_RECORD
@@ -290,7 +290,11 @@ unsafe extern "C" fn policy(
         live.policy.as_mut().ok_or(INCOMPATIBLE)?.dispatch(
             f,
             q,
-            pixels,
+            if q.op == GRADE_CHANGE {
+                preferences
+            } else {
+                pixels
+            },
             lines,
             &mut response,
             buffer,
