@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.13-experimental.2 - 2027-01-01
+- Show how the ball detector compares with the color search for the ball handler again when Compare mode is on.
+
 ## 0.3.13-experimental.1 - 2026-12-31
 - Add an Experimental Rust companion for hold-to-guard tracking and the defensive movement used by offline Autopilot.
 

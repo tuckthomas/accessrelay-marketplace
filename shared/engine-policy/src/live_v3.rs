@@ -91,12 +91,28 @@ impl<const N: usize> Text<N> {
         self.count = s.len() as u32;
         Ok(())
     }
+    /// Keeps as much as fits.
+    pub fn of(s: &str) -> Self {
+        let mut text = Self::default();
+        let _ = std::fmt::Write::write_str(&mut text, s);
+        text
+    }
     pub fn read(&self) -> Result<&str, i32> {
         let b = self.bytes.get(..self.count as usize).ok_or(CAPACITY)?;
         if b.contains(&0) {
             return Err(INVALID);
         }
         str::from_utf8(b).map_err(|_| INVALID)
+    }
+}
+impl<const N: usize> std::fmt::Write for Text<N> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let start = self.count as usize;
+        let s = s.split('\0').next().unwrap_or_default();
+        let s = &s[..s.floor_char_boundary(N.saturating_sub(start))];
+        self.bytes[start..start + s.len()].copy_from_slice(s.as_bytes());
+        self.count += s.len() as u32;
+        Ok(())
     }
 }
 pub fn unit(v: f64) -> bool {
@@ -729,6 +745,12 @@ pub struct PolicyInput {
     pub outlier: u32,
     pub disposition: Text<512>,
     pub preferences: Span<u8>,
+    /// Left stick at the press, before and after Studio's own movement.
+    pub trigger_raw: [i16; 2],
+    pub trigger_composed: [i16; 2],
+    /// The recorded flick this attempt used. Empty for a generated stroke.
+    pub template: Text<192>,
+    pub cancellation: Text<512>,
 }
 impl PolicyInput {
     /// # Safety
@@ -783,6 +805,8 @@ impl PolicyInput {
             return Err(INVALID);
         }
         self.disposition.read()?;
+        self.template.read()?;
+        self.cancellation.read()?;
         let pixels = unsafe { self.pixels.get(64 << 20)? };
         let lines = unsafe { self.lines.get(MAX_LINES)? };
         for l in lines {

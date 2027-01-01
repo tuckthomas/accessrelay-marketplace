@@ -238,18 +238,28 @@ impl LivePolicy {
         }
         Ok(())
     }
-    fn context(&self, f: &Feedback, q: &v::PolicyInput, result: Value) -> Result<Value, i32> {
+    pub(super) fn context(
+        &self,
+        f: &Feedback,
+        q: &v::PolicyInput,
+        result: Value,
+    ) -> Result<Value, i32> {
         let has = |flag| q.flags & flag != 0;
         let identity = &self.identity;
         let mut settings = f.init["settings"].clone();
         settings["tempoCorrectionMs"] = json!(q.current_tempo_ms);
         let message = q.disposition.read()?;
+        let (flick, reason) = (q.template.read()?, q.cancellation.read()?);
         let receipt = json!({
+            "appliedTemplateId":(!flick.is_empty()).then_some(flick),
+            "cancellationReason":(!reason.is_empty()).then_some(reason),
             "id":q.token,"shotToken":q.token,"sessionGeneration":q.generation,
             "runId":identity["runId"],"configurationKey":identity["actionKey"],
             "startedTimestamp":q.start,"anchorTimestamp":q.anchor,"completedTimestamp":q.completed,
             "actualStartedTimestamp":q.actual_start,"actualAnchorTimestamp":q.actual_anchor,
-            "anchorLatenessMs":(q.actual_anchor>0).then_some(q.lateness_ms),"triggerSample":{"timestamp":q.press},
+            "anchorLatenessMs":(q.actual_anchor>0).then_some(q.lateness_ms),"triggerSample":{"timestamp":q.press,
+                "leftX":q.trigger_raw[0],"leftY":q.trigger_raw[1],
+                "composedLeftX":q.trigger_composed[0],"composedLeftY":q.trigger_composed[1]},
             "strokeDurationMs":q.duration_ms,"anchorFraction":q.fraction,"outcome":if has(v::COMPLETED){0}else{1},
             "eligibleForFeedback":has(v::ELIGIBLE),"usedCaptureGapTiming":has(v::USED_GAP),"usedTimingBackup":has(v::USED_BACKUP),
             "streamTelemetry":{"canAdapt":has(v::CAN_ADAPT)},"decoderRecoveryMs":q.recovery_ms,

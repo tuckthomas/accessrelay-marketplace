@@ -20,6 +20,7 @@ use accessrelay_engine_policy::prelude::*;
 use nba2k27_policy::{
     Image, ball,
     basket::Basket,
+    compare, compares,
     court::{Boundary, Court, Feet, Rim, ft},
     defense::{Coordinated, Move},
     drives, foot,
@@ -368,6 +369,10 @@ impl Session {
                 hand = self.ball.orange(img, p);
                 if hand == 0 {
                     hand = ball::street(img, p);
+                }
+                if compares(q) {
+                    let ball = ball::center(v.objects, None, img.aspect());
+                    d.comparison = compare(hand, ball::hand(ball, p, img.aspect(), true));
                 }
             }
         }

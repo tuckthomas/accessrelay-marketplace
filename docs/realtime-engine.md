@@ -10,12 +10,12 @@ These builds target the [Studio migration branch](https://github.com/tuckthomas/
 
 | Package | Source version | Manifest contract |
 | --- | --- | ---: |
-| `nba2k27-auto-green` | `3.1.2-experimental.1` | 38 |
-| `nba2k27-autopilot` | `0.3.31-experimental.1` | 40 |
-| `nba2k27-dribble-moves` | `2.1.2-experimental.1` | 36 |
-| `nba2k27-lockdown-defender` | `0.3.13-experimental.1` | 36 |
-| `gta-vi-deadeye` | `0.1.3-experimental.1` | 32 |
-| `gta-vi-legwork` | `0.1.3-experimental.1` | 32 |
+| `nba2k27-auto-green` | `3.1.2-experimental.2` | 38 |
+| `nba2k27-autopilot` | `0.3.31-experimental.2` | 40 |
+| `nba2k27-dribble-moves` | `2.1.2-experimental.2` | 36 |
+| `nba2k27-lockdown-defender` | `0.3.13-experimental.2` | 36 |
+| `gta-vi-deadeye` | `0.1.3-experimental.2` | 32 |
+| `gta-vi-legwork` | `0.1.3-experimental.2` | 32 |
 
 - Auto-Green provides the native vision entry point on Studio contract 38 and the live vision table at `0x00030003`.
 - Deadeye, Legwork, Dribble Moves, Lockdown Defender and Autopilot each supply a managed factory and `runtime/<pack-id>-motion.dll`. Their motion table is `0x00010003`. Autopilot uses Studio contract 40 for profile persistence. Its three prerequisites must come from the same candidate checkout.

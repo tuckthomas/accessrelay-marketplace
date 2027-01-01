@@ -1126,3 +1126,73 @@ impl Calibrator {
         }
     }
 }
+
+#[cfg(test)]
+mod recorded_flick_tests {
+    use super::*;
+    use crate::live_v3 as v;
+
+    #[test]
+    fn a_recorded_flick_is_graded_without_tremor_it_never_had() {
+        let meter =
+            json!({"humanizationEnabled":true,"microTremorPercent":5.0,"strokeCurve":"linear"});
+        let mut f = Feedback::new(
+            &json!({"profile":{},"modeId":"theater","settings":{},"meter":meter,"context":{"ticksPerSecond":1000}}),
+            Evidence::default(),
+        )
+        .unwrap();
+        let mut cfg = f.init.clone();
+        cfg["id"] = json!("profile");
+        cfg["engine"] = json!({"runId":"run","profileId":"profile","actionKey":"key"});
+        let policy = LivePolicy::new(&cfg).unwrap();
+        // A 200 ms stroke that missed by 6 ms.
+        let miss = timing::Measurement {
+            travel: Some(1.0),
+            delta: 6.0,
+            ..Default::default()
+        };
+        for (flick, uncertainty) in [("Quick set", 0.0), ("", 10.0)] {
+            let mut q = v::PolicyInput {
+                flags: v::COMPLETED | v::ELIGIBLE,
+                token: 3,
+                press: 900,
+                start: 1000,
+                anchor: 1100,
+                actual_start: 1000,
+                actual_anchor: 1100,
+                completed: 1250,
+                duration_ms: 200.0,
+                fraction: 0.5,
+                trigger_raw: [-5, 6],
+                trigger_composed: [7, -8],
+                ..Default::default()
+            };
+            q.template.put(flick).unwrap();
+            let p = policy.context(&f, &q, json!({})).unwrap();
+            let receipt = &p["receipt"];
+            assert_eq!(receipt["appliedTemplateId"].as_str().unwrap_or(""), flick);
+            assert!(receipt["cancellationReason"].is_null());
+            assert_eq!(
+                receipt["triggerSample"],
+                json!({"timestamp":900,"leftX":-5,"leftY":6,"composedLeftX":7,"composedLeftY":-8})
+            );
+            let variation = Variation::from(&p, &meter, &json!({}), 1000.0);
+            assert!(
+                (variation.uncertainty - uncertainty).abs() < 1e-9,
+                "{}",
+                variation.uncertainty
+            );
+            assert_eq!(variation.uncertain(Some(miss)), flick.is_empty());
+        }
+        let mut q = v::PolicyInput::default();
+        q.cancellation
+            .put("Trigger release cancelled the pending action.")
+            .unwrap();
+        let p = policy.context(&f, &q, json!({})).unwrap();
+        assert_eq!(
+            p["receipt"]["cancellationReason"],
+            "Trigger release cancelled the pending action."
+        );
+        f.init = Value::Null;
+    }
+}

@@ -113,10 +113,61 @@ internal sealed class ObservationChecks : IPluginHistory
             throw new Exception("Expected one new game after a loss.");
     }
 
+    // The engine delivers each record once. A full or locked disk may delay the
+    // goal count, but the make, the move and the recap still happened.
+    private static void FailedSave()
+    {
+        var sink = new ObservationChecks();
+        var performance = new MovePerformance();
+        var saved = new List<int>();
+        bool refused = true;
+        var session = new NbaLiveAutopilotSession(new(), s =>
+        {
+            if (refused) throw new IOException("The disk is full.");
+            saved.Add(s.ThreePointDone);
+        }, AutopilotChecks.Lockdown, performance)
+        { Observations = new(sink, Guid.NewGuid(), AutopilotGameMode.StreetKings) };
+
+        void See(int second, int three, bool make = false)
+        {
+            var bytes = new MemoryStream();
+            using var w = new BinaryWriter(bytes);
+            w.Write("AP01"u8);
+            w.Write(make ? 17 : 1);
+            foreach (int n in new[] { 0, three, 600, 600 }) w.Write(n);
+            if (make)
+            {
+                w.Write(1); w.Write(1); w.Write(1); w.Write(4.0);
+                w.Write(Move.Length); w.Write(System.Text.Encoding.ASCII.GetBytes(Move));
+            }
+            w.Write((long)second * Stopwatch.Frequency);
+            foreach (int n in new[] { 1, 1, 18, three * 3, three * 3, -1 }) w.Write(n);
+            w.Write(-1.0); w.Write(-1.0); w.Write(0);
+            for (int i = 0; i < NbaCourtLines.Count; i++) w.Write(0.0);
+            w.Write(make ? 1 : 0);
+            if (make) { w.Write(second - .5); w.Write(3); w.Write(25.0); w.Write(0); w.Write(0); }
+            session.AcceptPolicyEvent(1, (long)second * Stopwatch.Frequency, bytes.ToArray());
+        }
+        See(1, 0); See(2, 0);
+        See(3, 1, make: true);
+        if (sink.Rows("make").Length != 1 || performance.Scores.Values.Sum(s => s.Samples) != 1)
+            throw new Exception("A failed save lost a make or a move result.");
+        See(4, 1);
+        refused = false;
+        See(5, 1);
+        See(6, 1);
+        if (!saved.SequenceEqual([1])) throw new Exception("The goal count was not saved once the disk recovered.");
+        See(7, 2, make: true);
+        if (!saved.SequenceEqual([1, 2]) || sink.Rows("make").Length != 2 || performance.Scores.Values.Sum(s => s.Samples) != 2)
+            throw new Exception("A make was repeated or lost after the disk recovered.");
+    }
+    private const string Move = "crossover";
+
     internal static void Run()
     {
         KingStreak();
         TeamReset();
+        FailedSave();
         var history = new ObservationChecks();
         var recorder = new AutopilotHistory(history, Guid.NewGuid(), "street-kings");
         void Observe(int second, NbaAutopilotHudRead hud, NbaAutopilotMake[]? makes = null, int three = 0) =>

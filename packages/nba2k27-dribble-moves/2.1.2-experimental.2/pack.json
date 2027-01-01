@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-dribble-moves",
+  "version": "2.1.2-experimental.2",
+  "name": "Dribble Moves",
+  "description": "Assign dribble moves and quick stops to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
+  "license": "0BSD",
+  "gameId": "nba2k27-dribble-moves",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.dribble.dll",
+    "factory": "AccessRelay.Dribble.DribbleFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Moves.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 36
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.dribble.dll",
+      "kind": "runtime",
+      "bytes": 38912,
+      "sha256": "57592f8f49f397fe8c074911de388dc6cc9a87af735a7f53355821a7309fe4c6"
+    },
+    {
+      "path": "runtime/nba2k27-dribble-moves-motion.dll",
+      "kind": "runtime",
+      "bytes": 264704,
+      "sha256": "2646c86c625a47b1ae39ca16666530d9550045c575f2f73040172650d1613638"
+    },
+    {
+      "path": "ui/DribbleMoves.js",
+      "kind": "ui",
+      "bytes": 32162,
+      "sha256": "b4f52500b64186c398ef1cd4dbecca1a4baa9753b9d66172297b9546242c670f"
+    },
+    {
+      "path": "ui/dribbleScripts.js",
+      "kind": "ui",
+      "bytes": 15246,
+      "sha256": "e07e510e3697392a7632c2f26dc8babaa7c62f8eda54522760f42224c6917e70"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1634,
+      "sha256": "bab42d2d20192f631c95f764ee99f7c93f7ccfc866245101ed80c4e942ff2d3c"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 185,
+      "sha256": "580143472d012d1ce21c00b5d84b3342be614e154dde6981ec8c0d68902fcd88"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 7200,
+      "sha256": "58032952b8f1e108cbed93112b997e949c833bbc74a460ff87017c6a870747d8"
+    },
+    {
+      "path": "ui/QuickStop.js",
+      "kind": "ui",
+      "bytes": 7544,
+      "sha256": "a056a0ab7a60bc28871213f6ed826db4a4c192629665bc39179d1616a36900e9"
+    },
+    {
+      "path": "ui/quickStopScripts.js",
+      "kind": "ui",
+      "bytes": 4053,
+      "sha256": "0b3ed8bea5f700c614dfd3172e5b7507e7c5e0e06bdca7727a471d96e2fcdfb4"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 1276,
+      "sha256": "3fd855c826aac710d64d4f003ccc7cce226783e5edb0f88a2e36aca3e299cdd5"
+    },
+    {
+      "path": "training/Audit-BallDataset.py",
+      "kind": "workflow",
+      "bytes": 8300,
+      "sha256": "301c5ca86d0d9ae7faa80974c257d19bafb1ca60ba890a1bbdb19255bbfeb98d"
+    },
+    {
+      "path": "training/ball_augment.py",
+      "kind": "workflow",
+      "bytes": 12731,
+      "sha256": "d36097ffae53e7c89efc514b8be9145700016c6935e3c9c0ded409e221838c98"
+    },
+    {
+      "path": "training/ball_data.py",
+      "kind": "workflow",
+      "bytes": 6070,
+      "sha256": "cbdb20f6685310bceef755061e7c9e3f6cdab082ff42d0a0ed95aedb1b29dfec"
+    },
+    {
+      "path": "training/ball_metrics.py",
+      "kind": "workflow",
+      "bytes": 6969,
+      "sha256": "5ed6044fed5870fa2a6118ff8c9e2b426a9341498d9f6856f0fc2cbb086f8070"
+    },
+    {
+      "path": "training/ball_model.py",
+      "kind": "workflow",
+      "bytes": 7899,
+      "sha256": "4f3a0e93276ee7738e5dc37173c13e9dd3a3033a3d3c50211c0e86563c26cacc"
+    },
+    {
+      "path": "training/Check-Moves.py",
+      "kind": "workflow",
+      "bytes": 894,
+      "sha256": "801659457ebdca84a94fe9402a2af346af74c776a0b3df46f28dc0e1f83cdb75"
+    },
+    {
+      "path": "training/Collect-BallFrames.py",
+      "kind": "workflow",
+      "bytes": 6467,
+      "sha256": "b9451dc827e7cb26cc3579e28210bf0bfa77785aa89a7f0f8a1dea93335895ab"
+    },
+    {
+      "path": "training/Evaluate-BallDetector.py",
+      "kind": "workflow",
+      "bytes": 9930,
+      "sha256": "a331e1c1636825f0348ebeeea447c9f42da3d3b83e137feebd63f68bdb09309c"
+    },
+    {
+      "path": "training/Label-Ball.py",
+      "kind": "workflow",
+      "bytes": 11804,
+      "sha256": "dfd76c63861a40e9b22bc4b13bc06f1ab8bbf9ba71f9b19b7e00c476b3d3e7da"
+    },
+    {
+      "path": "training/Train-BallDetector.py",
+      "kind": "workflow",
+      "bytes": 22686,
+      "sha256": "6db73ba2c49b68b4ca760e4de6092068d3a7ebe91925b33e62649885096cbcfe"
+    },
+    {
+      "path": "data/RUST-NOTICES.txt",
+      "kind": "data",
+      "bytes": 6694,
+      "sha256": "e8519b11a8b6e5d45ab1bdbfa604cd2d73594321b72e20b331db069770424819"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 8409,
+      "sha256": "971ad2ebcb102ee351a2f7da3e9175997e5dd4f8466e38bd78821e480348cbc0"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}

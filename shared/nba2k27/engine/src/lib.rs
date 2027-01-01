@@ -60,6 +60,19 @@ pub fn current(q: &Input) -> bool {
 pub fn drives(q: &Input) -> bool {
     current(q) && q.frame.object_mode == 2
 }
+/// The detector only watches. The add-on's own search decides.
+pub fn compares(q: &Input) -> bool {
+    current(q) && q.frame.object_mode == 1
+}
+/// Zero means that a method found nothing.
+pub fn compare(search: i32, detector: i32) -> u32 {
+    match (search, detector) {
+        (a, b) if a == b => AGREED,
+        (0, _) => DETECTOR_ONLY,
+        (_, 0) => SEARCH_ONLY,
+        _ => DIFFERENT,
+    }
+}
 pub mod arrows;
 pub mod basket;
 pub mod court;

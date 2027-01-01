@@ -18,6 +18,19 @@ def p4(value):
     return (value & 8) != 0 if isinstance(value, int) else "largeright" in str(value).lower()
 
 
+def diagnostic_frames(directory: Path, report: dict[str, Any]):
+    """A long recording keeps its earlier frames in numbered files beside the report."""
+    for number, part in enumerate(report.get("earlierFrames", []), 1):
+        name = f"frames-{number:04}.json"
+        if part["file"] != name:
+            raise ValueError("Invalid diagnostic frame file name.")
+        frames = read(directory / name)["frames"]
+        if len(frames) != part["count"]:
+            raise ValueError(f"Incomplete {name}.")
+        yield from frames
+    yield from report["frames"]
+
+
 def diagnostic(directory: Path) -> tuple[tuple[int, int, int], list[tuple[Path, int | None, int]], dict[str, Any]]:
     data = read(directory / "diagnostic.json")
     if not data.get("finalized"):
@@ -25,7 +38,7 @@ def diagnostic(directory: Path) -> tuple[tuple[int, int, int], list[tuple[Path, 
     timeline, images, holds, receipts = [], [], [], {}
     end = None
     geometry: tuple[int, int, int] | None = None
-    for frame in data["frames"]:
+    for frame in diagnostic_frames(directory, data):
         ctx = frame.get("physicalContext") or {}
         receipt = frame.get("lastAttempt")
         if receipt and receipt.get("actualAnchorTimestamp", 0) > 0:

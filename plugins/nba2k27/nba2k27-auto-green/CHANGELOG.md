@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.2-experimental.2 - 2027-01-01
+- Grade shots that used a recorded flick without assuming random variation they never had.
+- Save why a shot was cancelled, the flick it used and both stick positions at the press.
+- Replay long diagnostic recordings that keep their earlier frames in separate files.
+
 ## 3.1.2-experimental.1 - 2026-12-31
 - Add the Experimental Rust interface for live shot tracking, prediction and feedback. It checks the session and shot identity before applying a timing correction.
 

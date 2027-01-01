@@ -67,6 +67,7 @@ impl Policy for Defense {
         let o = self.options;
         let (distance, sprint) = if let Some(c) = &mut self.coordinated {
             let movement = c.observe(q, v, o, 1.);
+            d.comparison = movement.comparison;
             if !movement.tracked || movement.at.is_none() {
                 return self.lose(d, movement.status);
             }

@@ -67,6 +67,11 @@
     ],
     "gta-vi-deadeye": [
       {
+        "version": "0.1.3-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Match the updated Experimental engine interface. Tracking and target switching are unchanged."
+      },
+      {
         "version": "0.1.3-experimental.1",
         "date": "2026-12-31",
         "notes": "- Add an Experimental Rust companion for hold-to-track input and target switching."
@@ -79,6 +84,11 @@
     ],
     "gta-vi-legwork": [
       {
+        "version": "0.1.3-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Match the updated Experimental engine interface. Tracking and shot limits are unchanged."
+      },
+      {
         "version": "0.1.3-experimental.1",
         "date": "2026-12-31",
         "notes": "- Add an Experimental Rust companion for tracking, shot limits and target changes during a hold."
@@ -90,6 +100,11 @@
       }
     ],
     "nba2k27-auto-green": [
+      {
+        "version": "3.1.2-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Grade shots that used a recorded flick without assuming random variation they never had.\n- Save why a shot was cancelled, the flick it used and both stick positions at the press.\n- Replay long diagnostic recordings that keep their earlier frames in separate files."
+      },
       {
         "version": "3.1.2-experimental.1",
         "date": "2026-12-31",
@@ -128,6 +143,11 @@
     ],
     "nba2k27-autopilot": [
       {
+        "version": "0.3.31-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Record earned VC only when the screen shows those exact words with a whole amount.\n- Ignore unrelated numbers when reading the shot distance and shot clock, so they no longer affect calibration or goals.\n- Keep makes, moves and recaps in your history when saving progress fails, and try the save again.\n- Show how the ball detector compares with the color search again when Compare mode is on."
+      },
+      {
         "version": "0.3.31-experimental.1",
         "date": "2026-12-31",
         "notes": "- Add an Experimental Rust companion for offline court tracking and play decisions. It keeps progress and status tied to the active profile. Requires Studio contract 40 and the matching Auto-Green, Dribble Moves and Lockdown Defender packages."
@@ -150,6 +170,11 @@
     ],
     "nba2k27-dribble-moves": [
       {
+        "version": "2.1.2-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Show how the ball detector compares with the color search again when Compare mode is on."
+      },
+      {
         "version": "2.1.2-experimental.1",
         "date": "2026-12-31",
         "notes": "- Add an Experimental Rust companion that reads the ball hand and passes the current observation to controller scripts."
@@ -171,6 +196,11 @@
       }
     ],
     "nba2k27-lockdown-defender": [
+      {
+        "version": "0.3.13-experimental.2",
+        "date": "2027-01-01",
+        "notes": "- Show how the ball detector compares with the color search for the ball handler again when Compare mode is on."
+      },
       {
         "version": "0.3.13-experimental.1",
         "date": "2026-12-31",

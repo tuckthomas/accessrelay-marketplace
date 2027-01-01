@@ -421,8 +421,8 @@ No training setup, model, calibration receipt or successful reversal is required
 The recorder retains detection details for each processed frame even when its
 three-image queue is full. Image skips, copy/queue/write times and capture-pipeline
 counters are explicit. Recording adds local overhead; compare cadence with an
-unrecorded attempt. The compressed-image limit is 1 GiB plus at most one final
-image. Stopping preview finalizes recording. Controller readings accompany video
+unrecorded attempt. Recording continues until you stop it or free disk space
+runs low. Stopping preview finalizes recording. Controller readings accompany video
 frames; they do not establish Xbox input receipt or render-to-capture latency.
 Rejected fill-velocity readings now retain their measured value in diagnostics.
 

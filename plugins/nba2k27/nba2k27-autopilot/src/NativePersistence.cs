@@ -14,6 +14,7 @@ internal sealed partial class NbaLiveAutopilotSession : INativePolicySession
     internal Action<Action>? PersistNative { get; init; }
     private ulong _nativeOwner;
     private long _nativeCapture, _nativeHud;
+    private bool _unsaved;
 
     public JsonElement ExportNativeSettings()
     {
@@ -131,9 +132,8 @@ internal sealed partial class NbaLiveAutopilotSession : INativePolicySession
         {
             if (midDelta != 0 || threeDelta != 0)
             {
-                var updated = _state with { MidRangeDone = middle, ThreePointDone = three };
-                _persist(updated);
-                _state = updated;
+                _state = _state with { MidRangeDone = middle, ThreePointDone = three };
+                _unsaved = true;
             }
             _nativeOwner = owner;
             _nativeCapture = captureTicks;
@@ -142,6 +142,18 @@ internal sealed partial class NbaLiveAutopilotSession : INativePolicySession
             if (start > 0) Observations?.OnStreetReset(previous, start);
             landing?.Invoke();
             observe?.Invoke();
+            // Each record arrives once, so a refused save must not discard what
+            // it describes. The latest count is tried again with the next record.
+            if (!_unsaved) return;
+            try
+            {
+                _persist(_state);
+                _unsaved = false;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("Autopilot could not save its goal count and will try again. {0}", e.GetType().Name);
+            }
         }
         if (PersistNative is { } save) save(Apply);
         else Apply();

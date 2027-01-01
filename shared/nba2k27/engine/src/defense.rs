@@ -147,6 +147,8 @@ pub struct Move {
     pub sprint: bool,
     pub tracked: bool,
     pub status: &'static str,
+    /// How the detector's ball handler compares with the one used here.
+    pub comparison: u32,
 }
 impl Move {
     pub fn wait(status: &'static str) -> Self {
@@ -169,6 +171,7 @@ impl Move {
             sprint,
             tracked: true,
             status,
+            comparison: 0,
         }
     }
     pub fn apply(&self, d: &mut Decision, court: Option<Court>, sprint: bool) -> Result<(), i32> {
@@ -472,7 +475,7 @@ impl Coordinated {
             self.baseline.map(|b| b.0).filter(|_| t < self.return_until),
         );
         self.me = own;
-        let (mut me, mut handler) = (None, None);
+        let (mut me, mut handler, mut comparison) = (None, None, 0);
         self.assignment = None;
         if let Some(court) = floor {
             let mut pos = marker
@@ -508,6 +511,12 @@ impl Coordinated {
                     && self.assignment.is_none()
                     && self.guard.assignment.is_none_or(|(_, s)| t - s > 1.25))
             {
+                let detected = |p: &Person| {
+                    detection
+                        .handler
+                        .is_some_and(|id| v.people[id].bounds == p.bounds)
+                };
+                let mut seen = 0;
                 for (n, p) in self.people.iter().enumerate() {
                     if p.confidence < 0.35 || self.me == Some(n) {
                         continue;
@@ -517,16 +526,23 @@ impl Coordinated {
                         continue;
                     }
                     let held = if drives(q) {
-                        detection
-                            .handler
-                            .is_some_and(|id| v.people[id].bounds == p.bounds)
+                        detected(p)
                     } else {
                         self.ball.orange(img, p) != 0 || ball::street(img, p) != 0
                     };
                     if held {
                         handler = Some(at);
+                        seen = n as i32 + 1;
                         break;
                     }
+                }
+                if compares(q) {
+                    let found = self.people.iter().enumerate().position(|(n, p)| {
+                        self.me != Some(n)
+                            && detected(p)
+                            && (!o.paint || in_lane(court.floor(foot(p))))
+                    });
+                    comparison = compare(seen, found.map_or(0, |n| n as i32 + 1));
                 }
             }
         }
@@ -535,7 +551,10 @@ impl Coordinated {
         {
             self.reset();
             self.marker = marker;
-            return Move::wait("Waiting for a clear view of the basket.");
+            return Move {
+                comparison,
+                ..Move::wait("Waiting for a clear view of the basket.")
+            };
         }
         self.marker = marker;
         if me.is_some() || !rim.is_some_and(|r| r.y < 0.19 && r.x > 0.4 && r.x < 0.6) {
@@ -547,6 +566,7 @@ impl Coordinated {
                 sprint: true,
                 stick: ft(0., -1.),
                 status: "Returning from the baseline.",
+                comparison,
                 ..Default::default()
             };
         }
@@ -555,6 +575,7 @@ impl Coordinated {
             .decide(t, o, me, handler, self.assignment, self.arrows.coast);
         result.sprint |= me.is_some_and(|p| p.y > 42.) && result.stick.y < -0.5;
         result.at = me;
+        result.comparison = comparison;
         result
     }
 }

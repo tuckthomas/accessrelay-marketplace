@@ -18,7 +18,7 @@ pub(super) fn streak(prior: i32, dir: i32) -> i32 {
         dir
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Measurement {
     pub gap: f64,
     pub bar: f64,

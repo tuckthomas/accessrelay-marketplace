@@ -74,26 +74,38 @@ fn letters(s: &str) -> String {
 fn joined(v: &[Label]) -> String {
     v.iter().map(|l| l.s.as_str()).collect::<Vec<_>>().join(" ")
 }
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+/// A reward is saved to history, so its words and number must both be whole.
 fn earned(s: &str) -> Option<u32> {
-    for key in ["VC EARNED", "EARNED VC"] {
-        let Some((_, rest)) = s.split_once(key) else {
-            continue;
-        };
-        let n = rest
-            .trim_start()
-            .trim_start_matches([':', '+'])
-            .trim_start();
-        let num = n.split(|c: char| !c.is_ascii_digit()).next()?;
-        if digits(num, 5) && !num.starts_with('0') && !n[num.len()..].starts_with([',', '.']) {
-            return num.parse().ok();
-        }
-    }
-    None
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    ["VC EARNED", "EARNED VC"]
+        .iter()
+        .flat_map(|key| s.match_indices(key))
+        .filter_map(|(i, key)| {
+            let n = s[i + key.len()..]
+                .trim_start()
+                .trim_start_matches([':', '+'])
+                .trim_start();
+            let num = n.split(|c: char| !c.is_ascii_digit()).next()?;
+            let after = n[num.len()..].chars().next();
+            (!s[..i].ends_with(word)
+                && digits(num, 5)
+                && !num.starts_with('0')
+                && !after.is_some_and(|c| word(c) || matches!(c, ',' | '.')))
+            .then(|| Some((i, num.parse().ok()?)))?
+        })
+        .min()
+        .map(|(_, amount)| amount)
 }
 fn distance(s: &str) -> Option<f64> {
     for (i, c) in s.char_indices() {
         let tail = &s[i..];
-        if c != '\'' && c != '′' && !tail.starts_with("FT") {
+        let unit = tail
+            .strip_prefix("FT")
+            .is_some_and(|after| !after.starts_with(word));
+        if c != '\'' && c != '′' && !unit {
             continue;
         }
         let n = s[..i]
@@ -172,22 +184,24 @@ pub fn parse(q: &Input, v: &View<'_>) -> Hud {
             .find(|a| a.s == "REB")
             .is_some_and(|a| l.b.left + l.b.width > a.b.left);
     }
+    let mut first = None;
     for l in &clocks {
         let p = middle(l.b);
         r.out |= letters(&l.s).contains("BOUNDS");
-        if r.clock.is_none()
-            && digits(&l.s, 2)
+        if digits(&l.s, 2)
             && p.y > 0.9
             && p.y < 0.96
             && ((p.x > 0.33 && p.x < 0.38) || (p.x > 0.62 && p.x < 0.67))
         {
-            r.clock =
-                l.s.parse::<i32>()
-                    .ok()
-                    .filter(|&n| n <= 24)
-                    .map(|n| (p.x < 0.5, n));
+            // Only the first number counts. An impossible one means that no
+            // clock was read, not that the other side has the ball.
+            first.get_or_insert_with(|| {
+                let n = l.s.parse().ok().filter(|&n| n <= 24)?;
+                Some((p.x < 0.5, n))
+            });
         }
     }
+    r.clock = first.flatten();
     let own = floor
         .iter()
         .filter(|l| l.b.top > 0.9 && middle(l.b).x < 0.35)
@@ -232,7 +246,7 @@ pub fn parse(q: &Input, v: &View<'_>) -> Hud {
             .then(a.b.left.total_cmp(&b.b.left))
     });
     r.turnover = banners.iter().any(|l| l.s == "TURNOVER");
-    let s = joined(&banners);
+    let mut s = joined(&banners);
     let summary = format!("{s} {}", joined(&stats)).replace(' ', "");
     r.post = ["POSTFADE", "POSTSHOT", "POSTHOOK"]
         .iter()
@@ -240,8 +254,94 @@ pub fn parse(q: &Input, v: &View<'_>) -> Hud {
     if s.split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| matches!(word, "RHYTHM" | "TIMING"))
     {
+        // A number on the next line is not part of this distance.
+        s = banners
+            .iter()
+            .map(|l| l.s.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
         r.feet = distance(&s);
         r.banner = Some(s);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads one screen from text placed by crop, as the live scan delivers it.
+    fn read(groups: [&[(&str, f64, f64)]; 5]) -> Hud {
+        let mut q = Input::default();
+        let mut lines = Vec::new();
+        for (i, group) in groups.iter().enumerate() {
+            for &(text, x, y) in *group {
+                let c = CROPS[i];
+                let mut line = Line {
+                    confidence: 1.,
+                    bounds: area((x - c.left) / c.width, (y - c.top) / c.height, 0.01, 0.01),
+                    ..Default::default()
+                };
+                line.text.put(text).unwrap();
+                lines.push(line);
+            }
+            q.line_ends[i] = lines.len() as u32;
+        }
+        parse(
+            &q,
+            &View {
+                request: &q.frame,
+                pixels: &[],
+                mask: &[],
+                history: &[],
+                people: &[],
+                objects: &[],
+                lines: &lines,
+            },
+        )
+    }
+
+    #[test]
+    fn a_reward_needs_its_own_words_and_a_whole_number() {
+        let vc = |menu: &str| read([&[], &[], &[], &[], &[(menu, 0.4, 0.8)]]).earned;
+        for (text, amount) in [
+            ("VC EARNED 345", 345),
+            ("Earned  VC +345", 345),
+            ("VC  Earned: 99999 NEXT", 99999),
+            ("PRIVC EARNED 12 VC EARNED 345", 345),
+        ] {
+            assert_eq!(vc(text), Some(amount), "{text}");
+        }
+        for text in [
+            "VC EARNED 345XP",
+            "UNRELATEDVC EARNED 345",
+            "VC EARNED 1,234",
+            "VC EARNED 123456",
+            "VC EARNED 045",
+            "VC EARNEDLY 345",
+        ] {
+            assert_eq!(vc(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_distance_stays_on_its_own_line_and_keeps_its_unit() {
+        let feet = |lines: &[(&str, f64, f64)]| {
+            read([&[("PTS", 0.9, 0.2)], &[], lines, &[], &[]]).feet
+        };
+        assert_eq!(feet(&[("TIMING 18' 6", 0.4, 0.1)]), Some(18.5));
+        assert_eq!(feet(&[("TIMING 18 FT", 0.4, 0.1)]), Some(18.));
+        assert_eq!(feet(&[("TIMING 18'", 0.4, 0.1), ("6", 0.4, 0.2)]), Some(18.));
+        assert_eq!(feet(&[("TIMING 18 FTX", 0.4, 0.1)]), None);
+    }
+
+    #[test]
+    fn an_impossible_first_clock_does_not_hand_the_ball_to_the_other_side() {
+        let clock = |lines: &[(&str, f64, f64)]| {
+            read([&[("PTS", 0.9, 0.2)], lines, &[], &[], &[]]).clock
+        };
+        assert_eq!(clock(&[("14", 0.35, 0.925)]), Some((true, 14)));
+        assert_eq!(clock(&[("14", 0.64, 0.925)]), Some((false, 14)));
+        assert_eq!(clock(&[("99", 0.35, 0.925), ("14", 0.64, 0.925)]), None);
+    }
 }

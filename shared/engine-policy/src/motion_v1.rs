@@ -283,6 +283,11 @@ impl Default for DisplayRecord {
         }
     }
 }
+/// How the ball detector compared with an add-on's own search of the same picture.
+pub const AGREED: u32 = 1;
+pub const DETECTOR_ONLY: u32 = 2;
+pub const SEARCH_ONLY: u32 = 3;
+pub const DIFFERENT: u32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Decision {
@@ -315,6 +320,9 @@ pub struct Decision {
     pub guides: GuideDrawing,
     pub event: Record,
     pub display: DisplayRecord,
+    /// Zero without a comparison. Only Compare mode sets it, and nothing acts on it.
+    pub comparison: u32,
+    pub reserved: u32,
 }
 impl Decision {
     pub fn stamp(&mut self, q: &Input) {
@@ -350,6 +358,8 @@ impl Decision {
             && self.sequence == q.frame.sequence
             && self.capture == q.frame.capture
             && self.flags & !allowed == 0
+            && self.comparison <= DIFFERENT
+            && self.reserved == 0
             && self.x.is_finite()
             && self.y.is_finite()
             && self.signal.is_finite()

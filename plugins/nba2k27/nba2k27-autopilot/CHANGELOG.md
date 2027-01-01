@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.31-experimental.2 - 2027-01-01
+- Record earned VC only when the screen shows those exact words with a whole amount.
+- Ignore unrelated numbers when reading the shot distance and shot clock, so they no longer affect calibration or goals.
+- Keep makes, moves and recaps in your history when saving progress fails, and try the save again.
+- Show how the ball detector compares with the color search again when Compare mode is on.
+
 ## 0.3.31-experimental.1 - 2026-12-31
 - Add an Experimental Rust companion for offline court tracking and play decisions. It keeps progress and status tied to the active profile. Requires Studio contract 40 and the matching Auto-Green, Dribble Moves and Lockdown Defender packages.
 

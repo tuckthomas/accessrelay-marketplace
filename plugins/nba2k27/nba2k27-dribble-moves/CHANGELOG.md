@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.2-experimental.2 - 2027-01-01
+- Show how the ball detector compares with the color search again when Compare mode is on.
+
 ## 2.1.2-experimental.1 - 2026-12-31
 - Add an Experimental Rust companion that reads the ball hand and passes the current observation to controller scripts.
 

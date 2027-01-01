@@ -10,6 +10,18 @@ internal static class DiagnosticFrames
     {
         if (!manifest.TryGetProperty("clips", out var clips))
         {
+            // A long recording keeps its earlier frames in numbered files beside the report.
+            int number = 0;
+            if (manifest.TryGetProperty("earlierFrames", out var parts))
+                foreach (var part in parts.EnumerateArray())
+                {
+                    string name = $"frames-{++number:D4}.json";
+                    if (part.GetProperty("file").GetString() != name) throw new InvalidDataException("Invalid diagnostic frame file name.");
+                    using var earlier = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, name)));
+                    var rows = earlier.RootElement.GetProperty("frames");
+                    if (rows.GetArrayLength() != part.GetProperty("count").GetInt32()) throw new InvalidDataException($"Incomplete {name}.");
+                    foreach (var frame in rows.EnumerateArray()) yield return (frame, null, null);
+                }
             foreach (var frame in manifest.GetProperty("frames").EnumerateArray()) yield return (frame, null, null);
             yield break;
         }

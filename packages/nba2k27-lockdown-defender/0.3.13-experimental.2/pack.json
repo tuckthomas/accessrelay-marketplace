@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": 2,
+  "id": "nba2k27-lockdown-defender",
+  "version": "0.3.13-experimental.2",
+  "name": "Lockdown Defender",
+  "description": "Guard a nearby matchup while holding a control, review a recording, or provide defensive tracking and movement to Autopilot.",
+  "license": "0BSD; shared pose model Apache-2.0",
+  "gameId": "nba2k27-lockdown-defender",
+  "gameName": "NBA 2K27",
+  "xboxTitleId": 1731722945,
+  "trainingAdapter": "none",
+  "visionAdapter": "none",
+  "runtime": {
+    "assembly": "runtime/accessrelay.nba2k27-lockdown-defender.dll",
+    "factory": "AccessRelay.Nba2k27LockdownDefender.Nba2k27LockdownDefenderFactory",
+    "uiEntry": "ui/index.js",
+    "trainingEntry": "training/Check-Plugin.py",
+    "modelDirectory": "capture-models",
+    "contractVersion": 36
+  },
+  "assets": [
+    {
+      "path": "runtime/accessrelay.nba2k27-lockdown-defender.dll",
+      "kind": "runtime",
+      "bytes": 113152,
+      "sha256": "c96e9446f8070928b5f23b19836d430814e258c1f664559ee80e476084d9f0dd"
+    },
+    {
+      "path": "runtime/nba2k27-lockdown-defender-motion.dll",
+      "kind": "runtime",
+      "bytes": 400384,
+      "sha256": "0f8bafdd5774f83d171479c8963f9a6e48baa1f0e53b1685ffcdcafb03ab6e2a"
+    },
+    {
+      "path": "ui/host.js",
+      "kind": "ui",
+      "bytes": 1700,
+      "sha256": "3b74a893eed0e08d8f04013406573e18880386c6dcebd6c327df21766734e626"
+    },
+    {
+      "path": "ui/index.js",
+      "kind": "ui",
+      "bytes": 236,
+      "sha256": "d91145e0a113b9aed9827c3378529c4b750bf84886b52e45fea6efde4708239b"
+    },
+    {
+      "path": "ui/LiveControls.js",
+      "kind": "ui",
+      "bytes": 8624,
+      "sha256": "dcdc585ceb702f92cf509c99f52cdf9f3d59b489db0a0f9be631e7cbdb9459c9"
+    },
+    {
+      "path": "ui/pluginStyles.js",
+      "kind": "ui",
+      "bytes": 232,
+      "sha256": "0ab4edf36306860e5f948c1e780b9bfafb79e8ffa3366800ffa84eecea98b022"
+    },
+    {
+      "path": "ui/VisionWorkspace.js",
+      "kind": "ui",
+      "bytes": 6494,
+      "sha256": "5d3786bececa1a70e020e5da6776c8ce2eb418640eda383660878ebd15756b13"
+    },
+    {
+      "path": "training/Check-Plugin.py",
+      "kind": "workflow",
+      "bytes": 185,
+      "sha256": "615afe55c8f2c0051b6575adfa0ce34d5cd06d017606e5611d058d777bf9fa36"
+    },
+    {
+      "path": "data/RUST-NOTICES.txt",
+      "kind": "data",
+      "bytes": 6694,
+      "sha256": "e8519b11a8b6e5d45ab1bdbfa604cd2d73594321b72e20b331db069770424819"
+    },
+    {
+      "path": "capture-models/pose.onnx",
+      "kind": "captureModel",
+      "bytes": 27342008,
+      "sha256": "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24",
+      "shared": true
+    },
+    {
+      "path": "data/pose-APACHE-2.0.txt",
+      "kind": "data",
+      "bytes": 11400,
+      "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9"
+    },
+    {
+      "path": "data/pose-NOTICE.txt",
+      "kind": "data",
+      "bytes": 593,
+      "sha256": "1f2ec00a98c88dbab36120410eca162374ff80cf4db94c8c17895018216a3be5"
+    },
+    {
+      "path": "data/source.json",
+      "kind": "data",
+      "bytes": 7011,
+      "sha256": "64616d5d3dae535d1d1ecca881b93b73a15597720f3f01013efca052ac1a4883"
+    }
+  ],
+  "bindings": [],
+  "tuning": [],
+  "presets": []
+}
