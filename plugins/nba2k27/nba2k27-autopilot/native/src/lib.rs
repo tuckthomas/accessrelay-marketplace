@@ -21,6 +21,7 @@ mod route;
 mod screen;
 mod screens;
 mod session;
+mod status;
 mod tracker;
 use accessrelay_engine_policy::prelude::*;
 use nba2k27_policy::Image;
@@ -31,6 +32,7 @@ struct Pilot {
     settings: Options,
     progress: Progress,
     moves: moves::Moves,
+    notices: u8,
     session: Session,
     blocked: bool,
 }
@@ -43,10 +45,13 @@ impl Policy for Pilot {
         info.roles = PILOT;
         info.hud_count = hud::CROPS.len() as u32;
         info.hud[..hud::CROPS.len()].copy_from_slice(&hud::CROPS);
+        let settings = Options::read(&c.settings)?;
+        let moves = moves::Moves::new(c);
         Ok(Self {
-            settings: Options::read(&c.settings)?,
+            settings,
             progress: Progress::read(&c.settings)?,
-            moves: moves::Moves::new(c),
+            notices: status::notices(settings, &moves),
+            moves,
             session: Session::new(),
             blocked: false,
         })
@@ -103,6 +108,8 @@ impl Policy for Pilot {
                 Ok(result) => {
                     d.flags |= OFFLINE;
                     d.message.put(result.reason)?;
+                    self.session
+                        .display(q, result.kind, self.notices, &mut d.display);
                 }
                 Err(reason) => {
                     d.flags |= STOP;

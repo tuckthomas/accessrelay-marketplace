@@ -9,7 +9,7 @@ use super::{
     fit::Fit,
     hud,
     lines::{Lines, Release, Shoes},
-    menu::{Restart, Skill},
+    menu::{Restarts, Skill},
     moves::Moves,
     options::{Options, Progress},
     planner::{Planner, Scene},
@@ -52,7 +52,7 @@ pub struct Session {
     lines: Fit,
     defensive_lines: Fit,
     open: OpenClock,
-    menu: Restart,
+    menu: Restarts,
     skill: Skill,
     board: Board,
     shot: f64,
@@ -66,6 +66,7 @@ pub struct Session {
     scale: f64,
     calibration: f64,
     raw: VecDeque<(f64, f64)>,
+    hud_seen: i64,
     hud: i64,
     rematch: bool,
     pub online: bool,
@@ -92,16 +93,26 @@ impl Session {
         progress: &mut Progress,
         events: &mut Events,
     ) {
-        if q.hud_capture <= self.hud || q.frame.capture - q.hud_capture > 2 * q.frequency {
+        if q.hud_capture <= self.hud_seen || q.hud_capture > q.frame.capture {
+            return;
+        }
+        self.hud_seen = q.hud_capture;
+        self.rematch = false;
+        // A completed scan with no readable text cannot renew the safety
+        // window, authorize another rematch or confirm an end-of-game score.
+        if !v.lines.iter().any(|line| {
+            line.confidence >= 0.8 && line.text.read().is_ok_and(|s| !s.trim().is_empty())
+        }) {
+            return;
+        }
+        let h = hud::parse(q, v);
+        self.online |= h.online;
+        // Expired input can still disqualify a run. Never use it for play.
+        if self.online || q.frame.capture - q.hud_capture > 2 * q.frequency {
             return;
         }
         let t = q.hud_capture as f64 / q.frequency as f64;
         self.hud = q.hud_capture;
-        let h = hud::parse(q, v);
-        self.online |= h.online;
-        if self.online {
-            return;
-        }
         self.rematch = h.rematch;
         if h.banner.is_some()
             && (0.4..=4.).contains(&(t - self.shot))
@@ -160,7 +171,25 @@ impl Session {
         });
     }
     pub fn fresh(&self, q: &Input) -> bool {
-        self.hud > 0 && q.frame.capture - self.hud <= q.frequency * 2
+        self.hud > 0 && (0..=q.frequency * 2).contains(&(q.frame.capture - self.hud))
+    }
+    pub fn display(&self, q: &Input, action: Kind, notices: u8, out: &mut DisplayRecord) {
+        let t = q.frame.capture as f64 / q.frequency as f64;
+        let phase = if self.tracker.defensive_reset(t) {
+            Phase::Defend
+        } else {
+            self.tracker.phase(t)
+        };
+        super::status::Status {
+            phase,
+            action,
+            clock: (phase != Phase::Unknown).then_some(self.tracker.clock),
+            points: self.tracker.points,
+            at: self.last_position.filter(|_| self.last_pose == t),
+            lines: self.lines.known(),
+            notices,
+        }
+        .write(out);
     }
     fn offense(&mut self, t: f64, img: Image<'_>, attack: bool) -> Option<Point> {
         if t - self.bar_seen > 0.3 {
@@ -248,9 +277,8 @@ impl Session {
             self.tracker.observe(t, c, contact::rebounds(img));
             self.board.observe(q, c, img, events);
         }
-        if let Some(choice) = self.menu.observe(t, img, o, clock)? {
-            if let Some(reason) = self.menu.recap.take() {
-                let street = reason == "kingOfCourtLoss";
+        if let Some((choice, recap)) = self.menu.observe(t, img, o, clock, d)? {
+            if let Some(street) = recap {
                 self.board.recap(street);
                 events.recap = Some(street);
             }
@@ -577,5 +605,63 @@ impl Session {
         }
         choice.apply(d, court.or(self.defense.court));
         Ok(choice)
+    }
+}
+
+#[cfg(test)]
+mod hud_cases {
+    use super::*;
+    use accessrelay_engine_policy::serde_json::json;
+
+    fn scan(session: &mut Session, capture: i64, at: i64, text: &str, confidence: f64) -> bool {
+        let mut q = Input {
+            frequency: 1000,
+            hud_capture: at,
+            ..Default::default()
+        };
+        q.frame.capture = capture;
+        let mut lines = Vec::new();
+        if !text.is_empty() {
+            let mut line = Line {
+                confidence,
+                ..Default::default()
+            };
+            line.text.put(text).unwrap();
+            lines.push(line);
+            q.line_ends[..5].fill(1);
+        }
+        let view = View {
+            request: &q.frame,
+            pixels: &[],
+            mask: &[],
+            history: &[],
+            people: &[],
+            objects: &[],
+            lines: &lines,
+        };
+        let mut events = Events::default();
+        let mut progress = Progress::read(&json!({"shotSelection":"sequential"})).unwrap();
+        session.observe_hud(&q, &view, &mut progress, &mut events);
+        session.fresh(&q)
+    }
+
+    #[test]
+    fn blank_or_unreadable_scans_cannot_extend_the_last_valid_reading() {
+        let mut s = Session::new();
+        assert!(!scan(&mut s, 100, 100, "", 1.));
+        assert!(scan(&mut s, 200, 200, "PTS", 0.8));
+        assert!(scan(&mut s, 2200, 2100, "  ", 1.));
+        assert!(!scan(&mut s, 2201, 2201, "PTS", 0.79));
+        assert!(!scan(&mut s, 2202, 2202, "", 1.));
+        assert!(!scan(&mut s, 2300, 2199, "PTS", 1.));
+    }
+
+    #[test]
+    fn a_delayed_online_marker_is_still_a_veto() {
+        let mut s = Session::new();
+        assert!(!scan(&mut s, 3001, 1000, "THE REC", 0.9));
+        assert!(s.online);
+        assert!(!scan(&mut s, 3100, 3100, "PTS", 1.));
+        assert!(s.online);
     }
 }

@@ -7,6 +7,7 @@ import { CourtOverlay, type CourtOptions } from './CourtOverlay.js';
 import { GameModeTabs, gameModes, modePanelId, modeTabId, type GameModeId } from './GameModeTabs.js';
 import { pluginStyles } from './pluginStyles.js';
 import { ProgressHistory } from './ProgressHistory.js';
+import { readNativeStatus } from './nativeStatus.js';
 
 const id = 'nba2k27-autopilot';
 
@@ -72,16 +73,23 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
 
   const live = status?.autopilot;
   const active = live?.id === id && !!live?.active;
-  const details = active ? live?.details : null;
+  const observed = active ? live?.details : null;
+  const encoded = observed?.pluginStatus;
+  const native = React.useMemo(() => readNativeStatus(encoded), [encoded]);
+  const details = native ? { ...native, ...observed } : observed;
+  const terminal = !live?.active && live?.terminal?.id === id ? live.terminal.details : null;
+  const terminalTicks = Number(terminal?.captureTicks) || 0;
+  const report = details ?? (terminalTicks > 0 ? terminal : null);
   const running = !!status?.session?.running;
   const connected = !!status?.controllerConnection?.connected;
   const locked = active || busy || loading;
   const mode = gameModes.find(item => item.id === settings.gameMode)!;
 
-  const midDone = details ? Math.max(0, Number(details.midRangeDone) || 0) : settings.midRangeDone;
-  const threeDone = details ? Math.max(0, Number(details.threePointDone) || 0) : settings.threePointDone;
-  const midTarget = details ? Math.max(1, Number(details.midRangeTarget) || settings.midRangeTarget) : settings.midRangeTarget;
-  const threeTarget = details ? Math.max(1, Number(details.threePointTarget) || settings.threePointTarget) : settings.threePointTarget;
+  const progress = Array.isArray(report?.progress) && report.progress.length === 4 ? report.progress : undefined;
+  const midDone = Math.max(0, Number(report?.midRangeDone ?? progress?.[0] ?? settings.midRangeDone) || 0);
+  const threeDone = Math.max(0, Number(report?.threePointDone ?? progress?.[1] ?? settings.threePointDone) || 0);
+  const midTarget = Math.max(1, Number(report?.midRangeTarget ?? progress?.[2]) || settings.midRangeTarget);
+  const threeTarget = Math.max(1, Number(report?.threePointTarget ?? progress?.[3]) || settings.threePointTarget);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,14 +105,12 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
   }, [command, controller?.state?.activeProfile?.id]);
 
   useEffect(() => {
-    if (!details) return;
+    if (loading || (!active && terminalTicks <= 0)) return;
     setSettings(prev => {
-      const nextMid = Math.max(0, Number(details.midRangeDone) || 0);
-      const nextThree = Math.max(0, Number(details.threePointDone) || 0);
-      if (prev.midRangeDone === nextMid && prev.threePointDone === nextThree) return prev;
-      return { ...prev, midRangeDone: nextMid, threePointDone: nextThree };
+      if (prev.midRangeDone === midDone && prev.threePointDone === threeDone) return prev;
+      return { ...prev, midRangeDone: midDone, threePointDone: threeDone };
     });
-  }, [details?.midRangeDone, details?.threePointDone]);
+  }, [active, loading, midDone, threeDone, terminalTicks]);
 
   // Native player switches share the same preferences, even during manual play.
   const controls = status?.guideControls;
@@ -183,10 +189,10 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
             {!connected && <Button disabled={busy} onClick={() => void run('connectOutput')}>Connect controller output</Button>}
           </div>
           <p role="status">{active ? (live?.message ?? 'Autopilot active.') : (live?.message ?? 'Off. You have manual control.')}</p>
-          {details && (
+          {details && (details.phase || details.action || details.points != null || details.zone || details.clock != null) && (
             <div className="row">
-              <Badge tone="neutral">{String(details.phase ?? 'Unknown')}</Badge>
-              <Badge tone="neutral">{String(details.action ?? 'Wait')}</Badge>
+              {details.phase && <Badge tone="neutral">{String(details.phase)}</Badge>}
+              {details.action && <Badge tone="neutral">{String(details.action)}</Badge>}
               {(details.phase === 'TheirBall' || details.phase === 'OurBall') && details.clock !== 24 && (
                 <Badge tone={details.across == null ? 'neutral' : 'success'}>
                   {details.across == null ? 'Locating player' : 'Player tracked'}

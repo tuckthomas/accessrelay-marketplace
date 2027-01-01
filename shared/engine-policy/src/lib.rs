@@ -217,5 +217,26 @@ macro_rules! export_policy {
         ) -> i32 {
             unsafe { $crate::resolve::<$ty>(version, len, api) }
         }
+
+        // Every exporting companion must negotiate the same response layout,
+        // including those which have no optional display record of their own.
+        #[cfg(test)]
+        mod exported_policy_layout {
+            use $crate::motion_v1::{Api, Decision, VERSION};
+            #[test]
+            fn rejects_older_decisions_before_opening_the_plugin() {
+                let mut table = Api::default();
+                let bytes = size_of::<Api>();
+                assert_ne!(
+                    unsafe { super::ar_policy_v1(VERSION - 1, bytes, &mut table) },
+                    0
+                );
+                assert_eq!(
+                    unsafe { super::ar_policy_v1(VERSION, bytes, &mut table) },
+                    0
+                );
+                assert_eq!(table.response_size as usize, size_of::<Decision>());
+            }
+        }
     };
 }
