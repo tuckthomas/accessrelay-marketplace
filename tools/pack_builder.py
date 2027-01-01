@@ -210,6 +210,8 @@ def stage_plugin_package(
                 add(file, 'training/' + file.name, 'workflow')
 
     # 4. Notices
+    if 'motion' in build_cfg:
+        add(marketplace_root / 'shared/engine-policy/RUST-NOTICES.txt', 'data/RUST-NOTICES.txt', 'data')
     notices_dir = assets_cfg.get('noticesDir')
     if notices_dir:
         notices_path = plugin_dir / str(notices_dir)

@@ -510,7 +510,7 @@ it from the installed Marketplace package; its game code is not compiled into St
 - ui/: recording, setup, review and feedback controls, using Studio's React instance,
   shared components and theme. The timeline updates during dragging.
 - training/: offline evidence conversion, training, evaluation, audits and experiments.
-- notices/: upstream capture-model sources, hashes, licenses and limitations.
+- notices/: [native Rust dependency notices](notices/RUST-NOTICES.txt) and capture-model sources, hashes, licenses and limitations.
 - tests/: game-specific profile, tracking, workflow and host-integration checks.
 
 Packages include the runtime, interface, workflows and optional pose/OCR capture weights.
