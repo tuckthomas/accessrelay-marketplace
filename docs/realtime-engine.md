@@ -6,7 +6,16 @@ Keep game-specific processing and fixtures in this repository. Check the engine 
 
 ## Experimental packages
 
-The [paired Studio inventory](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-engine-progress.md#experimental-package-versions) lists the six source versions and manifest contracts. The `-experimental.1` versions are reserved for a local rehearsal. No candidate packages have been published. The current catalog and its installed packages belong to Stable.
+These builds target the [Studio migration branch](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-engine-progress.md#installed-plugins). The packages were built under `artifacts/packages` and loaded in disposable libraries. The public catalog and Stable installation remain unchanged.
+
+| Package | Source version | Manifest contract |
+| --- | --- | ---: |
+| `nba2k27-auto-green` | `3.1.2-experimental.1` | 38 |
+| `nba2k27-autopilot` | `0.3.31-experimental.1` | 40 |
+| `nba2k27-dribble-moves` | `2.1.2-experimental.1` | 36 |
+| `nba2k27-lockdown-defender` | `0.3.13-experimental.1` | 36 |
+| `gta-vi-deadeye` | `0.1.3-experimental.1` | 32 |
+| `gta-vi-legwork` | `0.1.3-experimental.1` | 32 |
 
 - Auto-Green provides the native vision entry point on Studio contract 38 and the live vision table at `0x00030003`.
 - Deadeye, Legwork, Dribble Moves, Lockdown Defender and Autopilot each supply a managed factory and `runtime/<pack-id>-motion.dll`. Their motion table is `0x00010003`. Autopilot uses Studio contract 40 for profile persistence. Its three prerequisites must come from the same candidate checkout.
@@ -16,7 +25,7 @@ A sparse checkout needs the pinned `packages/.shared/vision/<sha256>/pose.onnx` 
 
 ## Isolated rehearsal
 
-Builds and testing are on hold. After authorization, use the paired worktrees on M with the matching toolchain, pnpm dependencies and local caches. From the Marketplace worktree, the following builds the six packages sequentially under `artifacts/packages`. The packager replaces the matching generated version directory on reruns. Retain earlier evidence outside that directory.
+Use the paired worktrees on M with the matching toolchain, pnpm dependencies and local caches. From the Marketplace worktree, the following builds the six packages sequentially under `artifacts/packages`. The packager replaces the matching generated version directory on reruns. Retain earlier evidence outside that directory.
 
 ```powershell
 $sdk = (Resolve-Path -LiteralPath '../AccessRelayStudio-Source').Path
@@ -29,3 +38,27 @@ foreach ($pack in $packs) {
 ```
 
 Keep the generated `packages` tree intact so Studio can resolve its shared pose store. Import the candidate manifests only into the isolated Experimental library. Verify dependency resolution, plugin identity, rejection of an absent or incorrect companion, and offline replay before any device work. See the [verification guide](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-verification.md) for the remaining cases.
+
+## Private replay results
+
+The paired Studio checkout loaded all six Experimental packs, resolved a single shared pose store for the five consumers, and accepted Dribble Moves without a pose dependency. After priming the library cache, all five motion companions failed closed when missing or tampered and loaded again after restoration. The staged files included 129 asset references, 125 distinct assets and 11 runtime DLLs. All six native smoke probes passed. The six packages and shared policy crates passed 83 regular Rust tests in total.
+
+Auto-Green ran 61 regular tests plus four opt-in reference checks. The ten diagnostic clips yielded 778 distinct frames. The typed and JSON paths agreed with each other on 33 forecast deadlines. Ten reset, gap and stale probes passed. Against the original session there were 47 recorded forecasts, 31 common forecasts and only 12 within 1 ms. Of 206 recorded acquisitions, 201 overlapped and 198 were within one percentage point. The original session used different conditions. Keep this historical mismatch visible. The older managed oracle at `f38b52a06bba` agreed on 24 identity fields across six synthetic profiles. Neither comparison establishes full historical behavior or hardware parity.
+
+## V2 call costs
+
+From the Auto-Green native crate, run the following on a Windows x64 test machine.
+
+```powershell
+cargo test --release --locked --test native_call_metrics -- --ignored --nocapture --test-threads=1
+```
+
+After 120 warmups, each synthetic case processed 1,200 frames at 320 × 180 with a simulated 60 Hz input clock. Three runs used a dedicated thread calling the V2 entry points linked from the Rust library. A separate counting pass tracked successful allocations, resizes and frees in that thread. No live model, device, plugin loading or setup costs are included.
+
+| Workload | Calls | Request bytes | Median CPU ms | Allocations | Allocated bytes before resizes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Prediction | 1,200 | 2,371,483 | 62.5 | 230,600 | 27,707,900 |
+| Scene | 1,200 | 1,400,636 | 125 | 199,200 | 233,797,200 |
+| Tracking | 3,600 | 1,300,053 | 468.75 | 631,881 | 375,300,627–375,300,741 |
+
+All five operations matched the corresponding managed call counts and request lengths. Response lengths also matched except for prediction's variable processing-time field. All three runs ended with zero change in tracked requested bytes after resizes. This does not rule out leaks on other threads or in external libraries. See the [paired Studio results](https://github.com/tuckthomas/accessrelay-studio/blob/feature/rust-realtime-engine/docs/development/rust-verification-results.md#vision-contract).
