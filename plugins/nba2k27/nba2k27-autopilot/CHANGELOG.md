@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.31-experimental.1 - 2026-12-31
+- Add an Experimental Rust companion for offline court tracking and play decisions. It keeps progress and status tied to the active profile. Requires Studio contract 40 and the matching Auto-Green, Dribble Moves and Lockdown Defender packages.
+
 ## 0.3.30 - 2026-12-30
 - Cut the work for each update by about half by removing wasted memory from the stamina bar search. Decisions are unchanged.
 

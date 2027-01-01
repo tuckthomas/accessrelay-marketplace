@@ -1,5 +1,8 @@
 # Changelog
 
+## 3.1.2-experimental.1 - 2026-12-31
+- Add the Experimental Rust interface for live shot tracking, prediction and feedback. It checks the session and shot identity before applying a timing correction.
+
 ## 3.1.1 - 2026-12-30
 - Use the game's Early or Late grade for direction. Excellent keeps timing unchanged.
 - Size adjustments from the final resting gap and fill speed. Ignore earlier peaks and reversals. Make larger corrections for clearly underfilled meters and smaller corrections for uncertain finishes.

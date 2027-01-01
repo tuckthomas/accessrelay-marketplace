@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.2-experimental.1 - 2026-12-31
+- Add an Experimental Rust companion that reads the ball hand and passes the current observation to controller scripts.
+
 ## 2.1.1 - 2026-12-30
 - Save the ball detector's training state after each epoch so interrupted Colab jobs can resume with the same dataset, training code and settings.
 
