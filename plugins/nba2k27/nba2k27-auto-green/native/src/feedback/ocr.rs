@@ -2,7 +2,7 @@ use super::names::TextLine;
 use super::*;
 use unicode_normalization::UnicodeNormalization;
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Crop {
+pub(crate) struct Crop {
     pub l: f64,
     pub t: f64,
     pub w: f64,
