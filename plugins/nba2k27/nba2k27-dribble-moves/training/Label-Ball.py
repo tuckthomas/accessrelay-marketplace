@@ -84,6 +84,8 @@ class Labels:
             target = self.sessions[session]
             current = self.find(session, changed["i"])
             new = {**current, **{k: changed.get(k) for k in ("state", "balls", "rim", "hand")}, "ignore": changed.get("ignore") or [], "rimChecked": True, "review": "person"}
+            if new["balls"] != current.get("balls"):
+                new.pop("earlierBalls", None)  # They belong to the boxes that were here before.
             labels = {**target.labels, "frames": [new if item is current else item for item in target.items]}
             data.check_session(target.info, labels)
             data.write_json(target.folder / "labels.json", labels)

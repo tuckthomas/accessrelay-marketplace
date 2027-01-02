@@ -148,6 +148,14 @@ impl Feedback {
             "observe" => Ok(self.hud.observe(p)),
             "verdict" => Ok(ocr::verdict(&p["result"])),
             "change" => {
+                // Studio sends meter preferences here. Notice choices are shared across
+                // profiles and saved separately. Refresh only on changes, never per shot.
+                let dir = s(&self.init, "directory");
+                if !dir.is_empty()
+                    && let Some(notices) = crate::profiles::read_notices(std::path::Path::new(dir))
+                {
+                    self.init["shotNotices"] = notices;
+                }
                 let prefs = &p["settings"]["pluginAssistance"];
                 if prefs.is_object() {
                     if prefs["autoOcrTiming"] != self.init["meter"]["autoOcrTiming"]

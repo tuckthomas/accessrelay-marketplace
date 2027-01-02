@@ -141,3 +141,24 @@ it('persists shot creation separately from gameplay and locks controls during pl
   expect(control('Quick Stop').disabled && control('Call for a pick').disabled &&
     gap.disabled && three.disabled && mid.disabled).toBe(true);
 });
+
+it('toggles ignoreControllerInput, updates card description, and locks during play', async () => {
+  let state: Record<string, unknown> = { midRangeDone: 12 };
+  const command = vi.fn(async (action, args) => {
+    if (action === 'autopilotConfigure') state = { ...state, ...args.settings };
+    return { state };
+  });
+  const page = render(<VisionWorkspace command={command} status={{}} />);
+  const toggle = control('Ignore controller input during Autopilot');
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  expect(toggle.checked).toBe(false);
+  expect(screen.getByText(/Use the controller or press F9 to stop\./)).toBeTruthy();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  expect(toggle.checked).toBe(true);
+  expect(command).toHaveBeenLastCalledWith('autopilotConfigure', { id, settings: { ignoreControllerInput: true } });
+  expect(screen.getByText(/Use the player overlay to toggle Autopilot or press F9 to stop\./)).toBeTruthy();
+  expect(state.midRangeDone).toBe(12);
+  page.rerender(<VisionWorkspace command={command} status={{ autopilot: { id, active: true } }} />);
+  expect(toggle.disabled).toBe(true);
+});

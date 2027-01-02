@@ -84,6 +84,42 @@ export const pluginStyles = `
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+.dw-ds-viewport {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dw-ds-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+.dw-ds-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.dw-ds-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.dw-ds-guidelines {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
 @media (max-width: 880px) {
   .dw-grid-2, .dw-grid-3 {
     grid-template-columns: 1fr;

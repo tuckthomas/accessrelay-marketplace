@@ -1,0 +1,24 @@
+{
+  "plugin": "plugins/studio/google-colab",
+  "contractVersion": 35,
+  "sources": {
+    "plugins/studio/google-colab/accessrelay.google-colab.csproj": "c51b892ec2dca8afa6182c105ee9557c72ecb55eabbf3d8378c7fcbcd0c8f610",
+    "plugins/studio/google-colab/src/ColabCheckpoint.cs": "2d47cdfd7b9b1db569749553234f5f267f18e8daef91d77ee3aa64c248356f11",
+    "plugins/studio/google-colab/src/ColabCliWorker.cs": "395b8c382b36cd4ecc6d7e3618ea3906530d23b3b0e9729ad9904805a0fc8a23",
+    "plugins/studio/google-colab/src/ColabContracts.cs": "0360f8b1644487d7b96b0ff55afc72fea086c28386076842063658c411ff9881",
+    "plugins/studio/google-colab/src/ColabDatasetCache.cs": "d00aa66750955a1ad2b357493394b5e23ecb61e47013187cb13fae6bfabdd987",
+    "plugins/studio/google-colab/src/ColabLedger.cs": "9f4f81457aaa24cfad64d3e2e5e3a06abf41aaba50b8043a2bdcd29186ed566c",
+    "plugins/studio/google-colab/src/ColabNativeCli.cs": "712d4c6192857375185e3e363f840517ca3c05591a61dcb80d49e3114a701c5b",
+    "plugins/studio/google-colab/src/ColabOwner.cs": "d22cd8e48a4ce91a045b1b43c3df81394d8896850778f10e5d52191531befecb",
+    "plugins/studio/google-colab/src/ColabOwnerClient.cs": "3e4b4fe1f769fef34d72b970e9a4d9e1f1c50510a4929fc840ca981ac78a923a",
+    "plugins/studio/google-colab/src/ColabPolicy.cs": "f397642b5cece026c7fc3bc8d7b1e18653873170c33bd1362d9ecf195b122801",
+    "plugins/studio/google-colab/src/ColabSession.cs": "513faa4af48a729c88a4db12aa830519a29fb3eb203ac4eaa69346d96953da75",
+    "plugins/studio/google-colab/src/ColabSessionManager.cs": "cb270e8458d86fb29328c95a887e83e5ad7c1dd532865e980a53d4a7a68ae58a",
+    "plugins/studio/google-colab/src/ColabTransfer.cs": "52281907047f9fa3efbd48e97dbfad6fbea9c24b3801ecfb980f155732340e17",
+    "plugins/studio/google-colab/src/ColabWorker.cs": "a968e72a64baa86c61f65017643c6fe4d305451b7104da060b8ef60182fa3a1c",
+    "plugins/studio/google-colab/src/GoogleColabFactory.cs": "99da2531a2b564cb08128bc8111bd67d68baace67495e1d0f1a8f9ad27d0b110",
+    "plugins/studio/google-colab/src/GoogleColabMcpOrchestrator.cs": "f24281318198b8e16eea80e9bc3d5a2379970b582cce74140d7c07601959d3db",
+    "plugins/studio/google-colab/src/GoogleColabPlugin.cs": "d7352c8eea358f046391f9cf8ff50eb35f2c3e6cf49ccc7606ac85d8d37736d3",
+    "plugins/studio/google-colab/src/GoogleColabVoiceOffload.cs": "a6f8c85ff30b6675dca946cf531a9d77ba6b4b47e170d0ef47c1f6b37a8df493"
+  }
+}

@@ -1,12 +1,23 @@
 use super::*;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 static GATE: Mutex<()> = Mutex::new(());
 const SELECTION: &str = "selected-shot-profile.txt";
 const GAME: &str = "game-settings.json";
 const NOTICES: &str = "shot-notices.config";
+static NOTICE_DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
+    json!({
+        "enabled": true,
+        "missAdjusted": true,
+        "excellentAdjusted": true,
+        "missHeld": true,
+        "excellentHeld": false,
+        "cancelled": true,
+        "ungraded": false
+    })
+});
 pub fn guid(input: &str) -> Res<String> {
     let clean = input.replace('-', "").to_ascii_lowercase();
     if !matches!(input.len(), 32 | 36)
@@ -142,16 +153,26 @@ fn validate_game(game: &Value) -> Res<()> {
     }
     Ok(())
 }
-pub fn notices(dir: &Path) -> Value {
-    let mut value = json!({"enabled":true,"missAdjusted":true,"excellentAdjusted":true,"missHeld":false,"excellentHeld":false});
-    if let Ok(doc) = read_json(&dir.join(NOTICES), 65536) {
-        for (k, old) in value.as_object_mut().unwrap() {
-            if doc[k].is_boolean() {
-                *old = doc[k].clone()
-            }
+pub(crate) fn notice_enabled(prefs: &Value, key: &str) -> bool {
+    prefs[key]
+        .as_bool()
+        .unwrap_or_else(|| NOTICE_DEFAULTS[key] == true)
+}
+
+pub(crate) fn read_notices(dir: &Path) -> Option<Value> {
+    let doc = read_json(&dir.join(NOTICES), 65536).ok()?;
+    let saved = doc.as_object()?;
+    let mut value = NOTICE_DEFAULTS.clone();
+    for (key, current) in value.as_object_mut().unwrap() {
+        if let Some(choice) = saved.get(key).and_then(Value::as_bool) {
+            *current = Value::Bool(choice);
         }
     }
-    value
+    Some(value)
+}
+
+pub fn notices(dir: &Path) -> Value {
+    read_notices(dir).unwrap_or_else(|| NOTICE_DEFAULTS.clone())
 }
 pub fn record_mode_timing(
     directory: &str,

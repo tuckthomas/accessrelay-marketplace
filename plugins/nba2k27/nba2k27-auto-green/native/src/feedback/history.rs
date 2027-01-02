@@ -2,6 +2,7 @@ use super::decision::{
     Calibrator, Decision, backup_ok, can_adjust, completed, grade_name, held, no_meter,
 };
 use super::*;
+use crate::profiles::notice_enabled;
 fn copy(out: &mut Value, source: &Value, fields: &str) {
     for field in fields.split_whitespace() {
         out[field] = source[field].clone();
@@ -53,10 +54,13 @@ impl Decision {
         let prefs = init
             .get("shotNotices")
             .unwrap_or(&init["profile"]["shotNotices"]);
-        if self.manual || !b(p, "current") || prefs["enabled"] == false {
+        if self.manual || !b(p, "current") || !notice_enabled(prefs, "enabled") {
             return Value::Null;
         }
         if !completed(r) {
+            if !notice_enabled(prefs, "cancelled") {
+                return Value::Null;
+            }
             let detail = s(r, "cancellationReason").trim();
             return json!(if no_meter(detail) {
                 format!("{detail} No stroke started.")
@@ -66,19 +70,21 @@ impl Decision {
                 format!("Shot cancelled. {detail}")
             });
         }
+        let grade = s(&p["result"], "timing");
+        let Some(name) = grade_name(grade) else {
+            if b(p, "assignedTrigger") && notice_enabled(prefs, "ungraded") {
+                return json!("Shot finished without a confirmed grade. Timing unchanged.");
+            }
+            return Value::Null;
+        };
         if !p["disposition"].is_null() {
             return Value::Null;
         }
-        let grade = s(&p["result"], "timing");
-        let Some(name) = grade_name(grade) else {
-            return Value::Null;
-        };
         let backup = b(r, "usedTimingBackup");
         let current = n(p, "currentCorrectionMs");
         let problem = status != self.message;
         let tempo = self.proposed_tempo.filter(|_| !problem && !backup);
-        let changed = problem
-            || tempo.is_some()
+        let changed = tempo.is_some()
             || if backup {
                 self.backup_delta != 0.0
             } else {
@@ -90,7 +96,7 @@ impl Decision {
             (false, true) => "missAdjusted",
             (false, false) => "missHeld",
         };
-        if !prefs[key].as_bool().unwrap_or(changed) {
+        if !notice_enabled(prefs, key) {
             return Value::Null;
         }
         let lead = notice_grade(name, &self.finish);

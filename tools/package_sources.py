@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
+import tomllib
 import xml.etree.ElementTree as ET
 
 
@@ -63,6 +65,21 @@ def _project_items(plugin: Path) -> list[tuple[Path, str]]:
     return items
 
 
+def native_library(plugin: Path, build: dict) -> str | None:
+    """File name of the Rust library that a managed plugin calls, from build.nativeLibrary."""
+    if "nativeLibrary" not in build:
+        return None
+    if build["nativeLibrary"] != "native/Cargo.toml" or "csproj" not in build:
+        raise ValueError("build.nativeLibrary must be native/Cargo.toml in a managed plugin")
+    for name in ("native/Cargo.toml", "native/Cargo.lock", "native/src/lib.rs"):
+        if not (plugin / name).is_file():
+            raise ValueError(f"missing {name}")
+    library = tomllib.loads((plugin / "native/Cargo.toml").read_text(encoding="utf-8")).get("lib", {})
+    if "cdylib" not in library.get("crate-type", []) or not re.fullmatch(r"[a-z0-9][a-z0-9_]*", library.get("name", "")):
+        raise ValueError("native/Cargo.toml must name a cdylib library")
+    return library["name"] + ".dll"
+
+
 def implementation_files(plugin: Path) -> list[Path]:
     # Derive the hashed inventory strictly from standard plugin files, .csproj items,
     # and pack-spec.json declarations so adding a new plugin never requires editing tools/.
@@ -84,9 +101,11 @@ def implementation_files(plugin: Path) -> list[Path]:
     spec_path = plugin / "pack-spec.json"
     if spec_path.is_file():
         spec = json.loads(spec_path.read_bytes())
+        native = native_library(plugin, spec.get("build", {})) is not None
         if "cargo" in spec.get("build", {}):
             files.difference_update(plugin.glob("*.csproj"))
-        if {"cargo", "motion"}.intersection(spec.get("build", {})):
+            native = True
+        if native or "motion" in spec.get("build", {}):
             for pattern in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/**/*"):
                 files.update(f for f in plugin.glob(pattern) if f.is_file() and f.resolve().is_relative_to(plugin))
             files.add(spec_path)

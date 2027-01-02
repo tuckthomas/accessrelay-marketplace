@@ -1,16 +1,17 @@
 import {
   React, useEffect, useRef, useState, Button, Card, Disclosure, Field, GameplayPreview, Icon,
-  Input, MetricGrid, MetricTile, Notice, PoseModelPicker, ProfilePicker, Select, SelectOption, StatusText,
+  Input, MetricGrid, MetricTile, Notice, PoseModelPicker, Select, SelectOption, StatusText,
   Toggle, useUnsavedChanges, type VisionWorkspaceProps,
 } from './host.js';
 import { StickTrajectoryGraph } from './StickTrajectory.js';
 import { Analytics, Dashboard } from './Performance.js';
 import { Guardrails, policyValid } from './Profiles.js';
 import { OfflineTests } from './Review.js';
+import { ShotMeterSettingsCard } from './ShotMeterSettings.js';
 import { milliseconds, TimingFeedback } from './TimingFeedback.js';
 import {
-  GAME_MODES, findGameMode, initialConfig, initialTiming, isDirectionalTrigger, meterArguments,
-  meterDefaults, triggerLabels,
+  GAME_MODES, findGameMode, initialConfig, initialTiming, meterArguments,
+  meterDefaults,
 } from './ShotProfile.js';
 
 export { meterArguments, meterDefaults };
@@ -26,13 +27,18 @@ const fmt = (v: unknown, digits = 1) => typeof v === 'number' && Number.isFinite
 type AssistanceStart = { epoch: number; cancelled: boolean; armAttempted: boolean };
 const emptySettings = {};
 // Matches the plugin's defaults, which apply until a choice is saved.
-const noticeDefaults = { enabled: true, missAdjusted: true, excellentAdjusted: true, missHeld: false, excellentHeld: false };
+const noticeDefaults = {
+  enabled: true, missAdjusted: true, missHeld: true, excellentAdjusted: true, excellentHeld: false,
+  cancelled: true, ungraded: false,
+};
 type NoticeKey = keyof typeof noticeDefaults;
 const noticeEvents: readonly [NoticeKey, string, string][] = [
-  ['missAdjusted', 'Missed shot, timing changed', 'An Early or Late result that moved your timing.'],
-  ['excellentAdjusted', 'Excellent shot, timing changed', 'An Excellent that finished far enough from the top to move your timing.'],
-  ['missHeld', 'Missed shot, timing kept', 'An Early or Late result that did not move your timing yet.'],
-  ['excellentHeld', 'Excellent shot, timing kept', 'An Excellent that needed no change.'],
+  ['missAdjusted', 'Missed shot, timing or tempo changed', 'See the adjustment after an Early or Late grade.'],
+  ['missHeld', 'Missed shot, timing kept', 'See why timing stayed the same, including when jitter or tremor could explain the miss.'],
+  ['excellentAdjusted', 'Excellent shot, timing or tempo changed', 'See the adjustment after an Excellent grade.'],
+  ['excellentHeld', 'Excellent shot, timing kept', 'Show Excellent grades with no adjustment.'],
+  ['cancelled', 'Cancelled shots', 'See why a shot stopped, including when the meter was not detected.'],
+  ['ungraded', 'Shots without a confirmed grade', 'Show a message when a shot finishes without a readable result.'],
 ];
 const maxMissCount = 2_147_483_647; // The plugin stores this as an Int32.
 const preferenceKeys = ['consecutiveMissesRequired', 'poseDetection', 'poseMeterSearch', 'poseShotGrouping'] as const;
@@ -40,8 +46,8 @@ type PluginPreferences = Pick<typeof meterDefaults, Exclude<typeof preferenceKey
   consecutiveMissesRequired: number | '';
 };
 
-export function MeterAssistance({ state = {}, status, command, controller, captureWindow, page, editProfile, onStarting }: VisionWorkspaceProps & {
-  page: string; editProfile: (profile?: any) => void; onStarting?: (starting: boolean) => void;
+export function MeterAssistance({ state = {}, status, command, controller, captureWindow, page, onStarting }: VisionWorkspaceProps & {
+  page: string; onStarting?: (starting: boolean) => void;
 }) {
   const saved = state.settings ?? emptySettings;
   const s = status ?? state.status ?? {};
@@ -70,7 +76,6 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
   const savedNotices = state.assistance?.gameSettings?.shotNotices;
   const [notices, setNotices] = useState<typeof noticeDefaults>({ ...noticeDefaults, ...savedNotices });
   const [wholeGame, setWholeGame] = useState(true);
-  const [copying, setCopying] = useState(false);
   const profileEpoch = useRef(0);
   const previousProfileId = useRef(profile?.id ?? '');
   const [connectionConfirmed, setConnectionConfirmed] = useState(false);
@@ -134,10 +139,10 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
     : output.armed ? 'Pause auto-assistance to change these settings.' : '';
   const savingLocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording;
   const preferencesDisabled = working || !!s.stopping || !!preferencesBlocked;
-  const noticesDisabled = working || !!s.stopping || !profile || !livePreferences;
+  const canSaveNotices = !!state.supportsFeedbackPreferences && !!calibration.key;
+  const noticesDisabled = working || !!s.stopping || !profile || !canSaveNotices;
   const cannotApply = !policyValid(config.policy) || working || savingLocked || !profile || !dirty || (!livePreferences && !validCount)
     || (preferencesChanged && !!preferencesBlocked);
-  const switchingBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || working || dirty || hasDraft;
   const connected = s.controllerConnection?.connected ?? connectionConfirmed;
   const inputMissing = s.controllerConnection?.inputConnected === false;
   const source = s.selectedSourceId ?? state.selectedSourceId;
@@ -272,28 +277,10 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
     } finally { if (starting.current === operation) starting.current = null; onStarting?.(false); }
   }
 
-  async function switchProfile(id: string) {
-    if (!id || id === profile?.id) return;
-    cancelPending();
-    // Studio turns assistance back on afterwards if it was on. Pausing it here would hide that.
-    await run('profileSelect', { id, restart: !!session.running }).catch(() => {});
-  }
-
-  async function duplicateProfile() {
-    if (!profile) return;
-    cancelPending();
-    try {
-      await run('profileDuplicate', { id: profile.id, name: profile.name, restart: !!session.running });
-      if (lifecycle.current.mounted) setCopying(false);
-    } catch { /* Keep the copy open for retry. */ }
-  }
-
   const controllerProfile = controller?.state?.activeProfile;
-  const controllerControls: any[] = controller?.state?.controls || [];
   const controllerLuaScripts: any[] = controllerProfile?.luaScripts || [];
-  const assignedControls: string[] = controllerProfile
-    ? (controllerProfile.bindings || [])
-      .filter((item: any) => {
+  const hasAssignedShotControl = controllerProfile
+    ? (controllerProfile.bindings || []).some((item: any) => {
         if (item.enabled === false) return false;
         if (item.script === 'pluginAction' && item.pluginId === 'nba2k27-auto-green' && item.pluginActionId === 'auto-green-shot') {
           return true;
@@ -306,27 +293,25 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
         }
         return false;
       })
-      .map((item: any) => {
-        const label = controllerControls.find(c => c.id === item.control)?.label || triggerLabels[item.control] || item.control;
-        if (item.script === 'lua' && item.luaScriptId) {
-          const script = controllerLuaScripts.find(s => s.id === item.luaScriptId);
-          if (script?.name) return `${label} (${script.name})`;
-        }
-        return label;
-      })
-    : [];
-  const needsControllerAssignment = !!controller && !!controllerProfile && assignedControls.length === 0;
+    : false;
+  const needsControllerAssignment = !!controller && !!controllerProfile && !hasAssignedShotControl;
   const ready = !!profile?.usesShotMeter && !!source && connected && !inputMissing && !needsControllerAssignment && !dirty && !s.stopping
     && !(session.running && session.sourceStale) && (!session.running || session.canArm || session.modelReady === false);
-  const nextStep = !profile ? 'Choose your shot profile.'
-    : !profile.usesShotMeter ? 'Enable the shot meter in this profile and in NBA 2K27.'
-    : !source ? (direct ? 'Connect your Xbox above.' : 'Choose a capture source above.')
-    : session.sourceStale ? 'Resume the Remote Play stream.'
-    : inputMissing ? 'Connect your physical controller.'
-    : needsControllerAssignment ? 'Assign Auto-Green Shot to a button or paddle on the Controller page.'
-    : dirty ? 'Apply or discard your changes to start assistance.'
-    : !connected ? 'Connect controller output.'
-    : !ready ? session.message || 'Waiting for live capture.' : '';
+  const missingRequirements: string[] = [];
+  if (!output.armed) {
+    if (!profile) missingRequirements.push('Choose or create a shot profile on the Shot Profile tab.');
+    if (profile && !profile.usesShotMeter) missingRequirements.push('Turn on "Visibility for Shots (shot meter on)" in Shot stick settings below (and enable the shot meter in NBA 2K27).');
+    if (!source) missingRequirements.push(direct ? 'Connect your Xbox on the Capture page.' : 'Choose a capture source on the Capture page.');
+    if (session.sourceStale) missingRequirements.push('Resume the Remote Play stream — video frames are paused.');
+    if (inputMissing) missingRequirements.push('Connect your physical controller.');
+    if (needsControllerAssignment) missingRequirements.push('Assign Auto-Green Shot to a button or paddle on Studio’s Controller → Button mapping page.');
+    if (dirty) missingRequirements.push('Apply or discard your unsaved Game Settings changes.');
+    if (!connected) missingRequirements.push('Connect controller output below (or on the Controller page).');
+    if (s.stopping) missingRequirements.push('Wait for capture to finish stopping.');
+    if (missingRequirements.length === 0 && !ready) {
+      missingRequirements.push(session.message || 'Waiting for live capture frames and detection readiness.');
+    }
+  }
 
   function number(label: string, key: string, min: number, max: number, step = 1, info?: string) {
     return <Field key={key} label={label} info={info}>
@@ -334,16 +319,6 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
         disabled={working || savingLocked} onChange={e => edit(key, e.target.value === '' ? NaN : +e.target.value)} />
     </Field>;
   }
-
-  const directional = isDirectionalTrigger(config.inputMode, config.trigger ?? 'largeRight');
-  const activationLabel = config.activation === 'tap'
-    ? (directional ? 'Push once' : 'Tap once')
-    : 'Hold through shot';
-  const inputLabel = config.inputMode === 'rhythm'
-    ? controller && controllerProfile
-      ? `Rhythm (${assignedControls.length > 0 ? assignedControls.join(', ') : 'Not assigned in Controller'})`
-      : `Rhythm (${triggerLabels[config.trigger ?? 'largeRight'] ?? config.trigger})`
-    : `Button (${String(timing.shootButton ?? 'x').toUpperCase()})`;
 
   const activeGameMode = findGameMode(config.gameMode) ?? GAME_MODES[0];
   const modeOffsets = state.assistance?.gameSettings?.modeTimingOffsets ?? {};
@@ -375,7 +350,8 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               disabled={!output.armed && (working || !ready)}
               onChange={enabled => { if (enabled) void begin(); else void pauseAssistance(); }} />
             <Toggle label="Auto-tune shot timing" checked={tuningActive}
-              description={!profile?.usesShotMeter ? 'Requires a profile with the shot meter on.'
+              description={!profile?.usesShotMeter ? 'Requires "Visibility for Shots (shot meter on)" in Shot stick settings below.'
+                : !!config.policy?.locked ? 'Profile timing is locked in Game Settings → Auto-Tune safeguards.'
                 : !output.armed ? 'Off until auto-assistance is on. Your timings stay as they are.'
                 : !liveTuning ? 'Update Studio to change this setting during play.'
                 : tuning ? 'On. Automatically saves each timing adjustment for this profile and shot type.'
@@ -383,37 +359,22 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
               disabled={!profile?.usesShotMeter || !output.armed || working || !!s.stopping || !liveTuning || !!config.policy?.locked}
               onChange={enabled => void changeTuning(enabled)} />
           </div>
-          {needsControllerAssignment && (
-            <Notice tone="warning">Assign Auto-Green Shot to a button or paddle on Studio’s Controller → Button mapping page before enabling Auto-assistance.</Notice>
+          {!output.armed && missingRequirements.length > 0 && (
+            <Notice tone="warning">
+              {missingRequirements.length === 1 ? (
+                <span>Auto-assistance cannot start yet: {missingRequirements[0]}</span>
+              ) : (
+                <div className="stack-xs">
+                  <strong>Auto-assistance cannot start yet — missing:</strong>
+                  <ul className="stack-xs">
+                    {missingRequirements.map(item => <li key={item}>{item}</li>)}
+                  </ul>
+                </div>
+              )}
+            </Notice>
           )}
-          {!output.armed && nextStep && <StatusText live>{nextStep}</StatusText>}
           {output.armed && output.message && <StatusText>{output.message}</StatusText>}
         </div>
-      </Card>
-
-      <Card title="Profile presets" description="Switch presets for different builds, modes, or jump shots.">
-        <div className="meter-profile-row">
-          <ProfilePicker
-            label="Shot profile"
-            value={profile?.id ?? ''}
-            disabled={switchingBlocked}
-            options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(state.profiles ?? [])]}
-            onSelect={id => { void switchProfile(id); }}
-            onCreate={() => editProfile()}
-          />
-          <Button disabled={!profile || savingLocked || working || dirty || hasDraft} onClick={() => editProfile(profile)}><Icon name="pencil" size={16} />Edit profile</Button>
-          <Button disabled={!profile || switchingBlocked} onClick={() => setCopying(true)}><Icon name="copy" size={16} />Duplicate</Button>
-        </div>
-        {copying && profile && (
-          <div className="meter-profile-row meter-copy-row">
-            <p className="subtle">Duplicate <strong>{profile.name}</strong>?</p>
-            <Button variant="primary" disabled={switchingBlocked} busy={busy === 'profileDuplicate'} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
-            <Button disabled={working} onClick={() => setCopying(false)}>Cancel</Button>
-          </div>
-        )}
-        {profile && (
-          <p className="subtle meter-profile-summary">{activeGameMode.label} ({activeGameMode.isOnline ? 'Online' : 'Offline'}) · {profile.cameraView} camera · {inputLabel} · {activationLabel} · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
-        )}
       </Card>
 
       <div className={direct ? 'meter-layout meter-direct' : 'meter-layout'}>
@@ -460,6 +421,17 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
           </Card>
         </div>
       </div>
+
+      <ShotMeterSettingsCard
+        profile={profile}
+        fingerprint={state.selectedFingerprint ?? ''}
+        settings={saved}
+        status={s}
+        command={command}
+        assistance={state.assistance}
+        supportsProfileControls={state.supportsProfileControls}
+        locked={savingLocked}
+      />
     </>}
     {page === 'settings' && <>
       <Card title="Game settings" description="NBA 2K27 settings shared across all shot profiles.">
@@ -545,11 +517,11 @@ export function MeterAssistance({ state = {}, status, command, controller, captu
       </Card>
 
       <Card title="Shot notifications" description={!profile ? 'Choose a shot profile to change these settings.'
-        : !livePreferences ? 'Turn on auto-assistance once with this profile to change these settings.'
-        : 'Messages over the game in the native player. These choices save right away and apply to every shot profile.'}>
+        : !canSaveNotices ? 'Shot notification settings are unavailable for this setup.'
+        : 'Choose which messages appear over the game. Changes save immediately for all shot profiles.'}>
         <div className="meter-shot-controls" role="group" aria-label="Shot notifications">
           <Toggle label="Show shot notifications" checked={notices.enabled} disabled={noticesDisabled}
-            description="Shows the result, the gap from the top of the meter and your timing before and after."
+            description="Turn all messages on or off without losing your choices. Shot history stays available."
             onChange={on => void changeNotice('enabled', on)} />
           {noticeEvents.map(([key, label, description]) => (
             <Toggle key={key} label={label} description={description} checked={notices.enabled && notices[key]}

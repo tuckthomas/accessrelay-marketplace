@@ -10,15 +10,19 @@ internal sealed class ColabOwnerClient : IColabController
     private readonly ColabOwnerOptions _options;
     private readonly string _packageDirectory;
     private readonly Func<CancellationToken, Task>? _start;
+    private readonly bool _detachOnDispose;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _disposed;
 
-    internal ColabOwnerClient(ColabOwnerOptions options, string packageDirectory, Func<CancellationToken, Task>? start = null)
+    internal ColabOwnerClient(ColabOwnerOptions options, string packageDirectory, Func<CancellationToken, Task>? start = null, bool detachOnDispose = true)
     {
         _options = options;
         _packageDirectory = packageDirectory;
         _start = start;
+        _detachOnDispose = detachOnDispose;
     }
+
+    internal bool IsOwnerRunning => OwnerRunning();
 
     private bool OwnerRunning()
     {
@@ -213,7 +217,7 @@ internal sealed class ColabOwnerClient : IColabController
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        if (GetStatus().ActiveJobId is not null || !OwnerRunning()) return;
+        if (!_detachOnDispose || GetStatus().ActiveJobId is not null || !OwnerRunning()) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {

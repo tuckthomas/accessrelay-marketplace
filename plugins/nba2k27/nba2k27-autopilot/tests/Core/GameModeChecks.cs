@@ -118,6 +118,18 @@ internal static class GameModeChecks
             var repaired = Open().UpdateAutopilotSettings(Patch(new { gameMode = OpenCourt }));
             Check(repaired.GetProperty("dontPass").GetBoolean() && repaired.GetProperty("callForPassIntervalSeconds").GetDouble() == 10 &&
                 repaired.GetProperty("shotSelection").GetString() == ShotSelection.MidRange, $"Kept unusable mode settings: {repaired}");
+
+            // ignoreControllerInput defaults to false, persists across reloads, mode switches and progress resets.
+            var fresh = Open().ExportAutopilotState();
+            Check(!fresh.GetProperty("ignoreControllerInput").GetBoolean(), $"Expected ignoreControllerInput default false: {fresh}");
+            var locked = Open().UpdateAutopilotSettings(Patch(new { ignoreControllerInput = true }));
+            Check(locked.GetProperty("ignoreControllerInput").GetBoolean(), $"Failed to enable ignoreControllerInput: {locked}");
+            Check(Open().ExportAutopilotState().GetProperty("ignoreControllerInput").GetBoolean(),
+                "ignoreControllerInput did not persist across reload.");
+            Check(Open().UpdateAutopilotSettings(Patch(new { gameMode = Street })).GetProperty("ignoreControllerInput").GetBoolean(),
+                "ignoreControllerInput was lost when switching modes.");
+            Check(Open().ResetAutopilotProgress(Patch(new { scope = "all" })).GetProperty("ignoreControllerInput").GetBoolean(),
+                "ignoreControllerInput was lost when resetting goal progress.");
         }
         finally { dir.Delete(true); }
     }

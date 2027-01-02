@@ -20,7 +20,7 @@ import { GameModes } from './GameModes.js';
 const tools = [
   { id: 'settings', label: 'Game Settings' },
   { id: 'profile', label: 'Shot Profile' },
-  { id: 'meter', label: 'Shot Meter' },
+  { id: 'meter', label: 'Shot Stick' },
   { id: 'modes', label: 'Game Modes' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'calibration', label: 'Calibration' },
@@ -36,9 +36,17 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const [editor, setEditor] = useState<any>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingMethod, setPendingMethod] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const s = props.status ?? props.state?.status ?? {};
-  const modalLocked = !!s.stopping || (!!s.diagnosticRecording && !s.diagnosticRecording.isFinalized) || !!s.training?.isRecording;
+  const session = s.session ?? {};
+  const profile = props.state?.selectedProfile;
+  const activeGameMode = findGameMode(initialConfig(props.state?.settings, props.state?.assistance).gameMode) ?? findGameMode('street-kings')!;
+  const diagnostic = s.diagnosticRecording;
+  const recordingDiagnostics = !!diagnostic?.isRecording;
+  const savingDiagnostics = !!diagnostic && !diagnostic.isRecording && !diagnostic.isFinalized;
+  const modalLocked = !!s.stopping || (!!diagnostic && !diagnostic.isFinalized) || !!s.training?.isRecording;
+  const profileSwitchBlocked = !!s.stopping || recordingDiagnostics || savingDiagnostics || !!s.training?.isRecording || busy;
 
   // A tab only shows a tool. It never stops, starts or configures one.
   // Leaving the meter page cancels a start that is still under way, so that one case waits.
@@ -51,8 +59,14 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
   const openTab = (next: string, selected = props.state?.selectedProfile) => {
     if (starting) { setWaitingTab(next); return; }
     setEditor(next === 'profile' ? (selected ? { ...selected } : fresh()) : null);
+    setCopying(false);
     setError('');
     setMethod(next);
+  };
+
+  const guardDraft = (action: () => void) => {
+    if (hasUnsavedChanges()) setPendingAction(() => action);
+    else action();
   };
 
   const savedId = props.state?.selectedProfile?.id;
@@ -60,6 +74,25 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     if (method === 'profile' && savedId)
       setEditor(props.state?.selectedProfile);
   }, [savedId]);
+
+  const switchProfile = async (id: string) => {
+    if (!id || id === profile?.id) return;
+    setBusy(true); setError('');
+    try { await props.command('profileSelect', { id, restart: !!session.running }); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const duplicateProfile = async () => {
+    if (!profile) return;
+    setBusy(true); setError('');
+    try {
+      await props.command('profileDuplicate', { id: profile.id, name: profile.name, restart: !!session.running });
+      setCopying(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
 
   // Training owns clip recording and review regardless of the selected Live
   // assistance method. Opening training must never configure or enable output.
@@ -72,7 +105,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
       onChange={next => {
         if (busy) return;
         if (next === method) { setWaitingTab(null); return; }
-        if (hasUnsavedChanges()) setPendingMethod(next); else openTab(next);
+        guardDraft(() => openTab(next));
       }}
       ariaLabel="NBA 2K27 tools"
       items={tools}
@@ -80,14 +113,40 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
     {waitingTab && <StatusText live>Opening {tools.find(tool => tool.id === waitingTab)?.label} when Auto-assistance has started.</StatusText>}
     {method === 'calibration' && <Calibration {...props} />}
     {method === 'review' && <ShotReview {...props} />}
-    {method === 'profile' && <ProfileManager {...props} {...versions} busy={busy} setBusy={setBusy} />}
+    {method === 'profile' && (
+      <>
+        <Card title="Profile presets" description="Switch, create, or duplicate presets for different builds, modes, or jump shots.">
+          <div className="meter-profile-row">
+            <ProfilePicker
+              label="Shot profile"
+              value={profile?.id ?? ''}
+              disabled={profileSwitchBlocked}
+              options={[{ id: '', name: 'Choose a shot profile', disabled: true }, ...(props.state?.profiles ?? [])]}
+              onSelect={id => guardDraft(() => { void switchProfile(id); })}
+              onCreate={() => guardDraft(() => { setCopying(false); setError(''); setEditor(fresh()); })}
+            />
+            <Button disabled={!profile || profileSwitchBlocked} onClick={() => setCopying(true)}><Icon name="copy" size={16} />Duplicate</Button>
+          </div>
+          {copying && profile && (
+            <div className="meter-profile-row meter-copy-row">
+              <p className="subtle">Duplicate <strong>{profile.name}</strong>?</p>
+              <Button variant="primary" disabled={profileSwitchBlocked} busy={busy} onClick={() => { void duplicateProfile(); }}>Save copy</Button>
+              <Button disabled={busy} onClick={() => setCopying(false)}>Cancel</Button>
+            </div>
+          )}
+          {profile && (
+            <p className="subtle meter-profile-summary">{activeGameMode.label} ({activeGameMode.isOnline ? 'Online' : 'Offline'}) · {profile.cameraView} camera · {profile.usesShotMeter ? 'Meter on' : 'Meter off'}</p>
+          )}
+        </Card>
+        <ProfileManager {...props} {...versions} busy={busy} setBusy={setBusy} />
+      </>
+    )}
     {method === 'modes' && <GameModes {...props} />}
     {method !== 'modes' && method !== 'profile' && method !== 'calibration' && method !== 'review' && (
-      <MeterAssistance key={revision} {...props} page={method} onStarting={setStarting}
-        editProfile={profile => openTab('profile', profile ?? fresh())} />
+      <MeterAssistance key={revision} {...props} page={method} onStarting={setStarting} />
     )}
-    <DiscardDialog open={pendingMethod !== null} onKeep={() => setPendingMethod(null)} onDiscard={() => {
-      const next = pendingMethod; setPendingMethod(null); if (next) { setRevision(value => value + 1); openTab(next); }
+    <DiscardDialog open={pendingAction !== null} onKeep={() => setPendingAction(null)} onDiscard={() => {
+      const next = pendingAction; setPendingAction(null); setRevision(value => value + 1); next?.();
     }} />
     {editor && (
       <ProfileEditorModal
@@ -104,7 +163,7 @@ export function Nba2K27VisionWorkspace(props: VisionWorkspaceProps) {
         locked={modalLocked}
         busy={busy}
         error={error}
-        close={() => openTab('meter')}
+        close={() => { setEditor(props.state?.selectedProfile ? { ...props.state.selectedProfile } : fresh()); setError(''); }}
         run={async (action, args, done) => {
           setBusy(true); setError('');
           try { const result = await props.command(action, args); await done?.(result); return result; }

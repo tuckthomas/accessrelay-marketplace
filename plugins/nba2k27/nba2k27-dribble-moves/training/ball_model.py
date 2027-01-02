@@ -52,6 +52,59 @@ class BallNet(nn.Module):
         return self.score(x), self.box(x)
 
 
+class ResNet18BallNet(nn.Module):
+    """Pretrained BSD-3-Clause ResNet-18 encoder with a 0BSD stride-4 FPN ball/rim head.
+
+    ImageNet normalization happens inside forward() so Studio's ONNX input contract
+    (RGB, scale 1/255, padding 114) stays unchanged.
+    """
+    def __init__(self, frames=1, width=96, pretrained=True):
+        super().__init__()
+        from torchvision.models import ResNet18_Weights, resnet18
+
+        self.frames, self.width, self.pretrained = frames, width, pretrained
+        base = resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+        if frames > 1:
+            old = base.conv1
+            conv1 = nn.Conv2d(3 * frames, old.out_channels, old.kernel_size, old.stride, old.padding, bias=False)
+            with torch.no_grad():
+                conv1.weight.zero_()
+                conv1.weight[:, -3:, :, :].copy_(old.weight)
+            base.conv1 = conv1
+        self.stem = nn.Sequential(base.conv1, base.bn1, base.relu, base.maxpool)
+        self.layer1, self.layer2, self.layer3, self.layer4 = base.layer1, base.layer2, base.layer3, base.layer4
+        self.side = nn.ModuleList(_conv(ch, width, size=1) for ch in (64, 128, 256, 512))
+        self.mix = nn.ModuleList(_conv(width, width) for _ in range(3))
+        self.head = nn.Sequential(_conv(width, width), _conv(width, width))
+        self.score, self.box = nn.Conv2d(width, len(CLASSES), 1), nn.Conv2d(width, 4, 1)
+        nn.init.constant_(self.score.bias, -4.6)
+        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 1, 3, 1, 1), persistent=False)
+        self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 1, 3, 1, 1), persistent=False)
+
+    def forward(self, x):
+        mean, std = self.mean.to(x.dtype), self.std.to(x.dtype)
+        b, _, h, w = x.shape
+        x = ((x.reshape(b, self.frames, 3, h, w) - mean) / std).reshape(b, 3 * self.frames, h, w)
+        s4 = self.layer1(self.stem(x))
+        s8 = self.layer2(s4)
+        s16 = self.layer3(s8)
+        s32 = self.layer4(s16)
+        levels = [side(feat) for side, feat in zip(self.side, (s4, s8, s16, s32))]
+        out = levels[-1]
+        for level, mix in zip(levels[-2::-1], self.mix):
+            out = mix(level + F.interpolate(out, scale_factor=2., mode="nearest"))
+        out = self.head(out)
+        return self.score(out), self.box(out)
+
+
+def build_model(backbone="ballnet", frames=1, width=32, pretrained=True):
+    if backbone == "ballnet":
+        return BallNet(frames=frames, width=width)
+    if backbone == "resnet18":
+        return ResNet18BallNet(frames=frames, width=max(width, 64), pretrained=pretrained)
+    raise ValueError(f"Unknown backbone: {backbone}")
+
+
 def boxes_from(raw, grid):
     """[batch, 4, h, w] left, top, right and bottom distances to centers and sizes in model pixels."""
     sides = F.softplus(raw) * STRIDE

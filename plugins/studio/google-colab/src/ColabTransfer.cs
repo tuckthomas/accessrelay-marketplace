@@ -108,10 +108,22 @@ internal sealed class ColabRecipeCatalog
         BallDetector("ball-detector-three-pictures-v1", "NBA 2K27 ball detector: three pictures",
             "The same training with the two pictures before each one. Compare both on the validation games.", "--frames", "3"),
         BallDetector("ball-detector-plain-balls-v1", "NBA 2K27 ball detector: without ball color changes",
-            "The same training without new colors and patterns on the ball. It shows whether those changes help.", "--no-local")
+            "The same training without new colors and patterns on the ball. It shows whether those changes help.", "--no-local"),
+        BallDetectorWithLicense("ball-detector-resnet18-v1", "NBA 2K27 ball detector: ResNet-18 pretrained (1 picture + extra balls)",
+            "Pretrained BSD-3-Clause ResNet-18 encoder with a stride-4 FPN head and up to three extra balls.",
+            "Torchvision ResNet-18 (BSD-3-Clause) + 0BSD FPN head. PyTorch BSD-3-Clause, ONNX Apache-2.0, ONNX Runtime MIT.",
+            "--backbone", "resnet18", "--width", "96", "--extra-balls", "3", "--rate", "0.001"),
+        BallDetectorWithLicense("ball-detector-resnet18-3f-v1", "NBA 2K27 ball detector: ResNet-18 pretrained (3 pictures + extra balls)",
+            "Pretrained BSD-3-Clause ResNet-18 encoder with 3-frame input, stride-4 FPN head, and up to three extra balls.",
+            "Torchvision ResNet-18 (BSD-3-Clause) + 0BSD FPN head. PyTorch BSD-3-Clause, ONNX Apache-2.0, ONNX Runtime MIT.",
+            "--backbone", "resnet18", "--width", "96", "--frames", "3", "--extra-balls", "3", "--rate", "0.001")
     ]);
 
-    private static ColabRecipeDefinition BallDetector(string id, string title, string description, params string[] options) => new(
+    private static ColabRecipeDefinition BallDetector(string id, string title, string description, params string[] options) =>
+        BallDetectorWithLicense(id, title, description,
+            "Own network, no outside checkpoint. PyTorch BSD-3-Clause, ONNX Apache-2.0, ONNX Runtime MIT.", options);
+
+    private static ColabRecipeDefinition BallDetectorWithLicense(string id, string title, string description, string license, params string[] options) => new(
         id,
         "nba2k27-dribble-moves",
         title,
@@ -127,7 +139,7 @@ internal sealed class ColabRecipeCatalog
         MaxOutputBytes: 256L * 1024 * 1024,
         AllowedInputExtensions: [".json", ".npz", ".py"],
         ExpectedOutputFiles: ["manifest.json", "training-run.json"],
-        License: "Own network, no outside checkpoint. PyTorch BSD-3-Clause, ONNX Apache-2.0, ONNX Runtime MIT.")
+        License: license)
         { Options = ["--repeat", "4", .. options] };
 
     private readonly ImmutableDictionary<string, ColabRecipeDefinition> _recipes;

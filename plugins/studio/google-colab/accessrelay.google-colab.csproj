@@ -6,7 +6,7 @@
     <UseAppHost>false</UseAppHost>
     <AssemblyName>accessrelay.google-colab</AssemblyName>
     <RootNamespace>AccessRelay.GoogleColab</RootNamespace>
-    <Version>1.0.13</Version>
+    <Version>1.0.14</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -16,5 +16,6 @@
     <Compile Include="src/*.cs" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <InternalsVisibleTo Include="AccessRelay.GoogleColabVerification" />
+    <InternalsVisibleTo Include="AccessRelay.GoogleColab.Mcp" />
   </ItemGroup>
 </Project>

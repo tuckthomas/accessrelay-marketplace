@@ -27,6 +27,7 @@ internal sealed record NbaAutopilotState(
     public ShotCreationSettings Creation { get; init; } = new();
     public bool AutoStartKingOfCourt { get; init; }
     public bool AutoStartOpenRun { get; init; }
+    public bool IgnoreControllerInput { get; init; }
     public double CallForPassIntervalSeconds { get; init; } = 2;
     public string ShotSelection { get; init; } = Nba2K27.ShotSelection.Sequential;
 

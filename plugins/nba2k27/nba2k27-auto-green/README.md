@@ -90,12 +90,25 @@ first eligible miss. Contests and prior Excellent grades do not raise your
 chosen count. Excellent clears the timing count. An opposite grade
 starts a new count.
 
-**Shot notifications** show a short message over the game in Studio's native
-player after a graded shot, such as "Early, settled 6.3 px below the top.
-Timing 10.125 ms later." The notice includes a tempo change when one was applied.
-Choose which results appear, including tempo-only adjustments.
-The choices save as you switch them, apply to every shot profile, and stay
-after Studio closes. **Re-examine last shot** always answers in the player.
+Open **Game Settings → Shot notifications** to choose which results appear
+over the game. Select a shot profile to edit the switches. Your choices save
+immediately, apply across Auto-Green profiles and persist after Studio closes.
+Turning **Show shot notifications** off mutes the messages and keeps each
+individual choice. Shot history stays available.
+
+| Notification | Default |
+| --- | --- |
+| Missed shot, timing or tempo changed | On |
+| Missed shot, timing kept | On |
+| Excellent shot, timing or tempo changed | On |
+| Excellent shot, timing kept | Off |
+| Cancelled shots, including missing meters | On |
+| Shots without a confirmed grade | Off |
+
+Saved choices take priority over these defaults. An Early or Late grade with
+no adjustment explains why timing stayed the same. A tempo-only change uses
+the adjustment switch for that grade. Manual reviews are separate from automatic
+notifications.
 
 **Pose detection** tracks the shooter at the start of a rhythm shot. Choose
 **Use pose to find the meter** to search near the shooter first, or

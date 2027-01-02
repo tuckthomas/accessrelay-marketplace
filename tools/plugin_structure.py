@@ -5,6 +5,7 @@ import json
 import subprocess
 import xml.etree.ElementTree as ET
 from changelogs import CHANGELOG_FILENAME, validate_package_changelog
+from package_sources import native_library
 from shared_pose import ASSET, pose_asset
 from pathlib import Path
 
@@ -128,6 +129,7 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
         require(policy['package']['name'] == expected and 'cdylib' in policy['lib']['crate-type']
                 and policy['lib'].get('name', expected.replace('-', '_')) == expected.replace('-', '_'),
                 'policy crate does not produce the expected native companion')
+    library = native_library(folder, build)
     source(CHANGELOG_FILENAME)
     validate_package_changelog(folder, folder.name, version)
     require(any((folder / 'tests').rglob('*.csproj')) and any((folder / 'tests').rglob('*.cs')),
@@ -196,6 +198,8 @@ def check_plugin(root: Path, folder: Path, entry: dict | None) -> None:
         policy_path = 'runtime/' + folder.name + '-motion.dll'
         require(packaged.get(policy_path, {}).get('kind') == 'runtime',
                 'missing verified native policy companion')
+    if library:
+        require(packaged.get('runtime/' + library, {}).get('kind') == 'runtime', f'missing packaged runtime/{library}')
     for name in assets.get('dataFiles', []):
         require('data/' + Path(name).name in packaged, f'missing packaged data file {name}')
     require((ASSET in packaged) == bool(assets.get('sharedPose')), 'shared pose dependency differs from source')

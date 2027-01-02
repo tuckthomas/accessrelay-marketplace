@@ -16,6 +16,7 @@ use catalog::*;
 pub use scene::Scene;
 pub use store::record_mode_timing;
 use store::{Store, guid, new_id};
+pub(crate) use store::{notice_enabled, read_notices};
 pub use tracker::Tracker;
 
 type Res<T> = Result<T, String>;

@@ -12,12 +12,30 @@ pub fn menu(profiles: &[Value], selected: &Value, m: &Value, armed: bool) -> Val
     let setup = selected.is_object();
     let uses = b(&selected["usesShotMeter"]);
     let pose = b(&m["poseDetection"]);
+    let assistance_hint = if !setup {
+        Some("Choose or create a shot profile on the Shot Profile tab.")
+    } else if !uses {
+        Some("Enable Visibility for Shots (shot meter on) on the Shot Stick tab.")
+    } else {
+        None
+    };
+    let auto_tune_hint = if !setup {
+        Some("Choose or create a shot profile on the Shot Profile tab.")
+    } else if !uses {
+        Some("Requires Visibility for Shots (shot meter on) on the Shot Stick tab.")
+    } else if b(&m["policy"]["locked"]) {
+        Some("Unlock profile timing in Game Settings.")
+    } else if !armed {
+        Some("Turn on Auto-assistance first.")
+    } else {
+        None
+    };
     json!({"title":"Auto-Green","iconGeometry":"M12,2 A10,10 0 1 1 11.99,2 Z M2,12 H22 M12,2 V22 M5.2,4.7 A11,11 0 0 1 5.2,19.3 M18.8,4.7 A11,11 0 0 0 18.8,19.3",
  "quickChoiceControlId":"gameMode","controls":[
  {"id":"profile","label":"Shot profile","kind":1,"enabled":!options.is_empty(),"selectedOptionId":selected["id"],"options":options},
  {"id":"gameMode","label":"Game mode","kind":1,"enabled":setup,"selectedOptionId":mode_id(selected,m),"options":modes},
- {"id":"assistance","label":"Auto-assistance","kind":0,"enabled":uses,"boolValue":armed},
- {"id":"autoTune","label":"Auto-tune shot timing","kind":0,"enabled":uses&&armed&&!b(&m["policy"]["locked"]),"boolValue":uses&&armed&&b(&m["autoOcrTiming"])},
+ {"id":"assistance","label":"Auto-assistance","kind":0,"enabled":uses,"boolValue":armed,"hint":assistance_hint},
+ {"id":"autoTune","label":"Auto-tune shot timing","kind":0,"enabled":uses&&armed&&!b(&m["policy"]["locked"]),"boolValue":uses&&armed&&b(&m["autoOcrTiming"]),"hint":auto_tune_hint},
  {"id":"poseMeterSearch","label":"Use pose to find meter","kind":0,"enabled":setup,"boolValue":pose&&b(&m["poseMeterSearch"])},
  {"id":"poseShotGrouping","label":"Identify shot type from pose","kind":0,"enabled":setup,"boolValue":pose&&b(&m["poseShotGrouping"])},
  {"id":"consecutiveMisses","label":"Consecutive misses required","kind":2,"enabled":setup,"intValue":m["consecutiveMissesRequired"],"minValue":1,"maxValue":i32::MAX}]})

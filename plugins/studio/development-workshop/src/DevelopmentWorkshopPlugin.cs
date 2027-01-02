@@ -11,6 +11,7 @@ public sealed class DevelopmentWorkshopPlugin : IWorkspacePlugin
     private readonly WorkshopWorkspace _workspace;
     private readonly WorkshopCommandRunner _runner;
     private readonly WorkshopAgentLoop _agent;
+    private readonly DatasetLibrary _datasets;
     private readonly CancellationTokenSource _dispose = new();
 
     public string Id => PluginId;
@@ -23,6 +24,7 @@ public sealed class DevelopmentWorkshopPlugin : IWorkspacePlugin
             : context.DataDirectory;
         _workspace = new WorkshopWorkspace(dataDir, context.AppDirectory, context.PackageDirectory);
         _runner = new WorkshopCommandRunner(context.PublishEvent);
+        _datasets = new DatasetLibrary(context.PackageDirectory);
         _agent = new WorkshopAgentLoop(_workspace, _runner, context.Llm, context.Notifications, context.PublishEvent);
     }
 
@@ -228,6 +230,15 @@ public sealed class DevelopmentWorkshopPlugin : IWorkspacePlugin
                 var res = await _runner.RunAsync("pwsh", ["-NoProfile", "-File", "scripts/Publish-Beta.ps1", "-Local"], studio, ct, jobId, TimeSpan.FromMinutes(25)).ConfigureAwait(false);
                 return new { jobId, result = res };
             }
+            case "datasetAction":
+            {
+                string op = Str("op").Trim();
+                if (op.Length == 0) throw new InvalidDataException("Missing dataset operation.");
+                var payload = args.TryGetProperty("payload", out var given) && given.ValueKind == JsonValueKind.Object
+                    ? given.Clone() : JsonSerializer.SerializeToElement(new { });
+                string marketplace = _workspace.Settings.MarketplaceRoot;
+                return await Task.Run(() => _datasets.Call(marketplace, op, payload), ct).ConfigureAwait(false);
+            }
             default:
                 throw new InvalidDataException($"Unknown Development Workshop action: {action}");
         }
@@ -321,6 +332,7 @@ public sealed class DevelopmentWorkshopPlugin : IWorkspacePlugin
         _agent.Cancel();
         _runner.CancelActiveJob();
         _dispose.Cancel();
+        _datasets.Dispose();
         _dispose.Dispose();
     }
 }

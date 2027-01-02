@@ -10,5 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="../../accessrelay.development-workshop.csproj" AdditionalProperties="HostSdkRoot=$(HostSdkRoot)" />
     <ProjectReference Include="$(HostSdkRoot)/src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
+    <None Include="../../native/target/release/ar_dataset.dll" Condition="Exists('../../native/target/release/ar_dataset.dll')" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ import unittest
 
 from check_modularity import check_core_tooling, check_modularity, check_plugin_projects
 from new_plugin import scaffold_plugin
-from pack_builder import publish_plugin_package
+from pack_builder import cargo_environment, publish_plugin_package
 from package_sources import implementation_files, shared_sources
 from plugin_structure import check_plugin
 
@@ -146,6 +146,51 @@ class ModularityTests(unittest.TestCase):
             self.assertEqual(source_json["plugin"], "my-standalone")
             self.assertIn("my-assets/cfg.json", source_json["sources"])
             self.assertIn("src/Factory.cs", source_json["sources"])
+
+    def test_native_library_is_hashed_and_packaged_beside_the_managed_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            external = Path(tmp) / "my-native"
+            _write_minimal_plugin(external, "my-native", '<Compile Include="src/*.cs" />')
+            spec = json.loads((external / "pack-spec.json").read_text(encoding="utf-8"))
+            spec["build"]["nativeLibrary"] = "native/Cargo.toml"
+            (external / "pack-spec.json").write_text(json.dumps(spec), encoding="utf-8")
+            (external / "native" / "src").mkdir(parents=True)
+            (external / "native" / "Cargo.toml").write_text(
+                '[package]\nname = "my-tool"\nversion = "0.1.0"\n[lib]\nname = "my_tool"\ncrate-type = ["cdylib"]\n', encoding="utf-8")
+            (external / "native" / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+            (external / "native" / "src" / "lib.rs").write_text("pub fn run() {}\n", encoding="utf-8")
+
+            def package() -> Path:
+                return publish_plugin_package(
+                    plugin_dir=external,
+                    output_root=Path(tmp) / "out",
+                    marketplace_root=self.repo_root,
+                    sdk=self.repo_root.parent / "AccessRelayStudio-Source",
+                    skip_build=True,
+                    publish=False,
+                )
+
+            with self.assertRaisesRegex(SystemExit, "my_tool.dll"):
+                package()
+            built = external / "native" / "target" / "release" / "my_tool.dll"
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"MZ native")
+            target = package()
+            manifest = json.loads((target / "pack.json").read_text(encoding="utf-8"))
+            packaged = {item["path"]: item["kind"] for item in manifest["assets"]}
+            self.assertEqual(packaged["runtime/my_tool.dll"], "runtime")
+            self.assertEqual((target / "runtime" / "my_tool.dll").read_bytes(), b"MZ native")
+            sources = json.loads((target / "data" / "source.json").read_text(encoding="utf-8"))["sources"]
+            for name in ("native/Cargo.toml", "native/Cargo.lock", "native/src/lib.rs", "src/Factory.cs", "pack-spec.json"):
+                self.assertIn(name, sources)
+
+    def test_rust_builds_leave_the_builders_home_folder_out_of_the_library(self) -> None:
+        home = Path("C:/Users/some one")
+        env = cargo_environment({"RUSTFLAGS": "-C debuginfo=0", "USERPROFILE": str(home)}, home=home)
+        flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        self.assertEqual(flags[:2], ["-C", "debuginfo=0"])
+        self.assertIn(f"--remap-path-prefix={home}=home", flags)
+        self.assertEqual(env["USERPROFILE"], str(home))
 
     def test_standalone_external_plugin_with_shared_pose(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

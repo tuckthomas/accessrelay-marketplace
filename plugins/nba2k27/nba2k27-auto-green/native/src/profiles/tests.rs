@@ -70,6 +70,92 @@ fn profile_lifecycle_and_conflict() {
     assert_eq!(temp.open().profiles.len(), 1);
 }
 #[test]
+fn shot_notices_persist_and_refresh_the_open_feedback_session() {
+    use crate::feedback::{Feedback, LivePolicy};
+    use crate::live_v3 as v;
+
+    let temp = Temp::new();
+    let mut plugin = temp.open();
+    let info = plugin
+        .call("saveProfile", &json!({"profile":fake()}), None)
+        .unwrap();
+    let id = &info["selectedId"];
+    let configure = |plugin: &mut Profiles, settings: &Value, changes: Value| {
+        plugin.call(
+            "configureFeedbackPreferences",
+            &json!({"id":id,"current":settings,"preferences":{"shotNotices":changes}}),
+            None,
+        )
+    };
+    let initial = plugin.session(id.as_str(), &json!({})).unwrap();
+    assert_eq!(initial["shotNotices"]["missHeld"], true);
+    assert_eq!(initial["shotNotices"]["ungraded"], false);
+    let before_setup = configure(&mut plugin, &json!({}), json!({"ungraded":true})).unwrap();
+    assert_eq!(before_setup["enabled"], false);
+    let settings = json!({"pluginAssistance":{"enabled":true,"gameMode":"rec"}});
+    let mut init = plugin.session(id.as_str(), &settings).unwrap();
+    let key = init["action"]["configurationKey"].clone();
+    init["id"] = id.clone();
+    init["engine"] = json!({"runId":"run","profileId":id,"actionKey":key});
+    let mut policy = LivePolicy::new(&init).unwrap();
+    let mut feedback = Feedback::new(&init, Default::default()).unwrap();
+    let mut q = v::PolicyInput {
+        op: v::GRADE_CHANGE,
+        generation: 1,
+        sequence: 0,
+        capture: 100,
+        ..Default::default()
+    };
+    for (index, show) in [false, true, false].into_iter().enumerate() {
+        let meter = configure(&mut plugin, &settings, json!({"missHeld":show})).unwrap();
+        let saved = temp.open().session(id.as_str(), &settings).unwrap();
+        assert_eq!(saved["shotNotices"]["missHeld"], show);
+        assert_eq!(saved["shotNotices"]["ungraded"], true);
+        assert_eq!(saved["action"]["configurationKey"], key);
+        let payload = serde_json::to_vec(&json!({
+            "runId":"run","profileId":id,"actionKey":key,"pluginAssistance":meter
+        }))
+        .unwrap();
+        q.sequence += 1;
+        q.preferences = v::Span::of(&payload);
+        policy
+            .dispatch(
+                &mut feedback,
+                &q,
+                &payload,
+                &[],
+                &mut v::PolicyResult::default(),
+                &mut [],
+            )
+            .unwrap();
+        let p = json!({
+            "current":true,"assignedTrigger":true,"currentCorrectionMs":0.,
+            "receipt":{"id":index+1,"outcome":0,"eligibleForFeedback":false,"runId":"run"},
+            "result":{"shotType":"rhythm","timing":"late"},"settings":settings
+        });
+        let d = feedback.call("evaluate", &p, None).unwrap();
+        let args = json!({"id":d["id"],"status":d["message"],"applied":0.});
+        assert_eq!(
+            feedback.call("notify", &args, None).unwrap().is_string(),
+            show
+        );
+    }
+    assert!(
+        configure(
+            &mut plugin,
+            &settings,
+            json!({"missHeld":true,"bogus":false})
+        )
+        .is_err()
+    );
+    assert!(configure(&mut plugin, &settings, json!({"missHeld":"on"})).is_err());
+    assert_eq!(
+        temp.open().session(id.as_str(), &settings).unwrap()["shotNotices"]["missHeld"],
+        false
+    );
+}
+
+#[test]
 fn settings_and_baseline_copy() {
     let temp = Temp::new();
     let mut plugin = temp.open();
@@ -341,4 +427,53 @@ fn automatic_tracker_rechecks_labels_and_generation() {
         tracker.call("track", &p, Some(&frame)).unwrap()["valid"],
         false
     );
+}
+
+#[test]
+fn player_menu_reports_disabled_reason_hints_without_requiring_visual_cue() {
+    let temp = Temp::new();
+    let mut plugin = temp.open();
+    let mut p = fake();
+    p["usesShotMeter"] = json!(false);
+    p["meterReleaseType"] = json!("");
+    let saved = plugin
+        .call("saveProfile", &json!({"profile":p}), None)
+        .unwrap();
+    let id = saved["selectedId"].as_str().unwrap().to_owned();
+
+    let menu_off = plugin
+        .call(
+            "describePlayerMenu",
+            &json!({"id":id,"settings":{},"outputArmed":false}),
+            None,
+        )
+        .unwrap();
+    let controls_off = menu_off["controls"].as_array().unwrap();
+    let assist_off = controls_off.iter().find(|c| c["id"] == "assistance").unwrap();
+    let tune_off = controls_off.iter().find(|c| c["id"] == "autoTune").unwrap();
+    assert_eq!(assist_off["enabled"], false);
+    assert!(s(&assist_off["hint"]).contains("Visibility for Shots (shot meter on)"));
+    assert_eq!(tune_off["enabled"], false);
+    assert!(s(&tune_off["hint"]).contains("Visibility for Shots (shot meter on)"));
+
+    let mut on_profile = saved["profiles"][0].clone();
+    on_profile["usesShotMeter"] = json!(true);
+    on_profile["meterReleaseType"] = json!("");
+    plugin
+        .call("saveProfile", &json!({"profile":on_profile}), None)
+        .unwrap();
+    let menu_on = plugin
+        .call(
+            "describePlayerMenu",
+            &json!({"id":id,"settings":{},"outputArmed":false}),
+            None,
+        )
+        .unwrap();
+    let controls_on = menu_on["controls"].as_array().unwrap();
+    let assist_on = controls_on.iter().find(|c| c["id"] == "assistance").unwrap();
+    let tune_on = controls_on.iter().find(|c| c["id"] == "autoTune").unwrap();
+    assert_eq!(assist_on["enabled"], true);
+    assert!(assist_on["hint"].is_null());
+    assert_eq!(tune_on["enabled"], false);
+    assert_eq!(tune_on["hint"], "Turn on Auto-assistance first.");
 }

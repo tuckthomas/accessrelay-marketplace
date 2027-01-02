@@ -62,6 +62,23 @@ class StructureTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'vision adapter'):
             check_structure(self.root, [self.entry])
 
+    def test_native_library_needs_its_source_and_its_packaged_file(self):
+        self.spec['build']['nativeLibrary'] = 'native/Cargo.toml'
+        self.spec_path.write_text(json.dumps(self.spec))
+        with self.assertRaisesRegex(SystemExit, 'native/Cargo.toml'):
+            check_structure(self.root, [self.entry])
+        native = self.folder / 'native'
+        (native / 'src').mkdir(parents=True)
+        (native / 'Cargo.toml').write_text('[package]\nname = "tool"\nversion = "0.1.0"\n[lib]\nname = "tool"\ncrate-type = ["cdylib"]\n')
+        (native / 'Cargo.lock').write_text('version = 4\n')
+        (native / 'src/lib.rs').write_text('pub fn run() {}\n')
+        with self.assertRaisesRegex(SystemExit, 'runtime/tool.dll'):
+            check_structure(self.root, [self.entry])
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest['assets'].append({'path': 'runtime/tool.dll', 'kind': 'runtime', 'bytes': 1})
+        self.manifest.write_text(json.dumps(manifest))
+        check_structure(self.root, [self.entry])
+
     def test_missing_title_and_stale_package(self):
         for title, expected in [('', 'gameName'), ('Changed', 'packaged gameName')]:
             with self.subTest(title=title):

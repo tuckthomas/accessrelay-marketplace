@@ -18,7 +18,7 @@ sys.path.insert(0, str(TRAINING))
 import ball_data as data
 import ball_metrics as metrics
 from ball_augment import augment
-from ball_model import BallNet, Exported, boxes_from, detections, loss_for, make_grid, targets_for
+from ball_model import BallNet, Exported, ResNet18BallNet, boxes_from, build_model, detections, loss_for, make_grid, targets_for
 
 
 def script(name):
@@ -28,8 +28,8 @@ def script(name):
     return module
 
 
-audit_tool, train_tool, evaluate_tool, label_tool, collect_tool = map(script, (
-    "Audit-BallDataset", "Train-BallDetector", "Evaluate-BallDetector", "Label-Ball", "Collect-BallFrames"))
+audit_tool, train_tool, evaluate_tool, label_tool, collect_tool, backfill_tool = map(script, (
+    "Audit-BallDataset", "Train-BallDetector", "Evaluate-BallDetector", "Label-Ball", "Collect-BallFrames", "Backfill-EarlierBalls"))
 
 
 def session(root, name, split, game=None, skin="orange", mode="park", count=4, seed=0, review="person", frames=3, empty=0):
@@ -98,6 +98,25 @@ class DataTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 labels.save("a", {"i": 24, "state": "visible", "balls": [], "rim": None, "hand": None})
             self.assertEqual(data.Session(folder).items[1]["state"], "hidden")
+
+    def test_moving_a_ball_drops_where_it_was_before(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = session(Path(root) / "sessions", "a", "train")
+            labels = data.read_json(folder / "labels.json")
+            item = labels["frames"][1]
+            item["earlierBalls"] = [[item["balls"][0]], [item["balls"][0]]]
+            data.write_json(folder / "labels.json", labels)
+            tool = label_tool.Labels(root)
+            same = {k: item[k] for k in ("i", "state", "balls", "rim", "hand")}
+            tool.save("a", same)
+            self.assertIn("earlierBalls", data.Session(folder).items[1])
+            left, top, wide, high = item["balls"][0]
+            tool.save("a", {**same, "balls": [[left + .05, top, wide, high]]})
+            self.assertNotIn("earlierBalls", data.Session(folder).items[1])
+
+    def test_dataset_studio_offers_every_state_the_trainer_knows(self):
+        schema = data.read_json(TRAINING.parent / "dataset-schema.json")
+        self.assertEqual([s["id"] for s in schema["frameStates"]], list(data.STATES))
 
     def test_first_guess_is_a_valid_box(self):
         for x, y in ((0, 0), (1, 1), (.5, .5)):
@@ -282,6 +301,7 @@ class CheckpointTests(unittest.TestCase):
         self.args = Namespace(train=[session(root, "a", "train", frames=1, count=2)],
                               validation=[session(root, "b", "validation", frames=1, count=1)],
                               epochs=3, repeat=1, batch=2, rate=.002, width=4, frames=1, check=2, seed=13,
+                              backbone="ballnet", no_pretrained=False,
                               extra_balls=0, person_only=False, no_local=False, checkpoint=None, resume=None)
         self.device = torch.device("cpu")
 
@@ -354,6 +374,66 @@ class EndToEndTests(unittest.TestCase):
             sys.argv = ["train", "--train", str(folders["c"]), "--validation", str(folders["b"]), "--out", str(root / "x"), "--cpu"]
             with self.assertRaises(ValueError):
                 train_tool.main()
+
+    def test_resnet18_shapes_and_3f_export_parity(self):
+        for frames in (1, 3):
+            net = build_model("resnet18", frames=frames, width=64, pretrained=False).eval()
+            out = Exported(net)(torch.rand(1, 3 * frames, 384, 640))
+            self.assertEqual(tuple(out.shape), (1, 6, 15360))
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            train_dir = session(root / "sessions", "a", "train", count=2, empty=0, frames=3)
+            val_dir = session(root / "sessions", "b", "validation", count=2, empty=1, frames=3)
+            sys.argv = ["train", "--train", str(train_dir), "--validation", str(val_dir), "--out", str(root / "out"),
+                        "--backbone", "resnet18", "--no-pretrained", "--frames", "3", "--width", "64",
+                        "--epochs", "1", "--batch", "2", "--cpu"]
+            train_tool.main()
+            manifest, run = data.read_json(root / "out/manifest.json"), data.read_json(root / "out/training-run.json")
+            self.assertEqual(run["architecture"]["name"], "ResNet18FPN")
+            self.assertEqual(run["architecture"]["backbone"], "resnet18")
+            self.assertFalse(run["architecture"]["pretrained"])
+            self.assertEqual(manifest["input"]["frames"], 3)
+            for part in ("fp16", "fp32"):
+                self.assertTrue(run["parity"][part]["passed"])
+            # Also verify Collect-BallFrames --detector loads this candidate cleanly and returns valid boxes.
+            detect = collect_tool.load_detector(root / "out", threshold_override=0.01)
+            clip = data.Session(val_dir).frames()[0]
+            boxes = detect(list(clip))
+            self.assertTrue(all(data.valid_box(b) for b in boxes))
+
+    def test_backfill_earlier_balls_tracks_moving_ball_and_enables_local_aug(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            folder = root / "move"
+            folder.mkdir()
+            yy, xx = np.mgrid[:360, :640]
+            frames = []
+            rng = np.random.default_rng(5)
+            bg = rng.integers(30, 60, (360, 640, 3), dtype=np.uint8)
+            for cx, cy in ((200, 180), (210, 182), (220, 184)):
+                img = bg.copy()
+                r = 10
+                mask = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+                img[mask] = (235, 110, 30)
+                stripe = mask & (np.abs(yy - cy) <= 2)
+                img[stripe] = (30, 30, 30)
+                frames.append(img)
+            clip = np.stack(frames)[None]
+            cur_box = [(220 - 10) / 640, (184 - 10) / 360, 20 / 640, 20 / 360]
+            np.savez(folder / "frames.npz", index=np.array([0]), frames=clip)
+            data.write_json(folder / "session.json", {
+                "schemaVersion": 1, "sessionId": "move", "gameId": "move", "mode": "park", "court": "c", "ballSkin": "orange", "camera": "2K",
+                "source": {"name": "move", "width": 2560, "height": 1440, "fromSeconds": 0, "seconds": 1, "rate": 30},
+                "imageSha256": {"0": data.sha256(clip[0, -1].tobytes())}})
+            data.write_json(folder / "labels.json", {
+                "schemaVersion": 1, "split": "train",
+                "frames": [{"i": 0, "state": "visible", "balls": [cur_box], "rim": None, "rimChecked": True, "hand": None, "review": "person"}]})
+            tracked, total, updated = backfill_tool.backfill_session(data.Session(folder))
+            self.assertEqual((tracked, total, updated), (1, 1, 1))
+            saved = data.Session(folder).items[0]
+            self.assertEqual(len(saved["earlierBalls"]), 2)
+            self.assertAlmostEqual(saved["earlierBalls"][0][0][0], (200 - 10) / 640, delta=0.01)
+            self.assertAlmostEqual(saved["earlierBalls"][1][0][0], (210 - 10) / 640, delta=0.01)
 
 
 if __name__ == "__main__":

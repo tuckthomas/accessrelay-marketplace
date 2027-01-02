@@ -22,6 +22,7 @@ type AutopilotSettings = CourtOptions & {
   autoRematch: boolean;
   autoStartKingOfCourt: boolean;
   autoStartOpenRun: boolean;
+  ignoreControllerInput: boolean;
   dontPass: boolean;
   callForPassIntervalSeconds: number;
 };
@@ -40,6 +41,7 @@ const defaults: AutopilotSettings = {
   autoRematch: true,
   autoStartKingOfCourt: false,
   autoStartOpenRun: false,
+  ignoreControllerInput: false,
   dontPass: true,
   callForPassIntervalSeconds: 2,
 };
@@ -60,6 +62,7 @@ function parseState(raw: any): AutopilotSettings | null {
     autoRematch: raw.autoRematch !== false,
     autoStartKingOfCourt: raw.autoStartKingOfCourt === true,
     autoStartOpenRun: raw.autoStartOpenRun === true,
+    ignoreControllerInput: raw.ignoreControllerInput === true,
     dontPass: raw.dontPass !== false,
     callForPassIntervalSeconds: Number(raw.callForPassIntervalSeconds) || defaults.callForPassIntervalSeconds,
   };
@@ -173,7 +176,7 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
     <div className="page-stack" role="tabpanel" id={modePanelId} aria-labelledby={modeTabId(mode.id)}>
       <Card
         title="Live Autopilot (offline only)"
-        description={`Plays ${mode.label} with the settings in this tab. Starting also enables Auto-Green and Lockdown Defender. Use the controller or press F9 to stop.`}
+        description={`Plays ${mode.label} with the settings in this tab. Starting also enables Auto-Green and Lockdown Defender. ${settings.ignoreControllerInput ? 'Use the player overlay to toggle Autopilot or press F9 to stop.' : 'Use the controller or press F9 to stop.'}`}
       >
         <div className="stack">
           <div className="row">
@@ -188,6 +191,14 @@ export function Nba2k27AutopilotWorkspace({ status, command, controller }: Visio
             {!running && <Button disabled={busy} onClick={() => void run('start', { loadModel: false })}>Start capture</Button>}
             {!connected && <Button disabled={busy} onClick={() => void run('connectOutput')}>Connect controller output</Button>}
           </div>
+          <Toggle
+            label="Ignore controller input during Autopilot"
+            description="Keep stick drift from shutting off Autopilot. Controller input still navigates media player overlays so you can toggle Autopilot manually."
+            info="Blocks physical sticks, triggers, buttons, and paddles from reaching the game or stopping Autopilot while it is running. Open the player overlay with Guide or View+Menu to toggle Autopilot, or press F9 to stop."
+            checked={settings.ignoreControllerInput}
+            disabled={locked}
+            onChange={ignoreControllerInput => void save({ ignoreControllerInput })}
+          />
           <p role="status">{active ? (live?.message ?? 'Autopilot active.') : (live?.message ?? 'Off. You have manual control.')}</p>
           {details && (details.phase || details.action || details.points != null || details.zone || details.clock != null) && (
             <div className="row">

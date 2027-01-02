@@ -1,6 +1,6 @@
 {
   "name": "@accessrelay/nba2k27-dribble-moves",
-  "version": "2.1.2-experimental.2",
+  "version": "2.1.2-experimental.3",
   "private": true,
   "type": "module",
   "scripts": {

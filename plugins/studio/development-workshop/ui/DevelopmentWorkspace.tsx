@@ -7,10 +7,11 @@ import { pluginStyles } from './pluginStyles.js';
 import { AgentChatPanel, type ApprovalItem, type ChatItem } from './AgentChatPanel.js';
 import { ColabProviderPanel } from './ColabProviderPanel.js';
 import { VisionTrainingPanel } from './VisionTrainingPanel.js';
+import { DatasetStudioPanel } from './DatasetStudioPanel.js';
 import { PluginBuilderPanel, type MarketplacePluginSummary } from './PluginBuilderPanel.js';
 import { WorkbenchPanel } from './WorkbenchPanel.js';
 
-type WorkshopTab = 'chat' | 'vision' | 'plugins' | 'workbench' | 'setup';
+type WorkshopTab = 'chat' | 'datasets' | 'vision' | 'plugins' | 'workbench' | 'setup';
 type ProviderItem = {
   id: string;
   name: string;
@@ -51,6 +52,7 @@ type WorkshopState = {
 
 const tabs = [
   { id: 'chat', label: 'Agent Chat' },
+  { id: 'datasets', label: 'Datasets' },
   { id: 'vision', label: 'Vision Training' },
   { id: 'plugins', label: 'Plugin Builder' },
   { id: 'workbench', label: 'Workbench' },
@@ -241,6 +243,9 @@ export function DevelopmentWorkspace({
         initialTranscript={state.transcript}
         initialApproval={state.pendingApproval}
       />
+    )}
+    {state && tab === 'datasets' && (
+      <DatasetStudioPanel command={command} />
     )}
     {state && tab === 'vision' && (
       <VisionTrainingPanel

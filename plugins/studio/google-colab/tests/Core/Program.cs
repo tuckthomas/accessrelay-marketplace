@@ -247,7 +247,7 @@ try
     string ballScript = Path.Combine(src, "Train-BallDetector.py");
     File.WriteAllText(ballScript, "print('synthetic')\n");
     var settings = new List<string>();
-    foreach (string ballId in new[] { "ball-detector-train-v1", "ball-detector-more-balls-v1", "ball-detector-three-pictures-v1", "ball-detector-plain-balls-v1" })
+    foreach (string ballId in new[] { "ball-detector-train-v1", "ball-detector-more-balls-v1", "ball-detector-three-pictures-v1", "ball-detector-plain-balls-v1", "ball-detector-resnet18-v1", "ball-detector-resnet18-3f-v1" })
     {
         var ball = ColabRecipeCatalog.Default.Find(ballId) ?? throw new InvalidOperationException($"Missing recipe {ballId}.");
         var ballTransfer = new FakeTransferRuntime { RecipeId = ballId };
@@ -261,7 +261,7 @@ try
         using var sent = JsonDocument.Parse(ballTransfer.Configuration!);
         settings.Add(string.Join(' ', sent.RootElement.GetProperty("options").EnumerateArray().Select(o => o.GetString())));
     }
-    Check(settings.SequenceEqual(["--repeat 4", "--repeat 4 --extra-balls 3", "--repeat 4 --frames 3", "--repeat 4 --no-local"]),
+    Check(settings.SequenceEqual(["--repeat 4", "--repeat 4 --extra-balls 3", "--repeat 4 --frames 3", "--repeat 4 --no-local", "--repeat 4 --backbone resnet18 --width 96 --extra-balls 3 --rate 0.001", "--repeat 4 --backbone resnet18 --width 96 --frames 3 --extra-balls 3 --rate 0.001"]),
         "Unexpected ball detector settings: " + string.Join(" | ", settings));
 
     // Tampered hash & OOM no-retry.

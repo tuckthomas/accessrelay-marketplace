@@ -177,17 +177,57 @@ impl Guard {
         self.pending
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoldReason {
+    Jitter,
+    Tremor,
+    Variation,
+}
+impl HoldReason {
+    fn method(self) -> &'static str {
+        match self {
+            Self::Jitter => "jitterHold",
+            Self::Tremor => "tremorHold",
+            Self::Variation => "variationHold",
+        }
+    }
+    fn detail(self, current: f64) -> String {
+        match self {
+            Self::Jitter => format!(
+                "Timing kept at {} ms because the applied jitter accounts for the gap.",
+                signed(current)
+            ),
+            Self::Tremor => format!(
+                "The gap is within the tremor range. Timing kept at {} ms.",
+                signed(current)
+            ),
+            Self::Variation => format!(
+                "The gap is within the applied variation range. Timing kept at {} ms.",
+                signed(current)
+            ),
+        }
+    }
+    fn message(self, grade: &str, current: f64) -> String {
+        format!(
+            "{}. {}",
+            grade_name(grade).unwrap_or("Miss"),
+            self.detail(current)
+        )
+    }
+}
 #[derive(Clone, Copy, Default)]
 pub(super) struct Variation {
     pub timing: f64,
     pub tempo: Option<f64>,
     pub shift: f64,
+    pub tremor: f64,
     pub uncertainty: f64,
     pub outlier: bool,
 }
 fn inverse(meter: &Value, y: f64) -> f64 {
     let curve = meter["strokeCurve"]
         .as_str()
+        .filter(|name| !name.is_empty())
         .unwrap_or(if b(meter, "smoothStroke") {
             "smoothstep"
         } else {
@@ -256,22 +296,24 @@ impl Variation {
         }
         let late = n(r, "anchorLatenessMs");
         let shift = timing + if late.abs() >= Q { late } else { 0.0 };
-        let uncertainty = if varied(meter) {
+        // Recorded flicks supply their own trajectory and anchor. The engine can
+        // report a sampled drift even when the template bypassed it. Timing
+        // jitter still applies to the scheduled anchor for either trajectory.
+        let (tremor, uncertainty) = if varied(meter) && s(r, "appliedTemplateId").is_empty() {
+            let tremor = duration * (n(meter, "microTremorPercent") / 100.0);
             let lead = ms(i(r, "startedTimestamp"), anchor, hz);
-            let wobble = if r["appliedTemplateId"].is_null() {
-                n(meter, "microTremorPercent") / 100.0
-            } else {
-                0.0
-            };
-            (lead - inverse(meter, n(r, "anchorFraction")) * duration).abs()
-                + duration * (wobble + n(r, "appliedAxisDrift").abs())
+            let uncertainty = (lead - inverse(meter, n(r, "anchorFraction")) * duration).abs()
+                + tremor
+                + duration * n(r, "appliedAxisDrift").abs();
+            (tremor, uncertainty)
         } else {
-            0.0
+            (0.0, 0.0)
         };
         Self {
             timing,
             tempo,
             shift,
+            tremor,
             uncertainty,
             outlier: b(r, "isJitterOutlier"),
         }
@@ -279,10 +321,35 @@ impl Variation {
     fn clean(self) -> bool {
         !self.outlier && self.shift.abs() < Q
     }
+    fn hold(self, dir: i32, m: Option<timing::Measurement>, f: &Value) -> Option<HoldReason> {
+        if dir == 0 {
+            return None;
+        }
+        let error = m?.travel?;
+        if f["measuredPosition"] == "unresolved" {
+            return None;
+        }
+        let d = f64::from(dir);
+        let net_shift = (-d * self.shift).max(0.0);
+        let jitter = (-d * self.timing).max(0.0).min(net_shift);
+        let residual = (error - jitter).max(error + d * self.shift);
+        if jitter > 0.0 && residual <= 1e-6 {
+            Some(HoldReason::Jitter)
+        } else if self.uncertainty > 0.0 && residual <= self.uncertainty + 1e-6 {
+            if jitter == 0.0 && self.tremor > 0.0 && residual <= self.tremor + 1e-6 {
+                Some(HoldReason::Tremor)
+            } else {
+                Some(HoldReason::Variation)
+            }
+        } else {
+            None
+        }
+    }
     fn uncertain(self, m: Option<timing::Measurement>) -> bool {
         self.outlier
             || m.is_some_and(|v| {
-                v.travel.is_some() && v.delta.abs() <= self.uncertainty + self.shift.abs()
+                v.travel.is_some()
+                    && v.delta.abs() + v.delta.signum() * self.shift <= self.uncertainty + 1e-6
             })
     }
 }
@@ -531,8 +598,13 @@ impl Decision {
         }
         let calc = measure(&self.effective, &self.finish);
         self.step.calc = calc;
-        self.step.samples = Samples::default().add(calc);
         let variation = self.variation;
+        if let Some(hold) = variation.hold(dir, calc, &self.finish) {
+            self.step.method = Some(hold.method());
+            self.held = Some(hold.detail(current));
+            return hold.message(&self.effective, current);
+        }
+        self.step.samples = Samples::default().add(calc);
         let amount = match calc {
             Some(m) if m.resolved && !variation.uncertain(calc) => {
                 rounded((m.delta.abs() + dir as f64 * variation.shift).clamp(Q, 100.0))
@@ -845,7 +917,10 @@ impl Calibrator {
                 .get_or_insert_with(|| "Sample excluded by the clean-shot filter.".into())
                 .clone();
         }
-        if d.auto && b(policy, "rollback") && clean {
+        let dir = direction(grade);
+        let measurement = measure(grade, &d.finish);
+        let variation_hold = d.variation.hold(dir, measurement, &d.finish);
+        if d.auto && b(policy, "rollback") && clean && variation_hold.is_none() {
             if let Some((timing, tempo)) = self.guard.observe(
                 excellent && matches!(pace, "excellent" | "none"),
                 current,
@@ -963,7 +1038,6 @@ impl Calibrator {
             self.delay = delay;
         }
         let f = &d.finish;
-        let dir = direction(grade);
         let visible = b(&d.opening, "visibleGreen")
             || d.opening["greenEvidence"] == "Visible"
             || d.opening["greenEvidence"] == 3;
@@ -972,13 +1046,14 @@ impl Calibrator {
             if track.response.bind(init, p, layout, f) {
                 track.reset();
             }
+            let learn = d.variation.clean() && variation_hold.is_none();
             d.response = track.response.observe(
                 current,
                 r["anchorLatenessMs"].as_f64(),
                 grade,
                 f,
-                d.variation.clean() && visible && n(r, "streamDelayAdjustmentMs") == 0.0,
-                d.variation.clean(),
+                learn && visible && n(r, "streamDelayAdjustmentMs") == 0.0,
+                learn,
             );
         }
         settled = settled
@@ -1020,26 +1095,36 @@ impl Calibrator {
                 s(result, "coverage"),
                 "" | "Wide Open" | "Open" | "Semi Open"
             );
-        let measurement = measure(grade, f);
-        let uncertain = d.variation.uncertain(measurement);
-        d.step = track.refine(
-            current,
-            grade,
-            d.required,
-            d.clamped,
-            measurement,
-            &d.response,
-            session_run,
-            d.variation.shift,
-            open,
-            uncertain,
-        );
+        if let Some(hold) = variation_hold {
+            d.step = Step {
+                method: Some(hold.method()),
+                calc: measurement,
+                reason: hold.message(grade, current),
+                ..Default::default()
+            };
+        } else {
+            let uncertain = d.variation.uncertain(measurement);
+            d.step = track.refine(
+                current,
+                grade,
+                d.required,
+                d.clamped,
+                measurement,
+                &d.response,
+                session_run,
+                d.variation.shift,
+                open,
+                uncertain,
+            );
+        }
         d.step.method = method.or(d.step.method);
         let mut message = d.step.reason.clone();
         let timing_changed = d.step.delta != 0.0;
         if !timing_changed {
             d.held = Some(if excellent {
                 held(current)
+            } else if let Some(hold) = variation_hold {
+                hold.detail(current)
             } else {
                 message.clone()
             });
@@ -1108,7 +1193,7 @@ impl Calibrator {
         };
         if timing_changed {
             d.proposed = Some(current + d.step.delta);
-        } else if !d.clamped && current != d.saved && can_adjust(p) {
+        } else if !d.clamped && variation_hold.is_none() && current != d.saved && can_adjust(p) {
             d.proposed = Some(current);
         }
         let note = match d.step.method {

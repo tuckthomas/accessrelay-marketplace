@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10 - 2027-01-01
+- Add a Datasets tab to view, correct and approve the pictures that add-ons train on. Each add-on supplies its own labels and rules. The held-out test pictures stay out of reach.
+- Keep a person's approved labels safe. Model suggestions and agents cannot approve or replace them.
+- Save ball labels with the words and rules the ball detector trainer expects.
+
 ## 1.0.9 - 2026-12-30
 - Restore the Colab job, saved epoch and candidate location when Vision Training reopens.
 - Refresh session status through the local training monitor and show when progress is stale.

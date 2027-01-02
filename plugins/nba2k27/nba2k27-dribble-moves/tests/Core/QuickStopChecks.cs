@@ -7,6 +7,16 @@ using AccessRelayStudio.Core;
 /// This checks what Studio sends. It cannot show how the game responds.</summary>
 internal static class QuickStopChecks
 {
+    // The macro uses simulated ticks. Read the real detector at the same
+    // simulated instant, independent of the time spent compiling Lua.
+    private sealed class FrameClock(IControllerPoseSignal detector, long at) : IControllerPoseSignal
+    {
+        public long Now { get; set; } = at;
+        public double Read(long ticks) => detector.Read(Now);
+        public void Observe(in VisionSceneInput frame, VisionScenePerson subject, long source) =>
+            detector.Observe(frame, subject, source);
+    }
+
     // A profile saved while Quick Stop was an add-on of its own. Only reads the file.
     internal static void Profile(string path)
     {
@@ -111,11 +121,18 @@ internal static class QuickStopChecks
         Frame(0, 30);
         Check(signal.Read(At(0)) == -1, "Left hand not detected.");
         var playback = new MacroEngine();
-        playback.Apply(resolved);
+        var clock = new FrameClock(signal, At(0));
+        playback.Apply(resolved.WithLuaScript(live with
+        {
+            PoseSignals = new Dictionary<string, IControllerPoseSignal>(live.PoseSignals!) { [plugin.Id] = clock }
+        }));
         playback.SetEnabled(true);
         playback.Tick(default, PaddleButtons.None, true, 0);
+        clock.Now = At(4);
         Check(playback.Tick(default, PaddleButtons.LargeLeft, true, 4).RightX == 32767, "Live left hand did not override fallback.");
+        clock.Now = At(44);
         playback.Tick(default, PaddleButtons.LargeLeft, true, 44);
+        clock.Now = At(92);
         playback.Tick(default, PaddleButtons.LargeLeft, true, 92);
         Check(playback.ActivePluginTrigger?.ActionId == "auto-green-shot", "Combined trigger lost.");
         Frame(80, 50);

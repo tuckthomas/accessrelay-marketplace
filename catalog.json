@@ -6,11 +6,11 @@
       "name": "Auto-Green",
       "description": "Shot meter assistance, profile history, guided calibration, session analytics, shot review and offline testing.",
       "author": "AccessRelay",
-      "version": "3.1.2-experimental.2",
+      "version": "3.1.2-experimental.3",
       "kind": "training-plugin",
       "license": "0BSD; capture models Apache-2.0",
-      "manifestPath": "packages/nba2k27-auto-green/3.1.2-experimental.2/pack.json",
-      "manifestSha256": "00cebb2da74a9ac4576c02e5d4f8019b6240fb31a909923d7eb10e9e106e7008",
+      "manifestPath": "packages/nba2k27-auto-green/3.1.2-experimental.3/pack.json",
+      "manifestSha256": "a2f43f4de225326c02a5fb733d6387d9d6c123f19be3e74557672f145fc0bb65",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -46,11 +46,11 @@
       "name": "Dribble Moves",
       "description": "Assign dribble moves and quick stops to buttons, build combos and adjust timing in your controller profile. Works without Auto-Green. Intended for offline practice. Input scripts carry an account ban risk.",
       "author": "AccessRelay",
-      "version": "2.1.2-experimental.2",
+      "version": "2.1.2-experimental.3",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/nba2k27-dribble-moves/2.1.2-experimental.2/pack.json",
-      "manifestSha256": "767f3c25940852331dbb1997e6f75c2a815e9d399e9ba3014b4c4254ad722372",
+      "manifestPath": "packages/nba2k27-dribble-moves/2.1.2-experimental.3/pack.json",
+      "manifestSha256": "46e1713bf7425d075ad77fb6ff227d69eaec43d00519fcbc27768ae78f7fcc0f",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -70,11 +70,11 @@
       "name": "Development Workshop",
       "description": "Adds a Development page to Studio's sidebar with an AI workshop for vision training, plugin building, code editing, and local verification using installed GGUF LLMs or external AI providers.",
       "author": "AccessRelay",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/development-workshop/1.0.9/pack.json",
-      "manifestSha256": "5766e5899e03a1852e26112706eda7edfa0604f4b7f2526941dafc7ccc83cd44",
+      "manifestPath": "packages/development-workshop/1.0.10/pack.json",
+      "manifestSha256": "3aed9bd35a21a862f86390599d4287c721a9d99e50ff1dfa065b2e84683f724d",
       "tags": [
         "development",
         "ai",
@@ -83,7 +83,7 @@
         "training"
       ],
       "nativeCode": true,
-      "coverPath": "packages/development-workshop/1.0.9/data/cover.webp",
+      "coverPath": "packages/development-workshop/1.0.10/data/cover.webp",
       "coverSha256": "72e96cbee7f611ce57bd895d7b4a84138de90e882e2acfaf2cbf5f848cd1dae9"
     },
     {
@@ -112,11 +112,11 @@
       "name": "Autopilot",
       "description": "Create mid-range or three-point shots in offline Street Kings and Open Run. Requires Lockdown Defender, Auto-Green and Dribble Moves.",
       "author": "AccessRelay",
-      "version": "0.3.31-experimental.2",
+      "version": "0.3.31-experimental.3",
       "kind": "plugin",
       "license": "0BSD; shared pose model Apache-2.0",
-      "manifestPath": "packages/nba2k27-autopilot/0.3.31-experimental.2/pack.json",
-      "manifestSha256": "418380fa7e294ad85d31ee3344e1bb7b1bfd2703f2bd46980ed38ae59533684a",
+      "manifestPath": "packages/nba2k27-autopilot/0.3.31-experimental.3/pack.json",
+      "manifestSha256": "d766713481869429392f0e2987ad2c29331a102947fadf24590f498eb5baf612",
       "tags": [
         "nba2k27",
         "nba 2k27",
@@ -177,11 +177,11 @@
       "name": "Google Colab ML Training",
       "description": "Adds Google Colab as an AI provider inside Development for optional native-Windows GPU chat and reviewed ML/vision training using your existing Google AI subscription units only.",
       "author": "AccessRelay",
-      "version": "1.0.13",
+      "version": "1.0.14",
       "kind": "plugin",
       "license": "0BSD",
-      "manifestPath": "packages/google-colab/1.0.13/pack.json",
-      "manifestSha256": "06112754517e442db8bcfe24a4ddae5c68a0e4701a761ad96811a97eab372bb8",
+      "manifestPath": "packages/google-colab/1.0.14/pack.json",
+      "manifestSha256": "57808f70574d6bf19a9fa85d04ebea206a5cf16eb6185680c4289f8439ff0919",
       "tags": [
         "colab",
         "ml",
@@ -192,7 +192,7 @@
         "ai-provider"
       ],
       "nativeCode": true,
-      "coverPath": "packages/google-colab/1.0.13/data/cover.webp",
+      "coverPath": "packages/google-colab/1.0.14/data/cover.webp",
       "coverSha256": "526a8428bc2ebae3423919941e2650e05363ae308363614dd8cd525ce8387ef3"
     }
   ]

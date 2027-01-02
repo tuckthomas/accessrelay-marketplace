@@ -675,3 +675,487 @@ fn live_preferences_match_run_profile_and_action() {
     q.op = v::GRADE_READ;
     assert!(unsafe { q.view() }.is_err());
 }
+
+fn rhythm_shot(
+    id: i64,
+    timing: &str,
+    tempo: &str,
+    current: f64,
+    jitter: f64,
+    flick: Option<&str>,
+) -> Value {
+    let mut p = sample(id, timing, tempo, current);
+    let ticks = id * 20_000_000;
+    p["result"]["coverage"] = json!("Open");
+    p["receipt"]["startedTimestamp"] = json!(ticks);
+    p["receipt"]["actualStartedTimestamp"] = json!(ticks);
+    p["receipt"]["anchorTimestamp"] = json!(ticks + 1_000_000);
+    p["receipt"]["actualAnchorTimestamp"] = json!(ticks + 1_000_000);
+    p["receipt"]["completedTimestamp"] = json!(ticks + 2_000_000);
+    p["receipt"]["strokeDurationMs"] = json!(200.0);
+    p["receipt"]["anchorFraction"] = json!(0.5);
+    p["receipt"]["appliedTimingJitterMs"] = json!(jitter);
+    p["receipt"]["appliedTemplateId"] = match flick {
+        Some(name) => json!(name),
+        None => Value::Null,
+    };
+    p
+}
+
+fn rhythm_finish(gap: f64) -> Value {
+    json!({
+        "position": "short",
+        "closestPx": gap,
+        "stoppedPx": gap,
+        "capWidthPx": 18,
+        "samples": 25,
+        "fillSpeedPxPerMs": 1.0,
+        "fill": { "settledGapPx": gap }
+    })
+}
+
+fn one_miss_linear() -> Feedback {
+    let mut session = one_miss();
+    session.init["meter"]["strokeDurationMs"] = json!(200.0);
+    session.init["meter"]["strokeCurve"] = json!("linear");
+    session
+}
+
+#[test]
+fn variation_jitter_and_tremor_holds_preserve_grade_and_direction() {
+    for (grade, label, jitter) in [("early", "Early", -8.0), ("late", "Late", 8.0)] {
+        let mut session = one_miss_linear();
+        let p = rhythm_shot(1, grade, "none", 12.0, jitter, None);
+        let d = evaluate_finish(&mut session, &p, rhythm_finish(8.0));
+        assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+        assert_eq!(
+            d["message"],
+            format!(
+                "{label}. Timing kept at +12 ms because the applied jitter accounts for the gap."
+            )
+        );
+        let entry = describe(&mut session, &d, 12.0, s(&d, "message"));
+        assert_eq!(entry["effectiveTiming"], grade);
+        assert_eq!(entry["timing"], grade);
+        assert_eq!(entry["nextCorrectionMs"], 12.0);
+        assert_eq!(entry["adjustedTiming"], false);
+        assert_eq!(entry["adjustmentMethod"], "jitterHold");
+        let review = session.call("review", &p, None).unwrap();
+        assert!(review["proposedCorrectionMs"].is_null(), "{review}");
+        assert_eq!(
+            review["message"],
+            format!(
+                "Re-examined the last shot. {label}. Timing kept at +12 ms because the applied jitter accounts for the gap."
+            )
+        );
+    }
+
+    // 6 ms Early inside a 10 ms (5% of 200 ms) tremor allowance holds timing;
+    // a recorded flick that received no tremor loses the allowance and adjusts normally.
+    {
+        let mut session = one_miss_linear();
+        session.init["meter"]["humanizationEnabled"] = json!(true);
+        session.init["meter"]["microTremorPercent"] = json!(5.0);
+        let p = rhythm_shot(1, "early", "none", 12.0, 0.0, None);
+        let d = evaluate_finish(&mut session, &p, rhythm_finish(6.0));
+        assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+        assert_eq!(
+            d["message"],
+            "Early. The gap is within the tremor range. Timing kept at +12 ms."
+        );
+        let entry = describe(&mut session, &d, 12.0, s(&d, "message"));
+        assert_eq!(entry["effectiveTiming"], "early");
+        assert_eq!(entry["adjustmentMethod"], "tremorHold");
+        assert_eq!(entry["nextCorrectionMs"], 12.0);
+        let review = session.call("review", &p, None).unwrap();
+        assert!(review["proposedCorrectionMs"].is_null(), "{review}");
+        assert_eq!(
+            review["message"],
+            "Re-examined the last shot. Early. The gap is within the tremor range. Timing kept at +12 ms."
+        );
+    }
+    {
+        let mut session = one_miss_linear();
+        session.init["meter"]["humanizationEnabled"] = json!(true);
+        session.init["meter"]["microTremorPercent"] = json!(5.0);
+        let p = rhythm_shot(1, "early", "none", 0.0, 0.0, Some("Quick set"));
+        let d = evaluate_finish(&mut session, &p, rhythm_finish(6.0));
+        assert_eq!(d["proposedCorrectionMs"], 6.0, "{d}");
+        let review = session.call("review", &p, None).unwrap();
+        assert_eq!(review["proposedCorrectionMs"], 6.0, "{review}");
+    }
+
+    // Clean 8 ms Early keeps +8 ms; 12 ms Early with -8 ms jitter keeps +4 ms residual;
+    // opposite-direction +8 ms jitter on an 8 ms Early miss cannot trigger a hold.
+    for (gap, jitter, expected_auto, expected_review) in [
+        (8.0, 0.0, 8.0, 8.0),
+        (12.0, -8.0, 4.0, 4.0),
+        (8.0, 8.0, 12.0, 16.0),
+    ] {
+        let mut session = one_miss_linear();
+        let p = rhythm_shot(1, "early", "none", 0.0, jitter, None);
+        let d = evaluate_finish(&mut session, &p, rhythm_finish(gap));
+        assert_eq!(d["proposedCorrectionMs"], expected_auto, "{d}");
+        let review = session.call("review", &p, None).unwrap();
+        assert_eq!(review["proposedCorrectionMs"], expected_review, "{review}");
+    }
+}
+
+#[test]
+fn variation_hold_preserves_tempo_and_keeps_streaks_and_rollback_clean() {
+    // Independent Fast tempo proposal still fires while timing is held, even when saved != current.
+    {
+        let mut session = one_miss_linear();
+        let mut p = rhythm_shot(1, "early", "fast", 12.0, -8.0, None);
+        p["settings"]["feedbackTimingCorrections"]["key"] = json!(0.0);
+        let d = evaluate_finish(&mut session, &p, rhythm_finish(8.0));
+        assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+        assert_eq!(d["proposedTempoCorrectionMs"], 4.0, "{d}");
+        assert_eq!(
+            d["message"],
+            "Early. Timing kept at +12 ms because the applied jitter accounts for the gap. Tempo changed from 0 to +4 ms."
+        );
+        let entry = describe(&mut session, &d, 12.0, s(&d, "message"));
+        assert_eq!(entry["adjustedTiming"], false);
+        assert_eq!(entry["adjustedTempo"], true);
+        assert_eq!(entry["nextCorrectionMs"], 12.0);
+        assert_eq!(entry["nextTempoCorrectionMs"], 4.0);
+        let notice = session
+            .call(
+                "notify",
+                &json!({"id":d["id"],"applied":12.0,"status":d["message"]}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            notice,
+            "Early, settled 8 px below the top. Timing kept at +12 ms because the applied jitter accounts for the gap. Tempo 0 to +4 ms."
+        );
+    }
+
+    // With two matching misses required, an explained miss does not start a streak or add pending error.
+    {
+        let mut session = setup();
+        session.init["meter"]["strokeDurationMs"] = json!(200.0);
+        session.init["meter"]["strokeCurve"] = json!("linear");
+        let p1 = rhythm_shot(1, "early", "none", 12.0, -8.0, None);
+        let d1 = evaluate_finish(&mut session, &p1, rhythm_finish(8.0));
+        assert!(d1["proposedCorrectionMs"].is_null(), "{d1}");
+        let e1 = describe(&mut session, &d1, 12.0, s(&d1, "message"));
+        assert_eq!(e1["normalTiming"]["pendingCount"], 0);
+        assert_eq!(e1["measuredShots"], 0);
+
+        let p2 = rhythm_shot(2, "early", "none", 12.0, 0.0, None);
+        let d2 = evaluate_finish(&mut session, &p2, rhythm_finish(8.0));
+        assert!(d2["proposedCorrectionMs"].is_null(), "{d2}");
+        let e2 = describe(&mut session, &d2, 12.0, s(&d2, "message"));
+        assert_eq!(e2["adjustmentMethod"], "pending");
+        assert_eq!(e2["normalTiming"]["pendingCount"], 1);
+        assert_eq!(e2["measuredShots"], 1);
+
+        let p3 = rhythm_shot(3, "early", "none", 12.0, 0.0, None);
+        let d3 = evaluate_finish(&mut session, &p3, rhythm_finish(8.0));
+        assert_eq!(d3["proposedCorrectionMs"], 20.0, "{d3}");
+    }
+
+    // Two consecutive explained misses accumulate zero correction.
+    {
+        let mut session = setup();
+        session.init["meter"]["strokeDurationMs"] = json!(200.0);
+        session.init["meter"]["strokeCurve"] = json!("linear");
+        for id in 1..=2 {
+            let p = rhythm_shot(id, "early", "none", 12.0, -8.0, None);
+            let d = evaluate_finish(&mut session, &p, rhythm_finish(8.0));
+            assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+            let e = describe(&mut session, &d, 12.0, s(&d, "message"));
+            assert_eq!(e["normalTiming"]["pendingCount"], 0);
+        }
+    }
+
+    // Explained misses do not count as regressions toward rollback.
+    {
+        let mut session = setup();
+        session.init["meter"]["strokeDurationMs"] = json!(200.0);
+        session.init["meter"]["strokeCurve"] = json!("linear");
+        session.init["meter"]["policy"] = json!({"rollback": true});
+        for id in 1..=10 {
+            let p = rhythm_shot(id, "excellent", "none", 2.0, 0.0, None);
+            let d = session.call("evaluate", &p, None).unwrap();
+            assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+        }
+        for id in 11..=20 {
+            let p = rhythm_shot(id, "early", "none", 7.0, -8.0, None);
+            let d = evaluate_finish(&mut session, &p, rhythm_finish(8.0));
+            assert!(d["proposedCorrectionMs"].is_null(), "{d}");
+        }
+    }
+}
+
+#[test]
+fn variation_hold_baseline_review_absence_cancellation_and_notices() {
+    let mut session = one_miss_linear();
+    let p1 = rhythm_shot(1, "early", "none", 12.0, -8.0, None);
+    let d1 = evaluate_finish(&mut session, &p1, rhythm_finish(8.0));
+    assert!(d1["proposedCorrectionMs"].is_null(), "{d1}");
+    let e1 = describe(&mut session, &d1, 12.0, s(&d1, "message"));
+    assert_eq!(e1["nextCorrectionMs"], 12.0);
+    assert_eq!(e1["effectiveTiming"], "early");
+
+    // Repeated manual review never duplicates an adjustment or zeroes the +12 ms baseline.
+    for _ in 0..2 {
+        let rev = session.call("review", &p1, None).unwrap();
+        assert!(rev["proposedCorrectionMs"].is_null(), "{rev}");
+        let rev_entry = describe(&mut session, &rev, 12.0, s(&rev, "message"));
+        assert_eq!(rev_entry["nextCorrectionMs"], 12.0);
+        assert_eq!(rev_entry["effectiveTiming"], "early");
+        assert_eq!(rev_entry["adjustedTiming"], false);
+    }
+
+    // Absent feedback leaves the +12 ms baseline untouched.
+    let mut p2 = rhythm_shot(2, "none", "none", 12.0, 0.0, None);
+    p2["result"]["shotType"] = json!("unrecognized");
+    let d2 = session.call("evaluate", &p2, None).unwrap();
+    assert!(d2["proposedCorrectionMs"].is_null(), "{d2}");
+    let e2 = describe(&mut session, &d2, 12.0, s(&d2, "message"));
+    assert_eq!(e2["nextCorrectionMs"], 12.0);
+
+    // Cancellation leaves the +12 ms baseline untouched and preserves cancelled outcome.
+    let mut p3 = rhythm_shot(3, "early", "none", 12.0, -8.0, None);
+    p3["receipt"]["outcome"] = json!(1);
+    p3["receipt"]["cancellationReason"] = json!("Trigger release cancelled the pending action.");
+    let d3 = session.call("evaluate", &p3, None).unwrap();
+    assert!(d3["proposedCorrectionMs"].is_null(), "{d3}");
+    let e3 = describe(&mut session, &d3, 12.0, s(&d3, "message"));
+    assert_eq!(e3["outcome"], "cancelled");
+    assert_eq!(e3["nextCorrectionMs"], 12.0);
+
+    // Notification preferences for a held miss: omitted, off, on, and all notices off.
+    let args = json!({"id": d1["id"], "applied": 12.0, "status": d1["message"]});
+    let expected = "Early, settled 8 px below the top. Timing kept at +12 ms because the applied jitter accounts for the gap.";
+    assert_eq!(session.call("notify", &args, None).unwrap(), expected);
+    session.init["shotNotices"] = json!({"enabled": true, "missHeld": false});
+    assert!(session.call("notify", &args, None).unwrap().is_null());
+    session.init["shotNotices"] = json!({"enabled": true, "missHeld": true});
+    assert_eq!(session.call("notify", &args, None).unwrap(), expected);
+    session.init["shotNotices"] = json!({"enabled": false, "missHeld": true, "missAdjusted": true});
+    assert!(session.call("notify", &args, None).unwrap().is_null());
+}
+
+#[test]
+fn notices_filter_by_actual_outcome_without_changing_grades() {
+    let mut f = one_miss_linear();
+    let mut notice = |id, grade, pace, applied, prefs: Value| {
+        f.init["shotNotices"] = prefs;
+        let p = rhythm_shot(id, grade, pace, 0., 0., None);
+        let d = evaluate_finish(&mut f, &p, rhythm_finish(8.));
+        let entry = describe(&mut f, &d, applied, s(&d, "message"));
+        assert_eq!(entry["effectiveTiming"], grade);
+        f.call(
+            "notify",
+            &json!({"id":d["id"],"applied":applied,"status":d["message"]}),
+            None,
+        )
+        .unwrap()
+    };
+    assert!(notice(1, "excellent", "none", 0., json!({})).is_null());
+    assert!(notice(2, "excellent", "none", 0., json!({"excellentHeld":true})).is_string());
+    assert!(
+        notice(
+            3,
+            "excellent",
+            "fast",
+            0.,
+            json!({"excellentAdjusted":false,"excellentHeld":true})
+        )
+        .is_null()
+    );
+    assert!(
+        notice(4, "excellent", "fast", 0., json!({}))
+            .as_str()
+            .unwrap()
+            .contains("Tempo")
+    );
+    assert!(notice(5, "early", "none", 8., json!({"missAdjusted":false})).is_null());
+    assert!(notice(6, "late", "none", -8., json!({"missHeld":false})).is_string());
+    assert!(notice(7, "early", "none", 8., json!({"enabled":false})).is_null());
+}
+
+#[test]
+fn cancelled_and_ungraded_notices_are_independent_and_skip_stale_results() {
+    let mut f = setup();
+    let mut attempt = |id, cancelled, current, assigned, prefs: Value| {
+        f.init["shotNotices"] = prefs;
+        let mut p = sample(id, "none", "none", 0.);
+        p["current"] = json!(current);
+        p["assignedTrigger"] = json!(assigned);
+        p["result"] = Value::Null;
+        if cancelled {
+            p["receipt"]["outcome"] = json!(1);
+            p["receipt"]["cancellationReason"] = json!("No shot meter detected within 800 ms.");
+        } else {
+            p["disposition"] =
+                json!("No fresh result was confirmed before the feedback window closed.");
+        }
+        let d = f.call("evaluate", &p, None).unwrap();
+        assert!(d["proposedCorrectionMs"].is_null());
+        f.call(
+            "notify",
+            &json!({"id":d["id"],"applied":0.0,"status":d["message"]}),
+            None,
+        )
+        .unwrap()
+    };
+    let only_ungraded = json!({"cancelled":false,"ungraded":true});
+    assert!(
+        attempt(1, true, true, true, json!({}))
+            .as_str()
+            .unwrap()
+            .contains("No stroke started")
+    );
+    assert!(attempt(2, false, true, true, json!({})).is_null());
+    assert!(attempt(3, true, true, true, only_ungraded.clone()).is_null());
+    assert!(attempt(4, false, true, true, only_ungraded.clone()).is_string());
+    assert!(attempt(5, false, false, true, only_ungraded.clone()).is_null());
+    assert!(attempt(6, false, true, false, only_ungraded).is_null());
+    assert!(
+        attempt(
+            7,
+            false,
+            true,
+            true,
+            json!({"enabled":false,"ungraded":true})
+        )
+        .is_null()
+    );
+    assert!(attempt(8, true, true, true, json!({"enabled":false})).is_null());
+}
+
+fn variation_receipt(
+    f: &Feedback,
+    template: &str,
+    drift: f64,
+    fraction: f64,
+    lead_ms: i64,
+    jitter_ms: f64,
+    late_ms: f64,
+) -> Value {
+    use crate::live_v3 as v;
+    let mut cfg = f.init.clone();
+    cfg["id"] = json!("current");
+    cfg["engine"] = json!({"runId":"run","profileId":"current","actionKey":"key"});
+    let policy = LivePolicy::new(&cfg).unwrap();
+    let ticks_per_ms = 10_000;
+    let anchor = 22_000_000;
+    let start = anchor - lead_ms * ticks_per_ms;
+    let current = -3.25;
+    let mut q = v::PolicyInput {
+        flags: v::COMPLETED | v::ELIGIBLE | v::CURRENT | v::ASSIGNED | v::ACTIVE | v::CAN_ADAPT,
+        token: 1,
+        generation: 1,
+        capture: 30_000_000,
+        press: 15_000_000,
+        start,
+        anchor,
+        actual_start: start,
+        actual_anchor: anchor + (late_ms * ticks_per_ms as f64) as i64,
+        lateness_ms: late_ms,
+        completed: start + 2_000_000,
+        target: anchor + ((20.0 + 4.0 - current - jitter_ms) * ticks_per_ms as f64) as i64,
+        duration_ms: 200.0,
+        fraction,
+        timing_jitter_ms: jitter_ms,
+        correction_ms: current,
+        current_ms: current,
+        drift,
+        ..Default::default()
+    };
+    q.template.put(template).unwrap();
+    policy
+        .context(
+            f,
+            &q,
+            json!({"timing":"early","tempo":"none","shotType":"rhythm","coverage":"Open"}),
+        )
+        .unwrap()
+}
+
+fn variation_session() -> Feedback {
+    let mut f = one_miss_linear();
+    f.init["settings"]["maximumLatenessMs"] = json!(5.);
+    f.init["settings"]["estimatedVideoDelayMs"] = json!(20.);
+    f.init["settings"]["estimatedInputDelayMs"] = json!(4.);
+    f.init["settings"]["feedbackTimingCorrections"] = json!({"key":-3.25});
+    f.init["meter"]["humanizationEnabled"] = json!(true);
+    f.init["meter"]["microTremorPercent"] = json!(0.);
+    f
+}
+
+fn check_variation_pair(mut f: Feedback, p: Value, gap: f64, expected: Option<f64>) {
+    let d = evaluate_finish(&mut f, &p, rhythm_finish(gap));
+    let review = f.call("review", &p, None).unwrap();
+    assert_eq!(
+        d["proposedCorrectionMs"],
+        json!(expected),
+        "auto={d}, review={review}"
+    );
+    assert_eq!(
+        review["proposedCorrectionMs"],
+        json!(expected),
+        "review={review}"
+    );
+}
+
+#[test]
+fn variation_recorded_flick_ignores_unused_drift() {
+    let mut f = variation_session();
+    f.init["meter"]["microTremorPercent"] = json!(5.);
+    let p = variation_receipt(&f, "Quick set", 0.04, 0.5, 100, 0., 0.);
+    check_variation_pair(f, p, 6., Some(2.75));
+}
+
+#[test]
+fn variation_recorded_flick_uses_its_own_anchor() {
+    let f = variation_session();
+    // This recorded stroke reaches half height at 120 ms. The linear curve reaches it at 100 ms.
+    let p = variation_receipt(&f, "Quick set", 0., 0.5, 120, 0., 0.);
+    check_variation_pair(f, p, 6., Some(2.75));
+}
+
+#[test]
+fn variation_recorded_flick_still_honors_actual_jitter() {
+    let f = variation_session();
+    let p = variation_receipt(&f, "Quick set", 0.04, 0.5, 120, -8., 0.);
+    check_variation_pair(f, p, 8., None);
+}
+
+#[test]
+fn variation_default_linear_anchor_is_not_random_motion() {
+    let mut f = variation_session();
+    f.init["meter"]["strokeCurve"] = json!("");
+    f.init["meter"]["smoothStroke"] = json!(false);
+    f.init["meter"]["anchorFraction"] = json!(0.25);
+    let p = variation_receipt(&f, "", 0., 0.25, 50, 0., 0.);
+    check_variation_pair(f, p, 6., Some(2.75));
+}
+
+#[test]
+fn variation_late_anchor_offsets_only_the_matching_shift() {
+    let f = variation_session();
+    let p = variation_receipt(&f, "", 0., 0.5, 100, -8., 2.);
+    check_variation_pair(f, p, 8., Some(-1.25));
+}
+
+#[test]
+fn variation_actual_forecast_preserves_fractional_baseline() {
+    let f = variation_session();
+    let p = variation_receipt(&f, "", 0., 0.5, 100, -8., 0.);
+    check_variation_pair(f, p, 8., None);
+}
+
+#[test]
+fn variation_non_template_combines_jitter_and_tremor() {
+    let mut f = variation_session();
+    f.init["meter"]["microTremorPercent"] = json!(2.);
+    let p = variation_receipt(&f, "", 0., 0.5, 100, -4., 0.);
+    check_variation_pair(f, p, 8., None);
+}

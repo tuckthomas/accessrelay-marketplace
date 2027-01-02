@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.31-experimental.3 - 2027-01-01
+- Add an option to ignore the physical controller while Autopilot plays. Stop it from the in-game menu, in Studio or with F9. It needs the matching Studio update and is off by default.
+
 ## 0.3.31-experimental.2 - 2027-01-01
 - Record earned VC only when the screen shows those exact words with a whole amount.
 - Ignore unrelated numbers when reading the shot distance and shot clock, so they no longer affect calibration or goals.

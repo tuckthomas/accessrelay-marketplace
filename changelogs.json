@@ -3,6 +3,11 @@
   "packages": {
     "development-workshop": [
       {
+        "version": "1.0.10",
+        "date": "2027-01-01",
+        "notes": "- Add a Datasets tab to view, correct and approve the pictures that add-ons train on. Each add-on supplies its own labels and rules. The held-out test pictures stay out of reach.\n- Keep a person's approved labels safe. Model suggestions and agents cannot approve or replace them.\n- Save ball labels with the words and rules the ball detector trainer expects."
+      },
+      {
         "version": "1.0.9",
         "date": "2026-12-30",
         "notes": "- Restore the Colab job, saved epoch and candidate location when Vision Training reopens.\n- Refresh session status through the local training monitor and show when progress is stale.\n- Bind upload consent to the audited input, resume checkpoint and optional connected Drive archive."
@@ -24,6 +29,11 @@
       }
     ],
     "google-colab": [
+      {
+        "version": "1.0.14",
+        "date": "2027-01-01",
+        "notes": "- Add two ball detector recipes that start from a pretrained ResNet-18, with one or three pictures as input."
+      },
       {
         "version": "1.0.13",
         "date": "2026-12-30",
@@ -101,6 +111,11 @@
     ],
     "nba2k27-auto-green": [
       {
+        "version": "3.1.2-experimental.3",
+        "date": "2027-01-01",
+        "notes": "- Show missed shots with unchanged timing by default. Choose which adjustments, unchanged grades, cancellations and ungraded shots to see in Game Settings. Saved choices apply during play.\n- Keep the shot grade and explain why timing stayed unchanged when jitter or tremor can account for the miss. Auto-Tune and manual review use the same rule. Tempo can still adjust independently.\n- Move the shot meter, shooting input and humanization settings to the Shot Stick tab.\n- Explain in the in-game menu why Auto-assistance or Auto-tune is unavailable and what to do. This needs the matching Studio update."
+      },
+      {
         "version": "3.1.2-experimental.2",
         "date": "2027-01-01",
         "notes": "- Grade shots that used a recorded flick without assuming random variation they never had.\n- Save why a shot was cancelled, the flick it used and both stick positions at the press.\n- Replay long diagnostic recordings that keep their earlier frames in separate files."
@@ -143,6 +158,11 @@
     ],
     "nba2k27-autopilot": [
       {
+        "version": "0.3.31-experimental.3",
+        "date": "2027-01-01",
+        "notes": "- Add an option to ignore the physical controller while Autopilot plays. Stop it from the in-game menu, in Studio or with F9. It needs the matching Studio update and is off by default."
+      },
+      {
         "version": "0.3.31-experimental.2",
         "date": "2027-01-01",
         "notes": "- Record earned VC only when the screen shows those exact words with a whole amount.\n- Ignore unrelated numbers when reading the shot distance and shot clock, so they no longer affect calibration or goals.\n- Keep makes, moves and recaps in your history when saving progress fails, and try the save again.\n- Show how the ball detector compares with the color search again when Compare mode is on."
@@ -169,6 +189,11 @@
       }
     ],
     "nba2k27-dribble-moves": [
+      {
+        "version": "2.1.2-experimental.3",
+        "date": "2027-01-01",
+        "notes": "- Add a pretrained ResNet-18 option to ball detector training.\n- Add Backfill-EarlierBalls.py, which finds where each ball was in the pictures before, and let Collect-BallFrames.py suggest labels with an existing detector.\n- Remove a ball's earlier positions when a person moves it in Label-Ball.py."
+      },
       {
         "version": "2.1.2-experimental.2",
         "date": "2027-01-01",

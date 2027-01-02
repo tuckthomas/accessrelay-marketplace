@@ -257,7 +257,7 @@ export function Calibration(props:VisionWorkspaceProps) {
       begin(0);notify('Saved the calibration for '+findGameMode(cfg.gameMode)?.label+'.');
     }catch(e){notify(String(e));}finally{setBusy(false);}
   }
-  return <Card title="Guided calibration" description="Choose a profile on Shot meter and a mode in Game settings. Turn on assistance and pause Auto-Tune before collecting practice shots. Stay on this page until finished.">
+  return <Card title="Guided calibration" description="Choose a profile on Shot Profile, turn on assistance on Shot Stick, and choose a mode in Game Settings. Pause Auto-Tune before collecting practice shots. Stay on this page until finished.">
     <StatusText>{profile?.name || 'No profile'} · {findGameMode(cfg.gameMode)?.label || 'No mode'} · {s.output?.armed?'Assistance on':'Assistance off'} · {cfg.autoOcrTiming?'Auto-Tune on':'Auto-Tune off'}</StatusText>
     <Field label="Practice shots"><Input type="number" min={5} max={50} disabled={!!start} value={target} onChange={e=>count(+e.target.value)}/></Field>
     <div className="button-group">

@@ -184,7 +184,7 @@ export function ProfileEditorModal({ page = false, profile, isSaved, fingerprint
   const editHumanization = (key: keyof typeof initialHumanization, value: any) =>
     setHumanization(old => ({ ...old, [key]: value }));
 
-  const humanizationVisible = !!p.usesShotMeter && controls.inputMode === 'rhythm';
+  const humanizationVisible = !page && !!p.usesShotMeter && controls.inputMode === 'rhythm';
   const driftInvalid = humanizationVisible && (
     !Number.isFinite(humanization.axisDriftMinPercent)
     || !Number.isFinite(humanization.axisDriftMaxPercent)
@@ -414,7 +414,7 @@ export function ProfileEditorModal({ page = false, profile, isSaved, fingerprint
       title={operation === 'delete' ? 'Delete this shot profile?' : operation === 'copy' ? 'Duplicate shot profile' : isSaved ? 'Edit shot profile' : 'Create a shot profile'}
       onClose={() => leave(close)}
       wide={operation === 'edit'}
-      description={operation === 'delete' ? 'The saved shot profile will be removed. Recorded clips remain on disk.' : 'Match the player build, shooting controls, and jump shot you use in NBA 2K27.'}
+      description={operation === 'delete' ? 'The saved shot profile will be removed. Recorded clips remain on disk.' : page ? 'Match the player build and jump shot you use in NBA 2K27.' : 'Match the player build, shooting controls, and jump shot you use in NBA 2K27.'}
       footer={<>
         <Button disabled={busy} onClick={() => leave(close)}>{operation === 'delete' ? 'Keep profile' : 'Cancel'}</Button>
         <Button variant={operation === 'delete' ? 'danger' : 'primary'} disabled={busy || saveBlocked} onClick={() => {
@@ -515,30 +515,34 @@ export function ProfileEditorModal({ page = false, profile, isSaved, fingerprint
                 </p>
               </div>
             </div>
-            <Toggle
-              label="Visibility for Shots (shot meter on)"
-              description="Live meter assistance requires the shot meter enabled in NBA 2K27. Meter-off evaluation has a separate capture purpose."
-              checked={p.usesShotMeter}
-              onChange={value => { edit('usesShotMeter', value); if (!value) edit('meterReleaseType', ''); }}
-            />
-            <div className="form-grid">
-              <Field label="Shooting input" info="Rhythm shooting is currently supported for tempo and green-window timing.">
-                <Select value={controls.inputMode} onValueChange={v => editControl('inputMode', v)}>
-                  <SelectOption value="rhythm">Rhythm · right stick</SelectOption>
-                </Select>
-              </Field>
-              <Field label="Shot activation" info="Assign Auto-Green Shot to a button or paddle on Studio's Controller page.">
-                <Select value={controls.activation} onValueChange={v => editControl('activation', v)}>
-                  <SelectOption value="tap">{directional ? 'Push once' : 'Tap once'}</SelectOption>
-                  <SelectOption value="hold">Hold through shot</SelectOption>
-                </Select>
-              </Field>
-              <Field label="Camera">
-                <Select value={p.cameraView} onValueChange={v => edit('cameraView', v)}>
-                  {['2K', '2K Low', '2K Legacy'].map(camera => <SelectOption key={camera} value={camera}>{camera}</SelectOption>)}
-                </Select>
-              </Field>
-            </div>
+            {!page && (
+              <>
+                <Toggle
+                  label="Visibility for Shots (shot meter on)"
+                  description="Live meter assistance requires the shot meter enabled in NBA 2K27. Meter-off evaluation has a separate capture purpose."
+                  checked={p.usesShotMeter}
+                  onChange={value => { edit('usesShotMeter', value); if (!value) edit('meterReleaseType', ''); }}
+                />
+                <div className="form-grid">
+                  <Field label="Shooting input" info="Rhythm shooting is currently supported for tempo and green-window timing.">
+                    <Select value={controls.inputMode} onValueChange={v => editControl('inputMode', v)}>
+                      <SelectOption value="rhythm">Rhythm · right stick</SelectOption>
+                    </Select>
+                  </Field>
+                  <Field label="Shot activation" info="Assign Auto-Green Shot to a button or paddle on Studio's Controller page.">
+                    <Select value={controls.activation} onValueChange={v => editControl('activation', v)}>
+                      <SelectOption value="tap">{directional ? 'Push once' : 'Tap once'}</SelectOption>
+                      <SelectOption value="hold">Hold through shot</SelectOption>
+                    </Select>
+                  </Field>
+                  <Field label="Camera">
+                    <Select value={p.cameraView} onValueChange={v => edit('cameraView', v)}>
+                      {['2K', '2K Low', '2K Legacy'].map(camera => <SelectOption key={camera} value={camera}>{camera}</SelectOption>)}
+                    </Select>
+                  </Field>
+                </div>
+              </>
+            )}
             {humanizationVisible && (
               <Disclosure title="Input humanization &amp; curve easing" defaultOpen>
                 <div className="stack">
@@ -735,7 +739,7 @@ export function ProfileEditorModal({ page = false, profile, isSaved, fingerprint
                       ))}
                     </Select>
                   </Field>
-                  {p.usesShotMeter && (
+                  {!page && p.usesShotMeter && (
                     <Field label="Shot Timing Visual Cue">
                       <Input value={p.meterReleaseType} maxLength={120} placeholder="Optional (e.g., Push, Set Point, Release)"
                         onChange={e => edit('meterReleaseType', e.target.value)} />

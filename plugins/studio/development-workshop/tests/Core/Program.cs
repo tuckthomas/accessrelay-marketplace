@@ -155,6 +155,8 @@ try
     Check(mockLlm.SawEditMissingError, "Expected edit_file with missing old_text to return an error.");
     lock (events) Check(events.Any(e => e.Type == "chat.warning"), "Expected chat.warning event when LLM emits a VRAM warning.");
 
+    await DatasetChecks.RunAsync(temp);
+
     Console.WriteLine("SUCCESS Development Workshop Core verification passed.");
 }
 finally

@@ -22,7 +22,7 @@ import torch
 import ball_data as data
 import ball_metrics as metrics
 from ball_augment import DEFAULTS, add_balls, augment
-from ball_model import STRIDE, BallNet, Exported, detections, loss_for, targets_for
+from ball_model import STRIDE, BallNet, Exported, build_model, detections, loss_for, targets_for
 
 MAX_EPOCHS = 200
 MODEL_ID = "nba2k27-ball"
@@ -128,7 +128,8 @@ def checkpoint_key(args, sessions, device):
     """Bind to exact inputs and training code independently of the runtime's directory."""
     digest = hashlib.sha256()
     options = {k: getattr(args, k) for k in ("epochs", "batch", "repeat", "rate", "check", "width",
-                                             "frames", "seed", "extra_balls", "no_local", "person_only")}
+                                             "frames", "seed", "extra_balls", "no_local", "person_only",
+                                             "backbone", "no_pretrained")}
     digest.update(json.dumps([MODEL_ID, device.type, options], sort_keys=True).encode())
     paths = [Path(__file__).with_name(n) for n in ("Train-BallDetector.py", "ball_data.py", "ball_metrics.py",
                                                  "ball_model.py", "ball_augment.py")]
@@ -209,12 +210,25 @@ def train(args, device):
     if {s.game for s in sessions[0]} & {s.game for s in sessions[1]}:
         raise ValueError("Training and validation share a game.")
     training, validation = (Samples(s, args.frames, reviews) for s in sessions)
-    net = BallNet(args.frames, args.width).to(device)
-    average = BallNet(args.frames, args.width).to(device)
+    pretrained = args.backbone == "resnet18" and not args.no_pretrained
+    net = build_model(args.backbone, args.frames, args.width, pretrained=pretrained).to(device)
+    average = build_model(args.backbone, args.frames, args.width, pretrained=False).to(device)
     average.load_state_dict(net.state_dict())
-    optimizer = torch.optim.AdamW(net.parameters(), lr=args.rate, weight_decay=.02)
     steps = args.epochs * math.ceil(len(training) * args.repeat / args.batch)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.rate, total_steps=steps, pct_start=.1)
+    if pretrained:
+        backbone_prefixes = ("stem.", "layer1.", "layer2.", "layer3.", "layer4.")
+        backbone_params = [p for name, p in net.named_parameters() if name.startswith(backbone_prefixes)]
+        head_params = [p for name, p in net.named_parameters() if not name.startswith(backbone_prefixes)]
+        optimizer = torch.optim.AdamW(
+            [{"params": backbone_params, "lr": 0.25 * args.rate}, {"params": head_params, "lr": args.rate}],
+            lr=args.rate, weight_decay=.02,
+        )
+        schedule = torch.optim.lr_scheduler.OneCycleLR(
+            optimizer, [0.25 * args.rate, args.rate], total_steps=steps, pct_start=.1
+        )
+    else:
+        optimizer = torch.optim.AdamW(net.parameters(), lr=args.rate, weight_decay=.02)
+        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.rate, total_steps=steps, pct_start=.1)
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
     generator = torch.Generator().manual_seed(args.seed)
     donors = cut_outs(training, device) if args.extra_balls else []
@@ -322,6 +336,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, help="Times each picture is drawn per epoch")
     parser.add_argument("--batch", type=int, default=12)
     parser.add_argument("--rate", type=float, default=2e-3)
+    parser.add_argument("--backbone", choices=("ballnet", "resnet18"), default="ballnet")
+    parser.add_argument("--no-pretrained", action="store_true", help="Initialize ResNet-18 from random weights instead of ImageNet")
     parser.add_argument("--width", type=int, default=32)
     parser.add_argument("--frames", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--check", type=int, default=5, help="Epochs between validation runs")
@@ -348,9 +364,22 @@ def main():
     device = torch.device("cpu" if args.cpu else "cuda")
     net, best, history, sessions, training, validation = train(args, device)
     args.out.mkdir(parents=True, exist_ok=True)
-    license_ = "0BSD. Own network, trained from random weights. No outside checkpoint."
+    pretrained = args.backbone == "resnet18" and not args.no_pretrained
+    if args.backbone == "resnet18":
+        license_ = (
+            "BSD-3-Clause. Torchvision ResNet-18 ImageNet weights with 0BSD FPN head."
+            if pretrained else "BSD-3-Clause. Torchvision ResNet-18 architecture trained from random weights with 0BSD FPN head."
+        )
+        arch_name = "ResNet18FPN"
+        checkpoint_license = "torchvision ResNet-18 ImageNet (BSD-3-Clause)" if pretrained else "none, trained from random weights"
+        head_width = max(args.width, 64)
+    else:
+        license_ = "0BSD. Own network, trained from random weights. No outside checkpoint."
+        arch_name = "BallNet"
+        checkpoint_license = "none, trained from random weights"
+        head_width = args.width
     manifest, parity = export(net, args.out, validation, best["threshold"], args.version, license_, args.frames)
-    torch.save({"state": net.state_dict(), "frames": args.frames, "width": args.width}, args.out / "model.pt")
+    torch.save({"state": net.state_dict(), "backbone": args.backbone, "frames": args.frames, "width": head_width}, args.out / "model.pt")
     identity = [[s.id, data.sha256((s.folder / "labels.json").read_bytes()), sorted(s.info["imageSha256"].values())] for part in sessions for s in part]
     reviews = [item["review"] for part in (training, validation) for item in part.items]
     data.write_json(args.out / "training-run.json", {
@@ -361,8 +390,8 @@ def main():
         "reviews": {name: reviews.count(name) for name in data.REVIEWS if reviews.count(name)},
         "unseenSkin": "Held out. This run has no access to the test split. Evaluate-BallDetector.py names it.",
         "augmentation": {**DEFAULTS, "local": 0 if args.no_local else DEFAULTS["local"], "localEdits": not args.no_local, "extraBalls": args.extra_balls},
-        "architecture": {"name": "BallNet", "frames": args.frames, "width": args.width, "stride": STRIDE, "parameters": sum(p.numel() for p in net.parameters())},
-        "licenses": {"implementation": "0BSD", "checkpoint": "none, trained from random weights", "pytorch": "BSD-3-Clause", "onnx": "Apache-2.0"},
+        "architecture": {"name": arch_name, "backbone": args.backbone, "pretrained": pretrained, "frames": args.frames, "width": head_width, "stride": STRIDE, "parameters": sum(p.numel() for p in net.parameters())},
+        "licenses": {"implementation": "0BSD", "checkpoint": checkpoint_license, "pytorch": "BSD-3-Clause", "onnx": "Apache-2.0"},
         "settings": {k: getattr(args, k) for k in ("epochs", "repeat", "batch", "rate", "seed")}, "device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu",
         "best": best, "history": history, "parity": parity, "limits": metrics.LIMITS, "match": metrics.MATCH, "promotionApproved": False})
     print(f"Candidate written to {args.out}. Best validation: epoch {best['epoch']}, {best['validation']}")

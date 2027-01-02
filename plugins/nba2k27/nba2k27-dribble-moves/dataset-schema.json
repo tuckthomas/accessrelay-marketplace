@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "nba2k27-ball-detector",
+  "pluginId": "nba2k27-dribble-moves",
+  "title": "NBA 2K27 Ball & Rim Detector",
+  "description": "Temporal basketball and rim object-detection dataset for dribble moves and shot tracking.",
+  "guidelines": [
+    "Mark the basketball whether in your hand, another player's hand, mid-pass, or in flight.",
+    "Use Empty (E) when there is no basketball in the picture (lobbies, menus, cutscenes).",
+    "Use Not to be seen (N) when a ball is in play but fully hidden. Empty would teach the model that there is none.",
+    "Use Occluded (O) when the ball is partially hidden behind a player or body."
+  ],
+  "storage": {
+    "format": "ball-labels-v1",
+    "blindSplitNames": ["test"]
+  },
+  "temporal": {
+    "neighborOffsets": [-2, -1, 0]
+  },
+  "frameStates": [
+    { "id": "visible", "label": "Visible", "shortcut": "V", "colorToken": "mint" },
+    { "id": "occluded", "label": "Occluded", "shortcut": "O", "colorToken": "amber" },
+    { "id": "hidden", "label": "Not to be seen", "shortcut": "N", "colorToken": "danger" },
+    { "id": "none", "label": "Empty", "shortcut": "E", "colorToken": "neutral" }
+  ],
+  "classes": [
+    {
+      "id": "ball",
+      "label": "Ball",
+      "primitive": "box",
+      "colorToken": "amber",
+      "shortcut": "B",
+      "maxPerItem": 4,
+      "helpText": "Drag around the basketball in any player's hand or in flight."
+    },
+    {
+      "id": "rim",
+      "label": "Rim",
+      "primitive": "box",
+      "colorToken": "info",
+      "shortcut": "R",
+      "maxPerItem": 1,
+      "helpText": "Optional: mark the hoop/rim if visible."
+    }
+  ],
+  "sessionFields": [
+    {
+      "id": "ballSkin",
+      "label": "Ball skin",
+      "kind": "enum",
+      "options": ["classic-orange", "galaxy", "street-blue-black", "street-red-orange", "custom"]
+    },
+    {
+      "id": "mode",
+      "label": "Game mode",
+      "kind": "enum",
+      "options": ["theater-1v1", "theater-3v3", "rec-5v5", "open-run", "park", "lobby", "builder"]
+    },
+    {
+      "id": "camera",
+      "label": "Camera",
+      "kind": "enum",
+      "options": ["2K", "Broadcast", "High", "Other"]
+    },
+    {
+      "id": "court",
+      "label": "Court",
+      "kind": "text"
+    }
+  ],
+  "workflows": {
+    "auditScript": "training/Audit-BallDataset.py",
+    "trainRecipes": [
+      "ball-detector-resnet18-3f-v1",
+      "ball-detector-resnet18-v1",
+      "ball-detector-three-pictures-v1"
+    ]
+  }
+}

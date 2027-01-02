@@ -48,6 +48,43 @@ def guess(line):
     return [[max(0, x - wide / 2), max(0, y - tall / 2), min(wide, 1 - x + wide / 2), min(tall, 1 - y + tall / 2)]], hand
 
 
+def load_detector(candidate_dir, threshold_override=None):
+    """Load an existing ONNX ball detector candidate on CPU for pre-labeling new clips."""
+    import onnxruntime as ort
+    from ball_model import detections
+
+    manifest = data.read_json(candidate_dir / "manifest.json")
+    part = manifest.get("fp32") or manifest.get("fp16")
+    if not part:
+        raise ValueError("Candidate manifest has no ONNX weights.")
+    model_path = (candidate_dir / part["file"]).resolve()
+    if model_path.parent != candidate_dir.resolve() or not model_path.is_file():
+        raise ValueError("Candidate model file is missing or escapes its directory.")
+    if data.sha256(model_path.read_bytes()) != part["sha256"]:
+        raise ValueError("Candidate model SHA-256 mismatch.")
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 2
+    opts.inter_op_num_threads = 1
+    session = ort.InferenceSession(str(model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+    frames_needed = int(manifest["input"]["frames"])
+    threshold = float(threshold_override if threshold_override is not None else manifest["output"]["scoreThreshold"])
+    iou = float(manifest["output"]["iouThreshold"])
+    limit = int(manifest["output"]["maximumObjects"])
+    input_name = session.get_inputs()[0].name
+
+    def detect(recent_rgb):
+        if len(recent_rgb) < frames_needed:
+            return []
+        clip = np.stack(recent_rgb[-frames_needed:])
+        x = data.canvas(clip)[None]
+        out = session.run(None, {input_name: x})[0]
+        content = (clip.shape[2], clip.shape[1])
+        found = detections(out, threshold, content, iou, limit)["ball"]
+        return [box for _, box in found if data.valid_box(box)]
+
+    return detect
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--video", type=Path, required=True)
@@ -61,6 +98,8 @@ def main():
     parser.add_argument("--camera", default="2K")
     parser.add_argument("--source-name", help="How to name the recording in session.json. Defaults to its folder.")
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--detector", type=Path, help="Optional candidate folder to pre-label balls with ONNX Runtime on CPU")
+    parser.add_argument("--detector-threshold", type=float, help="Override the candidate score threshold for pre-labeling")
     args = parser.parse_args()
     # The test pictures stay apart, so a training upload cannot include them.
     folder = args.out / ("test" if args.split == "test" else "sessions") / args.session_id
@@ -73,6 +112,7 @@ def main():
     log = {}
     if args.log:
         log = {line["i"]: line for line in map(json.loads, args.log.read_text(encoding="utf-8").splitlines())}
+    detect = load_detector(args.detector.resolve(), args.detector_threshold) if args.detector else None
     step = max(2, round(args.every * data.RATE / 2) * 2)  # Even, because the baseline looks at every second picture.
     review.mkdir(parents=True, exist_ok=True)
     recent, index, kept, frames = [], [], [], []
@@ -80,7 +120,10 @@ def main():
         recent = (recent + [data.shrink(picture)[..., ::-1].copy()])[-HISTORY:]
         if i % step or i < HISTORY - 1:
             continue
-        balls, hand = guess(log.get(i))
+        if detect is not None:
+            balls, hand = detect(recent), None
+        else:
+            balls, hand = guess(log.get(i))
         hoop = log.get(i, {}).get("hoop")
         rim = [hoop[0] - hoop[2] / 2, hoop[1] - hoop[2] * .2, hoop[2], hoop[2] * .4] if hoop else None
         if rim and not data.valid_box(rim):

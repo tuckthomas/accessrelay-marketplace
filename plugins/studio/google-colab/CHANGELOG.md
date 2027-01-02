@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.14 - 2027-01-01
+- Add two ball detector recipes that start from a pretrained ResNet-18, with one or three pictures as input.
+
 ## 1.0.13 - 2026-12-30
 
 - A private .NET 10 worker runs approved training jobs after Studio closes. Reopening Studio restores progress, cancellation controls and the latest result. The worker keeps the account, session, time and spending checks active and stops the owned GPU after training or the configured idle window.

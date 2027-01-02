@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from changelogs import validate_package_changelog, write_changelogs_catalog
-from package_sources import implementation_files
+from package_sources import implementation_files, native_library
 from plugin_structure import read_asset_bytes
 from shared_pose import stage_pose
 
@@ -80,6 +80,12 @@ def read_plugin_version(plugin_dir: Path, spec: dict[str, Any]) -> str:
     return match.group(1).strip()
 
 
+def cargo_environment(env: dict[str, str], home: Path | None = None) -> dict[str, str]:
+    """Rust keeps source paths for its error messages. Leave the builder's home folder, and so their name, out of them."""
+    flags = env['CARGO_ENCODED_RUSTFLAGS'].split('\x1f') if env.get('CARGO_ENCODED_RUSTFLAGS') else env.get('RUSTFLAGS', '').split()
+    return {**env, 'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join([*flags, f'--remap-path-prefix={home or Path.home()}=home'])}
+
+
 def build_plugin_artifacts(plugin_dir: Path, spec: dict[str, Any], sdk: Path) -> None:
     """Build the managed or native plugin runtime and optional UI bundle."""
     resolved_sdk = sdk.resolve()
@@ -90,7 +96,7 @@ def build_plugin_artifacts(plugin_dir: Path, spec: dict[str, Any], sdk: Path) ->
         if not manifest.is_relative_to(plugin_dir.resolve()) or manifest.name != 'Cargo.toml':
             raise ValueError('Invalid native manifest.')
         subprocess.run(['cargo', 'build', '--locked', '--release', '--manifest-path', str(manifest),
-                        '--target-dir', str(manifest.parent / 'target')], cwd=plugin_dir, check=True, env=env)
+                        '--target-dir', str(manifest.parent / 'target')], cwd=plugin_dir, check=True, env=cargo_environment(env))
     else:
         csproj = plugin_dir / str(build_cfg['csproj'])
         subprocess.run(
@@ -115,7 +121,10 @@ def build_plugin_artifacts(plugin_dir: Path, spec: dict[str, Any], sdk: Path) ->
         if not native.is_relative_to(plugin_dir.resolve()):
             raise ValueError('Native policy must be part of the plugin.')
         subprocess.run(['cargo', 'build', '--locked', '--release', '--manifest-path', str(native / 'Cargo.toml'),
-                        '--target-dir', str(native / 'target')], cwd=plugin_dir, check=True, env=env)
+                        '--target-dir', str(native / 'target')], cwd=plugin_dir, check=True, env=cargo_environment(env))
+    if native_library(plugin_dir, build_cfg):
+        subprocess.run(['cargo', 'build', '--locked', '--release', '--lib', '--manifest-path', str(plugin_dir / 'native/Cargo.toml'),
+                        '--target-dir', str(plugin_dir / 'native/target')], cwd=plugin_dir, check=True, env=cargo_environment(env))
     ui_script = build_cfg.get('uiBuildScript')
     if ui_script:
         subprocess.run(['node', str(plugin_dir / str(ui_script))], cwd=plugin_dir, check=True, env=env)
@@ -199,6 +208,12 @@ def stage_plugin_package(
         if not companion.is_relative_to(plugin_dir.resolve()) or not companion.is_file():
             raise SystemExit(f'Missing native policy for {pack_id}.')
         add(companion, f'runtime/{pack_id}-motion.dll', 'runtime')
+    library = native_library(plugin_dir, build_cfg)
+    if library:
+        library_source = plugin_dir / 'native/target/release' / library
+        if not library_source.is_file():
+            raise SystemExit(f'Missing built native library: {library_source}')
+        add(library_source, 'runtime/' + library, 'runtime')
 
     # 2. UI bundles
     ui_dir = assets_cfg.get('uiDir')

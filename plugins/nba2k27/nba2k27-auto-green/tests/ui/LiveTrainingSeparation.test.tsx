@@ -16,9 +16,10 @@ it('keeps NBA configuration out of Capture and hosts it on the dedicated NBA 2K2
   view.unmount();
   render(<GameAddonPage state={state} status={{}} command={command} addon={{ gameId: 'nba2k27-auto-green', pluginId: 'nba2k27-auto-green', title: 'NBA 2K27' }} onBack={onBack} />);
   expect(screen.getByRole('heading', { name: 'NBA 2K27' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('tab', { name: 'Shot Meter' }));
-  expect(screen.getByRole('combobox', { name: 'Shot profile' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Shot Stick' }));
   expect(screen.getByRole('heading', { name: 'Meter assistance' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Shot Profile' }));
+  expect(screen.getByRole('combobox', { name: 'Shot profile' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to Add-ons' }));

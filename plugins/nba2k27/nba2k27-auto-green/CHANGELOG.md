@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.2-experimental.3 - 2027-01-01
+- Show missed shots with unchanged timing by default. Choose which adjustments, unchanged grades, cancellations and ungraded shots to see in Game Settings. Saved choices apply during play.
+- Keep the shot grade and explain why timing stayed unchanged when jitter or tremor can account for the miss. Auto-Tune and manual review use the same rule. Tempo can still adjust independently.
+- Move the shot meter, shooting input and humanization settings to the Shot Stick tab.
+- Explain in the in-game menu why Auto-assistance or Auto-tune is unavailable and what to do. This needs the matching Studio update.
+
 ## 3.1.2-experimental.2 - 2027-01-01
 - Grade shots that used a recorded flick without assuming random variation they never had.
 - Save why a shot was cancelled, the flick it used and both stick positions at the press.

@@ -24,6 +24,11 @@ internal sealed record ColabPluginSettings(
     string[]? EnabledWorkloads = null,
     string ChatModel = GoogleColabPlugin.DefaultChatModel);
 
+internal sealed record ColabHostOverrides(
+    string? MarketplaceRoot = null,
+    string? PythonExecutable = null,
+    bool DetachOnDispose = true);
+
 public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVoiceOffload, IAiProviderTrainingOrchestrator
 {
     public const string PluginId = "google-colab";
@@ -50,6 +55,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
     private readonly Func<ColabPluginSettings, CancellationToken, Task<ColabCliCheckResult>>? _ensureCli;
     private readonly Func<ColabPluginSettings, CancellationToken, Task<IColabSignInFlow>>? _startSignIn;
     private readonly Func<ColabPluginSettings, CancellationToken, Task>? _logoutAction;
+    private readonly ColabHostOverrides _overrides;
     private readonly object _gate = new();
     private readonly ColabConsentRegistry _consent = new();
     private ColabPluginSettings _settings;
@@ -81,7 +87,8 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         Func<ColabPluginSettings, Guid, (IColabRuntime Runtime, IColabTransferRuntime Transfer)>? runtimeFactory,
         Func<ColabPluginSettings, CancellationToken, Task<ColabCliCheckResult>>? ensureCli = null,
         Func<ColabPluginSettings, CancellationToken, Task<IColabSignInFlow>>? startSignIn = null,
-        Func<ColabPluginSettings, CancellationToken, Task>? logoutAction = null)
+        Func<ColabPluginSettings, CancellationToken, Task>? logoutAction = null,
+        ColabHostOverrides? overrides = null)
     {
         _context = context;
         _clock = clock;
@@ -90,6 +97,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         _ensureCli = ensureCli;
         _startSignIn = startSignIn;
         _logoutAction = logoutAction;
+        _overrides = overrides ?? new ColabHostOverrides();
         _dataDir = string.IsNullOrWhiteSpace(context.DataDirectory)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Plugins", PluginId)
             : Path.GetFullPath(context.DataDirectory);
@@ -107,6 +115,14 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
     }
 
     internal ColabPluginSettings Settings { get { lock (_gate) return _settings; } }
+    internal bool IsOwnerRunning => (_manager as ColabOwnerClient)?.IsOwnerRunning ?? false;
+    internal string OutputDirectory => _outputDir;
+    internal string DataDirectory => _dataDir;
+
+    private string EffectivePythonExecutable() =>
+        !string.IsNullOrWhiteSpace(_overrides.PythonExecutable)
+            ? _overrides.PythonExecutable
+            : string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
 
     private string DefaultVenvDir => Path.Combine(_dataDir, "venv");
 
@@ -215,7 +231,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                 _activeTransfer = new ColabNativeCli(s.VenvDirectory, _dataDir, s.SubscriberEmailLabel, account, _clock);
                 var settings = new ColabOwnerOptions(_dataDir, account, s.SubscriberEmailLabel, s.VenvDirectory,
                     sub, CurrentPolicy(s).EnabledRecipes.Keys.Order().ToArray(), limits);
-                return _manager = new ColabOwnerClient(settings, _context.PackageDirectory);
+                return _manager = new ColabOwnerClient(settings, _context.PackageDirectory, detachOnDispose: _overrides.DetachOnDispose);
             }
 
             var (runtime, transfer) = _runtimeFactory(s, account);
@@ -257,10 +273,12 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
 
     private string ResolveTrainingDir(string pluginId)
     {
-        var s = Settings;
-        if (!string.IsNullOrWhiteSpace(s.MarketplaceRoot))
+        string marketplaceRoot = !string.IsNullOrWhiteSpace(_overrides.MarketplaceRoot)
+            ? _overrides.MarketplaceRoot
+            : Settings.MarketplaceRoot;
+        if (!string.IsNullOrWhiteSpace(marketplaceRoot))
         {
-            string pluginsDir = Path.Combine(s.MarketplaceRoot, "plugins");
+            string pluginsDir = Path.Combine(marketplaceRoot, "plugins");
             string direct = Path.Combine(pluginsDir, pluginId, "training");
             if (Directory.Exists(direct)) return direct;
             if (Directory.Exists(pluginsDir))
@@ -677,7 +695,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
         {
             string manifest = Directory.Exists(datasetPath) ? Path.Combine(datasetPath, "dataset-manifest.json") : datasetPath;
             if (!File.Exists(manifest)) return (false, "Policy ML datasets require dataset-manifest.json.");
-            string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+            string python = EffectivePythonExecutable();
             string report = Path.Combine(Path.GetTempPath(), $"ar-colab-audit-{Guid.NewGuid():N}.json");
             try
             {
@@ -743,7 +761,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
                     return (false, "Vision experiments require a locked-thresholds.json file inside the dataset folder.");
             }
 
-            string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+            string python = EffectivePythonExecutable();
             string reportDir = Path.Combine(Path.GetTempPath(), $"ar-colab-vision-audit-{Guid.NewGuid():N}");
             try
             {
@@ -897,7 +915,7 @@ public sealed partial class GoogleColabPlugin : IAiProviderPlugin, IAiProviderVo
             throw new InvalidDataException("Missing local evaluation script: Evaluate-AutopilotPolicy.py");
 
         string evalOutDir = Path.Combine(candidateFull, $"eval-{split}-{Guid.NewGuid():N}");
-        string python = string.IsNullOrWhiteSpace(Settings.PythonExecutable) ? "python" : Settings.PythonExecutable;
+        string python = EffectivePythonExecutable();
         var info = new ProcessStartInfo(python)
         {
             UseShellExecute = false,

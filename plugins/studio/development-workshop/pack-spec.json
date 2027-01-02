@@ -16,6 +16,7 @@
   "build": {
     "csproj": "accessrelay.development-workshop.csproj",
     "assembly": "bin/Release/net10.0/accessrelay.development-workshop.dll",
+    "nativeLibrary": "native/Cargo.toml",
     "uiBuildScript": "build-ui.mjs"
   },
   "runtime": {

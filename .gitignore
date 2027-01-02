@@ -10,3 +10,5 @@ __pycache__/
 .env.*
 *.user
 take-*/
+# Rust/Cargo build output
+target/

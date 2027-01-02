@@ -110,6 +110,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
         autoRematch = state.AutoRematch,
         autoStartKingOfCourt = state.AutoStartKingOfCourt,
         autoStartOpenRun = state.AutoStartOpenRun,
+        ignoreControllerInput = state.IgnoreControllerInput,
         dontPass = state.DontPass,
         callForPassIntervalSeconds = state.CallForPassIntervalSeconds,
     }, JsonSerializerOptions.Web);
@@ -130,6 +131,7 @@ internal sealed class AutopilotWorkspace : IVisionGamePlugin, IVisionAutopilotPl
             GameMode = current.GameMode, OtherModes = current.OtherModes,
             AutoStartKingOfCourt = Flag("autoStartKingOfCourt", current.AutoStartKingOfCourt),
             AutoStartOpenRun = Flag("autoStartOpenRun", current.AutoStartOpenRun),
+            IgnoreControllerInput = Flag("ignoreControllerInput", current.IgnoreControllerInput),
             CallForPassIntervalSeconds = settings.TryGetProperty("callForPassIntervalSeconds", out var interval)
                 && interval.ValueKind == JsonValueKind.Number && interval.TryGetDouble(out var seconds) && double.IsFinite(seconds)
                 ? Math.Clamp(seconds, .5, 10) : current.CallForPassIntervalSeconds,
