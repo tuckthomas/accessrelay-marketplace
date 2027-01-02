@@ -1,9 +1,122 @@
 name: Game implementation contract
-on: [push, pull_request]
+on:
+  workflow_call:
+  push:
+  pull_request:
+  merge_group:
 permissions:
   contents: read
 jobs:
-  nba:
+  scope:
+    uses: ./.github/workflows/scope.yml
+
+  audit:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'audit')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /pnpm-*
+            /plugins/*/*/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.x'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '11.25.0'
+      - run: pnpm audit --audit-level high
+
+  addon:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'addon')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.addons) }}
+    env:
+      PLUGIN: ${{ matrix.folder }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AccessRelayMarketplace-Source
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: AccessRelayMarketplace-Source
+      - name: Resolve the companion Studio contract
+        if: contains(matrix.parts, 'managed') || contains(matrix.parts, 'ui') || contains(matrix.parts, 'all') || contains(matrix.parts, 'native')
+        id: studio
+        env:
+          MARKETPLACE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          $ref = "refs/heads/$env:MARKETPLACE_BRANCH"
+          $match = git ls-remote --refs https://github.com/tuckthomas/accessrelay-studio.git $ref
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Studio repository.' }
+          $revision = 'main'
+          foreach ($line in $match) {
+            $sha, $branch = $line -split "\s+", 2
+            if ($branch -ceq $ref -and $sha -match '^[a-f0-9]{40}$') { $revision = $sha }
+          }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+          Write-Output "Testing with Studio $revision"
+      - uses: actions/checkout@v5
+        if: steps.studio.outputs.revision != ''
+        with:
+          repository: tuckthomas/accessrelay-studio
+          ref: ${{ steps.studio.outputs.revision }}
+          path: AccessRelayStudio-Source
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.x'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and test this add-on's UI
+        if: contains(matrix.parts, 'ui') || contains(matrix.parts, 'all')
+        run: |
+          if (!(Test-Path "$env:PLUGIN/build-ui.mjs")) { return }
+          pnpm --dir ../AccessRelayStudio-Source/src/AccessRelayStudio/DesktopUi install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location -LiteralPath $env:PLUGIN
+          node build-ui.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm test
+      - name: Test this add-on's native code
+        if: contains(matrix.parts, 'native') || contains(matrix.parts, 'all')
+        run: |
+          $manifest = "$env:PLUGIN/native/Cargo.toml"
+          if (Test-Path $manifest) { cargo test --locked --manifest-path $manifest }
+      - name: Check this add-on's Studio integration
+        if: contains(matrix.parts, 'managed') || contains(matrix.parts, 'all')
+        run: |
+          foreach ($project in Get-ChildItem "$env:PLUGIN/tests/Core/*.csproj") {
+            dotnet run --project $project.FullName -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Check this add-on's Python tools
+        if: contains(matrix.parts, 'python') || contains(matrix.parts, 'all')
+        run: |
+          $tests = "$env:PLUGIN/tests/python"
+          if (Test-Path $tests) { python -S -m unittest discover -s $tests -p 'test_*.py' }
+
+  contract:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'full')
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -153,3 +266,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project $checks -c Release --no-build -- --acquisition-worker artifacts/acquisition
       - run: dotnet run --project plugins/nba2k27/nba2k27-auto-green/tests/Assistant/PluginAssistantVerification.csproj -c Release -- --python (Get-Command python).Source
+
+  # Keep the original required check and propagate failures from any selected job.
+  nba:
+    needs: [scope, audit, addon, contract]
+    if: always() && (needs.scope.result != 'success' || needs.audit.result != 'skipped' || needs.addon.result != 'skipped' || needs.contract.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check selected results
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! grep -Eq '"(failure|cancelled)"' <<< "$RESULTS"

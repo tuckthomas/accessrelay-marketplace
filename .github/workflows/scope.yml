@@ -1,0 +1,30 @@
+name: Select checks
+on:
+  workflow_call:
+    outputs:
+      checks:
+        value: ${{ jobs.changes.outputs.checks }}
+      addons:
+        value: ${{ jobs.changes.outputs.addons }}
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.pick.outputs.checks }}
+      addons: ${{ steps.pick.outputs.addons }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /plugins/*/*/pack-spec.json
+      - id: pick
+        run: python .github/ci_scope.py
+
+      - name: Check routing examples when CI changes
+        if: contains(fromJSON(steps.pick.outputs.checks), 'ci')
+        run: python .github/check_scope.py

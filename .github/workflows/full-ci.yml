@@ -1,0 +1,14 @@
+name: Run Full CI
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  catalog:
+    uses: ./.github/workflows/catalog.yml
+  implementation:
+    uses: ./.github/workflows/implementation.yml
+  youtube-audio:
+    uses: ./.github/workflows/youtube-audio.yml
