@@ -1,14 +1,20 @@
 name: YouTube links add-on
 on:
+  workflow_call:
   push:
-    paths: ['plugins/studio/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py', '.github/workflows/youtube-audio.yml']
+    paths: ['plugins/studio/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py']
   pull_request:
-    paths: ['plugins/studio/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py', '.github/workflows/youtube-audio.yml']
+    paths: ['plugins/studio/youtube-audio/**', 'tools/package_youtube_audio.py', 'tools/package_sources.py', 'tools/validate.py']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/scope.yml
+
   audio:
+    needs: scope
+    if: needs.scope.outputs.checks != '[]' && needs.scope.outputs.checks != '["ci"]'
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:

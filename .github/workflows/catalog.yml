@@ -1,9 +1,19 @@
 name: Validate catalog
-on: [push, pull_request, merge_group, workflow_dispatch]
+on:
+  workflow_call:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  catalog:
+  scope:
+    uses: ./.github/workflows/scope.yml
+
+  validation:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'full') || contains(fromJSON(needs.scope.outputs.checks), 'catalog') || contains(fromJSON(needs.scope.outputs.checks), 'addon')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,11 +23,39 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24.x'
+      - name: Validate only the affected packages
+        if: contains(fromJSON(needs.scope.outputs.checks), 'addon') && !contains(fromJSON(needs.scope.outputs.checks), 'catalog')
+        env:
+          ADDONS: ${{ needs.scope.outputs.addons }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          for addon in json.loads(os.environ["ADDONS"]):
+              subprocess.run([sys.executable, "tools/validate.py", "--package", addon["id"]], check=True)
+          PY
       - name: Check plugin tab title capitalization
+        if: contains(fromJSON(needs.scope.outputs.checks), 'full')
         run: node tools/check-tab-titles.mjs --check
       - name: Test plugin structure and modularity checks
+        if: contains(fromJSON(needs.scope.outputs.checks), 'full')
         run: python -m unittest discover -s tools -p 'test_*.py'
       - name: Enforce plugin modularity
+        if: contains(fromJSON(needs.scope.outputs.checks), 'full')
         run: python tools/check_modularity.py
       - name: Validate all plugin sources, catalog entries and packages
+        if: contains(fromJSON(needs.scope.outputs.checks), 'full') || contains(fromJSON(needs.scope.outputs.checks), 'catalog')
         run: python tools/validate.py
+
+  # Keep the original required check and propagate failures from any selected job.
+  catalog:
+    needs: [scope, validation]
+    if: always() && (needs.scope.result != 'success' || needs.validation.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check selected results
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! grep -Eq '"(failure|cancelled)"' <<< "$RESULTS"
