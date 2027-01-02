@@ -76,7 +76,11 @@ internal static class TrainingPluginChecks
             entry.GetProperty("id").GetString() == "nba2k27-auto-green" && entry.GetProperty("kind").GetString() == "training-plugin");
         string version = listing.GetProperty("version").GetString()!;
         string relative = $"packages/nba2k27-auto-green/{version}/pack.json";
-        Check(Version.TryParse(version, out _) && listing.GetProperty("manifestPath").GetString() == relative,
+        string[] versionParts = version.Split('-', 2);
+        bool validVersion = Version.TryParse(versionParts[0], out _) &&
+            (versionParts.Length == 1 || (versionParts[1].Length > 0 &&
+                versionParts[1].All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-')));
+        Check(validVersion && listing.GetProperty("manifestPath").GetString() == relative,
             "The NBA listing does not identify its versioned implementation.");
         var current = GamePackDefinition.Read(Path.Combine(repository.FullName, relative));
         Check(current.Manifest.Id == "nba2k27-auto-green" && current.Manifest.Version == version &&
